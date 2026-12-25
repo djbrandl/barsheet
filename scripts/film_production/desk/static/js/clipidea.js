@@ -4,6 +4,7 @@
 // cleared, or on a press when the clip was read before. Closed while Gemini reads, it goes on: `carry` waits for the read, and
 // the Idea step says where it stands (`clipLine`) until a version written from the clip is there.
 
+import { act, sign } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, button, errorText, modal, reader, spinner, toast } from "./ui.js";
 import { stepHref } from "./nav.js";
@@ -127,9 +128,9 @@ export function clipLine(ctx, versions) {
             : w.failed ? `No idea was written from the clip ${w.id}. ${w.failed}`
               : w.asked ? `Claude was asked to write an idea from the clip ${w.id}, ${fmt.datetime(w.asked)}. It appears here as a new version.`
                 : `Gemini has read the clip ${w.id}. No idea is written from it yet.`),
-          read ? go("Write the idea") : w.asked ? button("Ask again", { small: true, onClick: () => ask(ctx, title, film, w.id) }) : null,
-          w.failed ? button("Open the clip", { small: true, onClick: () => openClipIdea(ctx, w.id) }) : null,
-          button("Leave it", { small: true, kind: "ghost", onClick: () => keep(project, film, null) })));
+          read ? go("Write the idea") : w.asked ? button(act("refresh", "Ask again"), { small: true, onClick: () => ask(ctx, title, film, w.id) }) : null,
+          w.failed ? button(act("watch", "Open the clip"), { small: true, onClick: () => openClipIdea(ctx, w.id) }) : null,
+          button(act("dismiss", "Leave it"), { small: true, kind: "ghost", onClick: () => keep(project, film, null) })));
       }
     }
   };
@@ -150,11 +151,11 @@ export async function openClipIdea(ctx, id = null) {
   const pick = h("select", { class: "select", attrs: { "aria-label": "The clip" } });
   const sent = h("div", { class: "fm-out" });
   const step = h("div", {});
-  const why = h("div", { class: "small amber", attrs: { role: "status" } });
+  const why = h("div", { class: "small warn", attrs: { role: "status" } });
   const S = { id, videos: [], shown: "", panel: null, busy: false, read: null, unread: null };
 
   const start = () => { if (S.panel) S.panel.stop(); S.panel = null; ask(ctx, title, film, S.id); }; // it closes this dialog
-  const write = button("Write the idea", { kind: "primary", disabled: true, title: "Claude writes it in the world's conversation", onClick: () => { if (S.read) start(); } });
+  const write = button(act("write", "Write the idea"), { kind: "primary", disabled: true, title: "Claude writes it in the world's conversation", onClick: () => { if (S.read) start(); } });
   const opened = new Date().toISOString();
   // the box is the one that counts, also for a read that went on after an earlier close
   const go = h("input", { type: "checkbox", checked: true, on: { change: () => { const w = pending(project, film, S.id); if (w) keep(project, film, { ...w, auto: go.checked }); } } });
@@ -205,7 +206,7 @@ export async function openClipIdea(ctx, id = null) {
     if (read) {
       return add(step, h("div", { class: "row wrap" },
         h("span", {}, `Gemini read it as a story${read.date ? `, ${fmt.datetime(read.date)}` : ""}.`),
-        read.file && read.file.exists && read.file.text_url ? button("Read the report", { small: true, onClick: () => reader({ title: `${read.id}: ${read.path || ""}`, textUrl: read.file.text_url }) }) : null));
+        read.file && read.file.exists && read.file.text_url ? button(act("open", "Read the report"), { small: true, onClick: () => reader({ title: "Gemini's report", textUrl: read.file.text_url }) }) : null));
     }
     S.panel = reviewPanel(ctx, { item: `library:${mine}`, brief: "arc", label: `the clip ${mine}` });
     add(step, S.panel.el);
@@ -239,7 +240,7 @@ export async function openClipIdea(ctx, id = null) {
     dragover: (ev) => { ev.preventDefault(); drop.classList.add("over"); },
     dragleave: () => drop.classList.remove("over"),
     drop: (ev) => { ev.preventDefault(); ev.stopPropagation(); drop.classList.remove("over"); take(ev.dataTransfer.files[0]); },
-  } }, h("span", { class: "muted small" }, "or drop a video here"), button("Choose the file", { small: true, onClick: () => input.click() }), input);
+  } }, h("span", { class: "muted small" }, "or drop a video here"), button(act("upload", "Choose the file"), { small: true, onClick: () => input.click() }), input);
   pick.addEventListener("change", () => { S.id = pick.value || null; boxAsKept(); look(); });
 
   try {
@@ -271,6 +272,4 @@ export async function openClipIdea(ctx, id = null) {
   setTimeout(tick, LOOK_MS);
 }
 
-/** The button that opens it, and the same as a row of an item's More. */
-export const clipButton = (ctx, words, id = null) => button(words, { small: true, title: "Gemini reads the clip as a story, then Claude writes an idea from it: shows what is uploaded first", onClick: () => openClipIdea(ctx, id) });
-export const clipItem = (ctx, words, id = null) => [words, () => openClipIdea(ctx, id)];
+export const clipItem = (ctx, words, id = null) => [sign("upload", words), () => openClipIdea(ctx, id)];

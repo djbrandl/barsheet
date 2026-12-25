@@ -80,7 +80,7 @@ def last(p) -> int:
 
 def test_a_shot_set_by_hand_beside_its_plan_is_told_until_left_so(p):
     run("shot", p, "s01", "set", "s01_sh010", "--size", "close")
-    assert found(p, "apart") == [("rung:s01/plan", "sh010, size: close by your hand, medium in the plan")]
+    assert found(p, "apart") == [("rung:s01/plan", "sh010, shot size: close by your hand, medium in the plan")]
     run("still-right", p, "scene:s01")
     assert found(p, "apart") == []
     run("shot", p, "s01", "set", "s01_sh010", "--size", "wide")  # another value: said again

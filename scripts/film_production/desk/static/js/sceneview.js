@@ -6,6 +6,9 @@
 
 import { h, add } from "./ui.js";
 import { titleOf, shortTitle, nameOf, numberOf } from "./names.js";
+import { mark, kindIcon, stateWords, isIn } from "./kinds.js";
+import { KINDS } from "./schema.js";
+import { icon } from "./icons.js";
 import { MODELS, sizeWords } from "./words.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -111,17 +114,13 @@ export function litBy(at, scene, jobs) {
 /** A shot as it came in its run's take (the one in the cut, else the newest with a file): {file, n, at (seconds)}, or null. */
 export function frameOf(job, shots, shot) {
   const takes = arr(job.takes).filter((t) => t.file && t.file.exists && t.file.url && t.file.kind === "video" && !t.failed);
-  const take = takes.find((t) => t.verdict === "approved") || takes[takes.length - 1];
+  const take = takes.find((t) => isIn(`take:${job.id}/${t.n}`, "in_cut")) || takes[takes.length - 1];
   if (!take || arr(shot.range_s).length !== 2) return null;
   const from = Math.min(...arr(shots).filter((s) => arr(job.shots).includes(s.id) && arr(s.range_s).length === 2).map((s) => s.range_s[0]));
   return { file: take.file, n: take.n, at: round(shot.range_s[0] - from + (shot.range_s[1] - shot.range_s[0]) * 0.4) };
 }
 
 // ----------------------------------------------------------------------------- the picture
-const VERDICTS = { approved: "in the cut", rejected: "set aside", pending: "waits for you", superseded: "an earlier pick", retired: "put away" };
-/** "in the cut", "waits for you": where a take stands, as every page says it. */
-export const takeSays = (v) => VERDICTS[v || "pending"] || String(v);
-const verdictOf = (v) => (v in VERDICTS ? v : v ? "none" : "pending");
 const secs = (x) => String(Math.round(x * 10) / 10);
 
 /** A row is one stop of the Tab key: Left and Right go along it. */
@@ -142,33 +141,39 @@ function oneStop(lane) {
   return lane;
 }
 
+// The rows a step works on stand at their full height; the others are a line, to read and to press.
+const OPEN = { storyboard: ["beat", "shot"], shots: ["job"], pick: ["job", "take"] };
+
 /**
- * opts: {scenes: [{id, name}], lampOfScene(id), scene (of the storyboard), jobs, at ({scene, shot, job}), take (the one shown),
- * lampOf(job id), step, earlier (bool), keep (they cannot be hidden now), end (nodes at the bar's right end)} and what a press does: onScene(id),
- * onShot(shot), onJob(job), onTake(job, n), onNoShot(gap), onNoRun(shots), onLoose(), onEarlier(), onAddScene(). The row that
- * holds the open thing has its name in ink; more: {row name: [words, title, press]}, what adds one more to it; the open thing itself is `chosen`, what belongs to it is lit.
+ * opts: {scenes: [{id, name}], scene (of the storyboard), jobs, at ({scene, shot, job}), take (the one shown),
+ * step, earlier (bool), keep (they cannot be hidden now), end (nodes at the bar's right end)} and what a press does: onScene(id),
+ * onShot(shot), onJob(job), onTake(job, n), onNoShot(gap), onBeatShot(n), onNoRun(shots), onLoose(), onEarlier(), onAddScene(). The row that
+ * holds the open thing has its name in ink; more: {kind: [words, title, press]}, what adds one more to it; the open thing itself is `chosen`, what belongs to it is lit.
  */
 export function sceneView(o) {
   const { scene, jobs, at } = o;
   const V = layScene(scene, jobs, { earlier: o.earlier });
+  const each = Math.max(1.5, V.length / 8); // beats no shot shows yet stand after the clock's end, each with a place for its shot
+  const waits = V.loose.map((beat, i) => ({ beat, a: V.length + i * each, b: V.length + (i + 1) * each }));
+  V.length += waits.length * each;
   const lit = litBy(at, scene, jobs);
   const pos = (x) => ({ left: `${(x.a / V.length) * 100}%`, width: `${((x.b - x.a) / V.length) * 100}%` });
   /** One thing on the clock. */
-  const chosen = { storyboard: at.shot ? "Shots" : "", shots: "Runs", pick: "Takes" }[o.step] || "";
+  const chosen = { storyboard: at.shot ? "shot" : "", shots: "job", pick: "take" }[o.step] || "";
   const cell = (x, { key, cls = "", title, on = false, open = false, press }, ...inside) => h("button", {
     type: "button", class: `sv-cell ${cls}${on ? " lit" : ""}${open ? " chosen" : ""}`, style: pos(x), title, dataset: { key },
     attrs: { "aria-label": title, ...(cls.includes("hole") ? {} : { "aria-pressed": on ? "true" : "false" }) }, on: { click: press },
   }, inside);
   const said = new Set();
   /** The press at the end of a row that adds one more of what is in it; once for each name. */
-  const oneMore = (name) => {
-    const m = !said.has(name) && o.more && o.more[name];
-    said.add(name);
-    return m ? h("button", { type: "button", class: "sv-more", title: m[1], dataset: { key: `sv:more:${name}` }, on: { click: m[2] } }, m[0]) : h("span", {});
+  const oneMore = (kind) => {
+    const m = !said.has(kind) && o.more && o.more[kind];
+    said.add(kind);
+    return m ? h("button", { type: "button", class: "sv-more", title: m[1], dataset: { key: `sv:more:${kind}` }, on: { click: m[2] } }, icon("add"), m[0]) : h("span", {});
   };
-  const row = (name, cls, inside) => h("div", { class: `sv-row ${cls}`, attrs: { role: "group", "aria-label": name } },
-    h("div", { class: `sv-label${name === chosen ? " now" : ""}` }, name), oneStop(h("div", { class: "sv-lane" }, inside)), oneMore(name));
-  const lamp = (l) => (l ? h("span", { class: `fs-lamp ${l[0]}`, title: l[1] }) : null);
+  const count = { beat: arr(scene.beats).length, shot: arr(scene.shots).length, job: jobs.filter((j) => j.on_ladder).length, take: jobs.reduce((n, j) => n + arr(j.takes).length, 0) };
+  const row = (kind, cls, inside) => h("div", { class: `sv-row ${cls}${arr(OPEN[o.step]).includes(kind) ? "" : " thin"}`, attrs: { role: "group", "aria-label": KINDS[kind].plural } },
+    h("div", { class: `sv-label${kind === chosen ? " now" : ""}` }, icon(KINDS[kind].icon), KINDS[kind].plural, count[kind] ? h("span", { class: "sv-count" }, String(count[kind])) : null), oneStop(h("div", { class: "sv-lane" }, inside)), oneMore(kind));
 
   const shotCell = (x) => {
     const s = x.shot;
@@ -176,66 +181,63 @@ export function sceneView(o) {
     const pic = [p.board && p.board.file, p.still, arr(p.previs)[0]].find((f) => f && f.exists && f.url && f.kind === "image");
     const run = jobs.filter((j) => j.on_ladder && !j.replaces && arr(j.shots).includes(s.id)).pop();
     const came = !pic && run ? frameOf(run, scene.shots, s) : null; // with no picture of its own, as it came in a take
-    return cell(x, { key: `sv:shot:${s.id}`, cls: "sv-shot", on: lit.shots.has(s.id), open: chosen === "Shots" && at.shot === s.id, press: () => o.onShot(s), title: `${titleOf(`shot:${s.id}`)}, ${secs(x.a)} to ${secs(x.b)} s${s.size ? `, ${sizeWords(s.size)}` : ""} (${s.short})` },
+    return cell(x, { key: `sv:shot:${s.id}`, cls: "sv-shot", on: lit.shots.has(s.id), open: chosen === "shot" && at.shot === s.id, press: () => o.onShot(s), title: `${titleOf(`shot:${s.id}`)}, ${secs(x.a)} to ${secs(x.b)} s${s.size ? `, ${sizeWords(s.size)}` : ""}, ${stateWords(`shot:${s.id}`)}` },
       pic ? h("img", { src: pic.url, alt: "", loading: "lazy" }) : came ? h("video", { src: `${came.file.url}#t=${came.at}`, preload: "metadata", muted: true, tabindex: "-1", attrs: { "aria-hidden": "true" } }) : null,
-      h("span", { class: "sv-two" }, h("b", {}, shortTitle(`shot:${s.id}`)), h("small", {}, sizeWords(s.size))));
+      h("span", { class: "sv-two" }, h("b", {}, shortTitle(`shot:${s.id}`)), h("small", {}, sizeWords(s.size))), mark(`shot:${s.id}`));
   };
   const jobCell = (x) => {
     const j = x.job;
     const old = !j.on_ladder;
-    const l = o.lampOf(j.id);
     const key = `job:${j.id}`;
     const made = arr(j.shots).filter((id) => shotAt.has(id)).map((id) => shotAt.get(id));
     const makes = made.length === V.shots.length && made.length > 1 ? "the whole scene" : made.length ? `${made.length === 1 ? "shot" : "shots"} ${made.join(", ")}` : "no shots yet";
-    const said = [nameOf(key).toLowerCase() === makes || /^Shots? \d/.test(nameOf(key)) ? "" : `makes ${makes}`, MODELS[j.target] || "", j.prompt || j.target === "own" ? "" : "no prompt yet"].filter(Boolean).join(", ");
-    return cell(x, { key: `sv:job:${j.id}:${x.a}`, cls: `sv-job${old ? " old" : ""}`, on: lit.jobs.has(j.id), open: chosen === "Runs" && at.job === j.id, press: () => o.onJob(j),
-      title: [titleOf(key), said, old ? "earlier: a newer run makes its shots now" : "", l ? l[1] : "", `(${j.id})`].filter(Boolean).join(", ") },
-      lamp(l), h("span", {}, h("b", {}, shortTitle(key)), said ? `, ${said}` : ""));
+    const said = [nameOf(key).toLowerCase() === makes || /^Shots? \d/.test(nameOf(key)) ? "" : `makes ${makes}`, MODELS[j.target] || "", stateWords(key)].filter(Boolean).join(", ");
+    return cell(x, { key: `sv:job:${j.id}:${x.a}`, cls: `sv-job${old ? " old" : ""}`, on: lit.jobs.has(j.id), open: chosen === "job" && at.job === j.id, press: () => o.onJob(j),
+      title: [titleOf(key), said].filter(Boolean).join(", ") },
+      mark(key), h("span", {}, h("b", {}, shortTitle(key)), said ? `, ${said}` : ""));
   };
   const takesUnder = (x) => (x.first && arr(x.job.takes).length ? h("div", { class: `sv-takes${x.job.takes.length * 130 > ((x.b - x.a) / V.length) * 900 ? " tight" : ""}`, style: pos(x) }, x.job.takes.map((t) => {
-    const v = verdictOf(t.verdict);
     const shown = !!o.take && o.take.job === x.job.id && o.take.n === t.n;
     const key = `take:${x.job.id}/${t.n}`;
-    const state = t.failed ? "failed" : VERDICTS[v] || t.verdict;
-    const words = `${titleOf(key)}: ${state}`;
+    const words = `${titleOf(key)}: ${stateWords(key)}`;
     const file = t.file && t.file.exists && t.file.url && t.file.kind === "video" ? t.file : null;
     return h("button", { type: "button", class: `sv-take${shown ? " shown" : ""}${lit.jobs.has(x.job.id) ? " lit" : ""}`, title: words, dataset: { key: `sv:take:${x.job.id}/${t.n}` },
-      attrs: { "aria-label": words, "aria-pressed": shown ? "true" : "false" }, on: { click: () => o.onTake(x.job, t.n) } }, file ? h("video", { src: `${file.url}#t=1`, preload: "metadata", muted: true, tabindex: "-1", attrs: { "aria-hidden": "true" } }) : null,
-      h("span", { class: "sv-two" }, h("b", {}, shortTitle(key)), h("small", { class: v === "pending" && !t.failed ? "you" : "" }, state)));
+      attrs: { "aria-label": words, "aria-pressed": shown ? "true" : "false" }, on: { click: (e) => { if (e.detail) e.currentTarget.blur(); o.onTake(x.job, t.n); } } }, file ? h("video", { src: `${file.url}#t=1`, preload: "metadata", muted: true, tabindex: "-1", attrs: { "aria-hidden": "true" } }) : null,
+      mark(key), h("span", { class: "sv-two" }, h("b", {}, numberOf(key)), h("small", { class: isIn(key, "waits") ? "you" : "" }, stateWords(key))));
   })) : null);
 
   const shotAt = new Map(V.shots.map((x) => [x.shot.id, (numberOf(`shot:${x.shot.id}`).match(/\d+/) || [""])[0]]));
   const rows = [];
   {
     const none = arr(scene.beats).length ? null : h("span", { class: "sv-none" }, "no beats yet");
-    rows.push(row("Beats", "sv-beats", none || V.beats.map((x) => cell(x, { key: `sv:beat:${x.beat.n}`, cls: "sv-beat", on: lit.beats.has(x.beat.n), title: `Beat ${x.beat.n}: ${x.beat.text || ""}`,
+    rows.push(row("beat", "sv-beats", none || [waits.map((x) => cell(x, { key: `sv:beat:${x.beat.n}`, cls: "sv-beat hole", title: `Beat ${x.beat.n}: ${x.beat.text || ""}. No shot shows it yet`, press: () => o.onLoose() }, h("span", {}, h("b", {}, `${x.beat.n}. `), x.beat.text || ""))), V.beats.map((x) => cell(x, { key: `sv:beat:${x.beat.n}`, cls: "sv-beat", on: lit.beats.has(x.beat.n), title: `Beat ${x.beat.n}: ${x.beat.text || ""}`,
       press: () => { const s = arr(scene.shots).find((y) => arr(y.beats).includes(x.beat.n)); if (s) o.onShot(s); else o.onLoose(); } },
-    h("span", {}, `${x.beat.n}. ${x.beat.text || ""}`)))));
+    h("span", {}, h("b", {}, `${x.beat.n}. `), x.beat.text || "")))]));
   }
-  rows.push(row("Shots", "sv-shots", [V.shots.map(shotCell),
+  rows.push(row("shot", "sv-shots", [V.shots.map(shotCell),
+    waits.map((x) => cell(x, { key: `sv:for:${x.beat.n}`, cls: "hole", title: `Add a shot that shows beat ${x.beat.n}`, press: () => o.onBeatShot(x.beat.n) }, h("span", {}, icon("add"), "Shot"))),
     V.gaps.map((g) => cell(g, { key: `sv:gap:${g.a}`, cls: "hole", title: `${secs(g.a)} to ${secs(g.b)} s: no shot yet. Add one`, press: () => o.onNoShot(g) }, h("span", {}, "no shot yet")))]));
   if (scene.shots.length || jobs.length) {
     const taken = V.lanes.some((lane) => lane.some((x) => arr(x.job.takes).length));
     V.lanes.forEach((lane, i) => {
-      rows.push(row("Runs", `sv-runs${i ? " more" : ""}`, [lane.map(jobCell), i ? null : V.holes.map((g) => cell(g, {
+      rows.push(row("job", `sv-runs${i ? " more" : ""}`, [lane.map(jobCell), i ? null : V.holes.map((g) => cell(g, {
         key: `sv:hole:${g.shots[0].id}`, cls: "hole", title: `${g.shots.map((s) => titleOf(`shot:${s.id}`)).join(", ")}: no run yet. Add one`, press: () => o.onNoRun(g.shots) }, h("span", {}, "no run yet")))]));
-      if (lane.some((x) => arr(x.job.takes).length)) rows.push(row("Takes", `sv-takerow${i ? " more" : ""}`, lane.map(takesUnder)));
-      else if (!i && !taken && jobs.length) rows.push(row("Takes", "sv-takerow bare", h("span", { class: "sv-none" }, "no takes yet")));
+      if (lane.some((x) => arr(x.job.takes).length)) rows.push(row("take", `sv-takerow${i ? " more" : ""}`, lane.map(takesUnder)));
+      else if (!i && !taken && jobs.length) rows.push(row("take", "sv-takerow bare", h("span", { class: "sv-none" }, "no takes yet")));
     });
   }
 
   const tab = (s) => {
     const on = s.id === scene.id;
-    return h("button", { type: "button", class: `sv-tab${on ? " on" : ""}`, dataset: { key: `sv:scene:${s.id}` }, attrs: on ? { "aria-current": "true" } : {}, on: { click: () => o.onScene(s.id) } }, lamp(o.lampOfScene(s.id)), titleOf(`scene:${s.id}`));
+    return h("button", { type: "button", class: `sv-tab${on ? " on" : ""}`, dataset: { key: `sv:scene:${s.id}` }, title: `${titleOf(`scene:${s.id}`)}, ${stateWords(`scene:${s.id}`)}`, attrs: on ? { "aria-current": "true" } : {}, on: { click: () => o.onScene(s.id) } }, kindIcon(`scene:${s.id}`), titleOf(`scene:${s.id}`), mark(`scene:${s.id}`));
   };
   const note = (words, press, key) => h("button", { type: "button", class: "sv-note", dataset: { key }, on: { click: press } }, words);
   const el = h("section", { class: "sv", attrs: { "aria-label": `The scene ${scene.name || scene.id}` } },
     h("div", { class: "sv-bar" },
       h("nav", { class: "sv-tabs", attrs: { "aria-label": "Scenes" } }, o.scenes.map(tab),
-        h("button", { type: "button", class: "sv-tab add", dataset: { key: "sv:add" }, on: { click: () => o.onAddScene() } }, "+ Scene")),
-      o.step !== "cut" && V.loose.length ? note(`${V.loose.length} ${V.loose.length === 1 ? "beat has" : "beats have"} no shot yet`, () => o.onLoose(), "sv:loose") : null,
+        h("button", { type: "button", class: "sv-tab add", dataset: { key: "sv:add" }, on: { click: () => o.onAddScene() } }, icon("add"), "Scene")),
       o.step !== "cut" && V.earlier && !o.keep ? note(o.earlier ? "Hide earlier runs" : `${V.earlier} earlier ${V.earlier === 1 ? "run" : "runs"}`, () => o.onEarlier(), "sv:earlier") : null,
       h("span", { class: "spacer" }), o.end || null));
   if (o.step === "cut") return el; // Cut has these rows on its own clock
-  return add(el, h("div", { class: "sv-scroll" }, h("div", { class: "sv-rows", style: { minWidth: `${172 + Math.max(V.shots.length, 1) * 64}px` } }, rows)));
+  return add(el, h("div", { class: "sv-scroll" }, h("div", { class: "sv-rows", style: { minWidth: `${200 + Math.max(V.shots.length, 1) * 64}px` } }, rows)));
 }

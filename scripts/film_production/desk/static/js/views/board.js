@@ -1,13 +1,12 @@
 // barsheet: the worlds (#/). One card per world (a project folder and its ledger), and a way to start a new one.
 // Renders from ctx.projects (the shell fetched it); refreshProjects() keeps it current.
 
+import { act } from "../icons.js";
 import { api } from "../api.js";
 import { openArchive } from "../backups.js";
 import { h, add, clear, fmt, field, modal, errorText, toast } from "../ui.js";
 import { setBar } from "../bar.js";
-import { onPath } from "../path.js";
 import { stepHref } from "../nav.js";
-import { NEXT } from "./film.js";
 
 let live = null; // {el, ctx, others: open state of the "other folders" fold}
 
@@ -28,8 +27,7 @@ export function facePicture(face, words = "No picture yet") {
 /** What waits in it for the director, else what comes next. */
 export function standsAt(waiting, next) {
   if (waiting) return h("div", { class: "you" }, `${waiting} ${waiting === 1 ? "thing waits" : "things wait"} for you`);
-  const words = next && next.step ? NEXT[next.rung] || "" : "";
-  return h("div", { class: "muted" }, next && !next.step ? "Every step is done" : words ? `Next: ${words}` : "");
+  return h("div", { class: "muted" }, !next ? "Nothing is missing" : next.act === "finish" ? next.words : `Next: ${next.words}`);
 }
 
 function projectCard(p) {
@@ -65,9 +63,8 @@ function draw() {
   L.el.appendChild(h("div", { class: "fl-work faces" }, h("h1", {}, "Your worlds"),
     list.length ? h("div", { class: "face-grid" }, list.map(projectCard)) : h("p", { class: "muted" }, "No worlds yet. A world holds the films that share its people and places."),
     othersFold(data && data.others)));
-  onPath([["All worlds"]]);
-  setBar({ state: list.length ? `${list.length} ${list.length === 1 ? "world" : "worlds"}` : "", main: { label: "New world", icon: "add", onClick: () => newProject(L.ctx) }, what: "the worlds",
-    more: [["Open an archive as a world", () => openArchive(L.ctx)]] });
+  setBar({ state: list.length ? `${list.length} ${list.length === 1 ? "world" : "worlds"}` : "", main: { label: act("new", "New world"), onClick: () => newProject(L.ctx) }, what: "the worlds",
+    more: [[act("upload", "Open an archive as a world"), () => openArchive(L.ctx)]] });
   L.el.scrollTop = top;
 }
 
@@ -108,7 +105,7 @@ export function newProject(ctx) {
     }
   };
   const m = modal({ title: "New world", body: [field("Title", title), h("p", { class: "small muted" }, "It is made for widescreen, 24 frames a second. The world's settings change that."), problem],
-    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Create", kind: "primary", onClick: () => submit() }] });
+    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("new", "Create"), kind: "primary", onClick: () => submit() }] });
   title.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
   title.focus();
 }

@@ -82,7 +82,7 @@ def test_a_review_opens_with_its_list_and_one_press_sends_it(tmp_path):
   openRun(ctx, { kind: 'review', item: 'cast:Ana', label: "Ana's sheet" });
   await wait(120);
   const listed = [page(), calls.map((c) => c[0])];
-  await press('Send to Gemini');
+  await press('Send to Google');
   out([listed, calls.slice(1), page()]);""")
     (text, before), sent, after = got
     assert "ana_1.png, 2 KB" in text and "the request 1" in text and before == ["/review/prepare"]  # listed, nothing sent
@@ -98,7 +98,7 @@ def test_a_list_that_ran_out_is_shown_again_and_waits_for_its_own_press(tmp_path
   openRun(ctx, { kind: 'review', item: 'cast:Ana' });
   await wait(120);
   const listed = page();
-  await press('Send to Gemini');
+  await press('Send to Google');
   const first = [page(), calls.map((c) => c[0])];
   calls.length = 0;
   await press('Close');
@@ -170,7 +170,7 @@ CLIP = """
   await openClipIdea(ctx, 'r002');
   await wait(120);
   if (!TICKED) overlays.all().find((x) => x.type === 'checkbox').checked = false;
-  await press('Send to Gemini');
+  await press('Send to Google');
   await press('Close');
   const quiet = [...asked];
   reports = READ ? [{ id: 'R1', by: 'gemini', brief: 'arc', verified: true, stale: false }] : [];
@@ -206,7 +206,7 @@ READ = "reports = [{ id: 'R1', by: 'gemini', brief: 'arc', verified: true, stale
 @NODE
 def test_the_box_of_a_dialog_opened_again_decides(tmp_path):
     kept, asked, line = played(tmp_path, OPENED + f"""
-  await press('Send to Gemini'); await press('Close');
+  await press('Send to Google'); await press('Close');
   await openClipIdea(ctx, 'r002'); await wait(60);
   const boxes = [{BOX}.checked];
   {BOX}.checked = false; for (const f of {BOX}.on.change || []) f();
@@ -226,7 +226,7 @@ def test_an_ordinary_review_of_the_clip_is_not_taken_for_the_story_read(tmp_path
   const first = [page(), calls.length];
   st = idle; await wait(120);
   const listed = page();
-  await press('Send to Gemini');
+  await press('Send to Google');
   out([first, listed, calls.map((c) => c[0])]);""")
     assert "one at a time" in first[0] and "Gemini is at it" not in first[0] and first[1] == 0
     assert "ana_1.png" in listed and sent == ["/review/prepare", "/review/start"]
@@ -239,7 +239,7 @@ def test_claude_was_asked_only_when_the_message_went(tmp_path):
         (at := tmp_path / str(i)).mkdir()
         got.append(played(at, OPENED + f"""
   ctx.discuss = () => {went};
-  await press('Send to Gemini'); await press('Close'); {READ} st = idle; await wait(200);
+  await press('Send to Google'); await press('Close'); {READ} st = idle; await wait(200);
   overlays.appendChild(clipLine(ctx, [])); await wait(120);
   out([page(), told]);"""))
     (line, told), (left, said) = got
@@ -250,7 +250,7 @@ def test_claude_was_asked_only_when_the_message_went(tmp_path):
 @NODE
 def test_an_open_dialog_does_not_ask_again_for_what_another_tab_asked(tmp_path):
     assert played(tmp_path, OPENED + f"""
-  await press('Send to Gemini');
+  await press('Send to Google');
   const at = new Date(Date.now() + 5).toISOString();
   localStorage.setItem('barsheet.clip.w/f01', JSON.stringify({{ id: 'r002', at, asked: at }}));
   {READ} st = idle; await wait(200);

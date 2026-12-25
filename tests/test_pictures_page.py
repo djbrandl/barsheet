@@ -25,6 +25,8 @@ HEAD = """
 """
 PAGE = """
   const page = (await import('./js/views/assets.js')).default;
+  const { setNames } = await import('./js/names.js');
+  setNames(DATA.project.names);
   const el = document.createElement('div');
   document.body.appendChild(el);
   const ctx = (item) => ({ project: 'beta', film: 'f01', item, arrival: 1, data: DATA.project, refreshAll: async () => {},
@@ -276,7 +278,7 @@ def test_the_picture_in_use_stands_first_and_one_a_take_used_has_no_press(pdesk,
       const { choices } = await import('./js/making.js');
       const el = choices({ project: 'beta' }, DATA.one, {});
       out({ said: text(el), first: el.querySelectorAll('.as-choice')[0].dataset.pick,
-            presses: el.all.filter((x) => x.tagName === 'BUTTON' && text(x) === 'Use this one').length });
+            presses: el.all.filter((x) => x.tagName === 'BUTTON' && text(x) === 'Use this').length });
     """, data)
     assert got["first"] == "c02" and got["presses"] == presses and said in got["said"] and "In use" in got["said"]
 
@@ -293,9 +295,9 @@ def test_review_with_gemini_on_a_picture_to_choose_from_lists_that_very_file(pde
       serve([['/review/prepare', (body) => { asked.push(body); return {}; }], ['/model', () => DATA.model], ['/run', () => ({})]]);
       const el = choices({ project: 'beta', refreshAll: async () => {} }, DATA.one, {});
       const cells = el.querySelectorAll('.as-choice');
-      find(cells.find((x) => x.dataset.pick === 'c03'), 'Review with Gemini').fire('click');
+      find(cells.find((x) => x.dataset.pick === 'c03'), 'Check with Gemini').fire('click');
       await settle(60);
-      out({ asked, presses: cells.map((x) => !!find(x, 'Review with Gemini')) });
+      out({ asked, presses: cells.map((x) => !!find(x, 'Check with Gemini')) });
     """, data)
     assert got["asked"][0]["file"].endswith("c03.png") and got["asked"][0]["key"] == "library:r001"
     assert got["presses"] == [False, True, True]  # the one in use has it in the row's own More
@@ -324,7 +326,7 @@ def test_a_new_look_can_become_the_sheet_unless_it_is_locked(page, parent, press
       const { madeFor } = await import('./js/making.js');
       const el = document.createElement('div');
       for (const x of madeFor({ project: 'beta' }, DATA, { href: (a, b) => `${a}/${b}` })) if (x) el.appendChild(x);
-      out({ said: text(el), press: !!find(el, "Use it as Mara's picture") });
+      out({ said: text(el), press: !!find(el, "Use as Mara's picture") });
     """, entry)
     assert got["press"] is press and said in got["said"]
 
@@ -384,7 +386,7 @@ def test_another_like_this_is_one_press(page, made, prepared, went):
         ['/model', {}], ['/run', { still: { run: null, busy: null } }]]);
       const el = madeBlock(ctx, { id: 'r001', about: 'a mill', made: { ...DATA.made, mark: 'm9' } }, { href: (_, x) => `#/${x}`, model: { vocab: { picture_makers: DATA.makers } } });
       document.body.appendChild(el);
-      find(el, 'Another take of this one').click();
+      find(el, 'Another like this').click();
       await settle(80);
       const during = [...went];
       const shut = find(document.body, 'Close');
@@ -416,7 +418,7 @@ def test_same_look_asks_for_the_subject_first_and_goes_to_the_new_picture(pdesk,
     """, answers(d))
     assert got["label"] == "What the new picture shows" and got["rows"][0]["words"].startswith("What the new picture shows")
     assert [x["folded"] for x in got["rows"]][:2] == [False, False] and all(x["folded"] for x in got["rows"][2:])
-    assert got["fold"].startswith("More: tags, cast, places, scenes")
+    assert got["fold"].startswith("More: tags, characters, places, scenes")
     assert got["sent"] == [{"op": "ref.samelook", "id": "r001", "about": "the cellar"}]
     assert got["went"] == ["library:r002"] and got["left"] == 0
 
@@ -435,7 +437,7 @@ def test_a_picture_of_ones_own_is_one_press_from_every_place_that_lacks_one(pdes
       }
       out(seen);
     """, answers(d))
-    assert got == {"pictures": ["Add my own picture"], **{k: ["Use my own file"] for k in ("library:r001", "library:r002", "cast:Ana")}}
+    assert got == {"pictures": ["Add my own picture"], **{k: ["Use my own picture"] for k in ("library:r001", "library:r002", "cast:Ana")}}
 
 
 def test_what_is_for_a_picture_made_elsewhere_is_folded_and_stays_open_once_opened(pdesk, page):  # noqa: F811
@@ -451,7 +453,7 @@ def test_what_is_for_a_picture_made_elsewhere_is_folded_and_stays_open_once_open
       fold().open = true; fold().fire('toggle');
       DATA.assets.library[0].about = 'changed';
       await page.update({ ...ctx('library:r001'), arrival: 2 });
-      out({ ...seen, still: fold().open, changed: text(el).includes('changed') });
+      out({ ...seen, still: fold().open, changed: el.all.some((x) => x.value === 'changed' || text(x) === 'changed') });
     """, answers(d))
     assert got == {"inside": True, "shut": True, "hand": False, "still": True, "changed": True}
 
@@ -509,7 +511,7 @@ def test_a_sheet_the_library_lacks_says_a_run_cannot_send_it_until_it_is_added(p
       out({ first, then: text(el) });
     """, {**before, "after": answers(d)})
     assert "a run cannot send it yet" in got["first"] and "Add to library" in got["first"]
-    assert "Add to library" not in got["then"] and "Sent with every run" in got["then"]
+    assert "a run cannot send it" not in got["then"] and "In use. No run sends it yet." in got["then"]
 
 
 def test_words_typed_in_any_form_while_it_is_saved_stay_unsaved(pdesk, page):  # noqa: F811
@@ -550,32 +552,18 @@ def test_words_typed_in_any_form_while_it_is_saved_stay_unsaved(pdesk, page):  #
     assert (got["shut"], got["after"]) == (True, False)
 
 
-def test_a_verdict_takes_the_one_note_and_a_rejection_carries_it_into_its_form(page):
+def test_a_verdict_takes_the_one_note_and_keeps_it_when_it_did_not_go(page):
     got = page(FORMS + """
-      const { verdictPresses, approveTake, rejectTake } = await import('./js/verdicts.js');
-      serve([['/takes/verdict', (body) => { sent.push(body); return { line: 'ok' }; }]]);
-      const table = [{ key: 'identity', label: 'Another face', step: 'assets', first: 'the sheet' }];
-      const el = verdictPresses((v, note) => (v === 'approve' ? approveTake('beta', 'j_a', 1, note) : rejectTake('beta', 'j_a', 1, table, '', note)));
-      document.body.appendChild(el);
-      const box = el.querySelector('textarea');
-      box.value = ' the walk ';
-      find(el, 'Use this take').click();
-      await settle();
-      const after = box.value;
-      box.value = 'wrong coat';
-      find(el, 'Not this one').click();
-      await settle();
-      const form = document.querySelector('.modal');
-      const carried = form.querySelector('textarea').value;
-      find(form, 'Cancel').click();
-      await settle();
-      const kept = box.value;
-      find(el, 'Not this one').click();
-      await settle();
-      find(document.querySelector('.modal'), 'Set it aside').click();
-      await settle();
-      out({ sent, after, carried, kept, last: box.value });
+      const { verdictPresses } = await import('./js/verdicts.js');
+      let ok = true;
+      const { note, presses } = verdictPresses((v, words) => { sent.push([v, words]); return ok; });
+      const press = async (words) => { find(presses, words).click(); await settle(); };
+      note.value = ' the walk ';
+      await press('Use this');
+      const after = note.value;
+      note.value = 'wrong coat';
+      ok = null;
+      await press('Set aside');
+      out({ sent, after, kept: note.value });
     """)
-    assert got == {"sent": [{"job": "j_a", "take": 1, "verdict": "approve", "note": "the walk"},
-                            {"job": "j_a", "take": 1, "verdict": "reject", "note": "wrong coat"}],
-                   "after": "", "carried": "wrong coat", "kept": "wrong coat", "last": ""}
+    assert got == {"sent": [["approve", "the walk"], ["reject", "wrong coat"]], "after": "", "kept": "wrong coat"}

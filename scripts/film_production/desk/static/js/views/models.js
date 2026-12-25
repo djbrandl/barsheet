@@ -37,6 +37,6 @@ export function whoAnswersSec(L) {
   return foldSec(L, "Who writes each step", others ? `${others} of ${STEPS.length} steps chosen` : `${modelName("")} on every step`, null,
     h("p", { class: "small muted wd-note" }, "The model a conversation about each step starts with. A model you choose in a conversation holds for this world in this browser, over these. Gemini takes Ask and Check; Revise and Do stay with Claude."),
     h("p", { class: "small muted wd-note" }, `Each message Gemini answers sends to Google, as text: the house rules and the pipeline's rules, the ledger's facts (every scene of the film, every cast member and place, the locks, the open flags), the backgrounds you wrote, the film's idea and script (every film's when none is open), the scene's beats, plan, prompts and spoken lines, the song brief, the newest review, and the conversation's last turns. The conversation lists them by name before you send. ${ALLOWANCE}`),
-    found && !gemini.proven ? h("p", { class: "small amber wd-note" }, UNPROVEN) : null,
+    found && !gemini.proven ? h("p", { class: "small warn wd-note" }, UNPROVEN) : null,
     h("div", { class: "wd-models" }, STEPS.map(row)), problem);
 }

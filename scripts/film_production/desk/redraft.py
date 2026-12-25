@@ -74,7 +74,7 @@ def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:
     briefs = {x["item"]: x["text"].partition(" was written: ")[2] for x in found if x.get("cause") == "brief"}
     for s in steps:  # a prompt that knows what it was written from: what changed, by name
         if s["kind"] == "prompt" and briefs.get(s["key"]):
-            s["since"] = {"what": briefs[s["key"]], "changed": True}
+            s["since"] = {"what": briefs[s["key"]], "names": briefs[s["key"]].split(", "), "changed": True}
     back = {x["item"] for x in found if x["kind"] == "older-than" and x["text"].endswith(" again")}
     for s in steps:  # written from a version that was gone back from
         if s["key"] in back:

@@ -2,6 +2,7 @@
 // local render, in the director's order. Nothing here starts a run: Check opens the run's own check, and its press is
 // there.
 
+import { act, wordsOf } from "../icons.js";
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, errorText, emptyState, spinner, attempt } from "../ui.js";
 import { stepHref } from "../nav.js";
@@ -22,7 +23,7 @@ function goingRow(L, g) {
   return h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" },
     h("b", {}, GOING[g.kind] || "A run", g.name || g.what ? `: ${g.name || String(g.what).replace(":", " ")}` : ""),
     h("span", { class: "small muted" }, [g.title || "", g.started ? `since ${fmt.datetime(g.started)}` : "", g.time ? `time: ${g.time}` : ""].filter(Boolean).join(" · "))),
-    g.kind === "local" && g.what ? button("Stop", { small: true, title: "Ends this render and takes it out of ComfyUI; anything else there goes on", onClick: async (e) => {
+    g.kind === "local" && g.what ? button(act("stop"), { small: true, title: "Ends this render and takes it out of ComfyUI; anything else there goes on", onClick: async (e) => {
       const b = e.currentTarget;
       b.disabled = true;
       if (await attempt(() => api.localStop(g.world, { job: g.what }), "Stopping it. It is gone from here in a moment.")) look(L).catch(() => {});
@@ -51,14 +52,14 @@ function move(L, rows, i, by) {
 
 function row(L, rows, r, i, shared) {
   const keyed = (el, what) => { el.dataset.fk = `${r.id} ${what}`; return el; };
-  const act = (what, label, opts) => {
+  const press = (what, label, opts) => {
     const b = keyed(button(label, { small: true, ...opts }), what);
-    b.setAttribute("aria-label", `${label} ${r.name}, ${r.title}`);
+    b.setAttribute("aria-label", `${wordsOf(label)} ${r.name}, ${r.title}`);
     return b;
   };
   const b = r.budget;
   const stop = r.cannot || r.blocked;
-  const checkBtn = act("check", "Check", { kind: i === 0 ? "primary" : "", disabled: Boolean(stop), title: stop || "Opens the run's own check. Nothing starts before your press there.", onClick: () => check(L, r) });
+  const checkBtn = press("check", act("check", "Check"), { kind: i === 0 ? "primary" : "", disabled: Boolean(stop), title: stop || "Opens the run's own check. Nothing starts before your press there.", onClick: () => check(L, r) });
   return h("div", { class: "fl-row rq-row" },
     h("span", { class: "rq-n", attrs: { "aria-hidden": "true" } }, String(i + 1)),
     h("div", { class: "fl-row-text" },
@@ -68,12 +69,12 @@ function row(L, rows, r, i, shared) {
         r.kind === "paid" ? [": ", h("b", {}, r.usd === null ? "no price on file" : fmt.money(r.usd)), r.usd === null ? "; its check asks for it" : `, ${SOURCE[r.usd_source] || "on file"}; its check gives the exact price`] : ": no charge") : null,
       r.time ? h("span", { class: "small muted" }, `Time: ${r.time}`) : null,
       b && b.usd !== null ? h("span", { class: `small ${b.over ? "red" : "muted"}` }, b.over ? budgetOver({ ...b, title: b.title }).replace("This take goes", "With what is queued before it, this take goes") : `${fmt.money(b.after)} of ${fmt.money(b.usd)} for ${b.title || b.film}, with what is queued before it`) : null,
-      r.said ? h("span", { class: "amber" }, told(r.said)) : null,
-      r.cannot ? h("span", { class: "red" }, `It cannot run: ${told(r.cannot).replace(/\.?$/, ".")}`) : r.blocked && !shared ? h("span", { class: "amber" }, r.blocked) : null),
+      r.said ? h("span", { class: "warn" }, told(r.said)) : null,
+      r.cannot ? h("span", { class: "red" }, `It cannot run: ${told(r.cannot).replace(/\.?$/, ".")}`) : r.blocked && !shared ? h("span", { class: "warn" }, r.blocked) : null),
     h("div", { class: "fl-row-acts" }, checkBtn,
-      act("up", "Up", { disabled: i === 0, onClick: () => move(L, rows, i, -1) }),
-      act("down", "Down", { disabled: i === rows.length - 1, onClick: () => move(L, rows, i, 1) }),
-      act("remove", "Remove", { kind: "ghost", onClick: () => change(L, () => api.queueRemove(r.id)) })));
+      press("up", act("move_earlier"), { disabled: i === 0, onClick: () => move(L, rows, i, -1) }),
+      press("down", act("move_later"), { disabled: i === rows.length - 1, onClick: () => move(L, rows, i, 1) }),
+      press("remove", act("remove"), { kind: "ghost", onClick: () => change(L, () => api.queueRemove(r.id)) })));
 }
 
 function totals(t) {
@@ -90,11 +91,11 @@ function draw(L) {
   const lines = rows.some((r) => r.kind === "local") && L.canvas ? arr(L.canvas.lines) : [];
   add(clear(L.list),
     broken ? h("div", { class: "banner red" }, "The run queue's file does not read, so it shows as empty. The next run you add starts a new one; the old file is kept beside it.") : null,
-    unread ? h("p", { class: "small amber" }, `${unread} ${unread === 1 ? "line" : "lines"} of the run queue could not be read and ${unread === 1 ? "is" : "are"} left out.`) : null,
+    unread ? h("p", { class: "small warn" }, `${unread} ${unread === 1 ? "line" : "lines"} of the run queue could not be read and ${unread === 1 ? "is" : "are"} left out.`) : null,
     sec("Going now", null, null, arr(going).length ? going.map((g) => goingRow(live, g)) : h("p", { class: "muted" }, "Nothing is running on this PC.")),
     sec("Queued", rows.length, null,
-      lines.length ? h("div", { class: "banner amber", attrs: { role: "status" } }, lines.map((x) => h("p", {}, x))) : null,
-      shared ? h("p", { class: "amber" }, shared) : null,
+      lines.length ? h("div", { class: "banner warn", attrs: { role: "status" } }, lines.map((x) => h("p", {}, x))) : null,
+      shared ? h("p", { class: "warn" }, shared) : null,
       rows.length ? rows.map((r, i) => row(L, rows, r, i, shared)) : emptyState("No run is queued. Queue one from its page on Runs."),
       totals(total)));
   if (held) {

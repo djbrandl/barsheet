@@ -2,11 +2,16 @@
 // A style starts from a show or an idea (Claude writes the words), from a picture (Gemini reads them off it) or is typed.
 // The words are added to a picture's prompt by the server when it is sent or copied (styles.py); nothing here writes a prompt.
 
+import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, button, moreMenu, field, errorText, modal, mediaThumb } from "./ui.js";
 import { activityItem } from "./activity.js";
 import { fieldForm, runOp } from "./form.js";
-import { formDialog, removeAction } from "./forms.js";
+import { formDialog } from "./forms.js";
+import { stateSays } from "./kinds.js";
+import { titleOf } from "./names.js";
+import { copyItem, removeItem } from "./things.js";
+import { usedFor } from "./looks.js";
 import { askDraft } from "./routines.js";
 import { openDescribe } from "./describe.js";
 
@@ -47,7 +52,7 @@ export function pictureStyle(ctx, e, { styles, out, model }) {
   const from = s.source === "film" ? "the film's" : "the world's";
   const above = e.parent ? "as the picture it starts from" : s.own ? "the film's or the world's" : s.now ? `${from}: ${s.now.title}` : `${from}: no style`;
   return h("div", { class: "as-made" }, field("Style", styleMenu(ctx, { styles, now: s.own, above, label: `Style of ${e.id}`, body: { ref: e.id }, out, model })),
-    s.now && !s.now.words ? h("p", { class: "small amber" }, `The style ${s.now.title} has no words yet, so none are added.`) : null);
+    s.now && !s.now.words ? h("p", { class: "small warn" }, `The style ${s.now.title} has no words yet, so none are added.`) : null);
 }
 
 /** A wanted picture marked as a real design with no source picture: perhaps only the art style was meant. One press takes the
@@ -69,8 +74,8 @@ export function styleInstead(ctx, e, { styles, out, model }) {
     if (!there || !there.words) askDraft(ctx, ROUTINE, id);
   };
   return h("div", { class: "as-made" },
-    h("p", { class: "small amber" }, `This picture is marked as a design out of ${e.real} itself, so it has to match pictures from there, and it has none yet.`),
-    h("div", { class: "row wrap" }, button("I meant only the art style", { small: true, kind: "small primary", title: "Takes the mark off and adds it as a style, which Claude then writes", onClick: press })));
+    h("p", { class: "small warn" }, `This picture is marked as a design out of ${e.real} itself, so it has to match pictures from there, and it has none yet.`),
+    h("div", { class: "row wrap" }, button(act("write_ai", "I meant only the art style"), { small: true, kind: "small primary", title: "Takes the mark off and adds it as a style, which Claude then writes", onClick: press })));
 }
 
 // ----------------------------------------------------------------------------- a new style
@@ -148,15 +153,14 @@ function openStyleForm(ctx, id) {
       const form = fieldForm({
         project: ctx.project, op: "style.set", fixed: { id }, model: data.model,
         fields: [
-          { key: "title", label: "Name", kind: "text", says: ["name"] },
-          { key: "words", label: "The style in words", kind: "area", rows: 7, hint: "What an eye sees: medium, line, brushwork, light, colours. No person, place or story: they would be in every picture. Pictures already made stay as they are.", says: ["words"] },
-          { key: "note", label: "Where it comes from", kind: "text", hint: "For you and Claude; it is in no prompt." },
-          { key: "refs", label: "Example pictures", kind: "checks", options: pictures, empty: "No pictures in the library yet.", hint: "They go along, as the style only, with every picture made in Gemini. One or two are enough." }],
+          { key: "title", kind: "text", says: ["name"] },
+          { key: "words", kind: "area", rows: 7, hint: "What an eye sees: medium, line, brushwork, light, colours. No person, place or story: they would be in every picture. Pictures already made stay as they are.", says: ["words"] },
+          { key: "note", kind: "text", hint: "For you and Claude; it is in no prompt." },
+          { key: "refs", kind: "checks", options: pictures, empty: "No pictures in the library yet.", hint: "They go along, as the style only, with every picture made in Gemini. One or two are enough." }],
         values: { title: k.title, words: k.words || "", note: k.note || "", refs: arr(k.refs) },
         onSaved: async (res) => { added(own(res), { said: "The style is saved." }); await ctx.refreshAll().catch(() => {}); },
       });
-      return { el: h("div", {}, form.el, h("div", { class: "fm-danger" },
-        removeAction(ctx, "Remove this style", { op: "style.remove", id }, (res) => added(own(res), { said: `The style ${k.title} is removed. Pictures already made stay as they are.` })))) };
+      return { el: form.el };
     },
   });
 }
@@ -166,15 +170,20 @@ function styleCard(ctx, k, { href, library }) {
   const claude = [k.words ? "Have Claude write it again" : "Have Claude write it", () => askDraft(ctx, ROUTINE, k.id)];
   const gemini = shown.length ? [k.words ? "Have Gemini read it off the picture again" : "Have Gemini read it off the picture", () => openDescribe(ctx, "style", k.id)] : null;
   const lead = k.words ? null : gemini || claude;
-  return h("div", { class: "as-item", dataset: { item: `style:${k.id}` } },
+  const key = `style:${k.id}`;
+  const again = `${k.title} (copy)`;
+  return h("div", { class: "as-item", dataset: { item: key } },
     h("div", { class: "row wrap as-item-head" },
       h("span", { class: "card-title" }, k.title || ""),
-      arr(k.used_by).length ? h("span", { class: "small muted" }, `in use for ${k.used_by.join(", ").replace(/library /g, "")}`) : h("span", { class: "small faint" }, "not in use"),
+      stateSays(key),
+      usedFor(k) ? h("span", { class: "small muted" }, `for ${usedFor(k)}`) : null,
       h("span", { class: "spacer" }),
-      button("Edit", { small: true, title: `Edit the style ${k.title}`, onClick: () => openStyleForm(ctx, k.id) }),
-      moreMenu(`the style ${k.title}`, [lead === claude ? null : claude, lead === gemini ? null : gemini, activityItem(ctx, `style:${k.id}`, `the style ${k.title}`)].filter(Boolean))),
-    h("div", { class: "row as-parent" }, shown.map((x) => h("a", { href: href("assets", `library:${x.id}`), title: `${x.id}, an example picture` }, mediaThumb(x.file))),
-      h("div", {}, k.words ? h("p", { class: "as-style" }, k.words) : h("p", { class: "small amber" }, "No words yet: nothing is added to a prompt until there are."),
+      button(act("write"), { small: true, title: `Edit the style ${k.title}`, onClick: () => openStyleForm(ctx, k.id) }),
+      moreMenu(`the style ${k.title}`, [lead === claude ? null : claude, lead === gemini ? null : gemini, activityItem(ctx, key, `the style ${k.title}`),
+        copyItem(ctx, { op: "style.add", title: again, words: k.words || "", note: k.note || "", refs: arr(k.refs) }, null, again),
+        removeItem(ctx, "style", key, { op: "style.remove", id: k.id }, null, " Pictures already made stay as they are.")].filter(Boolean))),
+    h("div", { class: "row as-parent" }, shown.map((x) => h("a", { href: href("assets", `library:${x.id}`), title: `${titleOf(`library:${x.id}`)}, an example picture` }, mediaThumb(x.file))),
+      h("div", {}, k.words ? h("p", { class: "as-style" }, k.words) : h("p", { class: "small warn" }, "No words yet: nothing is added to a prompt until there are."),
         k.note ? h("p", { class: "small faint" }, `From: ${k.note}`) : null,
         lead ? button(lead[0], { small: true, kind: "small primary", onClick: lead[1] }) : null)));
 }

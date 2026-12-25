@@ -4,6 +4,7 @@
 // edited, removed and ordered through the field ops line.add / line.set / line.remove. No voice is made here: the words
 // are copied for ElevenLabs, and the file it gives is dropped on its line, which lays it on the scene's cut.
 
+import { act } from "../icons.js";
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, section, errorText, moreMenu, toast } from "../ui.js";
 import { activityItem } from "../activity.js";
@@ -11,10 +12,11 @@ import { openLineAdd, openLineForm } from "../forms.js";
 import { runOp } from "../form.js";
 import { openRun } from "../runs.js";
 import { say, titleOf } from "../names.js";
+import { stateSays } from "../kinds.js";
+import { copyItem, removeItem } from "../things.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const SOUND = /\.(wav|mp3|flac|ogg|m4a)$/i;
-const MARK = { "stale-voice": ["stale", "out of date"], missing: ["rejected", "no voice"] };
 
 /** linesPart(ctx, title, who) -> {el, load(scene)}: the part is reread for a scene on every load. who: one speaker's lines alone. */
 export function linesPart(ctx, title = "Lines", who = null) {
@@ -94,7 +96,7 @@ export function linesPart(ctx, title = "Lines", who = null) {
   function speakable(ln, had, waiting, ...inside) {
     const input = h("input", { type: "file", accept: ".wav,.mp3,.flac,.ogg,.m4a", class: "lib-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" },
       on: { change: () => { const f = input.files[0]; input.value = ""; addSound(ln, had, waiting, f); } } });
-    const copy = button("Copy the words", { small: true, onClick: async () => {
+    const copy = button(act("copy_text", "Copy the words"), { small: true, onClick: async () => {
       try {
         await navigator.clipboard.writeText(ln.text || "");
         toast("The words are copied.", "ok");
@@ -107,7 +109,7 @@ export function linesPart(ctx, title = "Lines", who = null) {
       dragleave: (e) => { if (!row.contains(e.relatedTarget)) row.classList.remove("over"); },
       drop: (e) => { row.classList.remove("over"); addSound(ln, had, waiting, e.dataTransfer.files[0]); },
     } }, inside, h("div", { class: "row wrap ln-acts" }, copy,
-      button(had.length ? "Replace its sound" : "Add its sound", { small: true, title: "Choose the file, or drop it on this line", onClick: () => input.click() }), input));
+      button(act("upload", had.length ? "Replace its sound" : "Add its sound"), { small: true, title: "Choose the file, or drop it on this line", onClick: () => input.click() }), input));
     return row;
   }
 
@@ -119,7 +121,7 @@ export function linesPart(ctx, title = "Lines", who = null) {
     const sounds = sc ? arr(sc.audio).filter((a) => a && a.made_from && typeof a.made_from === "object") : [];
     const cast = new Map(arr(model && model.cast).map((c) => [c.name, c]));
     const soundsOf = (id) => sounds.filter((a) => a.made_from.line === id);
-    const marksOf = (key) => arr(aff && aff.affected).filter((x) => x.item === key && MARK[x.kind]);
+    const marksOf = (key) => arr(aff && aff.affected).filter((x) => x.item === key && ["stale-voice", "missing"].includes(x.kind));
     const active = document.activeElement;
     const focusKey = active && el.contains(active) ? active.dataset.focus : null;
     const after = () => { load(); };
@@ -128,30 +130,30 @@ export function linesPart(ctx, title = "Lines", who = null) {
       if (!its(ln)) return null;
       const key = `line:${P.scene}/${ln.id}`;
       const marks = marksOf(key).filter((m) => m.kind !== "missing"); // the missing voice is said beside the speaker
-      const kinds = [...new Set(marks.map((m) => m.kind))];
       const own = !!ln.voice_id;
       const speaker = cast.get(ln.who);
       const voiceName = !own && speaker && speaker.voice_name ? ` (${speaker.voice_name})` : "";
       const voice = ln.voice
         ? h("span", { class: "small" }, h("span", { class: "mono" }, ln.voice), voiceName, own ? h("span", { class: "pill draft", title: "This line has its own voice, over the speaker's" }, "own voice") : h("span", { class: "faint" }, " from the cast"))
         : soundsOf(ln.id).length ? null : h("span", { class: "small faint" }, "no voice yet");
-      const edit = button("Edit", { small: true, onClick: () => openLineForm(ctx, P.scene, ln.id, after) });
+      const edit = button(act("write"), { small: true, onClick: () => openLineForm(ctx, P.scene, ln.id, after) });
       edit.dataset.focus = `${ln.id}-edit`;
       return speakable(ln, soundsOf(ln.id), waiting,
         h("div", { class: "row wrap ln-head" },
           h("strong", {}, `${i + 1}. ${ln.who || "No speaker"}`),
           ln.at_s !== null && ln.at_s !== undefined && ln.at_s !== "" ? h("span", { class: "small muted mono" }, fmt.tc(Number(ln.at_s))) : null,
           voice,
-          kinds.map((k) => h("span", { class: `pill ${MARK[k][0]}` }, MARK[k][1])),
+          stateSays(key),
           h("span", { class: "spacer" }),
-          edit, moreMenu("this line", [!who && i > 0 ? ["Move it earlier", () => move(ln, i)] : null, !who && i < lines.length - 1 ? ["Move it later", () => move(ln, i + 2)] : null, activityItem(ctx, key, "this line")])),
+          edit, moreMenu("this line", [!who && i > 0 ? [act("move_earlier"), () => move(ln, i)] : null, !who && i < lines.length - 1 ? [act("move_later"), () => move(ln, i + 2)] : null, activityItem(ctx, key, "this line"),
+            copyItem(ctx, { op: "line.copy", scene: P.scene, id: ln.id }), removeItem(ctx, "line", key, { op: "line.remove", scene: P.scene, id: ln.id, with_audio: true })])),
         h("div", { class: "ln-text" }, ln.text || ""),
         ln.note ? h("div", { class: "small muted" }, say(ln.note, P.scene)) : null,
         soundsOf(ln.id).length
           ? h("div", { class: "row wrap small" }, soundsOf(ln.id).filter((a) => !a.mute || soundsOf(ln.id).length === 1).map((a) =>
               h("span", { class: "row wrap ln-sound" }, a.file && a.file.exists && a.file.url ? h("audio", { src: a.file.url, controls: true, preload: "none" }) : null,
                 a.label ? `${a.label}, ` : "", `on the cut at ${fmt.tc(Number(a.at_s) || 0)}`,
-                a.made_from.current === false ? h("span", { class: "pill stale", title: "Made from an earlier text or voice of this line" }, "out of date") : null)))
+                a.made_from.current === false ? h("span", { class: "small muted" }, "made from earlier words or another voice") : null)))
           : null,
         marks.length ? h("ul", { class: "ln-why" }, marks.map((m) => h("li", { class: "small faint" }, say(m.text || m.kind)))) : null);
     });
@@ -164,12 +166,12 @@ export function linesPart(ctx, title = "Lines", who = null) {
     clear(el).appendChild(section(title, {
       count: rows.length,
       actions: [
-        rows.length ? button("Speak these lines", { small: true, title: "Check a voice run for this scene's lines: shows the characters it costs first", onClick: async () => {
+        rows.length ? button(act("start", "Speak these lines"), { small: true, title: "Check a voice run for this scene's lines: shows the characters it costs first", onClick: async () => {
           if (waiting.length && !(await takeIn(waiting))) return;
           if (waiting.length) load();
           openRun(ctx, { kind: "voice", item: P.scene, label: titleOf(`scene:${P.scene}`) });
         } }) : null,
-        button("Add a line", { small: true, onClick: () => openLineAdd(ctx, P.scene, after) }),
+        button(act("new", "New line"), { small: true, onClick: () => openLineAdd(ctx, P.scene, after) }),
       ],
     },
     rows.length ? h("ol", { class: "ln-list" }, rows) : h("p", { class: "muted" }, "Nobody speaks in it."),

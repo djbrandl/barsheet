@@ -45,9 +45,33 @@ def test_one_take_is_picked_and_the_newest_counts_where_an_older_ledger_has_two(
     assert cut.decide(jb["takes"], jb["takes"][0], "rejected") == [] and cut.picked_take(jb)["n"] == 5
 
 
+def test_a_take_passed_over_by_a_later_pick_waits_no_more():
+    jb = {"takes": [{"n": n, "verdict": v} for n, v in enumerate(("pending", "rejected", "pending", "superseded", "approved"), 1)]}
+    sc = {"jobs": [jb]}
+    assert cut.to_pick(sc, jb) == []
+    jb["takes"].append({"n": 6, "verdict": "pending"})                                   # one that came after it does
+    assert [t["n"] for t in cut.to_pick(sc, jb)] == [6]
+    jb["takes"][4]["verdict"] = "rejected"                                               # the pick is taken back: the old ones stay passed over
+    assert [t["n"] for t in cut.to_pick(sc, jb)] == [6]
+    none_yet = {"takes": [{"n": 1, "verdict": "pending"}, {"n": 2, "verdict": "rejected"}, {"n": 3, "verdict": "pending"}]}
+    assert [t["n"] for t in cut.to_pick({"jobs": [none_yet]}, none_yet)] == [1, 3]
+
+
+def test_a_take_waits_no_more_once_a_later_take_of_another_job_shows_its_shots():
+    old = {"id": "j1", "shots": ["s1_a"], "takes": [take(1, date="2026-01-01")]}
+    whole = {"id": "j2", "shots": ["s1_a", "s1_b"], "takes": [take(1, "approved", date="2026-01-02")]}
+    sc = {"id": "s1", "jobs": [old, whole]}
+    assert cut.to_pick(sc, old) == []
+    whole["takes"][0]["date"] = "2025-12-31"                                             # an earlier one took nothing over from it
+    assert [t["n"] for t in cut.to_pick(sc, old)] == [1]
+    old["shots"].append("s1_c")                                                          # nor does one that lacks a shot of it
+    whole["takes"][0]["date"] = "2026-01-02"
+    assert [t["n"] for t in cut.to_pick(sc, old)] == [1]
+
+
 def test_the_record_of_a_failed_request_is_not_a_take_to_pick():
     jb = {"id": "j1", "takes": [take(1, path="jobs/j1/take_1.json"), take(2), take(3, "rejected")]}
-    assert [t["n"] for t in cut.to_pick(jb)] == [2]
+    assert [t["n"] for t in cut.to_pick({"jobs": [jb]}, jb)] == [2]
 
 
 def test_what_a_file_holds_is_fixed_and_read_the_same_from_both_places():

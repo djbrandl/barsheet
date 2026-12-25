@@ -2,7 +2,7 @@
 
 import { richText } from "./markdown.js";
 import { api, ApiError } from "./api.js";
-import { face, titled } from "./icons.js";
+import { act, sign, face, orderOf } from "./icons.js";
 import { told } from "./names.js";
 
 /**
@@ -60,29 +60,6 @@ function pad(n, width = 2) {
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-// What each rung asks for, in the director's words (fp's own line is written for the assistant and holds commands).
-const RUNG_TASK = {
-  story: "talk the idea through and write it down",
-  script: "write the script from the idea",
-  beats: "write the purpose card and the beats list",
-  plan: "write the director's plan: shot table, floor plan, runtime",
-  stills: "render the shot stills and the look of each place",
-  previs: "build the pre-vis and its animatic",
-  blockout: "build the blockout guide clip",
-  refs: "make the character figures, location plates and voices",
-  prompt: "set up the scene's jobs and write each prompt",
-  draft: "price the job with a dry run, then run it on your go",
-  final: "no take of a job is picked: apply the fix, then run again on your go",
-  finish: "assemble and polish the picked takes",
-};
-
-/** The next step as the director reads it. A take waiting to be picked is already plain words. */
-export function nextTask(next) {
-  if (!next) return "";
-  if (next.waiting_on_director || !next.step) return next.what || "";
-  return Object.hasOwn(RUNG_TASK, next.rung || "") ? RUNG_TASK[next.rung] : "";
-}
 
 export const fmt = {
   /** 5.678 -> "$5.68"; null -> "not priced". */
@@ -150,14 +127,14 @@ export function versionSelect(versions, chosen, current, label, onPick) {
  * or null for one that does not apply now; with none there is no More. `what` names the item for a screen reader.
  */
 export function moreMenu(what, items) {
-  const rows = items.filter(Boolean);
+  const rows = items.filter(Boolean).sort((a, b) => orderOf(a[0]) - orderOf(b[0])); // the same order in every menu, Remove last
   if (!rows.length) return null;
-  const summary = h("summary", { class: "btn small ghost", attrs: { "aria-label": `More for ${what}` } }, "More");
+  const summary = h("summary", { class: "btn small ghost", attrs: { "aria-label": `More for ${what}` } }, face(sign("more", "More")));
   const list = h("div", { class: "more-list", attrs: { role: "group", "aria-label": `More for ${what}` } });
   const more = h("details", { class: "more" }, summary, list);
   const shut = () => { more.open = false; };
   const outside = (e) => { if (!more.contains(e.target)) shut(); };
-  add(list, rows.map(([words, onClick]) => button(words, { kind: "ghost", small: true, onClick: () => { shut(); summary.focus(); onClick(); } })));
+  add(list, rows.map(([words, onClick]) => button(words, { kind: `ghost${words && words.act === "remove" ? " last" : ""}`, small: true, onClick: () => { shut(); summary.focus(); onClick(); } })));
   more.addEventListener("toggle", () => {
     document[more.open ? "addEventListener" : "removeEventListener"]("mousedown", outside);
     list.classList.remove("end");
@@ -197,7 +174,7 @@ export function section(title, options, ...children) {
   const { count, actions } = options || {};
   return h("div", { class: "section" },
     h("div", { class: "section-head" },
-      h("h2", { class: "section-title" }, titled(title)),
+      h("h2", { class: "section-title" }, face(title)),
       count !== undefined && count !== null ? h("span", { class: "count" }, count) : null,
       actions ? h("div", { class: "row right" }, actions) : null),
     children);
@@ -222,9 +199,15 @@ export function isTyping(event) {
   return !!t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
 }
 
+/** What stands in the way of a press, in words for the director: thrown by the page itself, and shown as it is. */
+export class Told extends Error {}
+
 /** The message to show for a failed call. */
 export function errorText(e) {
-  return e instanceof ApiError ? told(e.message) : "Something went wrong on this page. Reload and try again.";
+  if (e instanceof Told) return e.message;
+  if (e instanceof ApiError) return told(e.message);
+  console.error(e); // the page's own fault: what it was is only there
+  return "Something went wrong on this page. Reload and try again.";
 }
 
 /** A refusal as one sentence and its further lines, for a dialog's text. */
@@ -247,7 +230,6 @@ export async function attempt(fn, okMessage) {
     if (okMessage) toast(okMessage, "ok");
     return out ?? true;
   } catch (e) {
-    if (!(e instanceof ApiError)) console.error(e);
     toast(errorText(e), "error");
     return null;
   }
@@ -321,7 +303,7 @@ export function modal({ title, body, actions = [], foot: footNodes = [], wide = 
   const foot = buttons.length || extra.length ? h("div", { class: "modal-foot" }, extra, extra.length ? h("span", { class: "spacer" }) : null, buttons) : null;
   const box = h("div", { class: `modal${wide ? " wide" : ""}`, attrs: { role: "dialog", "aria-modal": "true" } },
     h("div", { class: "modal-head" }, h("span", { class: "truncate" }, title || ""), h("span", { class: "spacer" }),
-      button("Close", { kind: "ghost small", onClick: leave })),
+      button(act("cancel", "Close"), { kind: "ghost small", onClick: leave })),
     h("div", { class: "modal-body" }, body),
     foot);
   const backdrop = h("div", { class: "backdrop", on: { mousedown: (e) => { if (e.target === backdrop) leave(); } } }, box);
@@ -345,7 +327,7 @@ export function confirmDialog({ title = "Confirm", text = "", confirmLabel = "Co
       body: h("p", {}, text),
       onClose: () => resolve(answer),
       actions: [
-        { label: "Cancel", kind: "ghost" },
+        { label: act("cancel"), kind: "ghost" },
         { label: confirmLabel, kind, onClick: (close) => { answer = true; close(); } },
       ],
     });
@@ -404,7 +386,7 @@ export function promptDialog({ title = "", text = "", label = "", required = fal
         closed = true;
         if (!busy) resolve(answer); // closed while the write is on its way: its answer still comes
       },
-      actions: [{ label: "Cancel", kind: "ghost" }, { label: confirmLabel, kind, onClick: submit }],
+      actions: [{ label: act("cancel"), kind: "ghost" }, { label: confirmLabel, kind, onClick: submit }],
     });
     // preventDefault: without it the same key press goes on to press whatever takes focus next (a following dialog's button)
     if (!multiline) control.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.repeat) { e.preventDefault(); submit(m.close); } });
@@ -496,7 +478,7 @@ export function lightbox(files, index = 0) {
     e.preventDefault();
     e.stopPropagation();
   };
-  const closeButton = button("Close", { kind: "ghost", onClick: close });
+  const closeButton = button(act("cancel", "Close"), { kind: "ghost", onClick: close });
   const box = h("div", { class: "lightbox", attrs: { role: "dialog", "aria-modal": "true" }, on: { mousedown: (e) => { if (e.target === stage) close(); } } },
     stage,
     h("div", { class: "lightbox-bar" }, caption, counter, h("span", { class: "spacer" }), closeButton),

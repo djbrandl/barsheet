@@ -4,8 +4,8 @@
 // heads the world's page and the queue share, are here too.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, moreMenu, promptDialog, attempt, toast, errorText, spinner, nextTask } from "../ui.js";
-import { titled } from "../icons.js";
+import { h, clear, fmt, button, moreMenu, promptDialog, attempt, toast, errorText, spinner } from "../ui.js";
+import { act, sign, face } from "../icons.js";
 import { activityItem } from "../activity.js";
 import { itemHref, itemLabel, threadOf, runOp } from "../form.js";
 import { factTime, factKind, factCaution, withoutWords } from "../facts.js";
@@ -14,12 +14,13 @@ import { askDraft, boardPress } from "../routines.js";
 import { outOfDateSec } from "../outofdate.js";
 import { loadFilm, lastFilm, plannedOf } from "../filmdata.js";
 import { openSceneAdd } from "../forms.js";
-import { stepHref, STEP_LABELS } from "../nav.js";
+import { stepHref, needHref } from "../nav.js";
 import { lastSeen } from "../place.js";
 import { setBar, undoButton } from "../bar.js";
-import { onPath } from "../path.js";
 import { redraw, control, props, chip, columns } from "../thing.js";
-import { titleOf, inWords, known, say } from "../names.js";
+import { titleOf, numberOf, nameOf, inWords, known, say, told } from "../names.js";
+import { fieldOf, kindIcon, ref, isIn, stateWords, whyOf } from "../kinds.js";
+import { KINDS } from "../schema.js";
 import { openFilmSettings } from "./world.js";
 import { variantOf } from "../forks.js";
 
@@ -71,7 +72,7 @@ export const clearFailed = (project, w) => attempt(async () => {
 // ----------------------------------------------------------------------------- shared rows
 export function sec(title, count, actions, ...body) {
   return h("section", { class: "section fl-sec" },
-    h("div", { class: "section-head" }, h("h2", { class: "section-title" }, titled(title)), count === null ? null : h("span", { class: "count" }, String(count)),
+    h("div", { class: "section-head" }, h("h2", { class: "section-title" }, face(title)), count === null ? null : h("span", { class: "count" }, String(count)),
       actions ? h("span", { class: "fl-row-acts" }, actions) : null),
     body);
 }
@@ -79,7 +80,7 @@ export function sec(title, count, actions, ...body) {
 /** A section that is folded until it is opened, its one fact beside its name. L.folds: those open on this page, by title. */
 export function foldSec(L, title, fact, actions, ...body) {
   return h("details", { class: "section fl-sec fl-fold", open: L.folds.has(title), on: { toggle: (e) => { if (e.target === e.currentTarget) L.folds[e.currentTarget.open ? "add" : "delete"](title); } } },
-    h("summary", { class: "section-head" }, h("h2", { class: "section-title" }, titled(title)), h("span", { class: "count" }, fact)),
+    h("summary", { class: "section-head" }, h("h2", { class: "section-title" }, face(title)), h("span", { class: "count" }, fact)),
     actions ? h("div", { class: "row wrap fl-fold-acts" }, actions) : null, body);
 }
 
@@ -99,7 +100,7 @@ export function flagsSection(L, flags, none) {
   const facts = flags.filter((f) => f.state === "open" && f.report);
   const open = flags.filter((f) => f.state === "open" && !f.report);
   const tasks = flags.filter((f) => f.state === "task");
-  return sec("Flags", open.length + tasks.length, null,
+  return sec(sign("flag", "Reminders"), open.length + tasks.length, null,
     open.length || tasks.length ? [...open.map((f) => flagRow(L, f, false)), ...tasks.map((f) => flagRow(L, f, true))] : h("p", { class: "muted" }, none),
     facts.length ? h("details", { class: "rn-tool", open: L.factsOpen || undefined, on: { toggle: (e) => { L.factsOpen = e.target.open; } } },
       h("summary", {}, `${facts.length} ${facts.length === 1 ? "fact" : "facts"} from Gemini's reviews, to read: nothing waits on ${facts.length === 1 ? "it" : "them"}`), facts.map((f) => flagRow(L, f, false))) : null);
@@ -117,16 +118,16 @@ export function flagRow(L, f, asTask) {
       f.kind ? h("span", { class: "small muted" }, [factTime(f), factKind(f), of ? `from the review of ${itemLabel(of.item, L.film.model)}` : ""].filter(Boolean).join(" · ")) : null,
       h("span", {}, say(f.text || "")),
       factCaution(f) ? h("span", { class: "small muted" }, factCaution(f)) : null,
-      withoutWords(f.without) ? h("span", { class: "small amber" }, withoutWords(f.without)) : null,
+      withoutWords(f.without) ? h("span", { class: "small warn" }, withoutWords(f.without)) : null,
       f.cause ? h("span", { class: "small faint" }, f.cause) : null,
       f.note ? h("span", { class: "small muted" }, `note: ${f.note}`) : null),
     h("div", { class: "fl-row-acts" },
-      states.includes("addressed") ? button("Done", { small: true, onClick: () => setState(L, "flag.set", f.id, "addressed") }) : null,
-      button("Have Claude fix it", { small: true, onClick: () => L.ctx.discuss(threadOf(key), label, { mode: "do", text: f.text || "" }) }),
-      moreMenu("this flag", [
-        !asTask && states.includes("task") ? ["Make it a task", () => setState(L, "flag.set", f.id, "task")] : null,
-        states.includes("ignored") ? ["Ignore", async () => {
-          const note = await promptDialog({ title: "Ignore this flag", label: "Note (optional)", multiline: true, confirmLabel: "Ignore" });
+      states.includes("addressed") ? button(act("accept", "Done"), { small: true, onClick: () => setState(L, "flag.set", f.id, "addressed") }) : null,
+      button(act("write_ai", "Have Claude fix it"), { small: true, onClick: () => L.ctx.discuss(threadOf(key), label, { mode: "do", text: f.text || "" }) }),
+      moreMenu("this reminder", [
+        !asTask && states.includes("task") ? [act("accept", "Make it a task"), () => setState(L, "flag.set", f.id, "task")] : null,
+        states.includes("ignored") ? [act("dismiss", "Ignore"), async () => {
+          const note = await promptDialog({ title: "Ignore this reminder", label: "Note (optional)", multiline: true, confirmLabel: "Ignore" });
           if (note !== null) setState(L, "flag.set", f.id, "ignored", note);
         }] : null,
       ])));
@@ -140,8 +141,8 @@ export function learningRow(L, x) {
       h("span", { class: x.state === "dropped" ? "fl-struck" : "" }, x.text || ""),
       x.note ? h("span", { class: "small faint" }, `note: ${x.note}`) : null),
     h("div", { class: "fl-row-acts" },
-      states.includes("kept") && x.state !== "kept" ? button("Keep", { small: true, onClick: () => setState(L, "learn.set", x.id, "kept") }) : null,
-      states.includes("dropped") && x.state !== "dropped" ? button("Drop", { kind: "small ghost", onClick: () => setState(L, "learn.set", x.id, "dropped") }) : null));
+      states.includes("kept") && x.state !== "kept" ? button(act("accept", "Keep"), { small: true, onClick: () => setState(L, "learn.set", x.id, "kept") }) : null,
+      states.includes("dropped") && x.state !== "dropped" ? button(act("dismiss", "Drop"), { kind: "small ghost", onClick: () => setState(L, "learn.set", x.id, "dropped") }) : null));
 }
 
 /** "Note a learning": built once per mount, so what is typed survives every redraw. */
@@ -151,7 +152,7 @@ export function learnComposer(L) {
   const platform = h("input", { type: "checkbox" });
   const out = h("div", { class: "fm-out" });
   let busy = false;
-  const save = button("Note it", {
+  const save = button(act("remind", "Note it"), {
     kind: "primary small",
     onClick: async () => {
       if (busy) return;
@@ -214,9 +215,6 @@ export function itemFilm(key, d, model) {
 }
 
 // ----------------------------------------------------------------------------- what comes next
-/** The page of a next step (`n`, the server's): the scene on the Storyboard, else the step. */
-const nextHref = (L, n) => stepHref(L.project, L.fid, String(n.step).split(" ").pop(), n.scene && ["beats", "plan", "stills"].includes(n.rung) ? n.scene : null);
-
 /** What Claude can draft for that step, under the same conditions as its page: [routine, what for, the press], or null. */
 function nextDraft(L, n) {
   const d = L.film.d;
@@ -228,46 +226,46 @@ function nextDraft(L, n) {
     script: () => f.has_story && ["script-from-story", L.fid, "Draft the script"],
     beats: () => (n.scene ? from && ["beats-from-script", n.scene, "Draft the beats"] : f.has_script && ["script-to-scenes", L.fid, "Draft the scenes"]),
     plan: () => n.scene && ["plan-from-beats", n.scene, "Draft the shots"],
-    refs: () => from && none((d.assets || {}).cast) && none((d.assets || {}).places) && ["assets-from-script", L.fid, `List them from the ${from}`],
+    refs: () => n.act === "picture" && from && none((d.assets || {}).cast) && none((d.assets || {}).places) && ["assets-from-script", L.fid, `List them from the ${from}`],
     prompt: () => n.scene && ["scenes-to-prompt", n.scene, "Draft the prompt"],
   }[n.rung];
   return (it && it()) || null;
 }
 
-export const NEXT = { story: "write the idea", script: "write the script", beats: "say what happens", plan: "plan the shots", stills: "see each shot as a picture", refs: "give the cast, the places and the voices their pictures and sounds", prompt: "set up the run and its prompt", draft: "start the run", final: "go again with what was wrong", finish: "put the picked takes together" };
+const PRESS = { // what is to be done, on the press that takes the director to it
+  watch: (n) => act("watch", `Watch ${numberOf(n.key)}`),
+  look: (n) => act("open", `Open ${numberOf(n.key)}`),
+  fetch: (n) => act("fetch", `Fetch the take of ${numberOf(n.key)}`),
+  write: (n) => act("write", { story: "Write the idea", script: "Write the script", prompt: "Write its prompt" }[n.rung] || "Write its beats"),
+  add: (n) => act("new", n.rung === "beats" ? "New scene" : n.rung === "plan" ? "New shot" : "New run"),
+  make: (n) => act("open", `Open ${numberOf(n.key)}`),
+  picture: (n) => act("add", `Give ${nameOf(n.key)} a picture`),
+  voice: (n) => act("add", `Give ${nameOf(n.key)} a voice`),
+  start: (n) => act("open", `Open ${numberOf(n.key)}`),
+  finish: () => act("open", "Open the cut"),
+};
 
-/** What comes next: {say (a sentence), href, main (the bar's press), others}. */
+/** What comes next, from the server's need: {say (a sentence), href, main (the bar's press), others}. */
 function nextOf(L) {
-  const d = L.film.d;
-  const waiting = arr(d.waiting);
-  const take = waiting.find((w) => w.kind === "take");
-  if (take) {
-    const key = `take:${take.job}/${take.take.n}`;
-    const href = `${stepHref(L.project, L.fid, "pick", take.job)}/${take.take.n}`;
-    return { say: `watch ${inWords(key)}, and say if it is the one`, href, main: { label: `Watch ${titleOf(key)}`, icon: "pick", href } };
+  const n = L.film.d.next;
+  if (!n) {
+    const href = stepHref(L.project, L.fid, "cut");
+    return { say: stateWords(`film:${L.fid}`) === "finished" ? "The film is finished." : "Nothing. What is left is being made.", href, main: { label: act("open", "Open the cut"), href } };
   }
-  if (waiting.length) {
-    const w = waiting[0];
-    const href = stepHref(L.project, L.fid, "shots", w.job);
-    return { say: `${w.kind === "failed" ? "see why it failed" : w.kind === "unfetched" ? "fetch the take that is paid for" : "see what became of the take you asked for"}: ${inWords(`job:${w.job}`)}`, href, main: { label: w.kind === "unfetched" ? "Fetch the take" : "Open the run", href } };
-  }
-  const n = d.next || {};
-  if (!n.step) return { say: "nothing. Every step is done", href: stepHref(L.project, L.fid, "cut"), main: { label: "Open the cut", icon: "cut", href: stepHref(L.project, L.fid, "cut") } };
-  const href = nextHref(L, n);
+  const href = needHref(L.project, L.fid, n);
+  const go = { label: PRESS[n.act](n), href };
+  const said = `${n.words}.${n.why ? ` ${n.why.replace(/([^.!?])$/, "$1.")}` : ""}`;
   const draft = nextDraft(L, n);
-  const place = STEP_LABELS[String(n.step).split(" ").pop()] || "it";
-  const words = `${NEXT[n.rung] || nextTask(n)}${n.scene ? ` for ${titleOf(`scene:${n.scene}`)}` : ""}`;
-  const go = { label: `Open ${place}`, href };
   const all = ["story", "script", "beats", "plan"].includes(n.rung) ? boardPress(L.ctx) : null;
-  if (all) return { say: words, href, main: all, others: [{ ...go, label: `Write it on ${place}` }], more: draft ? [[draft[2].replace(/^Draft/, "Draft only"), () => askDraft(L.ctx, draft[0], draft[1])]] : [] };
-  return draft ? { say: words, href, main: { label: draft[2], icon: "claude", title: "Claude writes a first draft; what it writes is then the one in use", onClick: () => askDraft(L.ctx, draft[0], draft[1]) }, others: [{ ...go, label: `Write it on ${place}` }] } : { say: words, href, main: go };
+  if (all) return { say: said, href, main: all, others: [go], more: draft ? [[act("write_ai", draft[2].replace(/^Draft/, "Draft only")), () => askDraft(L.ctx, draft[0], draft[1])]] : [] };
+  return draft ? { say: said, href, main: { label: act("write_ai", draft[2]), title: "Claude writes a first draft; what it writes is then the one in use", onClick: () => askDraft(L.ctx, draft[0], draft[1]) }, others: [go] } : { say: said, href, main: go };
 }
 
 /** Claude writes every text the film still lacks up to its first prompts; null when one draft or none is left. */
 function buildPress(L) {
   const b = L.film.d.build;
   if (!b || !b.next || (b.left.length < 2 && !b.more)) return null;
-  return { label: "Let Claude build the rest", icon: "claude", title: `Claude writes, one after the other: ${b.left.map((x) => say(x)).join(", ")}${b.more ? ", and each scene's beats, shots and prompt" : ""}. What you wrote stays. No picture or video is started.`,
+  return { label: act("write_ai", "Let Claude build the rest"), title: `Claude writes, one after the other: ${b.left.map((x) => say(x)).join(", ")}${b.more ? ", and each scene's beats, shots and prompt" : ""}. What you wrote stays. No picture or video is started.`,
     onClick: () => L.ctx.buildRest(L.fid, filmOf(L).title || "the film") };
 }
 
@@ -283,6 +281,23 @@ function running(L) {
 
 // ----------------------------------------------------------------------------- what Claude changed
 const RUNG = { beats: "The beats", plan: "The shot plan", script: "The script", story: "The idea", song: "The song brief", stills: "The shot pictures", previs: "The pre-vis", blockout: "The blockout", refs: "The style pictures" };
+/** Fields as a change names them ("target happywan; route x"), by their labels: "Model, Provider". */
+const fieldsOf = (kind, s) => [...new Set(s.replace(/\([^)]*\)/g, "").split(/; |, (?=[a-z_]+(?: |$|,))/).map((x) => fieldOf(kind, x.trim().split(/[ :]/)[0]).label).filter(Boolean))].join(", ");
+/** The other changes the ledger writes, each as [what it is, what was done]. */
+const TOLD = [
+  [/^job (\S+) ref (\S+) \((\w+)\) added/, (m) => [cap(inWords(`job:${m[1]}`)), `It sends ${nameOf(`library:${m[2]}`, "one more file")} now`]],
+  [/^job (\S+) ref \S+ replaced by (\S+?)(?:,|:|$)/, (m) => [cap(inWords(`job:${m[1]}`)), `It sends ${nameOf(`library:${m[2]}`, "another file")} now, in the same place`]],
+  [/^job (\S+) ref (\S+) removed/, (m) => [cap(inWords(`job:${m[1]}`)), `It no longer sends ${nameOf(`library:${m[2]}`, "one file")}`]],
+  [/^(\S+) sends (.+)'s (?:plate|sheet) too/, (m) => [cap(inWords(`job:${m[1]}`)), `It sends the picture of ${m[2]} now`]],
+  [/^(job|shot|scene|line) (\S+) set(?: on (\S+))?: (.+)$/s, (m) => [cap(inWords(m[1] === "line" ? `line:${m[3]}/${m[2]}` : `${m[1]}:${m[2]}`)), fieldsOf(m[1], m[4])]],
+  [/^(job|shot) (\S+) (added|removed)/, (m) => [known(`${m[1]}:${m[2]}`) ? cap(inWords(`${m[1]}:${m[2]}`)) : KINDS[m[1]].word, cap(m[3])]],
+  [/^scene (\S+) (added|removed)/, (m) => [known(`scene:${m[1]}`) ? titleOf(`scene:${m[1]}`) : KINDS.scene.word, cap(m[2])]],
+  [/^line \S+ (added to|removed from) (\S+)(?: at [^:]*: (.*))?$/s, (m) => [`${KINDS.line.word} in ${titleOf(`scene:${m[2]}`)}`, m[3] || (m[1].startsWith("added") ? "Added" : "Removed")]],
+  [/^(?:shots import (\S+):|(\S+): its \d+ shots? )/, (m) => [`The shots of ${titleOf(`scene:${m[1] || m[2]}`)}`, "From the shot plan"]],
+  [/^library (\S+) (wanted|filled|set|removed|added)/, (m) => [nameOf(`library:${m[1]}`, KINDS.library.word), { wanted: "A picture to make", filled: "Its file is in", set: "What is written about it", removed: "Removed", added: "Added" }[m[2]]]],
+  [/^(cast|location) (.+?) (?:sheet|plate) filled/, (m) => [m[2], "Its picture is in"]],
+  [/^(?:cast|location|place) (.+?) (updated|set|added|removed)(?:;.*)?$/, (m) => [m[1], { added: "Added", removed: "Removed" }[m[2]] || "What is written about it"]],
+];
 /** One change of Claude's as [what it is, why]: "The prompt of Scene 1, Run 1. The whole scene", "for your new picture". */
 export function changeWords(events) {
   const first = String(events[0] || "");
@@ -293,9 +308,8 @@ export function changeWords(events) {
   if (m) return [`${RUNG[m[2]]}${known(`scene:${m[1]}`) ? ` of ${titleOf(`scene:${m[1]}`)}` : ""}`, why(m[3])];
   m = /^note on (\S+) take (\d+).* by claude: (.*)$/s.exec(first);
   if (m) return [`A note on ${inWords(`take:${m[1]}/${m[2]}`)}`, say(m[3])];
-  m = /^(?:cast|location|place) (.+) (?:updated|set|added)$/.exec(first);
-  if (m) return [m[1], "What is written about it"];
-  return [cap(say(first)), ""];
+  for (const [re, tell] of TOLD) if ((m = re.exec(first))) return tell(m);
+  return [cap(told(first)), ""];
 }
 
 const short = (s, n = 150) => (s.length > n ? `${s.slice(0, n).replace(/\s+\S*$/, "")}\u2026` : s);
@@ -309,7 +323,7 @@ function claudeSec(L) {
     rows.map((c) => {
       const [what, why] = changeWords(arr(c.events));
       return h("div", { class: "fl-row" }, h("div", { class: "fl-row-text", title: arr(c.events).map((e) => say(e)).join("\n") }, h("b", {}, short(what, 90)), why ? h("span", { class: "muted" }, short(why)) : null),
-        h("div", { class: "fl-row-acts" }, undoButton(L.ctx, c.n, () => L.ctx.refreshAll())));
+        c.stays ? null : h("div", { class: "fl-row-acts" }, undoButton(L.ctx, c.n, () => L.ctx.refreshAll())));
     })];
 }
 
@@ -321,22 +335,21 @@ const plural = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 function sceneTable(L) {
   const d = L.film.d;
   const at = (step, item) => stepHref(L.project, L.fid, step, item);
-  const cell = (words, href, you) => h("td", {}, words ? h("a", { href, class: you ? "you" : "" }, words) : h("span", { class: "faint" }, "none"));
+  const cell = (words, href) => h("td", {}, words ? h("a", { href }, words) : h("span", { class: "faint" }, "none"));
   const board = new Map(arr(L.film.board && L.film.board.scenes).map((s) => [s.id || s.sid, s]));
   const rows = arr(d.scenes).map((s) => {
     const jobs = arr(s.jobs);
-    const takes = jobs.flatMap((j) => arr(j.takes).map((t) => ({ ...t, job: j.id })));
-    const waits = takes.filter((t) => t.verdict === "pending").length;
-    const beats = arr((board.get(s.id) || {}).beats).length;
-    const last = takes.find((t) => t.verdict === "pending") || takes[takes.length - 1];
-    const cut = takes.filter((t) => t.verdict === "approved").length; // one for each run, the picked one
-    return h("tr", {}, h("td", {}, h("a", { href: at("storyboard", s.id) }, titleOf(`scene:${s.id}`))),
-      cell(beats || "", at("storyboard", s.id)), cell(s.shots || "", at("storyboard", s.id)),
+    const takes = jobs.flatMap((j) => arr(j.takes).map((t) => `take:${j.id}/${t.n}`));
+    const here = board.get(s.id) || {};
+    const last = takes.findLast((k) => isIn(k, "waits")) || takes.find((k) => isIn(k, "in_cut")) || takes[takes.length - 1];
+    const cut = arr(here.shots).filter((x) => isIn(`shot:${x.id}`, "in_cut")).length;
+    return h("tr", {}, h("td", {}, ref(`scene:${s.id}`, at("storyboard", s.id), { title: whyOf(`scene:${s.id}`) })),
+      cell(arr(here.beats).length || "", at("storyboard", s.id)), cell(s.shots || "", at("storyboard", s.id)),
       cell(jobs.length || "", jobs[0] && at("shots", jobs[0].id)),
-      cell(takes.length ? `${takes.length}${waits ? `, ${waits} ${waits === 1 ? "waits" : "wait"}` : ""}` : "", last && `${at("pick", last.job)}/${last.n}`, waits),
-      cell(cut ? plural(cut, "take") : "", at("cut", s.id)));
+      cell(takes.length || "", last && `${at("pick", last.slice(5).split("/")[0])}/${last.split("/").pop()}`),
+      cell(s.shots ? `${cut} of ${plural(s.shots, "shot")}` : "", at("cut", s.id)));
   });
-  return h("table", { class: "fl-table" }, h("thead", {}, h("tr", {}, ["Scene", "Beats", "Shots", "Runs", "Takes", "In the cut"].map((x) => h("th", { attrs: { scope: "col" } }, x)))), h("tbody", {}, rows));
+  return h("table", { class: "fl-table" }, h("thead", {}, h("tr", {}, [KINDS.scene.word, KINDS.beat.plural, KINDS.shot.plural, KINDS.job.plural, KINDS.take.plural, "In the cut"].map((x) => h("th", { attrs: { scope: "col" } }, x)))), h("tbody", {}, rows));
 }
 
 /** Where they stood, what came since, and what comes next. */
@@ -354,7 +367,7 @@ function story(L, next) {
   return [last ? line("You were at", h("a", { href: last.href }, last.words), h("span", { class: "muted" }, `, ${fmt.ago(last.at)}.`)) : null,
     since.length ? line("Since then", `${since.join(", and ")}.`) : null,
     now ? line("Now", now) : null,
-    line("Next", h("a", { href: next.href }, next.say), ".")];
+    line("Next", h("a", { href: next.href }, next.say))];
 }
 
 /** What the film is made of, each a way to it. */
@@ -369,22 +382,22 @@ function madeOf(L) {
   const has = (who) => { const c = arr(m.cast).find((x) => x.name === who); return c && (c.voice || c.voice_id || c.voice_name); };
   const row = (name, chips, none) => [h("dt", {}, name), h("dd", {}, chips.length ? chips.map(chip) : none ? chip(none) : h("span", { class: "faint" }, "none yet"))];
   return h("dl", { class: "th-links" },
-    row("Text", [["Idea", at("idea")], ["Script", at("script")], L.song ? [`Song: ${L.song.label}`, at("idea")] : null].filter((x) => x && (x[0] === "Idea" ? f.has_story : x[0] === "Script" ? f.has_script : true)), ["Write the idea", at("idea")]),
-    row("Cast", mine(m.cast).map((x) => [x.name, at("assets", `cast:${x.name}`)])),
-    row("Places", mine(m.locations).map((x) => [x.name, at("assets", `place:${x.name}`)])),
-    row("Voices", voices.map((v) => [has(v) ? v : `${v}: missing`, at("assets", `voice:${v}`)])),
-    row("Style", arr(m.styles).map((k) => [k.title, at("assets", "style")]), ["None", at("assets", "style")]));
+    row("Text", [f.has_story ? [sign("idea", "Idea"), at("idea")] : null, f.has_script ? [sign("script", "Script"), at("script")] : null, L.song ? [sign("song", L.song.label), at("idea")] : null].filter(Boolean), [act("write", "Write the idea"), at("idea")]),
+    row(KINDS.cast.plural, mine(m.cast).map((x) => ref(`cast:${x.name}`, at("assets", `cast:${x.name}`)))),
+    row(KINDS.location.plural, mine(m.locations).map((x) => ref(`location:${x.name}`, at("assets", `place:${x.name}`)))),
+    row(KINDS.voice.plural, voices.map((v) => [sign("voice", has(v) ? v : `${v}: no voice yet`), at("assets", `voice:${v}`)])),
+    row(KINDS.style.word, arr(m.styles).map((k) => ref(`style:${k.id}`, at("assets", "style"), { words: k.title })), [act("add"), at("assets", "style")]));
 }
 
 function filmProps(L) {
   const f = filmOf(L);
   const set = (key) => (v) => ({ op: "film.set", fid: L.fid, [key]: v });
   return props(L.ctx, `film:${L.fid}`, [
-    { key: "about", label: "What it is", kind: "area", value: f.about, placeholder: "In a sentence or two", body: set("about") },
-    { key: "length", label: "Length, seconds", kind: "num", value: f.target_length_s, placeholder: "How long it should be, in seconds", body: set("length") },
-    { key: "background", label: "Background", kind: "area", value: f.background, placeholder: "Anything Claude should know before writing", body: set("background") },
-    { key: "budget", label: "Budget, dollars", kind: "num", value: f.budget_usd, placeholder: "In dollars", body: set("budget") },
-    { key: "arrivals", label: "Gemini review", node: h("div", { class: "props-say" }, arrivalsLine(L.ctx, L.fid, f.review_arrivals, L.film.model)) },
+    { key: "about", kind: "area", value: f.about, placeholder: "In a sentence or two", body: set("about") },
+    { key: "length", kind: "num", value: f.target_length_s, placeholder: "How long it should be, in seconds", body: set("length") },
+    { key: "background", kind: "area", value: f.background, placeholder: "Anything Claude should know before writing", body: set("background") },
+    { key: "budget", kind: "num", value: f.budget_usd, placeholder: "In dollars", body: set("budget") },
+    { key: "arrivals", node: h("div", { class: "props-say" }, arrivalsLine(L.ctx, L.fid, f.review_arrivals, L.film.model)) },
   ]);
 }
 
@@ -392,14 +405,13 @@ function draw(L) {
   const f = filmOf(L);
   const next = nextOf(L);
   const d = L.film.d;
-  onPath([]);
-  L.seen = [d.rev, L.changes && L.changes.length, L.song, L.film.run, L.film.aff && arr(L.film.aff.flags).length];
+  L.seen = [d.rev, d.live, L.changes && L.changes.length, L.song, L.film.run, L.film.aff && arr(L.film.aff.flags).length];
   redraw(L.main, L.seen, () => {
     L.stale = outOfDateSec(L, L.fid);
     const flags = L.film.aff && L.film.model ? arr(L.film.aff.flags).filter((x) => itemFilm(x.item, d, L.film.model) === L.fid) : [];
     const name = control(L.ctx, { key: "title", item: `film:${L.fid}`, label: "Title", kind: "text", value: f.title || "", said: "Named.", body: (v) => ({ op: "film.set", fid: L.fid, title: v }) });
     return columns(
-      h("div", {}, h("h1", { class: "th-name" }, name), f.forked_from ? h("p", { class: "muted" }, variantOf(L.project, f)) : null, story(L, next),
+      h("div", {}, h("h1", { class: "th-name" }, kindIcon(`film:${L.fid}`), name), f.forked_from ? h("p", { class: "muted" }, variantOf(L.project, f)) : null, story(L, next),
         arr(d.scenes).length ? [h("h2", {}, "The film, by scene"), sceneTable(L)] : h("p", { class: "muted" }, "It has no scene yet. Scenes come from the script, or add one by hand."),
         arr(d.notices).length ? h("ul", { class: "muted fl-notices" }, arr(d.notices).map((n) => h("li", {}, say(n)))) : null),
       h("div", {}, h("h2", { class: "fl-first" }, "What it is made of"), madeOf(L), filmProps(L), claudeSec(L), L.stale,
@@ -413,7 +425,7 @@ function draw(L) {
   setBar({
     state: [planned ? `${planned} s${over ? `, ${Math.abs(over)} s ${over > 0 ? "over" : "under"} the length you set` : ""}` : "No length yet", plural(arr(d.scenes).length, "scene")].join(", "),
     main: next.main, others: arr(next.others), what: "this film",
-    more: [...arr(next.more), build ? [build.label, build.onClick] : null, ["Add a scene", add], ["All its settings, or remove it", () => openFilmSettings(L.ctx, L.fid)], activityItem(L.ctx, `film:${L.fid}`, "this film")],
+    more: [...arr(next.more), build ? [build.label, build.onClick] : null, [act("new", "New scene"), add], [act("settings", "All its settings, or remove it"), () => openFilmSettings(L.ctx, L.fid)], activityItem(L.ctx, `film:${L.fid}`, "this film")],
   });
 }
 
@@ -449,7 +461,7 @@ export default {
     const L = live;
     if (!L) return;
     L.ctx = ctx;
-    if (ctx.data && L.film && L.changes && ctx.data.rev === L.film.d.rev && !ctx.runChanged) return;
+    if (ctx.data && L.film && L.changes && ctx.data.rev === L.film.d.rev && ctx.data.live === L.film.d.live && !ctx.runChanged) return;
     load(L, !!ctx.runChanged);
   },
 

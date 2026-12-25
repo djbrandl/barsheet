@@ -6,13 +6,13 @@ import { api } from "./api.js";
 import { h, add, clear, modal, spinner, errorText } from "./ui.js";
 import { stepHref } from "./nav.js";
 import { titleOf, known, withNames } from "./names.js";
-import { takeSays } from "./sceneview.js";
+import { stateWords } from "./kinds.js";
 import { unsavedText } from "./keys.js";
 import { waitTitle, textRowHref } from "./views/film.js";
 import { pageOf } from "./views/waiting.js";
 
 const SHOWN = 50;
-const KINDS = { film: "Film", scene: "Scene", cast: "Cast", place: "Place", shot: "Shot", job: "Run", take: "Take", version: "Version" };
+const KINDS = { film: "Film", scene: "Scene", cast: "Character", place: "Place", shot: "Shot", job: "Run", take: "Take", version: "Version" };
 const ORDER = Object.keys(KINDS);
 const arr = (x) => (Array.isArray(x) ? x : []);
 const enc = encodeURIComponent;
@@ -43,7 +43,7 @@ function hrefOf(world, x, film) {
 }
 
 /** A take's verdict, or a version's mark. */
-const stateOf = (x) => (x.kind === "take" ? takeSays(x.verdict) : x.mark || "");
+const stateSaid = (x, key) => (x.kind === "version" ? x.mark || "" : stateWords(key));
 
 const plain = (s) => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const wordsOf = (s) => plain(s).split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "") || w).filter(Boolean);
@@ -59,13 +59,13 @@ export function entriesOf(worlds, here = {}) {
     const scenes = new Map(arr(world.items).filter((x) => x.kind === "scene").map((x) => [x.id, titleOf(`scene:${x.id}`)]));
     for (const x of arr(world.items)) {
       const ruled = x.kind === "take" || x.kind === "version";
-      const key = x.kind === "take" ? `take:${x.take.job}/${x.take.n}` : `${x.kind}:${x.id}`;
+      const key = x.kind === "take" ? `take:${x.take.job}/${x.take.n}` : x.kind === "cast" ? `cast:${x.name}` : x.kind === "place" ? `location:${x.name}` : `${x.kind}:${x.id}`;
       const name = String(["scene", "shot", "job", "take"].includes(x.kind) && known(key) ? titleOf(key) : x.kind === "take" ? `Take ${x.take.n}` : ruled ? waitTitle(x) : x.name || x.id);
       const sub = [
         x.kind !== "scene" && x.scene ? scenes.get(x.scene) : "",
         x.kind !== "film" && films.length > 1 ? titles.get(x.film) : "",
         worlds.length > 1 ? world.title : "",
-        ruled ? stateOf(x) : "",
+        stateSaid(x, key),
         x.current ? "in use" : "",
       ].filter(Boolean).join(", ");
       out.push({
@@ -163,9 +163,9 @@ export function openJump(here, go) {
     title: "Find and go to",
     body: [
       input,
-      unsavedText() ? h("p", { class: "small amber" }, "What you typed on this page and did not save is lost when you go.") : null,
+      unsavedText() ? h("p", { class: "small warn" }, "What you typed on this page and did not save is lost when you go.") : null,
       count, add(list, h("div", { class: "muted small" }, spinner(), " Reading the worlds...")), problem,
-      h("p", { class: "small faint" }, "On a page: A approves a take and R rejects it, N next, P previous, J this box, / the conversation. No key acts while you type in a field."),
+      h("p", { class: "small faint" }, "On a page: A uses a take and R sets it aside, N next, P previous, J this box, / the conversation. No key acts while you type in a field."),
     ],
     onClose: () => { closed = true; },
   });

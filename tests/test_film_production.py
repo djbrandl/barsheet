@@ -535,7 +535,7 @@ def test_next_quick_track_skips_previs(capsys, proj):
     guide, clip = blockout_out(proj)
     ok(capsys, "art", proj, "s01", "blockout", "add", guide)
     assert scene(proj)["status"] == "blockout"
-    assert next_line(capsys, proj).startswith("NEXT: s01 refs:")
+    assert next_line(capsys, proj).startswith("NEXT: s01 prompt:")
 
     # the director switches the scene to full: previs becomes the next rung again
     ok(capsys, "scene", proj, "track", "s01", "full")
@@ -641,9 +641,8 @@ def test_run_gate_for_runners(capsys, proj):
     ok(capsys, "art", proj, "j0", "prompt", "add", touch(proj / "jobs" / "j0" / "prompt.txt", "words"))
     okay, line = fp.run_gate(proj / "jobs" / "j0")
     assert okay and line.startswith("ledger: job j0 is a final; notices: ")
-    for kind in ("beats list", "plan", "stills", "pre-vis", "blockout", "reference pictures"):
-        assert f"the scene One dance has no {kind} yet" in line, line
-    assert "this job has no guide clip" in line and "(step" not in line and "pending" not in line and "approv" not in line
+    assert "the scene One dance has no beats list, plan, stills, pre-vis, blockout, reference pictures or guide clip yet: a run starts without them too" in line
+    assert "(step" not in line and "pending" not in line and "approv" not in line
 
     clip = met_ladder(capsys, proj)
     ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_sh010", "--route", "fal-seedance", "--duration", "4",
@@ -825,7 +824,7 @@ def test_migrate_v1_ledger(capsys, proj):
     assert re.search(r"plan +current v2 +versions 2: rejected 1", status)  # an old verdict still shows
     assert "spend $5.61 to date = takes $5.11 + other costs $0.50" in status
     line = next_line(capsys, proj)
-    assert line.startswith("NEXT: project story: write the story")  # never the legacy boards
+    assert line.startswith("NEXT: s01 final: no take of poc is picked")  # it has takes: past its idea, and never the legacy boards
     assert "all 7 registered files present and unchanged" in ok(capsys, "verify", proj)
     ok(capsys, "board", proj)
     ok(capsys, "handoff", proj)
@@ -948,7 +947,7 @@ def test_order_is_a_recommended_path(capsys, proj):
         code, out, err = run(capsys, *args)
         assert code == 0 and not err and "ahead" not in out
     assert scene(proj)["plan"]["versions"][0]["note"] == ""
-    assert next_line(capsys, proj).startswith("NEXT: project story")
+    assert next_line(capsys, proj).startswith("NEXT: s01 stills:")  # a film whose scene has its shots is past its idea
     code, _, err = run(capsys, "art", proj, "s01", "beats", "add", touch(proj / "beats.md"), "--out-of-order", "x")
     assert code == 1 and "not understood" in err  # the old flag is gone
 
@@ -969,7 +968,7 @@ def test_seven_step_vocabulary(capsys, proj):
     ok(capsys, "art", proj, "s01", "previs", "add", touch(proj / "previs" / "s01" / "v001" / "c.png").parent)
     guide, clip = blockout_out(proj)
     ok(capsys, "art", proj, "s01", "blockout", "add", guide)
-    assert ok(capsys, "next", proj).startswith("NEXT: step 4/7 assets | s01 refs: character figures")
+    assert ok(capsys, "next", proj).startswith("NEXT: step 5/7 shots | s01 prompt: slice blockout v1")  # its shots name nobody: no picture is asked for
     ok(capsys, "art", proj, "s01", "refs", "add", touch(proj / "refs" / "s01" / "v001" / "bronson.png").parent)
     assert ok(capsys, "next", proj).startswith("NEXT: step 5/7 shots | s01 prompt: slice blockout v1")
     assert "[step 5/7 shots | status refs | track full]" in ok(capsys, "status", proj)
@@ -1687,7 +1686,7 @@ def test_an_old_waiver_and_old_verdicts_load_and_stop_nothing(capsys, proj):
     said = ok(capsys, "status", proj)  # the last version that was not rejected is the one in use; no waiver is shown
     assert re.search(r"beats +current v1 kept earlier +versions 2: kept earlier 1, rejected 1", said) and "waiver 20" not in said
     okay, line = fp.run_gate(proj / "jobs" / "j1")
-    assert okay and "the scene One dance has no plan yet" in line
+    assert okay and "the scene One dance has no plan, " in line
     said = "v2 is newer and was rejected earlier, so v1 is the one in use"
     assert f"the beats list of the scene One dance: {said}" in line and "no beats list" not in line
     assert f"notice: the beats list of s01: {said}" in ok(capsys, "next", proj)
@@ -2790,7 +2789,7 @@ def test_films_hold_their_own_story_scenes_and_finish(capsys, proj):
     assert d["films"][1]["finish"]["state"] == "passed" and "finish" not in d["gates"]
     status = ok(capsys, "status", proj)
     assert 'film f01 "Test Waltz"  [step 1/7 idea | 1 scene(s)' in status  # a script and no idea: the next line's step
-    assert 'film f02 "Second"  [step 2/7 script | 1 scene(s), 0 s planned of 20 s | story v1 |' in status
+    assert 'film f02 "Second"  [step 7/7 cut | 1 scene(s), 0 s planned of 20 s | story v1 |' in status
     assert status.index("film f01") < status.index("s01 One dance") < status.index("film f02") < status.index("s02 Two")
     assert "gates: finish f02 passed" in status
     assert "s01 One dance" not in ok(capsys, "status", proj, "--film", "f02")
@@ -2836,18 +2835,18 @@ def test_the_film_line_and_the_next_line_name_the_same_step(capsys, proj):
     ok(capsys, "take", proj, "d1", "add", touch(proj / "d1.mp4"), "--usd", "1")
     assert same_step(capsys, proj, "f01") == ["step 6/7 pick"]  # a draft take waits, the storyboard unfinished
     ok(capsys, "take", proj, "d1", "1", "reject")
-    assert same_step(capsys, proj, "f01") == ["step 3/7 storyboard"]
+    assert same_step(capsys, proj, "f01") == ["step 5/7 shots"]  # its run goes again: a storyboard made by hand is one
     ok(capsys, "scene", proj, "add", "s02", "--name", "Two")
     ok(capsys, "art", proj, "s01", "beats", "add", touch(proj / "beats.md"))
     ok(capsys, "plan", proj, "s01", "add", TAVERN)
     ok(capsys, "scene", proj, "track", "s01", "direct")
     assert same_step(capsys, proj, "f01") == ["step 5/7 shots"]  # its run has a take: its pictures are behind it
     ok(capsys, "job", proj, "s01", "add", "d2", "--route", "fal-seedance", "--shots", "sh010", "--duration", "5", "--grade", "draft")
-    assert same_step(capsys, proj, "f01") == ["step 4/7 assets"]  # s01 comes first; s02 is still at the storyboard
+    assert same_step(capsys, proj, "f01") == ["step 5/7 shots"]  # s01 comes first; s02 is still at the storyboard
     ok(capsys, "film", proj, "add", "--title", "Second")
-    assert same_step(capsys, proj, "f01", "f02") == ["step 4/7 assets", "step 1/7 idea"]
+    assert same_step(capsys, proj, "f01", "f02") == ["step 5/7 shots", "step 1/7 idea"]
     ok(capsys, "art", proj, "project", "song", "add", touch(proj / "song.md"))
-    assert same_step(capsys, proj, "f01", "f02") == ["step 4/7 assets", "step 1/7 idea"]  # the world's song sets no film's step
+    assert same_step(capsys, proj, "f01", "f02") == ["step 5/7 shots", "step 1/7 idea"]  # the world's song sets no film's step
 
 
 def test_asset_state_and_the_locked_rule(capsys, proj, monkeypatch):
@@ -2973,35 +2972,35 @@ def test_readiness_lists_each_shots_needs(capsys, proj):
     sc = r["films"][0]["scenes"][0]
     sh = sc["shots"][0]
     keys = [x["key"] for x in sh["needs"]]
-    assert keys == ["cast:Fury", "place:Tavern", "voice:Fury", "line:s01/l01", "guide:s01/previs", "guide:s01/blockout",
-                    "stills:s01", "wanted:r003", "prompt:s01_01",
-                    "cast:Fury:behaviour", "cast:Fury:voice", "place:Tavern:light", "look:lens"]  # absent locks last
+    assert keys == ["cast:Fury", "place:Tavern", "voice:Fury", "line:s01/l01", "wanted:r003", "prompt:s01_01",
+                    "cast:Fury:behaviour", "cast:Fury:voice", "place:Tavern:light", "look:lens",
+                    "guide:s01/previs", "guide:s01/blockout", "stills:s01"]  # what it can do without: last
     need = {x["key"]: x for x in sh["needs"]}
-    assert [k for k, x in need.items() if x["optional"]] == keys[-4:]  # a lock need is optional, every other is not
+    assert [k for k, x in need.items() if x["optional"]] == keys[-7:]
     assert need["look:lens"]["exists"] is False and need["look:lens"]["note"] == "none yet"
-    # absent locks are never missing: line l01's sound, two guide rungs, stills, the wanted r003, the prompt
-    assert sc["counts"]["missing"] == 7 and sc["counts"]["cautions"] == 1
+    # what it can do without is never missing
+    assert sc["counts"]["missing"] == 4 and sc["counts"]["cautions"] == 1
     assert need["cast:Fury"]["exists"] and need["cast:Fury"]["state"] == "draft" and need["cast:Fury"]["own_job"] == "cast sheet"
     assert need["place:Tavern"]["state"] == "locked" and need["wanted:r003"]["own_job"] == "picture"
     assert not need["line:s01/l01"]["exists"] and need["voice:Fury"]["exists"]
-    assert sh["earliest"]["key"] == "stills:s01"  # storyboard work comes before asset work
-    assert sh["run"] == {"ready": False, "unmet": ["no job holds this shot"], "notices": []}
-    assert sh["cautions"] == [{"key": "cast:Fury", "label": "Fury's sheet", "state": "draft"}]
+    assert sh["earliest"]["key"] == "line:s01/l01"
+    assert sh["run"] == {"ready": False, "unmet": ["no run films this shot yet"], "notices": []}
+    assert sh["cautions"] == [{"key": "cast:Fury", "label": "Fury's picture", "state": "draft"}]
     assert [x["key"] for x in sc["needs"]] == ["voice:Fury", "line:s01/l02"]  # a line with no time: the scene's
     ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_01", "--duration", "4")
     ok(capsys, "art", proj, "j1", "prompt", "add", touch(proj / "jobs" / "j1" / "prompt.txt", "p"))
     out = ok(capsys, "ready", proj, "--job", "j1")
     assert "s01_01 [job j1] can run | earliest missing: " in out
-    assert "      notice  the scene One dance has no beats list yet" in out
-    assert "      none    the lens lock (optional)" in out and "MISSING the lens lock" not in out
-    assert out.index("have    the prompt") < out.index("none    Fury's behaviour lock (optional)")
+    assert "      notice  the scene One dance has no beats list, plan" in out
+    assert "      none    the fixed words for the lens (optional)" in out and "MISSING the fixed words for the lens" not in out
+    assert out.index("have    the prompt") < out.index("none    Fury's fixed words for behaviour (optional)")
     r = json.loads(ok(capsys, "ready", proj, "--scene", "s01", "--json"))
     assert r["films"][0]["counts"]["ready"] == 1
     # a lock that exists keeps its state; locked and absent from the prompt is a notice, never a missing need
     ok(capsys, "lock", proj, "add", "--kind", "lens", "--text", "35mm, soft")
     ok(capsys, "lock", proj, "state", "K001", "locked")
     out = ok(capsys, "ready", proj, "--job", "j1")
-    assert "      have    the lens lock [locked]: lock K001" in out
+    assert "      have    the fixed words for the lens [locked]: lock K001" in out
     assert "      notice: Lock K001 (lens) is locked and its words are not in job j1's prompt v1." in out
     sh = fp.readiness(fp.Ledger(str(proj)).load(), job="j1")["films"][0]["scenes"][0]["shots"][0]
     lens = next(x for x in sh["needs"] if x["key"] == "look:lens")
@@ -3139,10 +3138,10 @@ def test_readiness_is_the_gates_own_judgement(capsys, proj):
 
     f = final()  # no prompt is the one thing that stops it; the steps before it are notices
     assert (f["ready"], f["unmet"]) == (False, ["job j1 has no prompt yet"]) and not fp.run_gate(jd)[0]
-    assert f["notices"] == [f"the scene One dance has no {k} yet" for k in ("beats list", "plan", "reference pictures")]
+    assert f["notices"] == ["the scene One dance has no beats list, plan or reference pictures yet: a run starts without them too"]
     ok(capsys, "art", proj, "j1", "prompt", "add", touch(jd / "prompt.txt", "p"))
     f = final()
-    assert (f["ready"], f["unmet"], len(f["notices"])) == (True, [], 3)
+    assert (f["ready"], f["unmet"], len(f["notices"])) == (True, [], 1)
     okay, line = fp.run_gate(jd)
     assert okay and line == "ledger: job j1 is a final; notices: " + " | ".join(f["notices"])
 
@@ -3307,7 +3306,7 @@ def test_a_place_and_a_cast_member_in_words_alone_want_their_picture(capsys, pro
 
     need, missing = needs()
     assert need["place:Tavern"] == (False, "no plate") and need["cast:Fury"] == (False, "no sheet")
-    assert "MISSING Tavern's plate" in ok(capsys, "ready", proj)
+    assert "MISSING Tavern's picture" in ok(capsys, "ready", proj)
     for state in ("tested", "locked"):  # there is no picture to test or to hold
         code, _, err = run(capsys, "location", proj, "state", "Tavern", state, "--evidence", "x")
         assert code == 1 and err.splitlines() == [f"error: The place Tavern cannot be {state} without its plate picture.",

@@ -3,6 +3,7 @@
 // missing. Claude rewrites the texts in one turn; the server reads the list again when that turn begins. A take that was
 // made before a change is never in it: it says on its own page what it was made from.
 
+import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, button, spinner, attempt } from "./ui.js";
 import { itemHref } from "./form.js";
@@ -23,7 +24,7 @@ function row(title, sub, acts, tip = "") {
 }
 
 /** The press that says things still fit as they are; they then leave the list, and Activity can undo it. */
-const leave = (L, items, again) => button("Leave it", {
+const leave = (L, items, again) => button(act("dismiss", "Leave it"), {
   kind: "small ghost", title: "It still fits as it is, and leaves this list",
   onClick: async (e) => {
     const b = e.currentTarget;
@@ -49,13 +50,13 @@ function filmRows(L, f, again) {
   const steps = arr(f.steps);
   if (steps.length) {
     const roots = steps.filter((s) => s.since);
-    const causes = [...new Set(roots.map((s) => cap(say(s.since.what))))];
+    const causes = [...new Set(roots.flatMap((s) => (s.since.names || [s.since.what]).map((x) => say(x, s.scene))))];
     const kinds = [...new Set(steps.map((s) => s.kind))].map((k) => {
       const n = steps.filter((s) => s.kind === k).length;
       const w = TEXTS[k] || [k, k];
       return n === 1 ? `1 ${w[0]}` : `${n} ${w[1]}`;
     });
-    out.push(row(causes.length ? `${list(causes)} changed` : "Some texts are behind",
+    out.push(row(causes.length ? `${cap(list(causes))} changed` : "Some texts are behind",
       `${list(kinds)} ${steps.length === 1 ? "was" : "were"} written before that.${f.press && f.press.n < f.press.of ? ` Claude rewrites the first ${f.press.n} now.` : ""}`,
       [roots.length ? leave(L, roots.map((s) => s.key), again) : null,
         f.press ? ask(L, steps.length === 1 ? "Rewrite it" : "Rewrite them", f.press.message, "Claude writes each again, in order. The earlier ones stay. Nothing is started.") : null],

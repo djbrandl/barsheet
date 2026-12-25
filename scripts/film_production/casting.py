@@ -149,13 +149,13 @@ def pictured(fp, L, sc: dict, what: str, name: str) -> dict | None:
 
 
 def swap(fp, L, sc: dict, name: str, was: dict | None) -> list[str]:
-    """After another picture was chosen for the scene: its runs send that one where they sent the one before; those with a
-    picked take stay as they are. Their ids."""
+    """After another picture was chosen for the scene: its runs send that one where they sent the one before, in the same
+    place. A take keeps its own record of what it was made with. Their ids."""
     new, told = pictured(fp, L, sc, "cast", name), []
     for job in sc["jobs"] if new and was and new["id"] != was["id"] else []:
         refs = job.get("refs") or []
         hit = next((r for r in refs if r.get("ref") == was["id"] and r.get("role") == fp.OWNED["cast"][2]), None)
-        if hit and not cut.all_picked(job) and not any(r.get("ref") == new["id"] for r in refs):
+        if hit and not any(r.get("ref") == new["id"] for r in refs):
             hit["ref"] = new["id"]
             told.append(job["id"])
     return told
@@ -266,8 +266,9 @@ def left_out(fp, L, sc: dict, job: dict, rids=()) -> None:
 
 
 def arrived(fp, L, what: str, name: str, before: str | None) -> str:
-    """A sheet or plate is new: the jobs that sent the one before it send this one in its place, and those whose shots show
-    its subject and send none get it. A job with a take that was picked stays as it is. What to add to the change's line."""
+    """A sheet or plate is new: the jobs that sent the one before it send this one in its place, picked take or not (a take
+    keeps its own record of what it was made with), and those whose shots show its subject and send none get it, but for a job
+    with a picked take, whose prompt would not name one more. What to add to the change's line."""
     entry, _ = fp.owned_entry(L, what, name)
     if not entry:
         return ""
@@ -275,13 +276,11 @@ def arrived(fp, L, what: str, name: str, before: str | None) -> str:
     told = []
     for sc in L.data["scenes"]:
         for job in sc["jobs"]:
-            if cut.all_picked(job):
-                continue
             refs = job.get("refs") or []
             hit = next((r for r in refs if old and r.get("ref") == old and r.get("role") == fp.OWNED[what][2]), None)
             if hit and not any(r.get("ref") == entry["id"] for r in refs):
                 hit["ref"] = entry["id"]
                 told.append(job["id"])
-            elif (what, name) in unsent(fp, L, sc, job) and add(fp, L, sc, job.get("target"), job.setdefault("refs", []), [(what, name)])[0]:
+            elif not cut.all_picked(job) and (what, name) in unsent(fp, L, sc, job) and add(fp, L, sc, job.get("target"), job.setdefault("refs", []), [(what, name)])[0]:
                 told.append(job["id"])
     return f"; sent by job{'s' if len(told) > 1 else ''} {', '.join(told)}" if told else ""

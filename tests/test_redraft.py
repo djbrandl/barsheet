@@ -258,8 +258,8 @@ def test_what_he_set_by_hand_under_the_plan_waits_with_a_press_for_the_plan_and_
     status, out, _ = d.post("/api/projects/doors/set", {"op": "shot.set", "scene": "s01", "id": "s01_sh010", "size": "close"})
     assert status == 200, out
     (row,) = ood(d)["apart"]
-    assert row["scene"] == "s01" and row["why"] == ["sh010, size: close by your hand, medium in the plan"]
-    assert "sh010, size: close by your hand" in row["message"] and "Start nothing." in row["message"]
+    assert row["scene"] == "s01" and row["why"] == ["sh010, shot size: close by your hand, medium in the plan"]
+    assert "sh010, shot size: close by your hand" in row["message"] and "Start nothing." in row["message"]
     status, out, _ = d.post("/api/projects/doors/set", {"op": "still.right", "item": "scene:s01"})
     assert status == 200 and ood(d)["apart"] == []
 

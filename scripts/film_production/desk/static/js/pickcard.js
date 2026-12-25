@@ -1,6 +1,7 @@
 // What a card of picks saved together needs, whatever its rows look like: the picks, kept while the page is open; one Save
 // with a line beside it; no second press while one is on its way. For sessions.js (ticks).
 
+import { act } from "./icons.js";
 import { h, clear, button } from "./ui.js";
 
 const picks = new Map(); // key -> Map(id -> "accept" | "strike")
@@ -27,7 +28,7 @@ export function pickCard({ key, tell, save, none = false, more = null }) {
     if (done) picks.delete(key);
     paint();
   };
-  const go = button("Save", { kind: "primary small", onClick: press });
+  const go = button(act("save"), { kind: "primary small", onClick: press });
   function paint() {
     for (const one of paints) one();
     go.disabled = busy || !(none || picked.size);

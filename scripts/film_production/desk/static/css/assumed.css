@@ -1,5 +1,5 @@
 /* what Claude put into a draft unasked: marked where it stands, one press to take it out */
-.asm-mark { font-size: 12px; font-weight: 400; color: var(--faint); white-space: nowrap; }
+.asm-mark { font-size: 13px; font-weight: 400; color: var(--faint); white-space: nowrap; }
 .asm-mark .linkish { color: var(--muted); }
 .asm-mark .linkish:hover { color: var(--text); }
 .asm { padding: 8px 12px; margin: 8px 0; max-width: 90ch; border-left: 2px solid var(--line); }

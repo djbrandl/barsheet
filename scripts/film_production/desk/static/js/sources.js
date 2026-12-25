@@ -16,8 +16,8 @@ export function sourceFields(data, names, id) {
     return [...lib.filter(its), ...lib.filter((e) => !its(e))].map((e) => [e.id, `${e.id} ${e.about || (e.path || "").split("/").pop()}`.slice(0, 80)]);
   };
   return [
-    { key: "real", label: "Real game or world it belongs to", kind: "text", says: ["real game or world"], hint: "Its name, for a design that is not invented here. Claude then never changes its description or its picture. For the art style of a show, use Style on Assets instead. Empty clears the mark and its source pictures." },
-    { key: "real_refs", label: "Source pictures", kind: "checks", options: pictures, empty: "No pictures in the library yet.", says: ["source picture"], hint: "Pictures of the real design, from the library. Add a new one under Inbox on Assets first." },
+    { key: "real", kind: "text", says: ["real game or world"], hint: "Its name, for a design that is not invented here. Claude then never changes its description or its picture. For the art style of a show, use Style on Assets instead. Empty clears the mark and its source pictures." },
+    { key: "real_refs", kind: "checks", options: pictures, empty: "No pictures in the library yet.", says: ["source picture"], hint: "Pictures of the real design, from the library. Add a new one under Inbox on Assets first." },
   ];
 }
 
@@ -29,7 +29,7 @@ const picturesOf = (entry, library) => arr(entry.real_refs).map((id) => {
 
 function thumbs(entry, library, project) {
   const pics = picturesOf(entry, library);
-  if (!pics.length) return h("span", { class: "small amber" }, "no source picture yet");
+  if (!pics.length) return h("span", { class: "small warn" }, "no source picture yet");
   const files = pics.map((p) => p.file);
   return h("div", { class: "src-thumbs" }, pics.map((p) => h("div", { title: p.id },
     mediaThumb(p.file, { onClick: p.file.exists ? () => openFile(p.file, project, files) : undefined }))));

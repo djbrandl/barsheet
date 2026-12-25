@@ -163,7 +163,7 @@ lock's words (whitespace collapsed, case kept); a locked lock whose words are ab
   earliest missing need in step order and the assets that exist but are not locked. The `run` block is the
   runner check's own judgement (`fp.send_facts`, shared with `run_gate`): `unmet` holds what would stop the run, `notices` what is missing or changed and stops nothing.
   Locks are optional needs (`optional: true`): each cast member's behaviour lock, the voice lock of one who speaks in
-  the shot, the place's light lock, the lens lock. An absent one is listed last as `none    <lock> (optional)`, never
+  the shot, the place's light lock, the lens lock. An absent one is listed last as `none    <its fixed words> (optional)`, never
   counts as missing and is never the earliest; one that exists shows its state in place, and a locked one absent from
   the prompt is a notice. A speaker with no voice is missing (the voice, not its lock). It blocks nothing.
 - **Symptoms** (`fp.SYMPTOMS`, `fp symptoms`): a rejected take may carry `symptoms` (`--symptom K`, only with a

@@ -1,6 +1,7 @@
 // Two versions of a text side by side with the changed lines marked: read only. Opened from More on the idea, the
 // script and the song brief, and from the version menu of a scene's beats and plan and of a job's prompt. textRows is also what an undo shows.
 
+import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, modal, spinner, errorText, versionSelect } from "./ui.js";
 
@@ -43,7 +44,7 @@ export function textRows(rows) {
 
 /** The entry that opens the comparison, or null while there are fewer than two versions. `v`: the one on screen. */
 export function compareItem(ctx, { scope, kind, what, count, v = null }) {
-  return count > 1 ? ["Compare versions", () => openCompare(ctx.project, { scope, kind, what, v })] : null;
+  return count > 1 ? [act("compare", "Compare versions"), () => openCompare(ctx.project, { scope, kind, what, v })] : null;
 }
 
 function openCompare(project, { scope, kind, what, v }) {

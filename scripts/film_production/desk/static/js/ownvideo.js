@@ -1,7 +1,7 @@
 // barsheet: the director's own video as a take of a run, whatever model the run is for. One drop box and, if it cost anything,
 // what it cost; the file is copied into the world and is the run's next take, to watch and pick like any other.
 
-import { h, add, clear, button, modal, spinner, refusalWords } from "./ui.js";
+import { h, add, clear, modal, spinner, refusalWords } from "./ui.js";
 import { api } from "./api.js";
 import { jobHref } from "./views/shots.js";
 import { dropBox } from "./views/assets.js";

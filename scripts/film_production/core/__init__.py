@@ -12,6 +12,8 @@ It never imports fp: a paid take is not lost when the ledger, or fp itself, does
                        the sha1 of a file, and those remembered for what is only shown
     requests_store.py  a paid request, jobs/<job>/take_N.json: its reader, its writer, its states
     money.py           what is spent: the ledger, the paid requests beside it, the take log
+    kinds.py           the words of the platform: every kind of thing, its states, its fields, what can be done with it
+    standing.py        the state each thing of a ledger is in, what is missing, what comes next
     model.py           the film's objects over the ledger's data: scene, shot, job, cast, place; who made each property; their brief
     cut.py             takes: which is picked, which job carries a shot, what stands, what a file holds and where it lies
     paid_model.py      the contract of a paid video model; paid.py lists them

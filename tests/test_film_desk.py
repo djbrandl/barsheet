@@ -363,8 +363,8 @@ def test_project_list_shows_film_projects_and_the_other_folders(desk):
     assert (a["title"], a["scenes"], a["waiting"], a["spend_usd"]) == ("Alpha Film", 1, 1, 1.5)
     assert a["takes"] == {"total": 2, "pending": 1, "approved": 0, "rejected": 1}
     assert a["thumb"] == "/media/alpha/stills/s01/v001/s01_sh010_door.png"      # the stills in use, asked of nobody
-    assert a["next"]["where"] == "s01 take" and a["next"]["waiting_on_director"] is True
-    assert "->" not in a["next"]["what"] and a["next"]["step"] == "step 6/7 pick"
+    assert (a["next"]["act"], a["next"]["key"], a["next"]["step"]) == ("watch", "take:j_a/1", "pick")
+    assert a["next"]["words"].endswith("waits for you") and "j_a" not in a["next"]["words"]
     assert {o["name"]: o["ledger"] for o in body["others"]} == {"plain": "none", "foreign": "other"}
 
 
@@ -487,7 +487,7 @@ def test_project_detail_has_ladders_jobs_waiting_items_and_files(desk):
     assert jobs["j_old"]["on_ladder"] is True                                      # it carries sh005: no other job does
     assert [(w["kind"], w["job"], w["take"]) for w in d["waiting"]] == [("take", "j_a", {"job": "j_a", "n": 1})]
     assert d["waiting"][0]["file"]["url"] == "/media/alpha/jobs/j_a/take_1.mp4"
-    assert d["next"]["waiting_on_director"] is True and d["next"]["what"] == "the director picks j_a take 1"
+    assert (d["next"]["act"], d["next"]["key"], d["next"]["scene"]) == ("watch", "take:j_a/1", "s01")
     assert d["cast"][0]["name"] == "Bronson" and d["cast"][0]["sheet"]["url"] == "/media/alpha/refs/bronson.png"
     assert d["locations"][0]["plate"]["exists"] is True and d["log"] and d["log"][0]["date"] >= d["log"][-1]["date"]
     assert desk.get("/api/projects/nope")[0] == 404 and desk.get("/api/projects/_archive")[0] == 404
@@ -1709,7 +1709,7 @@ def test_timeline_has_the_cut_the_guide_the_animatic_jobs_audio_and_notes(desk, 
     assert [j["id"] for j in t["jobs"] if j["counts"]["total"]] == ["j_b"]                         # j_h's shot has no take
     assert (job["start_s"], job["end_s"], job["duration_s"], job["shots"]) == (0, 8, 8, ["s01_sh010", "sh020"])
     assert job["guide"]["url"] == "/media/beta/jobs/j_b/clip.mp4"
-    assert job["counts"] == {"total": 4, "pending": 2, "approved": 1, "rejected": 1}
+    assert job["counts"] == {"total": 4, "pending": 2, "approved": 1, "rejected": 1, "waits": 1}
     assert job["take"]["n"] == 2 and job["take"]["verdict"] == "approved" and job["take"]["usd"] == 1.5
     assert job["take"]["file"]["url"] == "/media/beta/jobs/j_b/take_2.mp4"
     assert job["newest"]["n"] == 3                                                  # take 4 has no file on disk
@@ -4167,7 +4167,7 @@ def test_a_films_idea_is_kept_noted_discussed_and_waits_for_nobody_in_a_world_of
     touch(beta / "story/f02_story.md", "A platform.\n")
     assert fp.main(["art", str(beta), "film:f02", "story", "add", str(beta / "story/f02_story.md")]) in (0, None)
     p = d.get("/api/projects/beta")[1]
-    assert [(x["kind"], x["film"]) for x in p["waiting"]] == [("take", "f01")] * 2
+    assert [(x["kind"], x["film"]) for x in p["waiting"]] == [("take", "f01")]
     assert next(s for s in p["steps"] if s["key"] == "idea")["films"]["f02"] == {"state": "done", "waiting": 0}
     assert d.get("/api/projects/beta?film=f02")[1]["waiting"] == []
     board = {x["name"]: x for x in d.get("/api/projects")[1]["projects"]}
@@ -4279,8 +4279,8 @@ def test_a_step_passed_without_a_story_or_script_is_skipped_and_done_once_it_has
     def states(fid="f01"):
         return {s["key"]: s["films"][fid]["state"] for s in d.get("/api/projects/beta")[1]["steps"]}
 
-    assert states() == {"idea": "skipped", "script": "skipped", "storyboard": "done", "assets": "ahead",
-                        "shots": "ahead", "pick": "current", "cut": "ahead"}               # takes to pick, no story or script
+    assert states() == {"idea": "skipped", "script": "skipped", "storyboard": "done", "assets": "done",
+                        "shots": "open", "pick": "current", "cut": "ahead"}               # takes to pick, no story or script
     touch(beta / "story_v001.md", "A door.\n")
     assert fp.main(["art", str(beta), "project", "story", "add", str(beta / "story_v001.md")]) in (0, None)
     assert (states()["idea"], states()["script"], states()["pick"]) == ("done", "skipped", "current")
@@ -4298,26 +4298,26 @@ def test_the_desk_shows_one_step_and_marks_no_unfinished_one_done(pdesk):
     def one_step():
         p = d.get("/api/projects/beta?film=f01")[1]
         now = [s["key"] for s in p["steps"] if s["films"]["f01"]["state"] == "current"]
-        assert p["films"][0]["step"] == p["next"]["step"] and now == [p["films"][0]["step_key"]]
+        assert now == [p["next"]["step"]] == [p["films"][0]["step_key"]]
         return {s["key"]: s["films"]["f01"]["state"] for s in p["steps"]}
 
     s = one_step()                                                                       # two takes to pick: they come first
-    assert (s["storyboard"], s["assets"], s["shots"], s["pick"]) == ("done", "ahead", "ahead", "current")
+    assert (s["storyboard"], s["assets"], s["shots"], s["pick"]) == ("done", "done", "open", "current")  # made without the pictures: the film is past them
     for n in ("1", "4"):
         assert fp.main(["take", str(beta), "j_b", n, "reject", "--note", "no"]) in (0, None)
-    s = one_step()                                                                       # the references come next
-    assert (s["storyboard"], s["assets"], s["pick"]) == ("done", "current", "ahead")
+    s = one_step()                                                                       # another take comes next
+    assert (s["storyboard"], s["assets"], s["shots"], s["pick"]) == ("done", "done", "current", "ahead")
     touch(beta / "song_v001.md", "A waltz.\n")
     assert fp.main(["art", str(beta), "project", "song", "add", str(beta / "song_v001.md")]) in (0, None)
     for kind in ("story", "script"):                                                     # written is done, asked of nobody
         touch(beta / f"{kind}_v001.md", "A door.\n")
         assert fp.main(["art", str(beta), "project", kind, "add", str(beta / f"{kind}_v001.md")]) in (0, None)
     s = one_step()
-    assert (s["idea"], s["script"], s["assets"]) == ("done", "done", "current")
+    assert (s["idea"], s["script"], s["shots"]) == ("done", "done", "current")
     assert d.get("/api/projects/beta")[1]["waiting"] == []
 
 
-def test_a_films_next_step_parses_at_idea_script_and_storyboard(pdesk):
+def test_a_films_next_step_at_idea_script_and_storyboard(pdesk):
     d = pdesk
     beta = d.projects / "beta"
     ok(d, {"op": "film.add", "title": "Second"})
@@ -4326,39 +4326,26 @@ def test_a_films_next_step_parses_at_idea_script_and_storyboard(pdesk):
         return d.get("/api/projects/beta?film=f02")[1]["next"]
 
     n = nxt()
-    assert (n["step"], n["where"]) == ("step 1/7 idea", "the idea of Second") and n["what"].startswith("write the story")
+    assert (n["step"], n["act"], n["rung"], n["key"]) == ("idea", "write", "story", "film:f02")
     touch(beta / "story/f02_story.md", "A platform.\n")
     assert fp.main(["art", str(beta), "film:f02", "story", "add", str(beta / "story/f02_story.md")]) in (0, None)
     n = nxt()
-    assert (n["step"], n["where"]) == ("step 2/7 script", "the script of Second") and n["what"].startswith("write the script")
+    assert (n["step"], n["act"], n["rung"], n["key"]) == ("script", "write", "script", "film:f02")
     touch(beta / "story/f02_script.md", "One scene.\n")
     assert fp.main(["art", str(beta), "film:f02", "script", "add", str(beta / "story/f02_script.md")]) in (0, None)
     n = nxt()
-    assert (n["step"], n["where"]) == ("step 3/7 storyboard", "(no scenes) beats") and n["what"] == "add the first scene"
-
-
-def test_the_page_has_words_for_every_next_step():
-    """fp's own next line holds tool commands; the page says the rung's words (ui.js RUNG_TASK), whatever a scene's id is."""
-    data = {"films": [{"id": "f01", "title": "The Final Plan"}]}
-    for where, rung in (("s01 previs (track full)", "previs"), ("draft_plan stills", "stills"), ("film:f01 script", "script"),
-                        ("project story", "story"), ("(no scenes) beats", "beats"),
-                        ("(film f01, all scenes) finish", "finish"), ("s01 prompt (track direct)", "prompt")):
-        n = server.parse_next(f"NEXT: step 1/7 x | {where}: /blender-previs then fp art p s01 add <x>", data)
-        assert n["rung"] == rung, where
-    assert server.parse_next("NEXT: done: every scene is final and the finish gate passed", data)["rung"] is None
-    ui = (server.STATIC / "js" / "ui.js").read_text(encoding="utf-8")
-    told = dict(re.findall(r'^  (\w+): "(.+)",$', ui.split("const RUNG_TASK = {")[1].split("\n};")[0], re.M))
-    assert set(told) == {"story", "script", *fp.LADDER}
-    assert not [x for x in told.values() if re.search(r"(^|\s)/|\bfp\b|<|\.py", x)]
+    assert (n["step"], n["act"], n["rung"], n["key"]) == ("storyboard", "add", "beats", "film:f02")
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's own code; it is not on this machine")
 def test_the_films_headline_says_the_next_step_in_words(tmp_path):
-    """The headline itself (film.js nextOf), run as the page runs it on what the server sends, for every rung."""
-    data = {"films": [{"id": "f01", "title": "The Hall"}]}
-    rungs = ["story", "script", *fp.LADDER]
-    films = [{"next": server.parse_next(f"NEXT: step 1/7 {r.replace('story', 'idea')} | s01 {r}: /blender-previs, then fp art p s01 {r} add <x>", data),
-              "waiting": [], "scenes": scenes} for scenes in ([], [{"id": "s01", "jobs": []}]) for r in rungs]
+    """The headline itself (film.js nextOf), run as the page runs it: every act a need can have has its press and its page."""
+    acts = set(re.findall(r'[nN]eed\([\w"]+, "(\w+)"', (REPO / "scripts/film_production/core/standing.py").read_text(encoding="utf-8")))
+    acts |= {a for a, _ in server.standing.ASKS.values()}
+    assert {"watch", "look", "fetch", "write", "add", "make", "picture", "start", "finish"} <= acts
+    key = {"watch": "take:j1/2", "picture": "cast:Mara", "voice": "cast:Mara", "finish": "film:f01", "write": "scene:s01", "add": "scene:s01", "make": "scene:s01"}
+    films = [{"id": "f01", "next": {"act": a, "rung": r, "key": key.get(a, "job:j1"), "words": "It waits for you", "why": "", "scene": "s01", "film": "f01"},
+              "waiting": [], "scenes": []} for a in sorted(acts) for r in (("story", "script", "beats", "plan", "prompt") if a in ("write", "add") else ("stills",))]
     js = tmp_path / "js"
     shutil.copytree(REPO / "scripts/film_production/desk/static/js", js)
     (js / "package.json").write_text('{"type": "module"}', encoding="utf-8")
@@ -4371,15 +4358,13 @@ def test_the_films_headline_says_the_next_step_in_words(tmp_path):
         get words() { return this.text + this.kids.map((x) => x.words).join(''); } };
       globalThis.document = { createElement: () => new Node(), createElementNS: () => new Node(), createTextNode: (t) => new Node(t) };
       const { nextOf } = await import(FILM);
-      console.log(JSON.stringify(DATA.map((d) => nextOf({ project: 'p', fid: 'f01', ctx: {}, film: { d, run: {} } }).say)));
+      console.log(JSON.stringify(DATA.map((d) => nextOf({ project: 'p', fid: 'f01', ctx: {}, film: { d, run: {} } })).map((x) => [x.say, x.href, x.main.label.words || String(x.main.label)])));
     """.replace("FILM", json.dumps((js / "views/film.js").as_uri())).replace("DATA", json.dumps(films))
     out = subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0, out.stderr
     said = json.loads(out.stdout)
-    assert not [x for x in said if re.search(r"(^|\s)/|\bfp\b|<|\.py|_", x) or not re.fullmatch(r"[a-z].{10,}[a-z]", x)], said
-    bare, told = said[:len(rungs)], said[len(rungs):]                                # a film with no scene yet, and with one
-    assert bare == told and len(set(told)) == len(rungs)
-    assert told[rungs.index("previs")] == "build the pre-vis and its animatic"
+    assert len(said) == len(films) and {x[0] for x in said} == {"It waits for you."}
+    assert not [x for x in said if not x[1].startswith("#/p/p/f/f01") or not re.fullmatch(r"[A-Z][^_<]{3,}", x[2]) or "undefined" in "".join(x)], said
 
 
 def test_the_timeline_falls_back_to_the_films_length_and_affected_takes_a_film(pdesk):

@@ -2,6 +2,8 @@
 // the pictures made to choose from, and a new version of a picture that is there. What each press does is the server's
 // (scripts/film_production/pictures.py); assets.js and views/pictures.js show these blocks in their rows.
 
+import { inWords } from "./names.js";
+import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, button, moreMenu, toast, mediaThumb, openFile, errorText } from "./ui.js";
 import { runOp, fieldForm } from "./form.js";
@@ -12,7 +14,6 @@ import { toastUndo } from "./activity.js";
 const arr = (x) => (Array.isArray(x) ? x : []);
 const MANY = 4;
 const ONE = "Makes it now, on this PC. You can stop it while it runs.";
-const SEVERAL = `Make ${MANY} to choose from`; // one after another; they use the one they like
 const PAID = "Shows what is sent and what it costs. Nothing goes out until you press the price.";
 const routeOf = (model, how) => (firstMaker(model, how) || {}).route;
 const num = (id) => `no. ${parseInt(String(id).slice(1), 10)}`; // c02 as the page says it
@@ -119,7 +120,7 @@ export function makeWanted(ctx, e, { out, model }) {
 /** The by-hand press for an entry without a prompt: the words it copies are written on it first. */
 export function handOwn(ctx, e, { out, model }) {
   let busy = false;
-  return button("Copy prompt and open references", { small: true, title: "Copies the prompt above and opens a folder with its references. Nothing is sent.", onClick: async () => {
+  return button(act("copy_text", "Copy prompt and open references"), { small: true, title: "Copies the prompt above and opens a folder with its references. Nothing is sent.", onClick: async () => {
     if (busy) return;
     busy = true;
     await copied(e.own_words);
@@ -158,7 +159,7 @@ export function madeWith(ctx, e, { out, model }) {
     menu("size", "Size", s.size, now.sizes),
     menu("aspect", "Shape", own.aspect || "", [["", own.aspect ? "the usual shape" : `${s.aspect} (the usual)`], ...now.aspects.map((x) => [x, x])])),
   h("div", { class: "small muted" }, `${s.width} x ${s.height}, ${cents(s.usd)} for one${s.references.length ? `, with ${s.references.length === 1 ? "1 picture" : `${s.references.length} pictures`} sent along` : ""}`),
-  s.blocked.map((x) => h("div", { class: "small amber" }, x)));
+  s.blocked.map((x) => h("div", { class: "small warn" }, x)));
 }
 
 /** What a wanted picture without a prompt would be sent with. */
@@ -169,7 +170,7 @@ export const ownWords = (e) => (e.prompt || !e.own_words ? null
 export function handOnly(ctx, e, { out, model }) {
   let busy = false;
   return h("div", { class: "as-made" }, h("p", { class: "small" }, e.by_hand_only),
-    h("div", { class: "row wrap" }, button("Make it by hand", { small: true, kind: "small primary", title: "Copies the prompt and opens a folder with its source pictures. Nothing is sent.", onClick: async () => {
+    h("div", { class: "row wrap" }, button(act("by_hand", "Make it by hand"), { small: true, kind: "small primary", title: "Copies the prompt and opens a folder with its source pictures. Nothing is sent.", onClick: async () => {
       if (busy) return;
       busy = true;
       await copied(e.sent || e.own_words || "");
@@ -196,7 +197,7 @@ function useAsSheet(ctx, e, { out, model }) {
   if (p.in_use) return h("div", { class: "small muted" }, `It is ${name}'s picture now.`);
   if (p.locked) return h("div", { class: "small muted" }, `${name} is locked, so the picture stays as it is.`);
   let busy = false;
-  return button(`Use it as ${name}'s picture`, { small: true, kind: "small primary", onClick: async () => {
+  return button(act("use", `Use as ${name}'s picture`), { small: true, kind: "small primary", onClick: async () => {
     if (busy) return;
     busy = true;
     const res = await runOp(ctx.project, { op: "cast.set", name, sheet: e.path }, { host: out, model });
@@ -226,7 +227,7 @@ export function choices(ctx, e, { model }) {
   const out = h("div", { class: "fm-out" });
   const files = (rows) => rows.map((c) => c.file).filter((f) => f && f.exists);
   let busy = false;
-  const act = (op, c) => async () => {
+  const pick = (op, c) => async () => {
     if (busy) return;
     busy = true;
     const res = await runOp(ctx.project, { op: `picture.${op}`, id: e.id, pick: c.id }, { host: out, model });
@@ -239,12 +240,12 @@ export function choices(ctx, e, { model }) {
     const there = !!c.file && c.file.exists;
     const presses = c.in_use ? [h("span", { class: "pill" }, "In use")]
       : e.stays ? []
-      : c.removed ? [button("Put back", { small: true, onClick: act("restore", c) })]
-      : [button("Use this one", { small: true, disabled: !there, onClick: act("keep", c) }),
+      : c.removed ? [button(act("put_back"), { small: true, onClick: pick("restore", c) })]
+      : [button(act("use"), { small: true, disabled: !there, onClick: pick("keep", c) }),
         moreMenu(num(c.id), [
-          e.wanted && c.like && there ? [`${MANY} variations of this one`, () => start(ctx, e.id, `variations of ${num(c.id)}`, c.mark, { n: MANY, like: c.id })] : null,
+          e.wanted && c.like && there ? [act("start", `${MANY} variations of this one`), () => start(ctx, e.id, `variations of ${num(c.id)}`, c.mark, { n: MANY, like: c.id })] : null,
           there ? reviewItem(ctx, `library:${e.id}`, `${num(c.id)} for ${e.id}`, c.file.path) : null,
-          ["Remove", act("remove", c)]])];
+          [act("remove"), pick("remove", c)]])];
     return h("div", { class: "as-choice", dataset: { pick: c.id } },
       mediaThumb(c.file || { exists: false, kind: "image", name: c.id }, { shape: "as-choice-thumb", onClick: there ? () => openFile(c.file, ctx.project, files(rows)) : undefined }),
       h("div", { class: "small", title: c.seed === null || c.seed === undefined ? "" : `seed ${c.seed}` }, num(c.id).replace("no", "No"), c.label ? `: ${c.label}` : "", c.from ? h("span", { class: "muted" }, `, made from ${num(c.from)}`) : null),
@@ -257,7 +258,7 @@ export function choices(ctx, e, { model }) {
   const folded = (words, rows) => (rows.length ? h("details", {}, h("summary", { class: "small" }, `${words} (${rows.length})`), grid(rows)) : null);
   return h("div", { class: "as-made" },
     e.wanted ? [h("div", { class: "fm-sub" }, `To choose from (${open.length})`), open.length ? grid(open) : h("p", { class: "small faint" }, "All are removed."), folded("Removed", off)]
-      : [e.stays ? h("p", { class: "small muted" }, `A take of ${e.stays} was made with this picture, so it stays. "Another take of this one" makes a new one.`) : null,
+      : [e.stays ? h("p", { class: "small muted" }, `A take of ${inWords(`job:${e.stays}`)} was made with this picture, so it stays. "Another like this" makes a new one.`) : null,
         others || off.length ? h("details", {}, h("summary", { class: "small" }, others ? `${others} ${others === 1 ? "other" : "others"} ${e.stays ? "made with it" : "to choose from"}` : `Removed (${off.length})`), grid([...open, ...off])) : null],
     out);
 }

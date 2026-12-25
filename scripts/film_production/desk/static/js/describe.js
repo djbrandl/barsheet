@@ -2,8 +2,9 @@
 // puts the picture into words, or, for a style, the art style of its example picture (the ordinary review panel: its press is what uploads); the words stand beside the ones the entry
 // has now and can be changed; one press saves them in their place, as the entry's form would, closes, and offers Undo.
 
+import { act } from "./icons.js";
 import { api } from "./api.js";
-import { h, add, clear, fmt, button, errorText, modal, toast } from "./ui.js";
+import { h, add, clear, fmt, button, errorText, modal, toast, Told } from "./ui.js";
 import { refusalView } from "./form.js";
 import { reviewPanel } from "./reviewpanel.js";
 
@@ -69,9 +70,9 @@ export async function openDescribe(ctx, kind, name) {
   const picture = h("div", {});
   const notes = h("p", { class: "small" });
   const now = h("div", { class: "small ds-now" });
-  const why = h("div", { class: "small amber", attrs: { role: "status" } });
+  const why = h("div", { class: "small warn", attrs: { role: "status" } });
   const step = h("div", {});
-  const lost = h("div", { class: "small amber", attrs: { role: "status" } });
+  const lost = h("div", { class: "small warn", attrs: { role: "status" } });
   const S = { shown: "", panel: null, again: null, url: "", about: "", tell: null, busy: false };
 
   async function use(words, out) {
@@ -85,7 +86,7 @@ export async function openDescribe(ctx, kind, name) {
       const about = async () => (arr((await api.model(ctx.project))[K.list]).find((e) => e[K.id] === name) || {})[at];
       const host = document.createElement("span");
       add(host, `${label}: ${isStyle ? "its words are" : "the description is"} saved. `);
-      if (n) host.appendChild(button("Undo", { small: true, onClick: () => { host.closest(".toast")?.remove(); undo(ctx, { n, words: saved, label, about }); } }));
+      if (n) host.appendChild(button(act("undo"), { small: true, onClick: () => { host.closest(".toast")?.remove(); undo(ctx, { n, words: saved, label, about }); } }));
       toast(host, "info", UNDO_MS);
       await ctx.refreshAll().catch(() => {});
     } catch (e) {
@@ -99,11 +100,11 @@ export async function openDescribe(ctx, kind, name) {
     words.value = read.words;
     const out = h("div", {});
     const said = h("div", { class: "small", attrs: { role: "status" } });
-    const go = button("Use these words", { kind: "primary small", onClick: () => use(words, out) });
+    const go = button(act("accept", "Use these words"), { kind: "primary small", onClick: () => use(words, out) });
     S.tell = () => {
       const f = fits(words.value, S.about, K.max);
       if (said.textContent !== f.words) said.textContent = f.words;
-      said.classList.toggle("amber", f.hold);
+      said.classList.toggle("warn", f.hold);
       said.classList.toggle("muted", !f.hold);
       go.disabled = f.hold;
     };
@@ -112,7 +113,7 @@ export async function openDescribe(ctx, kind, name) {
     add(step,
       h("div", { class: "small muted" }, `Written by Gemini${read.date ? `, ${fmt.datetime(read.date)}` : ""}. Change what you like.`),
       words, said, h("div", { class: "row wrap" }, go,
-        button("Have it described again", { small: true, kind: "small ghost", title: "Lists what would go first", onClick: () => { S.again = read.id; look(); } })), out);
+        button(act("describe", "Have it described again"), { small: true, kind: "small ghost", title: "Lists what would go first", onClick: () => { S.again = read.id; look(); } })), out);
   }
 
   async function look() {
@@ -126,7 +127,7 @@ export async function openDescribe(ctx, kind, name) {
         const shown = k && find(await reading, "library", arr(k.refs)[0]);
         entry = k && { ...k, picture: shown && shown.file };
         if (k) [key, label] = [`library:${arr(k.refs)[0]}`, `The style ${k.title}`];
-        if (k && !shown) throw new Error("The style has no example picture. Edit adds one.");
+        if (k && !shown) throw new Told("The style has no example picture. Edit adds one.");
       }
       const [model, d] = await Promise.all([reading, api.reviews(ctx.project, key)]);
       if (!isStyle) entry = arr(model && model[K.list]).find((e) => e[K.id] === name);
@@ -182,4 +183,4 @@ export async function openDescribe(ctx, kind, name) {
 }
 
 /** Its row in the item's More. */
-export const describeItem = (ctx, kind, name) => ["Describe this picture", () => openDescribe(ctx, kind, name)];
+export const describeItem = (ctx, kind, name) => [act("describe"), () => openDescribe(ctx, kind, name)];

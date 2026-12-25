@@ -1,6 +1,7 @@
 // A world as one archive, and what was kept before each removal: the Backup section of the world page, and the dialog
 // that opens an archive as a new world (from there and from the list of worlds).
 
+import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, button, field, modal, spinner, emptyState, errorText, toast } from "./ui.js";
 import { refusalView } from "./form.js";
@@ -47,7 +48,7 @@ export function backupBody(ctx) {
     add(clear(el),
       h("p", { class: "small muted wd-note" }, `One file with this world's folder in it${now ? `: ${files(now.files)}, ${fmt.bytes(now.bytes)} when this page was opened` : ""}. It is kept in the platform's folder, under ${d.folder}, which holds ${d.bytes ? fmt.bytes(d.bytes) : "nothing"} now. For a second disk, copy it from there. An archive holds everything in the world, its session notes too: keep it as private as they are.`),
       h("div", { class: "row wrap" },
-        button(busy ? "Saving the archive..." : "Save an archive", { kind: "small primary", disabled: busy, onClick: () => run(d) }),
+        button(act("export", busy ? "Saving the archive..." : "Save an archive"), { kind: "small primary", disabled: busy, onClick: () => run(d) }),
         busy ? h("span", { class: "small muted" }, spinner(), " You can go on working; a run or a conversation in this world waits.") : null),
       busy || !now ? null : h("p", { class: "small muted wd-note" }, `Time to save one: ${now.time}.`),
       h("div", { class: "fm-out", attrs: { role: "status" } }, busy ? null : said.get(project)),
@@ -85,7 +86,7 @@ export function backupBody(ctx) {
 function leftOut(list) {
   const rows = arr(list);
   if (!rows.length) return null;
-  const line = (x) => h("div", { class: "small amber" }, `Not in it: ${x.path} (${x.why})`);
+  const line = (x) => h("div", { class: "small warn" }, `Not in it: ${x.path} (${x.why})`);
   return h("div", {}, rows.slice(0, SHOWN).map(line),
     rows.length > SHOWN ? h("details", { class: "small" }, h("summary", {}, `${rows.length - SHOWN} more`), rows.slice(SHOWN).map(line)) : null);
 }
@@ -96,7 +97,7 @@ function archiveRow(ctx, a) {
       h("b", {}, a.error ? a.file : `Saved ${fmt.datetime(a.saved)}`),
       h("span", { class: "small muted" }, a.error || `${files(a.files)}, ${fmt.bytes(a.bytes)} · ${a.file.split("/").pop()}`),
       leftOut(a.left_out)),
-    a.error ? null : h("div", { class: "fl-row-acts" }, button("Open as a new world", { small: true, onClick: () => openArchive(ctx(), a) })));
+    a.error ? null : h("div", { class: "fl-row-acts" }, button(act("copy", "Open as a new world"), { small: true, onClick: () => openArchive(ctx(), a) })));
 }
 
 /** How long what was removed is kept, in words; `days` 0 is for good, null could not be read. */
@@ -119,10 +120,10 @@ function removedRow(ctx, r) {
       h("span", { class: "small muted" }, [WHO[r.by], r.at ? fmt.datetime(r.at) : "", kept.length ? `${files(kept.length)} and the ledger, ${fmt.bytes(r.bytes)}` : `the ledger, ${fmt.bytes(r.bytes)}`, goesWords(r.goes)].filter(Boolean).join(" · ")),
       stay.length ? h("span", { class: "small muted" }, `Still in the world's folder: ${stay.map((f) => f.path).join(", ")}`) : null,
       kept.map((f) => leftOut(f.left_out)),
-      gone.map((f) => h("span", { class: "small amber" }, `Not kept: ${f.path} (${f.why})`))),
+      gone.map((f) => h("span", { class: "small warn" }, `Not kept: ${f.path} (${f.why})`))),
     r.change === null ? null : h("div", { class: "fl-row-acts" }, r.undone
       ? h("span", { class: "pill none" }, "put back")
-      : button("Put back", { small: true, title: "See what goes back first", onClick: () => openUndo(ctx(), { n: r.change, item: "project", label: r.said[0] }) })));
+      : button(act("put_back"), { small: true, title: "See what goes back first", onClick: () => openUndo(ctx(), { n: r.change, item: "project", label: r.said[0] }) })));
 }
 
 /** Open an archive as a new world: `chosen` one, or one picked from every archive there is. */
@@ -140,7 +141,7 @@ export async function openArchive(ctx, chosen = null) {
   }
   const good = list.filter((a) => !a.error);
   const where = folder ? h("p", { class: "small muted" }, `An archive from another disk or PC: put its file in the folder ${folder}, in the platform's folder, then open this again.`) : null;
-  const broken = list.filter((a) => a.error).map((a) => h("p", { class: "small amber" }, `${a.file}: ${a.error}`));
+  const broken = list.filter((a) => a.error).map((a) => h("p", { class: "small warn" }, `${a.file}: ${a.error}`));
   if (!good.length) {
     modal({ title: "Open an archive", body: [emptyState("There is no archive yet. A world's page saves one, under Backup."), broken, where] });
     return;
@@ -193,7 +194,7 @@ export async function openArchive(ctx, chosen = null) {
       field("Folder name of the new world", name, "The title stays the saved one; change it in the world's settings."),
       out, broken, where,
     ],
-    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Open it", kind: "primary", onClick: () => submit() }],
+    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("open", "Open it"), kind: "primary", onClick: () => submit() }],
   });
   name.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
 }

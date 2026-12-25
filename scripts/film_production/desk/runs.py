@@ -114,13 +114,12 @@ LOCAL_IN_PANEL = "a local render cannot be started from the Claude panel: the di
 REVIEW_IN_PANEL = "a review is started by the director, from the item's Review with Gemini button"
 LOCAL_END = {  # h3_run.py's exit meanings, one sentence each
     "done": "The render finished. The take waits on Pick.",
-    "refused": "h3_run refused the render; nothing was started.",
-    "failed": "The render failed or handed over no take; nothing was registered.",
-    "unregistered": "The take was rendered but the ledger did not register it; the run log says how to register it "
-                    "by hand.",
-    "error": "h3_run could not read the job or the ledger; nothing was started.",
+    "refused": "Not started: something stands in its way.",
+    "failed": "The render ended without a video. No take was made.",
+    "unregistered": "The video was made but did not become a take. It is in the run's folder: Use my own video brings it in.",
+    "error": "Not started: the run could not be read.",
     "stopped": "You stopped the render; no take was made.",
-    "unknown": "The render ended without a final line; the run log and the job's takes say what happened.",
+    "unknown": "The render ended without saying how. Look at the run's takes: one may be there.",
 }
 # what a blocker of review_run.py says to someone at a command line, left out on the desk
 RUN_HINT = re.compile(r" \(or give --[\w-]+\)|:? (?:shorten the prompt or )?name one (?:file )?with --file$")
@@ -131,6 +130,26 @@ def sentence(text: str) -> str:
     return f"{text[:1].upper()}{text[1:]}."
 
 
+# why a render did not go, as its tool says it, in the director's words with what to do about it
+REASONS = ((re.compile(r"ComfyUI (?:is not reachable|does not answer)", re.I), "ComfyUI is not running on this PC. Start ComfyUI, then start this again."),
+           (re.compile(r"queue is not empty", re.I), "ComfyUI is working on something else now. Start this again when that is done."),
+           (re.compile(r"could not be started", re.I), "the program that renders could not be opened on this PC. Tools and keys, under Settings, says what is missing."))
+
+
+def reason(state: str, said: str | None, end: dict) -> str:
+    """How a render on this PC ended, with its cause when the tool gave one."""
+    if state not in ("refused", "failed") or not said:
+        return end[state]
+    lead = "Not started" if state == "refused" else "No take was made"
+    known = next((words for rx, words in REASONS if rx.search(said)), None)
+    if known:
+        return f"{lead}: {known}"
+    if state == "failed":
+        return end[state]
+    why = re.sub(r"^refused: ", "", said)
+    return f"{lead}: {re.sub(r' \(and [0-9]+ more above\)$', '', why).split('; ')[0].strip().rstrip('.')}."
+
+
 REVIEW_END = {  # review_run.py's exit meanings, one sentence each
     "done": "Gemini's report is in.",
     "refused": "Nothing was sent.",
@@ -138,12 +157,12 @@ REVIEW_END = {  # review_run.py's exit meanings, one sentence each
     "signin": "Gemini's tool is not signed in on this PC. Run agy once and sign in, then send it again.",
     "quota": "Gemini says the plan's allowance is used up for now. Send it again later.",
     "turned": "Gemini turned it away for the moment. That does not mean the plan is used up: send it again in a few minutes.",
-    "unregistered": "The report was written but not registered; the run log says how to register it by hand.",
+    "unregistered": "The report was written but could not be kept with the item. Send it again.",
     "credits": "The reviewer tool reports that it used AI credits, which cost money past the plan. Turn off Use AI Credits "
                "in its settings (run agy, then /settings) before the next review.",
-    "error": "review_run could not read the item or the ledger; nothing was sent.",
+    "error": "Nothing was sent: the item could not be read.",
     "stopped": "You stopped the review; no report was kept. What Gemini's tool had by then may have been uploaded.",
-    "unknown": "The review ended without a final line; the run log says what happened.",
+    "unknown": "The review ended without saying how. Send it again when you want its facts.",
 }
 # The local still (still_run.py: one wanted picture on ComfyUI): the render slot, as the local H3 render.
 STILL_IN_PANEL = "a picture cannot be made from the Claude panel: the director starts it on the desk"
@@ -155,8 +174,8 @@ STILL_END = {  # still_run.py's exit meanings, one sentence each
     "stopped": "The picture was stopped; nothing changed.",
     "unregistered": "The picture was made but the library did not take it; it is in the references folder, and Assets lists "
                     "it under Loose files.",
-    "error": "still_run could not read the entry or the ledger; nothing was started.",
-    "unknown": "The run ended without a final line; the run log and the library say what happened.",
+    "error": "Not started: the picture's entry could not be read.",
+    "unknown": "It ended without saying how. Look in the library: the picture may be there.",
 }
 LOCAL_EXIT = STILL_EXIT = {0: "done", 1: "error", 2: "error", 3: "refused", 4: "failed", 5: "unregistered", 6: "stopped"}
 REVIEW_EXIT = {0: "done", 1: "error", 2: "error", 3: "refused", 4: "failed", 5: "signin", 6: "quota", 7: "unregistered",
@@ -174,9 +193,9 @@ VOICE_END = {  # voice_run.py's exit meanings, one sentence each
     "done": "Every line was spoken and placed on the scene.",
     "refused": "The voice run was refused; nothing was sent.",
     "failed": "A request failed; the lines made before it stay placed.",
-    "unregistered": "A file was made but the ledger did not place it; the run log says how to place it by hand.",
-    "error": "voice_run could not read the scene or the ledger; nothing was sent.",
-    "unknown": "The voice run ended without a final line; the run log and the scene's sounds say what happened.",
+    "unregistered": "A sound was made but not placed on the scene. It is in the scene's audio folder.",
+    "error": "Nothing was sent: the scene could not be read.",
+    "unknown": "It ended without saying how. Look at the scene's sounds: some may be there.",
 }
 VOICE_EXIT = {0: "done", 1: "error", 2: "error", 3: "refused", 4: "failed", 5: "unregistered"}
 VOICES_TIMEOUT_S = 600  # voices --go: the voices list page by page and the subscription, 120 s a request at most
@@ -3095,7 +3114,7 @@ class RunManager:
             log.error("%s: the %s tool refused the desk's arguments (%s): %s", run["project"], run["kind"], run["log"],
                       text.strip()[-2000:])
             state, said, report = "error", None, None
-        ended = {"state": state, "exit": code, "ended": utc(), "outcome": TOOL_FAULT if fault else k["end"][state],
+        ended = {"state": state, "exit": code, "ended": utc(), "outcome": TOOL_FAULT if fault else reason(state, said, k["end"]) if run["kind"] in ("local", "still") else k["end"][state],
                  "said": said.removeprefix("error: ") if said else None,
                  "report": report if run["kind"] == "review" else None}
         end = next((x[len("end: "):] for x in reversed(clean) if x.startswith("end: ")), None)

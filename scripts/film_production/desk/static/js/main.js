@@ -8,10 +8,11 @@
 // selection is film/<job:jid | scene:sid>). The older addresses (text, refs, story, takes, timeline, editor, film)
 // are sent on to their new homes.
 
+import { STEP_STATES } from "./schema.js";
 import { namePaid } from "./words.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, toast, errorText, button, closeOverlays, overlayOpen, openFile } from "./ui.js";
-import { icon } from "./icons.js";
+import { act, icon } from "./icons.js";
 import { setReviewStarter } from "./form.js";
 import { STEPS, STEP_LABELS, stepHref, pieceHref, spendHref, runningHref, QUEUE_HREF } from "./nav.js";
 import { bindKeys } from "./keys.js";
@@ -19,8 +20,7 @@ import { openJump } from "./jump.js";
 import { openUndo } from "./activity.js";
 import { notice, noticesOn, setNotices } from "./notices.js";
 import { setNames, setScene, say } from "./names.js";
-import { setBar, note, leaveNote } from "./bar.js";
-import { crumbs, onPath } from "./path.js";
+import { setBar, leaveNote } from "./bar.js";
 import board, { newProject } from "./views/board.js";
 import film from "./views/film.js";
 import world, { openFilmAdd, spentWords, overBudget, showSpend } from "./views/world.js";
@@ -36,7 +36,7 @@ import shots from "./views/shots.js";
 import pick from "./views/pick.js";
 import cut from "./views/cut.js";
 import { mountPanel, PLATFORM_SPACE } from "./claude.js";
-import { loadFilm, lampsOf } from "./filmdata.js";
+import { readFilm } from "./filmdata.js";
 import { sceneView } from "./sceneview.js";
 import { placeIn, stand, see, placeOf, placeHref, itemAt, carrierOf } from "./place.js";
 import { openJobAdd, openSceneAdd } from "./forms.js";
@@ -313,11 +313,18 @@ async function route() {
     setNames(data.names);
     panel.retitle();
   }
+  const sort = looking();
+  for (const m of topMenus) m.open = false; // another page: a menu left open is of the one before
   state.tab = r.tab;
+  if (sort !== looking() || landed === null) foldDock();
   state.params = r.params;
   if (r.film && IN_SCENE.includes(r.tab)) {
     const at = placeOf(r.tab, r.params, sceneRows(), placeIn(r.project, r.film));
-    if (at) stand(r.project, r.film, at);
+    if (at) {
+      stand(r.project, r.film, at);
+      if (at.shot && r.tab === "storyboard") state.params = [at.scene, at.shot];
+    }
+    else if (!here().scene && !["shots", "pick"].includes(r.tab) && sceneRows().length) stand(r.project, r.film, { scene: sceneRows()[0].id }); // the first scene is the one a page opens on
     else if (!r.params.length) state.params = [itemAt(r.tab, placeIn(r.project, r.film))].filter(Boolean); // no place named: where they stood
   }
   state.take = null;
@@ -338,7 +345,6 @@ async function route() {
     els.view.classList.remove("framed");
     els.view.scrollTop = 0;
     setBar(null);
-    onPath([]);
     setFocus(defaultFocus());
     try {
       await module.mount(els.view, ctx());
@@ -464,7 +470,6 @@ async function refreshProject() {
   if (panel) panel.retitle();
   renderTop();
   renderHead();
-  renderPath();
   refreshProjects().catch(() => {});
   return data;
 }
@@ -484,7 +489,7 @@ async function poll() {
   polling = true;
   try {
     const name = state.project;
-    const { rev, run, still } = await api.rev(name);
+    const { rev, run, still, live } = await api.rev(name);
     if (name !== state.project) return;
     if (Boolean(run) !== state.run || Boolean(still) !== state.still) {
       if (state.run && !run) notice(state.still ? "The pictures are made" : "A run has ended", worldTitle(), "#/waiting");
@@ -500,8 +505,9 @@ async function poll() {
       }
       state.runChanged = false;
     }
-    if (state.data && rev !== state.data.rev) {
+    if (state.data && (rev !== state.data.rev || live !== state.data.live)) { // live: what runs, failed or came, which the ledger does not say
       await refreshProject();
+      renderHead(true);
       await updateView();
     }
   } catch {
@@ -594,7 +600,7 @@ function topMenu(label, ariaLabel, items, { title = "" } = {}) {
       for (const other of topMenus) if (other !== menu) other.open = false;
       const first = menu.querySelector(".top-menu-item.on") || menu.querySelector(".top-menu-item");
       if (first) first.focus();
-    }
+    } else if (topWaits) setTimeout(renderTop, 0);
   });
   menu.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && menu.open) {
@@ -684,22 +690,18 @@ function filmMenu() {
 }
 
 // skipped: the film went past this step without a version of it; it blocks nothing
-const STATE_WORDS = { done: "done", current: "current step", ahead: "", skipped: "none yet" };
-const STATE_MARKS = ["done", "current", "skipped"];
-
 /** The steps of the open film: each one's state from the project read (done, current, skipped, waiting on the director). */
 function stepNav() {
   const d = state.data;
   const fid = state.film;
   const byKey = new Map((d && Array.isArray(d.steps) ? d.steps : []).map((s) => [s.key, s]));
-  const ff = filmFacts();
   const link = (key) => {
     const st = key === "film" ? null : (byKey.get(key) || {}).films;
     const mine = st && st[fid] ? st[fid] : null;
     const waiting = (mine && mine.waiting) || 0; // counted once, on the step where it is settled
     const s = mine ? mine.state : null;
     const here = (key === "film" ? "" : key) === state.tab;
-    const words = [STEP_LABELS[key], s ? STATE_WORDS[s] : "", waiting ? `${waiting} waiting on you` : ""].filter(Boolean);
+    const words = [STEP_LABELS[key], (STEP_STATES[s] || {}).words, waiting ? `${waiting} waiting on you` : ""].filter(Boolean);
     return h("a", {
       class: `top-step${s ? ` ${s}` : ""}`,
       href: IN_SCENE.includes(key) ? placeHref(state.project, fid, key) : stepHref(state.project, fid, key === "film" ? "" : key),
@@ -708,7 +710,7 @@ function stepNav() {
     },
     icon(key),
     STEP_LABELS[key],
-    STATE_MARKS.includes(s) ? h("span", { class: `top-step-mark ${s}`, attrs: { "aria-hidden": "true" } }) : null,
+    STEP_STATES[s] && s !== "ahead" ? h("span", { class: `top-step-mark ${s}`, attrs: { "aria-hidden": "true" } }, STEP_STATES[s].icon ? icon(STEP_STATES[s].icon) : null) : null,
     waiting ? h("span", { class: "top-step-wait", attrs: { "aria-hidden": "true" } }, String(waiting)) : null);
   };
   return h("nav", { class: "top-nav", attrs: { "aria-label": "Steps of the film" } }, ["film", ...STEPS].map(link));
@@ -734,16 +736,22 @@ function settingsMenu() {
   return menu;
 }
 
-/** The way to what needs the director, on every page; how much there is in every world, but on a film's pages, whose Pick step counts its own. */
+/** The way to what needs the director, on every page, with how much there is in every world. */
 function waitingLink() {
   const n = ((state.projects && state.projects.projects) || []).reduce((sum, p) => sum + (p.waiting || 0), 0);
-  return h("a", { class: "top-platform top-waiting", href: "#/waiting", title: "Takes to pick, runs that failed, and what fell behind a change", attrs: { "aria-label": n && !state.film ? `For you: ${n}` : "For you", ...(state.tab === "waiting" ? { "aria-current": "page" } : {}) } },
-    n && !state.film ? h("b", { attrs: { "aria-hidden": "true" } }, String(n)) : null, "For you");
+  return h("a", { class: "top-platform top-waiting", href: "#/waiting", title: "Takes to pick, runs that failed, and what fell behind a change", attrs: { "aria-label": n ? `For you: ${n}` : "For you", ...(state.tab === "waiting" ? { "aria-current": "page" } : {}) } },
+    icon("bell"), "For you", n ? h("b", { attrs: { "aria-hidden": "true" } }, String(n)) : null);
 }
 
 let dockToggle = null;
 
+let topWaits = false; // it was to be drawn again while one of its menus was open: that is done when the menu shuts
+
 function renderTop() {
+  if (topMenus.some((m) => m.open)) return void (topWaits = true);
+  topWaits = false;
+  const at = document.activeElement;
+  const held = els.top.contains(at) ? at.getAttribute("href") || at.textContent : null;
   topMenus.length = 0;
   clear(els.top);
   const d = state.project ? state.data : null;
@@ -754,7 +762,7 @@ function renderTop() {
   const unpriced = ff && ff.spend ? ff.spend.unpriced : d && d.spend ? d.spend.unpriced : 0;
   const space = state.project || state.tab === "platform";
   const open = narrow.matches ? document.body.classList.contains("sheet-open") : !document.body.classList.contains("dock-closed");
-  dockToggle = space ? button(narrow.matches || !open ? "Chat" : "Hide chat", { kind: "ghost small", onClick: () => setDock(!open) }) : null;
+  dockToggle = space ? button(act(narrow.matches || !open ? "show_chat" : "hide_chat"), { kind: "ghost small", onClick: () => setDock(!open) }) : null;
   if (dockToggle) {
     dockToggle.setAttribute("aria-expanded", open ? "true" : "false");
     dockToggle.setAttribute("aria-controls", "dock");
@@ -774,6 +782,8 @@ function renderTop() {
       waitingLink(),
       settingsMenu(),
       dockToggle));
+  const again = held && [...els.top.querySelectorAll("a, button, summary")].find((x) => (x.getAttribute("href") || x.textContent) === held);
+  if (again) again.focus({ preventScroll: true });
   if (panel) panel.repaint(); // the panel may have come or gone
 }
 
@@ -789,15 +799,6 @@ function moveTo(at) {
   renderTop();
   renderHead();
 }
-
-/** Under the scene's rows, or under the top bar: the world, the film and what is open in it. */
-function renderPath() {
-  const el = document.getElementById("path");
-  const ff = filmFacts();
-  const own = state.project && state.data ? [[`World: ${worldTitle()}`, stepHref(state.project, null)], ...(ff ? [[`Film: ${ff.title || ff.id}`, stepHref(state.project, ff.id)]] : [])] : [];
-  crumbs(el, own);
-}
-window.addEventListener("path", renderPath);
 
 /** Runs and Pick say which job, and which take, they show: the place follows when the address left it open. */
 function shown({ job, take }) {
@@ -819,14 +820,12 @@ function buildScene(F) {
   if (at0.scene !== scene.id) stand(name, fid, { scene: scene.id });
   const at = here();
   const jobs = ((F.takes && F.takes.jobs) || []).filter((j) => j.scene === scene.id);
-  const lamps = lampsOf(F);
   const go = (step, item) => navigate(stepHref(name, fid, step, item));
   const addJob = (shotIds) => openJobAdd(ctx(), scene.id, (jid) => go("shots", jid), shotIds);
   // the runs a newer one took over from are out of sight, but not the one that is open, nor while the newer one has no take
   const keep = jobs.some((j) => (j.on_ladder ? !(j.takes || []).length : j.id === at.job));
   return sceneView({
     scenes: board, scene: scene, jobs, at, take: state.take, step: tab, earlier: state.earlier || keep, keep,
-    lampOf: (jid) => lamps.jobs.get(jid) || null, lampOfScene: (sid) => lamps.scenes.get(sid) || null,
     // another scene opens on the same step; the one that is open opens as itself
     onScene: (sid) => (tab === "cut" ? go("cut", sid) : sid === scene.id || tab === "storyboard" ? go("storyboard", sid) : go(tab, `scene:${sid}`)),
     onShot: (s) => {
@@ -841,12 +840,13 @@ function buildScene(F) {
     onAddScene: () => openSceneAdd(ctx(), (sid) => go("storyboard", sid)),
     onTake: (j, n) => navigate(`${stepHref(name, fid, "pick", j.id)}/${n}`),
     onNoShot: (g) => addShot(ctx(), scene, g),
+    onBeatShot: (n) => addShot(ctx(), scene, {}, n),
     // one more at the end of each row: after what is chosen in it, else the last
     more: {
-      Beats: ["+ Beat", "Add a beat to this scene", () => addBeat(ctx(), scene)],
-      Shots: ["+ Shot", at.shot ? "Add a shot after the one that is chosen" : "Add a shot at the end", () => addShot(ctx(), scene, at.shot && scene.shots.some((s) => s.id === at.shot) ? { after: at.shot } : {})],
-      Runs: ["+ Run", "Add a run for this scene's shots", () => addJob()],
-      Takes: ["+ New take", "Opens the run where you start it. Nothing starts yet.", () => newTake(ctx(), jobs, at.job)],
+      beat: ["Beat", "Add a beat to this scene", () => addBeat(ctx(), scene)],
+      shot: ["Shot", at.shot ? "Add a shot after the one that is chosen" : "Add a shot at the end", () => addShot(ctx(), scene, at.shot && scene.shots.some((s) => s.id === at.shot) ? { after: at.shot } : {})],
+      job: ["Run", "Add a run for this scene's shots", () => addJob()],
+      take: ["New take", "Opens the run where you start it. Nothing starts yet.", () => newTake(ctx(), jobs, at.job)],
     },
     onNoRun: (some) => addJob(some.map((s) => s.id)),
     onLoose: () => go("storyboard", scene.id),
@@ -866,7 +866,8 @@ async function renderHead(fresh = false) {
   if (!name || !fid || !state.data || !IN_SCENE.includes(state.tab)) return void clear(els.head);
   let F;
   try {
-    F = await loadFilm(name, state.data, { fresh, film: fid });
+    const reads = readFilm(name, state.data, { fresh, film: fid });
+    F = { board: await reads.board, takes: await reads.takes };
   } catch {
     return;
   }
@@ -891,6 +892,17 @@ function panelShown() {
   return !!state.space && (narrow.matches ? on.contains("sheet-open") : !on.contains("dock-closed"));
 }
 
+// Pick and Cut are for looking: the picture has the room there, and the conversation is a press away. Each sort of page keeps
+// its own choice.
+const looking = () => ["pick", "cut"].includes(state.tab);
+const dockKey = () => (looking() ? `${DOCK_KEY}.look` : DOCK_KEY);
+function foldDock() {
+  if (els.dock.contains(document.activeElement)) return; // they are writing in it
+  let kept = null;
+  try { kept = localStorage.getItem(dockKey()); } catch { /* no storage: as it starts */ }
+  document.body.classList.toggle("dock-closed", kept ? kept === "closed" : looking());
+}
+
 function setDock(open) {
   if (narrow.matches) {
     document.body.classList.toggle("sheet-open", open);
@@ -901,7 +913,7 @@ function setDock(open) {
   }
   document.body.classList.toggle("dock-closed", !open);
   try {
-    localStorage.setItem(DOCK_KEY, open ? "open" : "closed");
+    localStorage.setItem(dockKey(), open ? "open" : "closed");
   } catch {
     // private mode: the choice just does not persist
   }
@@ -1001,11 +1013,6 @@ function mountDockEdge() {
 
 // ----------------------------------------------------------------------------- start
 async function start() {
-  try {
-    if (localStorage.getItem(DOCK_KEY) === "closed") document.body.classList.add("dock-closed");
-  } catch {
-    // no storage: the dock starts open
-  }
   try {
     state.health = await api.health();
     namePaid(state.health);

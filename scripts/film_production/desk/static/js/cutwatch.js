@@ -2,6 +2,7 @@
 // the film (review_run.py joins the approved takes and the laid sound for it and deletes the file after). Under it, each
 // shot's time in the plan against the time it was seen, and what the review lists. Every time is on the film's clock.
 
+import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, button, errorText } from "./ui.js";
 import { reportsBlock } from "./panels.js";
@@ -37,7 +38,7 @@ export function cutWatch(ctx, film, goTo) {
     if (sc) goTo(sc.id, Math.min(t - sc.at_s, sc.length_s));
   };
   const reports = reportsBlock(ctx, `film:${film}`, { title: "Reports on the whole cut", seek: go });
-  const item = ["Have Gemini watch the whole cut", () => openRun(ctx, { kind: "review", item: `film:${film}`, title: "Watch the whole cut with Gemini" })]; // lists what would go to Google first
+  const item = [act("check_gemini", "Have Gemini watch the whole cut"), () => openRun(ctx, { kind: "review", item: `film:${film}`, title: "Watch the whole cut with Gemini" })]; // lists what would go to Google first
 
   const row = (s) => {
     const off = offWords(s);
@@ -54,14 +55,14 @@ export function cutWatch(ctx, film, goTo) {
     const r = data.report;
     const shots = arr(data.shots);
     add(clear(host),
-      r ? h("p", { class: `small ${r.changed || !r.verified ? "amber" : "muted"}` }, [
+      r ? h("p", { class: `small ${r.changed || !r.verified ? "warn" : "muted"}` }, [
         `Seen: Gemini's times, ${fmt.datetime(r.date) || r.date}.`,
         r.changed ? " The cut or its plan changed since, so these times are of an earlier cut." : "",
         r.verified ? "" : " That report is not verified as having read the file, so its times are left out."].join("")) : null,
       r && shots.length ? h("table", { class: "wd-spend tl-times" },
         h("thead", {}, h("tr", {}, ["Shot", "Planned", "In the cut", "Seen", "Against the plan"].map((c) => h("th", { attrs: { scope: "col" } }, c)))),
         h("tbody", {}, shots.map(row))) : null,
-      r && arr(data.left_out).length ? [h("div", { class: "small amber" }, "Left out of the cut:"), h("ul", { class: "small" }, data.left_out.map((x) => h("li", {}, say(x))))] : null);
+      r && arr(data.left_out).length ? [h("div", { class: "small warn" }, "Left out of the cut:"), h("ul", { class: "small" }, data.left_out.map((x) => h("li", {}, say(x))))] : null);
     el.hidden = !r;
   }
 

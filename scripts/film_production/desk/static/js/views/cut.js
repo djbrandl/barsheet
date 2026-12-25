@@ -12,12 +12,12 @@
 import { api } from "../api.js";
 import { stepHref } from "../nav.js";
 import { refusalView } from "../form.js";
-import { h, add, clear, fmt, button, field, emptyState, spinner, toast, attempt, modal, promptDialog, errorText, isTyping } from "../ui.js";
-import { relabel } from "../icons.js";
+import { h, add, clear, fmt, button, field, emptyState, spinner, toast, attempt, modal, promptDialog, errorText, isTyping, Told } from "../ui.js";
+import { act, sign, face, relabel } from "../icons.js";
 import { activityItem } from "../activity.js";
 import { setBar, afterSave, note } from "../bar.js";
-import { onPath } from "../path.js";
-import { redraw, props, links, chip, plainHead } from "../thing.js";
+import { redraw, props, links, refList, plainHead } from "../thing.js";
+import { ref, isIn, mark, stateSays, fieldOf } from "../kinds.js";
 import { titleOf, shortTitle, known, say } from "../names.js";
 import { sizeWords } from "../words.js";
 import { cutWatch } from "../cutwatch.js";
@@ -66,13 +66,8 @@ function playable(file, kind) {
   return !!file && typeof file === "object" && file.exists === true && !!file.url && file.kind === kind;
 }
 
-function verdictClass(v) {
-  const s = str(v).toLowerCase();
-  if (s.startsWith("approv")) return "approved";
-  if (s.startsWith("reject")) return "rejected";
-  if (s === "" || s === "pending") return "pending";
-  return "none";
-}
+/** Whether a take stands in for the one that is not picked yet. */
+const unpicked = (job, take) => isIn(`take:${job}/${take.n}`, "waits", "not_picked");
 
 function versionWord(v) {
   const s = str(v).replace(/^v/i, "");
@@ -165,7 +160,7 @@ function normalize(raw) {
       const c = j.counts && typeof j.counts === "object" ? j.counts : {};
       return sp && {
         id: str(j.id), ...sp, take: takeOf(j.take), newest: takeOf(j.newest),
-        counts: { total: num(c.total), pending: num(c.pending), approved: num(c.approved), rejected: num(c.rejected) },
+        counts: { total: num(c.total), pending: num(c.waits), approved: num(c.approved), rejected: num(c.rejected) },
       };
     }).filter(Boolean),
     cut: pieces(d.cut),
@@ -191,10 +186,10 @@ function normalize(raw) {
     waits to be picked stands where none is picked. lens: Map file url -> seconds, of the files that were read. */
 function takesLaid(D, mode, lens) {
   const has = (p) => p.take && playable(p.take.file, "video");
-  const laid = (mode === "cut" ? D.cut : D.newest).filter(has).map((p) => ({ ...p, waits: verdictClass(p.take.verdict) === "pending" }));
+  const laid = (mode === "cut" ? D.cut : D.newest).filter(has).map((p) => ({ ...p, waits: unpicked(p.job, p.take) }));
   if (mode === "cut") {
     for (const p of D.newest.filter(has)) {
-      if (verdictClass(p.take.verdict) !== "pending") continue;
+      if (!unpicked(p.job, p.take)) continue;
       let free = [[p.start, p.end]];
       for (const x of laid) free = free.flatMap(([a, b]) => [[a, Math.min(b, x.start)], [Math.max(a, x.end), b]]).filter(([a, b]) => b - a > 1e-3);
       for (const [a, b] of free) laid.push({ ...p, start: a, end: b, in: p.in + (a - p.start), waits: true });
@@ -596,7 +591,7 @@ function paint(mine) {
   const t = Math.min(clockNow(E), D.length);
   setText(els.tc, fmt.tc(t));
   setText(els.barBeat, barBeat(D, t));
-  relabel(els.momentBtn, `Tell Claude about ${fmt.tc(t)}`);
+  relabel(els.momentBtn, act("ask", `Tell Claude about ${fmt.tc(t)}`));
   setText(els.now, E.nowText);
   setText(els.msg, E.msg || "");
   els.msg.classList.toggle("red", !!E.msgRed);
@@ -619,7 +614,7 @@ function reflect(mine) {
   const E = mine.eng;
   const D = mine.D;
   if (!els.playBtn || !D) return;
-  relabel(els.playBtn, E.playing ? "Pause" : "Play");
+  relabel(els.playBtn, act(E.playing ? "pause" : "play"));
   els.playBtn.disabled = !(D.length > 0);
   SPEEDS.forEach((r, i) => els.speedBtns[i].setAttribute("aria-pressed", String(r === E.rate)));
   els.source.value = mine.source;
@@ -865,8 +860,7 @@ function noScene(mine) {
   mine.built = false; // the first scene builds the page
   add(clear(mine.root),
     h("div", { class: "col-p" }, emptyState("This film has no scenes yet, so there is nothing to cut.")));
-  onPath([["Cut"]]);
-  setBar({ state: "No scene yet.", main: { label: "Open Storyboard", icon: "storyboard", href: stepHref(mine.project, mine.film, "storyboard") } });
+  setBar({ state: "No scene yet.", main: { label: act("open", "Open Storyboard"), href: stepHref(mine.project, mine.film, "storyboard") } });
 }
 
 function resetForScene(mine) {
@@ -991,20 +985,20 @@ function build(mine) {
   els.monitor = h("div", { class: "tl-monitor" }, va, vb, els.img, els.msg);
   els.now = h("div", { class: "tl-now" });
 
-  els.playBtn = button("Play", { kind: "small tl-playbtn", onClick: () => toggle(mine) });
+  els.playBtn = button(act("play"), { kind: "small tl-playbtn", onClick: () => toggle(mine) });
   els.tc = h("span", { class: "tl-tc mono" });
   els.barBeat = h("span", { class: "tl-barbeat muted small" });
   els.length = h("span", { class: "faint small" });
   els.speedBtns = SPEEDS.map((r) => button(`${r}x`, { small: true, onClick: () => setRate(mine, r) }));
   els.transport = h("div", { class: "row wrap tl-transport" },
     els.playBtn,
-    button("To start", { small: true, onClick: () => seek(mine, 0) }),
-    button("Frame back", { small: true, onClick: () => frameStep(mine, -1) }),
-    button("Frame forward", { small: true, onClick: () => frameStep(mine, 1) }),
+    button(act("to_start", "To start"), { small: true, onClick: () => seek(mine, 0) }),
+    button(act("frame_back"), { small: true, onClick: () => frameStep(mine, -1) }),
+    button(act("frame_forward"), { small: true, onClick: () => frameStep(mine, 1) }),
     els.tc, els.length, els.barBeat);
 
   els.source = h("select", { class: "select", attrs: { "aria-label": "What the picture shows" }, on: { change: () => setSource(mine, els.source.value) } }, SOURCES.map(([id, label]) => h("option", { value: id }, label)));
-  els.soundBtn = button("Takes' own sound: on", {
+  els.soundBtn = button(act("mute", "Takes' own sound: on"), {
     small: true,
     onClick: () => {
       E.ownSound = !E.ownSound;
@@ -1013,7 +1007,7 @@ function build(mine) {
       reflect(mine);
     },
   });
-  els.momentBtn = button("Tell Claude about 00:00.00", { kind: "tl-momentbtn", small: true, onClick: () => tellMoment(mine) });
+  els.momentBtn = button(act("ask", "Tell Claude about 00:00.00"), { kind: "tl-momentbtn", small: true, onClick: () => tellMoment(mine) });
   const opts = h("div", { class: "row wrap tl-opts" },
     els.source, els.soundBtn, h("div", { class: "tl-seg", attrs: { role: "group", "aria-label": "Speed" } }, els.speedBtns), els.momentBtn);
 
@@ -1030,20 +1024,20 @@ function build(mine) {
   const zoom = h("div", { class: "row tl-zoom", title: "Space plays, left and right step a frame, shift steps a bar, Home goes to the start. Ctrl and the wheel zoom." },
     h("span", { class: "faint small" }, "Zoom"),
     h("div", { class: "tl-seg", attrs: { role: "group", "aria-label": "Zoom" } },
-      button("Out", { small: true, onClick: () => zoomBy(mine, 1 / ZOOM_STEP) }),
-      button("In", { small: true, onClick: () => zoomBy(mine, ZOOM_STEP) }),
-      button("Whole scene", { small: true, onClick: () => { fitZoom(mine); renderRows(mine); els.lanes.scrollLeft = 0; paint(mine); } })));
+      button(act("zoom_out", "Out"), { small: true, onClick: () => zoomBy(mine, 1 / ZOOM_STEP) }),
+      button(act("zoom_in", "In"), { small: true, onClick: () => zoomBy(mine, ZOOM_STEP) }),
+      button(act("zoom_fit", "Whole scene"), { small: true, onClick: () => { fitZoom(mine); renderRows(mine); els.lanes.scrollLeft = 0; paint(mine); } })));
   els.facts = h("div", { class: "col-p tl-facts" });
   els.sound = h("div", {});
-  els.editList = h("div", { class: "fm-out" }, h("p", { class: "muted" }, EDIT_WORDS));
+  els.editList = h("div", { class: "fm-out" }, h("p", { class: "muted" }, FILM_WORDS));
   mine.watch = cutWatch(mine.ctx, mine.film, (sid, t) => goToMoment(mine, sid, t));
 
   add(clear(mine.root),
     h("div", { class: "tl-view" },
       h("div", { class: "tl-top" },
-        h("div", { class: "col-p tl-watch" }, h("div", { class: "tl-stage" }, els.monitor, els.now), els.transport, opts),
+        h("div", { class: "col-p tl-watch" }, h("div", { class: "tl-stage" }, els.monitor, els.now), opts),
         els.facts),
-      h("div", { class: "tl-low" }, zoom, els.lanes)));
+      h("div", { class: "tl-low" }, h("div", { class: "row wrap tl-run" }, els.transport, zoom), els.lanes)));
   mine.built = true;
 }
 
@@ -1074,10 +1068,9 @@ function renderFacts(mine) {
   const now = chosen(mine);
   const scene = titleOf(`scene:${D.scene.id}`);
   const name = !now ? null : now.kind === "audio" ? now.x.label || "Sound" : now.kind === "shot" ? titleOf(`shot:${now.id}`) : now.x.take ? titleOf(`take:${now.id}/${now.x.take.n}`) : titleOf(`job:${now.id}`);
-  onPath([["Cut", hashTo(mine.project, "cut")], [scene, now ? hashTo(mine.project, "cut", D.scene.id) : null], now ? [name] : null]);
   redraw(mine.els.facts, [mine.selected, now ? [now.x, D.shots.length] : [D.scene, D.jobs, D.shots.length, D.byHand, D.said, D.notes, gapsOf(D, mine.source, mine.lens), D.audio.map((a) => [a.id, a.label, a.kind, a.at, a.mute])]], () => {
-    const back = now ? button("Back to the scene", { small: true, kind: "ghost", onClick: () => select(mine, mine.selected) }) : null;
-    return [h("div", { class: "tl-facts-head" }, plainHead(name || scene), back),
+    const back = now ? button(act("open", "Back to the scene"), { small: true, kind: "ghost", onClick: () => select(mine, mine.selected) }) : null;
+    return [h("div", { class: "tl-facts-head" }, h("div", {}, plainHead(name || scene, !now ? `scene:${D.scene.id}` : now.kind === "audio" ? `audio:${D.scene.id}/${now.id}` : now.kind === "shot" ? `shot:${now.id}` : now.x.take ? `take:${now.id}/${now.x.take.n}` : `job:${now.id}`)), back),
       !now ? sceneFacts(mine) : now.kind === "audio" ? soundFacts(mine, now.x) : now.kind === "shot" ? shotFacts(mine, now.x) : takeFacts(mine, now.x)];
   });
 }
@@ -1087,15 +1080,15 @@ function sceneFacts(mine) {
   const D = mine.D;
   const takes = D.cut.filter((p) => p.take).map((p) => [`take:${p.job}/${p.take.n}`, `${hashTo(mine.project, "pick", p.job)}/${enc(p.take.n)}`]);
   const without = D.jobs.filter((j) => !j.take);
-  const sounds = D.audio.map((a) => [`${a.label || a.kind}${a.mute ? " (muted)" : ""}`, () => select(mine, `audio:${a.id}`)]);
+  const sounds = D.audio.map((a) => ref(`audio:${D.scene.id}/${a.id}`, () => select(mine, `audio:${a.id}`), a.ofFilm ? { words: "The film's song" } : {}));
   return [
-    links([...takes.map(([key, to]) => [titleOf(key), to]), ...sounds], [["The film's edit list", () => mine.els.editList.scrollIntoView({ block: "nearest" })]]),
+    links(["Plays", takes.map(([key, to]) => ref(key, to)), "no take yet"], ["Sounds", sounds, "none yet"]),
     D.shots.length ? null : h("p", { class: "muted" }, "This scene has no shots yet. The cut starts from them."),
     without.length ? h("p", {}, `${without.length === 1 ? `${titleOf(`job:${without[0].id}`)} has` : `${without.length} runs have`} no take in the cut yet. `, without.some((j) => j.counts.pending) ? h("a", { class: "chip", href: hashTo(mine.project, "pick", without.find((j) => j.counts.pending).id) }, "Pick one") : null) : null,
     gapsOf(D, mine.source, mine.lens).map((g) => h("p", {}, `${titleOf(`take:${g.job}/${g.n}`)} ends ${round(g.end - g.start, 1)} s before its shots do. The picture is empty from ${fmt.tc(g.start)}.`)),
     D.said.map((x) => h("p", { class: "muted" }, say(x))),
-    !D.byHand.moved ? null : h("p", {}, "You changed which shots play here, or their order. ", button("Play it as planned", { small: true, onClick: () => arrange(mine, { step: "planned" }, "It plays as planned.") })),
-    D.byHand.off.map((id) => h("p", {}, `${titleOf(`shot:${id}`)} is left out. `, button("Put it back", { small: true, onClick: () => arrange(mine, { step: "on", shot: id }, "It is back in the cut.") }))),
+    !D.byHand.moved ? null : h("p", {}, "You changed which shots play here, or their order. ", button(act("put_back", "Put back as planned"), { small: true, onClick: () => arrange(mine, { step: "planned" }, "It plays as planned.") })),
+    D.byHand.off.map((id) => h("p", {}, `${titleOf(`shot:${id}`)} is left out. `, button(act("put_back", "Put it back"), { small: true, onClick: () => arrange(mine, { step: "on", shot: id }, "It is back in the cut.") }))),
     h("h2", {}, "Add a sound"), mine.els.sound,
     D.notes.length ? [h("h2", {}, "Notes"), D.notes.map((n) => h("div", { class: "st-note" }, button(fmt.tc(n.t), { small: true, kind: "ghost", title: "Go to this moment", onClick: () => seek(mine, n.t) }), " ", say(n.text)))] : null,
     h("h2", {}, "The whole film"), mine.els.editList, mine.watch.el];
@@ -1107,26 +1100,29 @@ function takeFacts(mine, j) {
   const c = j.counts;
   const to = (t) => `${hashTo(mine.project, "pick", j.id)}/${enc(t.n)}`;
   return [
-    links([[titleOf(`job:${j.id}`), hashTo(mine.project, "shots", j.id)], ...D.shots.filter((s) => s.start < j.end && s.end > j.start).map((s) => [titleOf(`shot:${s.id}`), () => select(mine, `shot:${s.id}`)])], [p ? ["This cut", () => select(mine, mine.selected)] : null]),
+    links(["Shows", D.shots.filter((s) => s.start < j.end && s.end > j.start).map((s) => ref(`shot:${s.id}`, () => select(mine, `shot:${s.id}`)))], ["Made by", [ref(`job:${j.id}`, hashTo(mine.project, "shots", j.id))]]),
     props(mine.ctx, `job:${j.id}`, [
       sayRow("In the cut", p ? span(p) : "Not yet: no take of this run is picked."),
-      p && p.in ? sayRow("Skips", `${round(p.in, 2)} s at its start`) : null,
-      sayRow("Takes", [`${c.total}${c.pending ? `, ${c.pending} ${c.pending === 1 ? "waits" : "wait"} for you` : ""} `, j.newest && !(j.take && j.take.n === j.newest.n) ? chip([`The newest: ${titleOf(`take:${j.id}/${j.newest.n}`)}`, to(j.newest)]) : null]),
+      p && p.in ? sayRow(fieldOf("audio", "in").label, `${round(p.in, 2)} s`) : null,
+      sayRow("Takes", [`${c.total}${c.pending ? `, ${c.pending} ${c.pending === 1 ? "waits" : "wait"} for you` : ""} `, j.newest && !(j.take && j.take.n === j.newest.n) ? ref(`take:${j.id}/${j.newest.n}`, to(j.newest)) : null]),
     ])];
 }
 
 function shotFacts(mine, s) {
   const on = mine.D.jobs.filter((j) => s.start < j.end && s.end > j.start);
-  return [links([[titleOf(`scene:${mine.D.scene.id}`), hashTo(mine.project, "storyboard", mine.D.scene.id)]], on.map((j) => [titleOf(`job:${j.id}`), hashTo(mine.project, "shots", j.id)])),
-    props(mine.ctx, `shot:${s.id}`, [sayRow("When", span(s)), s.size ? sayRow("Size", sizeWords(s.size)) : null, s.lens ? sayRow("Lens", lensWords(s.lens)) : null, s.move ? sayRow("Camera", s.move === "HOLD" ? "Holds still" : s.move) : null])];
+  return [links(["Belongs to", [ref(`scene:${mine.D.scene.id}`, hashTo(mine.project, "storyboard", mine.D.scene.id))]], ["Filmed by", refList(on.map((j) => `job:${j.id}`), (k) => hashTo(mine.project, "shots", k.slice(4))), "no run yet"]),
+    props(mine.ctx, `shot:${s.id}`, [sayRow(fieldOf("shot", "range_s").label, span(s)), s.size ? sayRow(fieldOf("shot", "size").label, sizeWords(s.size)) : null, s.lens ? sayRow("Lens", lensWords(s.lens)) : null, s.move ? sayRow(fieldOf("shot", "move").label, s.move === "HOLD" ? "Holds still" : s.move) : null])];
 }
 
 /** One sound: each of its values is changed here and saved by itself; its start also by dragging it. */
 function soundFacts(mine, a) {
   const scene = mine.D.scene.id;
   if (a.ofFilm) {
-    return [links([["The film's song", hashTo(mine.project, "idea")]], [["Every scene of the film", hashTo(mine.project, "")]]),
-      h("p", { class: "muted" }, `It runs under every scene in step. This scene starts ${fmt.tc(a.in)} into it.`)];
+    return [links(["Comes from", [[sign("song", "The film's song"), hashTo(mine.project, "idea")]]]),
+      props(mine.ctx, `film:${mine.film}`, [{ key: "gain", of: "audio", kind: "num", value: round(a.gainDb, 2), placeholder: "dB; minus is quieter", said: "Saved. It holds for every scene.",
+        parse: (v) => { const n = Number(v); if (!String(v).trim() || !Number.isFinite(n) || n < -60 || n > 12) throw new Error("A number from -60 to 12."); return round(n, 2); },
+        body: (v) => ({ op: "film.set", fid: mine.film, song_gain: v }) }]),
+      h("p", { class: "muted" }, `It runs under every scene in step. This scene starts ${fmt.tc(a.in)} into it. 0 dB is as loud as the file is, minus is quieter.`)];
   }
   const set = (key, low, high) => ({ parse: (v) => {
     if (key === "label") { if (!v.trim()) throw new Error("Give the sound a name."); return v.trim(); }
@@ -1135,14 +1131,14 @@ function soundFacts(mine, a) {
     return round(n, 3);
   }, send: (v) => saveSound(mine, a.id, { [key]: v }) });
   const line = a.fromLine && known(`line:${scene}/${a.fromLine}`) ? titleOf(`line:${scene}/${a.fromLine}`) : a.fromLine ? "A spoken line" : null;
-  return [links([a.file ? [a.file.name || "Its file", a.file.url || (() => {})] : null, line ? [line, hashTo(mine.project, "script")] : null], [["This cut", () => select(mine, mine.selected)]]),
+  return [links(["Comes from", [line ? ref(`line:${scene}/${a.fromLine}`, hashTo(mine.project, "script"), { words: line }) : null, a.file && a.file.url ? [sign("speaker", a.file.name || "Its file"), a.file.url] : null]]),
     a.fromLine && !a.fromCurrent ? h("p", {}, "The line's words or its voice changed since this sound was made.") : null,
     a.file && a.file.exists === false ? h("p", { class: "red" }, "Its file is not on this PC.") : null,
     props(mine.ctx, `audio:${scene}/${a.id}`, [
-      { key: "label", label: "Name", kind: "text", value: a.label, ...set("label") },
-      { key: "at", label: "Starts at", kind: "num", value: round(a.at, 3), placeholder: "Seconds into the scene", ...set("at", AT_MIN, AT_MAX) },
-      { key: "in", label: "Skips", kind: "num", value: round(a.in, 3), placeholder: "Seconds at its start", ...set("in", 0, 3600) },
-      { key: "gain", label: "Louder", kind: "num", value: round(a.gainDb, 2), placeholder: "dB; minus is quieter", ...set("gain", -60, 12) },
+      { key: "label", kind: "text", value: a.label, ...set("label") },
+      { key: "at", kind: "num", value: round(a.at, 3), placeholder: "Seconds into the scene", ...set("at", AT_MIN, AT_MAX) },
+      { key: "in", kind: "num", value: round(a.in, 3), placeholder: "Seconds at its start", ...set("in", 0, 3600) },
+      { key: "gain", kind: "num", value: round(a.gainDb, 2), placeholder: "dB; minus is quieter", ...set("gain", -60, 12) },
     ]),
     h("p", { class: "muted" }, "Seconds, and dB for the loudness: 0 is as the file is, minus is quieter. Drag it on the timeline to move it.")];
 }
@@ -1192,29 +1188,29 @@ function renderBar(mine) {
   const D = mine.D;
   const now = chosen(mine);
   const scene = titleOf(`scene:${D.scene.id}`);
-  const moment = ["Write a note at this moment", () => addNote(mine)];
+  const moment = [act("note", "Write a note at this moment"), () => addNote(mine)];
   if (now && now.kind === "audio") {
     const a = now.x;
-    const mute = { label: a.mute ? "Unmute it" : "Mute it", onClick: () => pressSound(mine, a.id, { mute: !a.mute }, a.mute ? "It is heard again." : "It is muted in the cut.") };
+    const mute = { label: act(a.mute ? "unmute" : "mute"), onClick: () => pressSound(mine, a.id, { mute: !a.mute }, a.mute ? "It is heard again." : "It is muted in the cut.") };
     return setBar(a.ofFilm
-      ? { state: "The film's song.", what: "the song", main: { label: "Change it on Idea", icon: "idea", href: hashTo(mine.project, "idea") }, others: [a.file && a.file.exists ? { label: "Place it by hand in this scene", onClick: () => ownSong(mine, a) } : null] }
-      : { state: a.mute ? "Muted in the cut." : `Starts at ${fmt.tc(Math.max(0, a.at))}.`, what: "this sound", others: [mute, { label: "Take it off the cut", icon: "remove", onClick: () => dropSound(mine, a) }],
-          more: [activityItem(mine.ctx, `audio:${D.scene.id}/${a.id}`, a.label || "this sound")] });
+      ? { state: "The film's song.", what: "the song", main: { label: act("open", "Change it on Idea"), href: hashTo(mine.project, "idea") }, others: [a.file && a.file.exists ? { label: act("write", "Place it by hand in this scene"), onClick: () => ownSong(mine, a) } : null] }
+      : { state: a.mute ? "Muted in the cut." : `Starts at ${fmt.tc(Math.max(0, a.at))}.`, what: "this sound", others: [mute],
+          more: [activityItem(mine.ctx, `audio:${D.scene.id}/${a.id}`, a.label || "this sound"), [act("remove", "Remove this sound"), () => dropSound(mine, a)]] });
   }
   if (now && now.kind === "shot") {
     const i = D.shots.findIndex((s) => s.id === now.id);
     const move = (step, said) => () => arrange(mine, { step, shot: now.id }, said);
-    return setBar({ state: span(now.x), what: "this shot", main: { label: "Open it on Storyboard", icon: "storyboard", href: hashTo(mine.project, "storyboard", D.scene.id, now.id) },
-      others: [{ label: "Play it earlier", disabled: i <= 0, title: "On the cut alone: the storyboard and the runs keep their order", onClick: move("earlier", "It plays earlier.") },
-        { label: "Play it later", disabled: i < 0 || i === D.shots.length - 1, title: "On the cut alone: the storyboard and the runs keep their order", onClick: move("later", "It plays later.") },
-        { label: "Leave it out", icon: "remove", disabled: D.shots.length < 2, title: "Out of the cut. Its takes stay.", onClick: move("off", "It is left out of the cut. Its takes stay.") }],
+    return setBar({ state: span(now.x), what: "this shot", main: { label: act("open", "Open it on Storyboard"), href: hashTo(mine.project, "storyboard", D.scene.id, now.id) },
+      others: [{ label: act("move_earlier"), disabled: i <= 0, title: "On the cut alone: the storyboard and the runs keep their order", onClick: move("earlier", "It plays earlier.") },
+        { label: act("move_later"), disabled: i < 0 || i === D.shots.length - 1, title: "On the cut alone: the storyboard and the runs keep their order", onClick: move("later", "It plays later.") },
+        { label: act("leave_out"), disabled: D.shots.length < 2, title: "Out of the cut. Its takes stay.", onClick: move("off", "It is left out of the cut. Its takes stay.") }],
       more: [moment] });
   }
   if (now) {
     const t = now.x.take || now.x.newest;
-    const run = { label: "Open the run", icon: "shots", href: hashTo(mine.project, "shots", now.id) };
-    return setBar({ state: now.x.take ? "In the cut." : t ? h("span", { class: now.x.counts.pending ? "you" : "" }, now.x.counts.pending ? "A take waits for you." : "No take is picked.") : "No take yet.", what: "this take",
-      main: t ? { label: "Open it in Pick", icon: "pick", href: `${hashTo(mine.project, "pick", now.id)}/${enc(t.n)}` } : run, others: t ? [run] : [], more: [moment] });
+    const run = { label: act("open", "Open the run"), href: hashTo(mine.project, "shots", now.id) };
+    return setBar({ state: t ? stateSays(`take:${now.id}/${t.n}`) : "No take yet.", what: "this take",
+      main: t ? { label: act("open", "Open it in Pick"), href: `${hashTo(mine.project, "pick", now.id)}/${enc(t.n)}` } : run, others: t ? [run] : [], more: [moment] });
   }
   const f = objs((mine.ctx.data || {}).films).find((x) => x.id === mine.film) || {};
   const done = !!f.finish && f.finish.state === "passed";
@@ -1228,10 +1224,42 @@ function renderBar(mine) {
   };
   setBar({
     state: done ? `The film is finished${f.finish.date ? `, ${fmt.date(f.finish.date)}` : ""}.` : `Scene ${at} of ${D.scenes.length}, ${round(D.length, 1)} s${picked ? "" : D.newest.some((p) => p.take) ? ". Its newest take plays; none is picked yet" : ", no take yet"}`,
-    main: { label: "Save the edit list", icon: "download", title: "The film's cut as a text file an editing program opens. Nothing is rendered.", onClick: () => saveEditList(mine) },
-    others: [{ label: "Add a sound", icon: "add", onClick: () => mine.els.pickSound.click() }, done ? null : { label: "The film is finished", icon: "finish", onClick: finish("pass", "The film is finished.") }], what: "the cut",
-    more: [moment, mine.watch.item, done ? ["It is not finished after all", finish("pending", "The film is open again.")] : null, activityItem(mine.ctx, `timeline:${D.scene.id}`, `the cut of ${scene}`)],
+    main: mine.making ? { label: act("export", "Making the film..."), disabled: true } : { label: act("export", "Save the film"), title: "Every scene with its sound as one video, made on this PC", disabled: !picked, onClick: () => saveFilm(mine) },
+    others: [{ label: act("upload", "Add a sound"), onClick: () => mine.els.pickSound.click() }, done ? null : { label: act("finish", "Finish the film"), onClick: finish("pass", "The film is finished.") }], what: "the cut",
+    more: [moment, [act("export", "Save an edit list for an editing program"), () => saveEditList(mine)], mine.watch.item, done ? [act("reopen", "Reopen the film"), finish("pending", "The film is open again.")] : null, activityItem(mine.ctx, `timeline:${D.scene.id}`, `the cut of ${scene}`)],
   });
+}
+
+/** The whole film as one video: made on this PC, then the browser saves it, and it can be watched here. */
+async function saveFilm(mine) {
+  const said = (...x) => { const out = mine.els.editList; add(clear(out), x); out.scrollIntoView({ block: "nearest" }); };
+  if (mine.selected) select(mine, mine.selected);
+  mine.making = true;
+  renderBar(mine);
+  said(h("p", {}, spinner(), " Making the film. You can go on working; it is saved when it is done."));
+  let r = null;
+  try {
+    r = await api.makeFilmFile(mine.project, mine.film);
+    while (r.state === "making") {
+      await new Promise((go) => { setTimeout(go, 1000); });
+      r = await api.filmFile(mine.project, mine.film);
+    }
+    if (r.state === "failed") throw new Told(r.said);
+  } catch (e) {
+    said(h("p", { class: "red", attrs: { role: "alert" } }, errorText(e)));
+    r = null;
+  }
+  mine.making = false;
+  if (r) {
+    const a = h("a", { href: r.file.url, download: r.name });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    if (T !== mine) return void note(`${r.name} is saved.`);
+    said(h("p", {}, h("b", {}, `${r.name} is saved. `), `${fmt.tc(r.length_s)}, with its sound. It is in your downloads, and in the world's folder. `, h("a", { class: "btn small", href: r.file.url, target: "_blank" }, face(act("watch", "Watch it")))),
+      r.left_out.length ? h("ul", { class: "muted" }, r.left_out.map((x) => h("li", {}, say(x)))) : null);
+  }
+  if (T === mine) renderBar(mine);
 }
 
 /** The film's cut as an edit list: saved by the browser as a file, and what it holds and leaves out said beside the picture. */
@@ -1259,7 +1287,7 @@ async function saveEditList(mine) {
   out.scrollIntoView({ block: "nearest" });
 }
 
-const EDIT_WORDS = "Save the edit list and open it in your editing program: every scene in order, with its picked takes and its sound. It points at the files where they are now.";
+const FILM_WORDS = "Save the film makes one video of every scene in order, with its picked takes and its sound. To go on in an editing program, save an edit list instead: it is under More.";
 const texts = (x) => (Array.isArray(x) ? x.map(String) : []);
 
 function renderHead(mine) {
@@ -1393,18 +1421,18 @@ function rowsView(mine) {
   // takes
   rows.push(laneRow(h("span", {}, "Takes"), D.jobs.length
     ? track(D.jobs.map((j, i) => {
-        const state = j.take ? "approved" : j.counts.pending > 0 ? "pending" : "none";
         const shown = j.take || j.newest;
         const counts = [`${j.counts.total} ${j.counts.total === 1 ? "take" : "takes"}`, j.counts.pending ? `${j.counts.pending} ${j.counts.pending === 1 ? "waits" : "wait"}` : null].filter(Boolean).join(", ");
         const key = `job:${j.id}`;
-        const name = shown ? `Take ${shortTitle(`take:${j.id}/${shown.n}`)}` : "No take yet";
+        const at = shown ? `take:${j.id}/${shown.n}` : key;
+        const name = shown ? titleOf(at) : "No take yet";
         return h("button", {
-          class: `tl-block tl-take ${state}${mine.selected === key ? " selected" : ""}`, type: "button", style: place(j.start, j.end), dataset: { key: `job:${j.id}:${i}` },
-          title: `${titleOf(key)}. ${name}`,
+          class: `tl-block tl-take ${j.take ? "picked" : "none"}${mine.selected === key ? " selected" : ""}`, type: "button", style: place(j.start, j.end), dataset: { key: `job:${j.id}:${i}` },
+          title: name,
           on: { click: () => select(mine, key) },
         },
-          h("span", { class: "truncate" }, name, !j.take && j.counts.pending ? h("span", { class: "you" }, ", not picked yet") : null),
-          h("span", { class: "faint truncate" }, `${titleOf(key)}, ${counts}`));
+          h("span", { class: "truncate" }, mark(at), " ", name),
+          h("span", { class: "faint truncate" }, shown ? counts : titleOf(key)));
       }), gapsOf(D, mine.source, mine.lens).map((g) => h("div", { class: "tl-block tl-gap", style: place(g.start, g.end), title: `${titleOf(`take:${g.job}/${g.n}`)} ends here, ${round(g.end - g.start, 1)} s before its shots do` }, h("span", { class: "truncate" }, `${round(g.end - g.start, 1)} s short`))))
     : track(h("span", { class: "tl-lane-empty" }, "No runs yet")), "tl-takes"));
 
@@ -1493,7 +1521,7 @@ function audioRow(mine, a, rec, track, z) {
       select(mine, `audio:${a.id}`);
     }
   });
-  const muteBtn = a.ofFilm ? null : button(a.mute ? "Unmute" : "Mute", { small: true, kind: "ghost", title: a.mute ? "It is heard in the cut again" : "It is silent in the cut", onClick: () => pressSound(mine, a.id, { mute: !a.mute }, a.mute ? "It is heard again." : "It is muted in the cut.") });
+  const muteBtn = a.ofFilm ? null : button(act(a.mute ? "unmute" : "mute"), { small: true, kind: "ghost", title: a.mute ? "It is heard in the cut again" : "It is silent in the cut", onClick: () => pressSound(mine, a.id, { mute: !a.mute }, a.mute ? "It is heard again." : "It is muted in the cut.") });
   if (muteBtn) muteBtn.dataset.key = `mute:${a.id}`;
   const label = h("div", { class: "tl-audio-label" },
     h("span", { class: "truncate", title: a.label }, a.label || a.id),
@@ -1635,7 +1663,7 @@ function renderSound(mine) {
       },
     },
       h("span", { class: "muted" }, "Drop a song, a voice line or a sound here"),
-      button("Choose a file", { small: true, onClick: () => input.click() }),
+      button(act("upload", "Choose a file"), { small: true, onClick: () => input.click() }),
       input);
     mine.els.pickSound = input;
     mine.els.report = h("div", { class: "tl-report" });
@@ -1650,7 +1678,7 @@ function renderSound(mine) {
       files.map((f) => h("div", { class: "tl-inbox-item" },
         h("span", { class: "truncate", title: f.path }, f.name),
         f.url ? h("audio", { src: f.url, controls: true, preload: "none" }) : h("span", {}),
-        button("Add it", { small: true, onClick: () => addForm(mine, f) }))));
+        button(act("add", "Add it"), { small: true, onClick: () => addForm(mine, f) }))));
   });
 }
 
@@ -1741,7 +1769,7 @@ function addForm(mine, file) {
       field("Starts at (seconds into the scene)", at, "Set to where you stopped."),
       problem,
     ],
-    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Add it to the cut", kind: "primary", onClick: () => confirm() }],
+    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("add", "Add it to the cut"), kind: "primary", onClick: () => confirm() }],
   });
   ready();
 }

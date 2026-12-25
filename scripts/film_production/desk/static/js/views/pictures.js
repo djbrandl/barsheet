@@ -1,15 +1,18 @@
 // barsheet: what a picture of the library says about how it was made, the presses that work from it, and the looks: the
 // saved recipes for pictures made on this PC. assets.js shows these on a picture's page and under All pictures.
 
+import { titleOf } from "../names.js";
 import { api } from "../api.js";
 import { h, add, clear, button, moreMenu, field, emptyState, errorText, modal, spinner } from "../ui.js";
-import { titled } from "../icons.js";
+import { act, sign, face } from "../icons.js";
 import { activityItem } from "../activity.js";
 import { routeWords, makerOf, openSameLook, openKreaPrompt } from "../forms.js";
 import { runOp } from "../form.js";
 import { cents, lookWords, checkRows } from "../runs.js";
 import { draftButton, askDraft } from "../routines.js";
-import { openLookForm, lookMenu } from "../looks.js";
+import { openLookForm, lookMenu, usedFor } from "../looks.js";
+import { stateSays } from "../kinds.js";
+import { removeItem } from "../things.js";
 import { handOnly, start } from "../making.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -74,15 +77,15 @@ export function madeBlock(ctx, e, { href, model }) {
     m.changed ? ["note", m.by_hand ? "The prompt was changed after it was laid out. This is the one that was laid out." : "The prompt was changed while the picture was made. This is the one it was made with."] : null,
     e.surface ? ["made on", e.surface] : null,
     e.uses === null || e.uses === undefined ? null : ["generations", String(e.uses)],
-    e.like ? ["asked for", h("a", { href: href("assets", `library:${e.like}`) }, `after ${e.like}`)] : null,
+    e.like ? ["asked for", h("a", { href: href("assets", `library:${e.like}`) }, `after ${titleOf(`library:${e.like}`)}`)] : null,
   ].filter(Boolean);
   return h("div", { class: "as-made" },
     h("div", { class: "fm-sub" }, "What made it"),
     h("dl", { class: "kv small" }, rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
     h("div", { class: "row wrap" },
-      button("Another take of this one", { small: true, title: m.sent ? "Shows what is sent and what it costs first" : m.by_run ? "Makes one more with the same words and look and a new seed"
+      button(act("copy", "Another like this"), { small: true, title: m.sent ? "Shows what is sent and what it costs first" : m.by_run ? "Makes one more with the same words and look and a new seed"
         : `Adds a wanted picture with the same description${m.prompt ? " and prompt" : "; its prompt was not recorded"}. It has no look on record, so the look is the one chosen now${here ? "" : ". Nothing is made yet"}`, onClick: () => another() }),
-      own ? button("Same look, different subject", { small: true, title: "Adds a wanted picture with this look and your subject", onClick: () => openSameLook(ctx, e, (item) => ctx.navigate(href("assets", item))) }) : null,
+      own ? button(act("new", "Same look, different subject"), { small: true, title: "Adds a wanted picture with this look and your subject", onClick: () => openSameLook(ctx, e, (item) => ctx.navigate(href("assets", item))) }) : null,
       m.by_run || m.sent ? null : h("span", { class: "small faint" }, m.by_hand ? "Made by hand, so it has no look." : "Its look was not recorded.")),
     out);
 }
@@ -90,11 +93,11 @@ export function madeBlock(ctx, e, { href, model }) {
 /** The prompt of a wanted Krea 2 picture: what its check against the guide says, and the ways to write it. */
 export function promptBlock(ctx, e) {
   if (!e.write) return null;
-  const edit = button("Write the prompt", { small: true, title: "Its nine fields, in the order of the Krea guide", onClick: () => openKreaPrompt(ctx, e) });
+  const edit = button(act("write", "Write the prompt"), { small: true, title: "Its nine fields, in the order of the Krea guide", onClick: () => openKreaPrompt(ctx, e) });
   if (!e.prompt) return h("div", { class: "row wrap" }, edit, draftButton(ctx, "krea-prompt", e.id, "Draft the prompt"));
   return h("div", { class: "as-made" },
     h("dl", { class: "kv small" }, h("dt", {}, "Krea guide"), h("dd", {}, checkRows(e.write.check))),
-    h("div", { class: "row wrap" }, edit, moreMenu(`the prompt of ${e.id}`, [["Draft the prompt again", () => askDraft(ctx, "krea-prompt", e.id)]])));
+    h("div", { class: "row wrap" }, edit, moreMenu(`the prompt of ${e.id}`, [[act("write_ai", "Draft the prompt again"), () => askDraft(ctx, "krea-prompt", e.id)]])));
 }
 
 /** Whether a wanted picture is made by the director outside the desk, which only prepares it. */
@@ -105,7 +108,7 @@ export const byHand = (e) => e.kind === "image" && e.how === "hand";
  * `copy(button)` copies and says so itself when the browser will not; what else happened goes to `out`.
  */
 export function handButton(ctx, e, { refs, copy, out }) {
-  const b = button(refs ? "Copy prompt and open references" : "Copy prompt", { small: true, disabled: !e.prompt, title: refs ? "Copies the prompt and opens a folder with its references, numbered. Nothing is sent." : "Nothing is sent.", onClick: async () => {
+  const b = button(act("copy_text", refs ? "Copy prompt and open references" : "Copy prompt"), { small: true, disabled: !e.prompt, title: refs ? "Copies the prompt and opens a folder with its references, numbered. Nothing is sent." : "Nothing is sent.", onClick: async () => {
     if (b.getAttribute("aria-disabled") === "true") return;
     b.setAttribute("aria-disabled", "true");
     const copied = await copy(b); // first, while the press still counts for the browser
@@ -152,19 +155,21 @@ async function saveLook(ctx, from, { href, model, out }) {
 
 function lookCard(ctx, k, { href, model }) {
   const out = h("div", { class: "fm-out" });
-  return h("div", { class: "as-item", dataset: { item: `look:${k.id}` } },
+  const key = `look:${k.id}`;
+  return h("div", { class: "as-item", dataset: { item: key } },
     h("div", { class: "row wrap as-item-head" },
-      h("span", { class: "mono" }, k.id),
-      h("span", { class: "card-title" }, k.title || ""),
+      h("span", { class: "card-title" }, titleOf(key)),
+      stateSays(key),
       h("span", { class: "spacer" }),
-      button("Edit", { small: true, title: `Edit look ${k.id}`, onClick: () => openLookForm(ctx, k.id) }),
-      moreMenu(`look ${k.id}`, [["Copy this look", () => saveLook(ctx, { of: k.id }, { href, model, out })], activityItem(ctx, `look:${k.id}`, `look ${k.id}`)])),
+      button(act("write"), { small: true, title: `Edit the look ${titleOf(key)}`, onClick: () => openLookForm(ctx, k.id) }),
+      moreMenu(titleOf(key), [[act("copy"), () => saveLook(ctx, { of: k.id }, { href, model, out })], activityItem(ctx, key, titleOf(key)),
+        removeItem(ctx, "look", key, { op: "look.remove", id: k.id }, null, " Pictures made with it keep their own copy of its settings.")])),
     h("dl", { class: "kv small" },
       h("dt", {}, "settings"), h("dd", {}, settingsView(k.settings)),
       k.settings.negative ? [h("dt", {}, "negative"), h("dd", {}, promptView(k.settings.negative))] : null,
       h("dt", {}, "from"), h("dd", {}, k.source || ""),
-      h("dt", {}, "chosen for"), h("dd", {}, arr(k.used_by).length ? k.used_by.join(", ") : h("span", { class: "faint" }, "nothing yet"))),
-    arr(k.problems).length ? h("ul", { class: "lib-plain small amber" }, k.problems.map((x) => h("li", {}, x))) : null,
+      h("dt", {}, "in use for"), h("dd", {}, usedFor(k) || h("span", { class: "faint" }, "nothing yet"))),
+    arr(k.problems).length ? h("ul", { class: "lib-plain small warn" }, k.problems.map((x) => h("li", {}, x))) : null,
     out);
 }
 
@@ -173,9 +178,9 @@ export function looksSection(ctx, looks, use, { href, model }) {
   const out = h("div", { class: "fm-out" });
   const menu = (label, now, blank, body) => field(label, lookMenu(ctx, { looks, now, blank, label, body, out, model }));
   return h("div", { class: "section", dataset: { item: "section:looks" } },
-    h("div", { class: "section-head" }, h("h2", { class: "section-title" }, titled("Looks")), h("span", { class: "count" }, looks.length),
-      h("div", { class: "row right" }, button("New look", { small: true, title: "Starts from the Krea guide's settings", onClick: () => saveLook(ctx, { title: "New look" }, { href, model, out }) }),
-        button("Open a recipe as a look", { small: true, onClick: () => openRecipes(ctx, model, href) }))),
+    h("div", { class: "section-head" }, h("h2", { class: "section-title" }, face(sign("look", "Looks"))), h("span", { class: "count" }, looks.length),
+      h("div", { class: "row right" }, button(act("new", "New look"), { small: true, title: "Starts from the Krea guide's settings", onClick: () => saveLook(ctx, { title: "New look" }, { href, model, out }) }),
+        button(act("use", "Open a recipe as a look"), { small: true, onClick: () => openRecipes(ctx, model, href) }))),
     h("p", { class: "small muted as-lede" }, "A look is a saved recipe for pictures made on this PC: the Krea build, the LoRAs with their strengths, the sampler settings, the size. It has no prompt and no seed; those belong to each picture. A film may have its own in place of the world's, and a wanted picture its own in place of both."),
     looks.length || use.world ? h("div", { class: "as-lookuse" },
       menu("The world's pictures", use.world, "the Krea guide's settings", {}),
@@ -201,7 +206,7 @@ function openRecipes(ctx, model, href) {
     busy = false;
     const id = res && (/^look (LK\d+) added/.exec(arr(res.lines)[0]) || [])[1];
     add(clear(out), id ? h("div", { class: "fm-result", attrs: { role: "status" } },
-      h("div", {}, `${r.name} is saved as look ${id}. `, h("a", { href: href("assets", `look:${id}`), on: { click: () => m.close() } }, "Open it")),
+      h("div", {}, `${r.name} is saved as a look. `, h("a", { href: href("assets", `look:${id}`), on: { click: () => m.close() } }, "Open it")),
       arr(res.lines).slice(1).map((x) => h("div", { class: "small muted" }, x.trim()))) : said);
     if (res) ctx.refreshAll().catch(() => {});
   };
@@ -217,11 +222,11 @@ function openRecipes(ctx, model, href) {
     }
     if (mine !== asked) return; // typed on meanwhile: a later search answers
     clear(list);
-    if (!got.there) return void add(list, h("p", { class: "small amber" }, "The ComfyUI workspace's recipe folder was not found."));
+    if (!got.there) return void add(list, h("p", { class: "small warn" }, "The ComfyUI workspace's recipe folder was not found."));
     if (!got.recipes.length) return void add(list, h("p", { class: "small faint" }, "No Krea recipe has these words in its name."));
     add(list, got.recipes.map((r) => h("div", { class: "as-recipe" },
-      h("div", {}, h("div", {}, r.name), h("div", { class: `small ${r.settings ? "muted" : "amber"}` }, r.settings ? settingsView(r.settings) : r.why)),
-      r.settings && button("Open as a look", { small: true, onClick: () => open(r) }))),
+      h("div", {}, h("div", {}, r.name), h("div", { class: `small ${r.settings ? "muted" : "warn"}` }, r.settings ? settingsView(r.settings) : r.why)),
+      r.settings && button(act("use", "Open as a look"), { small: true, onClick: () => open(r) }))),
       got.more ? h("p", { class: "small muted" }, `The first ${got.recipes.length} are shown. More words narrow it down.`) : null);
   };
   words.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(find, 250); });

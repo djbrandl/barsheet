@@ -2,6 +2,8 @@
 // of its row in the scene view; the copy and the removal end its More. None of them asks first: the line over the bar says what
 // was done, with its Undo. Nothing here starts a run.
 
+import { fieldOf } from "./kinds.js";
+import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, attempt, modal, toast, button, field } from "./ui.js";
 import { afterSave, note, carryNote } from "./bar.js";
@@ -12,18 +14,27 @@ import { titleOf, inWords } from "./names.js";
 const arr = (x) => (Array.isArray(x) ? x : []);
 
 /** The copy opens; its own name says that it is one. open(id): its address. */
-export const copyItem = (ctx, body, open) => ["Make a copy", async () => {
+export const copyItem = (ctx, body, open, name = "") => [act("copy"), async () => {
   const res = await attempt(() => api.set(ctx.project, body));
   if (!res) return;
   const key = String((res.change && res.change.item) || "");
-  await ctx.refreshProject();
-  afterSave(ctx, { ...res, caused: [] }, `This is the copy: ${titleOf(key)}.`);
+  await (open || !ctx.refreshAll ? ctx.refreshProject() : ctx.refreshAll());
+  afterSave(ctx, { ...res, caused: [] }, `This is the copy: ${name || titleOf(key)}.`);
+  if (!open) return;
   carryNote();
   ctx.navigate(open(key.slice(key.indexOf(":") + 1)));
 }];
 
+/** Locked, a thing keeps its words and its picture until it is unlocked. body: the op without the state. */
+export const lockItem = (ctx, x, key, body) => [act(x.state === "locked" ? "unlock" : "lock"), async () => {
+  const res = await attempt(() => api.set(ctx.project, { ...body, state: x.state === "locked" ? "draft" : "locked" }));
+  if (!res) return;
+  afterSave(ctx, res, `${x.state === "locked" ? "Unlocked" : "Locked"}: ${inWords(key)}.`);
+  if (ctx.refreshAll) await ctx.refreshAll().catch(() => {});
+}];
+
 /** word: what it is ("run"). to: where its page goes when it is gone. */
-export const removeItem = (ctx, word, key, body, to, more = "") => [`Remove this ${word}`, async () => {
+export const removeItem = (ctx, word, key, body, to, more = "") => [act("remove", `Remove this ${word}`), async () => {
   const name = inWords(key);
   const res = await attempt(() => api.set(ctx.project, body));
   if (!res) return;
@@ -43,18 +54,19 @@ export const spentStays = (takes) => (arr(takes).some((t) => t.usd > 0) ? " What
 export function addBeat(ctx, scene, after = null) {
   const v = scene.rungs && scene.rungs.beats;
   const beats = arr(scene.beats);
-  if (!v || !beats.length) return void openTextForm(ctx, scene.id, "beats", { start: (scene.starts || {}).beats, textUrl: v && v.file ? v.file.text_url : null });
   const area = h("textarea", { class: "textarea", rows: 3, attrs: { maxlength: "600" } });
-  const last = beats[beats.length - 1].n;
+  const begun = v && beats.length > 0; // else this one begins the list
+  if (v && !begun) return void openTextForm(ctx, scene.id, "beats", { textUrl: v.file ? v.file.text_url : null }); // a list with no beat the desk can read: its text
+  const last = begun ? beats[beats.length - 1].n : 0;
   const where = h("select", { class: "select" }, h("option", { value: "0" }, "First"), beats.map((b) => h("option", { value: String(b.n) }, `After ${b.n}. ${String(b.text || "").slice(0, 70)}`)));
   where.value = String(after === null ? last : after);
   const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
   let busy = false;
-  modal({ title: "Add a beat", body: [field("What the audience learns", area), field("Where", where), problem], actions: [{ label: "Add the beat", kind: "primary", onClick: async (close) => {
+  modal({ title: "New beat", body: [field(fieldOf("beat", "text").label, area, fieldOf("beat", "text").help), begun ? field("Where", where) : null, problem], actions: [{ label: act("new", "Add the beat"), kind: "primary", onClick: async (close) => {
     if (busy) return;
     if (!area.value.trim()) { problem.textContent = "Say what happens in it."; area.focus(); return; }
     busy = true;
-    const res = await attempt(() => api.set(ctx.project, { op: "beat.add", scope: scene.id, kind: "beats", v: v.v, base: v.seen, after: Number(where.value), text: area.value.trim() }));
+    const res = await attempt(() => api.set(ctx.project, begun ? { op: "beat.add", scope: scene.id, kind: "beats", v: v.v, base: v.seen, after: Number(where.value), text: area.value.trim() } : { op: "beat.first", scope: scene.id, kind: "beats", text: area.value.trim() }));
     busy = false;
     if (!res) return;
     area.value = "";
@@ -62,7 +74,17 @@ export function addBeat(ctx, scene, after = null) {
     afterSave(ctx, res, `Beat ${Number(where.value) + 1} is added.`);
     if (ctx.refreshAll) await ctx.refreshAll().catch(() => {});
   } }] });
+  area.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); area.closest(".modal, dialog, [role=dialog]").querySelector(".btn.primary").click(); } });
   area.focus();
+}
+
+/** A beat changes places with the one before or after it; its shots stay with it. */
+export async function moveBeat(ctx, scene, n, step) {
+  const v = scene.rungs.beats;
+  const res = await attempt(() => api.set(ctx.project, { op: "beat.move", scope: scene.id, kind: "beats", v: v.v, base: v.seen, n, step }));
+  if (!res) return;
+  afterSave(ctx, res, `Beat ${n} is beat ${step === "earlier" ? n - 1 : n + 1} now.`);
+  if (ctx.refreshAll) await ctx.refreshAll().catch(() => {});
 }
 
 export async function removeBeat(ctx, scene, n) {

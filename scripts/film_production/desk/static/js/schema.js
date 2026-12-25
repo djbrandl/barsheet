@@ -1,0 +1,1325 @@
+// Written by `python -m film_production.core.kinds` from scripts/film_production/core/kinds.py: change it there.
+export const KINDS = {
+ "world": {
+  "word": "World",
+  "plural": "Worlds",
+  "icon": "world",
+  "of": null
+ },
+ "film": {
+  "word": "Film",
+  "plural": "Films",
+  "icon": "film",
+  "of": "world"
+ },
+ "scene": {
+  "word": "Scene",
+  "plural": "Scenes",
+  "icon": "scene",
+  "of": "film"
+ },
+ "beat": {
+  "word": "Beat",
+  "plural": "Beats",
+  "icon": "beat",
+  "of": "scene"
+ },
+ "shot": {
+  "word": "Shot",
+  "plural": "Shots",
+  "icon": "shot",
+  "of": "scene"
+ },
+ "job": {
+  "word": "Run",
+  "plural": "Runs",
+  "icon": "run",
+  "of": "scene"
+ },
+ "take": {
+  "word": "Take",
+  "plural": "Takes",
+  "icon": "take",
+  "of": "job"
+ },
+ "line": {
+  "word": "Line",
+  "plural": "Lines",
+  "icon": "lines",
+  "of": "scene"
+ },
+ "audio": {
+  "word": "Sound",
+  "plural": "Sounds",
+  "icon": "speaker",
+  "of": "scene"
+ },
+ "cast": {
+  "word": "Character",
+  "plural": "Characters",
+  "icon": "cast",
+  "of": "world"
+ },
+ "location": {
+  "word": "Place",
+  "plural": "Places",
+  "icon": "place",
+  "of": "world"
+ },
+ "library": {
+  "word": "Picture",
+  "plural": "Pictures",
+  "icon": "picture",
+  "of": "world"
+ },
+ "style": {
+  "word": "Style",
+  "plural": "Styles",
+  "icon": "style",
+  "of": "world"
+ },
+ "look": {
+  "word": "Look",
+  "plural": "Looks",
+  "icon": "look",
+  "of": "world"
+ },
+ "lock": {
+  "word": "Fixed words",
+  "plural": "Fixed words",
+  "icon": "lock",
+  "of": "world"
+ },
+ "voice": {
+  "word": "Voice",
+  "plural": "Voices",
+  "icon": "voice",
+  "of": "cast"
+ },
+ "flag": {
+  "word": "Reminder",
+  "plural": "Reminders",
+  "icon": "flag",
+  "of": null
+ },
+ "story": {
+  "word": "Idea",
+  "plural": "Ideas",
+  "icon": "idea",
+  "of": "film"
+ },
+ "script": {
+  "word": "Script",
+  "plural": "Scripts",
+  "icon": "script",
+  "of": "film"
+ },
+ "song": {
+  "word": "Song brief",
+  "plural": "Song briefs",
+  "icon": "song",
+  "of": "film"
+ },
+ "prompt": {
+  "word": "Prompt",
+  "plural": "Prompts",
+  "icon": "prompt",
+  "of": "job"
+ },
+ "beats": {
+  "word": "Beat list",
+  "plural": "Beat lists",
+  "icon": "beat",
+  "of": "scene"
+ },
+ "plan": {
+  "word": "Shot plan",
+  "plural": "Shot plans",
+  "icon": "list",
+  "of": "scene"
+ },
+ "stills": {
+  "word": "Stills",
+  "plural": "Stills",
+  "icon": "library",
+  "of": "scene"
+ },
+ "previs": {
+  "word": "Pre-vis",
+  "plural": "Pre-vis",
+  "icon": "storyboard",
+  "of": "scene"
+ },
+ "blockout": {
+  "word": "Blockout",
+  "plural": "Blockouts",
+  "icon": "package",
+  "of": "scene"
+ }
+};
+export const STATES = {
+ "film": {
+  "open": {
+   "words": "in progress",
+   "mark": "ready"
+  },
+  "finished": {
+   "words": "finished",
+   "mark": "done"
+  }
+ },
+ "scene": {
+  "going": {
+   "words": "being made",
+   "mark": "going"
+  },
+  "failed": {
+   "words": "a run failed",
+   "mark": "failed"
+  },
+  "waits": {
+   "words": "waits for you",
+   "mark": "you"
+  },
+  "no_beats": {
+   "words": "no beats yet",
+   "mark": "none"
+  },
+  "no_shots": {
+   "words": "no shots yet",
+   "mark": "none"
+  },
+  "open": {
+   "words": "in progress",
+   "mark": "ready"
+  },
+  "in_cut": {
+   "words": "in the cut",
+   "mark": "done"
+  }
+ },
+ "beat": {
+  "no_shot": {
+   "words": "no shot yet",
+   "mark": "none"
+  },
+  "has_shot": {
+   "words": "has a shot",
+   "mark": "ready"
+  }
+ },
+ "shot": {
+  "waits": {
+   "words": "a take waits for you",
+   "mark": "you"
+  },
+  "in_cut": {
+   "words": "in the cut",
+   "mark": "done"
+  },
+  "left_out": {
+   "words": "left out of the cut",
+   "mark": "off"
+  },
+  "has_run": {
+   "words": "has a run",
+   "mark": "ready"
+  },
+  "no_run": {
+   "words": "no run yet",
+   "mark": "none"
+  }
+ },
+ "job": {
+  "going": {
+   "words": "being made",
+   "mark": "going"
+  },
+  "no_answer": {
+   "words": "sent, no answer yet",
+   "mark": "you"
+  },
+  "unfetched": {
+   "words": "paid, not here yet",
+   "mark": "you"
+  },
+  "failed": {
+   "words": "failed",
+   "mark": "failed"
+  },
+  "queued": {
+   "words": "lined up",
+   "mark": "going"
+  },
+  "waits": {
+   "words": "a take waits for you",
+   "mark": "you"
+  },
+  "replaced": {
+   "words": "replaced",
+   "mark": "off"
+  },
+  "in_cut": {
+   "words": "in the cut",
+   "mark": "done"
+  },
+  "part": {
+   "words": "partly in the cut",
+   "mark": "ready"
+  },
+  "none_picked": {
+   "words": "no take picked",
+   "mark": "ready"
+  },
+  "ready": {
+   "words": "ready to start",
+   "mark": "ready"
+  },
+  "no_prompt": {
+   "words": "no prompt yet",
+   "mark": "none"
+  },
+  "no_video": {
+   "words": "no video yet",
+   "mark": "none"
+  }
+ },
+ "take": {
+  "failed": {
+   "words": "failed",
+   "mark": "failed"
+  },
+  "in_cut": {
+   "words": "in the cut",
+   "mark": "done"
+  },
+  "not_shown": {
+   "words": "picked, not in the cut",
+   "mark": "off"
+  },
+  "was_in_cut": {
+   "words": "was in the cut",
+   "mark": "off"
+  },
+  "aside": {
+   "words": "set aside",
+   "mark": "off"
+  },
+  "waits": {
+   "words": "waits for you",
+   "mark": "you"
+  },
+  "not_picked": {
+   "words": "not picked",
+   "mark": "off"
+  }
+ },
+ "line": {
+  "recorded": {
+   "words": "recorded",
+   "mark": "done"
+  },
+  "changed": {
+   "words": "changed since it was recorded",
+   "mark": "ready"
+  },
+  "in_take": {
+   "words": "said in the take",
+   "mark": "done"
+  },
+  "not_recorded": {
+   "words": "not recorded yet",
+   "mark": "none"
+  }
+ },
+ "cast": {
+  "has_picture": {
+   "words": "has a picture",
+   "mark": "done"
+  },
+  "no_picture": {
+   "words": "no picture yet",
+   "mark": "none"
+  }
+ },
+ "location": {
+  "has_picture": {
+   "words": "has a picture",
+   "mark": "done"
+  },
+  "no_picture": {
+   "words": "no picture yet",
+   "mark": "none"
+  }
+ },
+ "library": {
+  "not_made": {
+   "words": "not made yet",
+   "mark": "none"
+  },
+  "missing": {
+   "words": "file missing",
+   "mark": "failed"
+  },
+  "in_use": {
+   "words": "in use",
+   "mark": "done"
+  },
+  "not_in_use": {
+   "words": "not in use",
+   "mark": "off"
+  }
+ },
+ "style": {
+  "in_use": {
+   "words": "in use",
+   "mark": "done"
+  },
+  "not_in_use": {
+   "words": "not in use",
+   "mark": "off"
+  }
+ },
+ "look": {
+  "in_use": {
+   "words": "in use",
+   "mark": "done"
+  },
+  "not_in_use": {
+   "words": "not in use",
+   "mark": "off"
+  }
+ },
+ "audio": {
+  "in_cut": {
+   "words": "in the cut",
+   "mark": "done"
+  },
+  "muted": {
+   "words": "muted",
+   "mark": "off"
+  }
+ },
+ "lock": {
+  "in_use": {
+   "words": "in use",
+   "mark": "done"
+  },
+  "not_in_use": {
+   "words": "not in use",
+   "mark": "off"
+  }
+ }
+};
+export const PAGES = {
+ "film": "Film",
+ "idea": "Idea",
+ "script": "Script",
+ "storyboard": "Storyboard",
+ "assets": "Assets",
+ "shots": "Runs",
+ "pick": "Pick",
+ "cut": "Cut"
+};
+export const STEP_STATES = {
+ "done": {
+  "words": "done",
+  "icon": "check"
+ },
+ "current": {
+  "words": "what comes next is here",
+  "icon": null
+ },
+ "open": {
+  "words": "something is still missing",
+  "icon": null
+ },
+ "skipped": {
+  "words": "none yet",
+  "icon": null
+ },
+ "ahead": {
+  "words": "",
+  "icon": null
+ }
+};
+export const ACTS = {
+ "open": {
+  "words": "Open",
+  "icon": "read"
+ },
+ "watch": {
+  "words": "Watch",
+  "icon": "take"
+ },
+ "start": {
+  "words": "Start",
+  "icon": "start"
+ },
+ "use": {
+  "words": "Use this",
+  "icon": "pick"
+ },
+ "aside": {
+  "words": "Set aside",
+  "icon": "aside"
+ },
+ "finish": {
+  "words": "Finish film",
+  "icon": "finish"
+ },
+ "reopen": {
+  "words": "Reopen film",
+  "icon": "film"
+ },
+ "write": {
+  "words": "Edit",
+  "icon": "edit"
+ },
+ "write_ai": {
+  "words": "Write with Claude",
+  "icon": "claude"
+ },
+ "new": {
+  "words": "New",
+  "icon": "add"
+ },
+ "add": {
+  "words": "Add",
+  "icon": "add"
+ },
+ "upload": {
+  "words": "Upload",
+  "icon": "upload"
+ },
+ "by_hand": {
+  "words": "Make by hand",
+  "icon": "model"
+ },
+ "fetch": {
+  "words": "Fetch",
+  "icon": "inbox"
+ },
+ "copy": {
+  "words": "Make a copy",
+  "icon": "copy"
+ },
+ "move_earlier": {
+  "words": "Move earlier",
+  "icon": "earlier"
+ },
+ "move_later": {
+  "words": "Move later",
+  "icon": "later"
+ },
+ "leave_out": {
+  "words": "Leave out",
+  "icon": "strike"
+ },
+ "put_back": {
+  "words": "Put back",
+  "icon": "backup"
+ },
+ "lock": {
+  "words": "Lock",
+  "icon": "lock"
+ },
+ "unlock": {
+  "words": "Unlock",
+  "icon": "lock"
+ },
+ "ask": {
+  "words": "Ask Claude",
+  "icon": "chat"
+ },
+ "check": {
+  "words": "Check with Claude",
+  "icon": "touches"
+ },
+ "check_gemini": {
+  "words": "Check with Gemini",
+  "icon": "look"
+ },
+ "describe": {
+  "words": "Describe picture",
+  "icon": "picture"
+ },
+ "update": {
+  "words": "Update",
+  "icon": "refresh"
+ },
+ "price": {
+  "words": "Get price",
+  "icon": "money"
+ },
+ "budget": {
+  "words": "Set budget",
+  "icon": "money"
+ },
+ "queue": {
+  "words": "Queue",
+  "icon": "queue"
+ },
+ "stop": {
+  "words": "Stop",
+  "icon": "stop"
+ },
+ "compare": {
+  "words": "Compare",
+  "icon": "compare"
+ },
+ "note": {
+  "words": "Write note",
+  "icon": "note"
+ },
+ "remind": {
+  "words": "Remind me",
+  "icon": "flag"
+ },
+ "undo": {
+  "words": "Undo",
+  "icon": "revert"
+ },
+ "history": {
+  "words": "See history",
+  "icon": "history"
+ },
+ "settings": {
+  "words": "See settings",
+  "icon": "settings"
+ },
+ "export": {
+  "words": "Export",
+  "icon": "download"
+ },
+ "clear": {
+  "words": "Clear text",
+  "icon": "clear"
+ },
+ "accept": {
+  "words": "Accept",
+  "icon": "check"
+ },
+ "dismiss": {
+  "words": "Dismiss",
+  "icon": "reject"
+ },
+ "save": {
+  "words": "Save",
+  "icon": "check"
+ },
+ "cancel": {
+  "words": "Cancel",
+  "icon": "reject"
+ },
+ "refresh": {
+  "words": "Refresh",
+  "icon": "refresh"
+ },
+ "copy_text": {
+  "words": "Copy text",
+  "icon": "copy"
+ },
+ "send": {
+  "words": "Send",
+  "icon": "send"
+ },
+ "show_chat": {
+  "words": "Show chat",
+  "icon": "panel"
+ },
+ "hide_chat": {
+  "words": "Hide chat",
+  "icon": "panel"
+ },
+ "more": {
+  "words": "More",
+  "icon": "more"
+ },
+ "play": {
+  "words": "Play",
+  "icon": "start"
+ },
+ "pause": {
+  "words": "Pause",
+  "icon": "pause"
+ },
+ "to_start": {
+  "words": "Back to start",
+  "icon": "toStart"
+ },
+ "frame_back": {
+  "words": "Frame back",
+  "icon": "back"
+ },
+ "frame_forward": {
+  "words": "Frame forward",
+  "icon": "forward"
+ },
+ "loop": {
+  "words": "Loop",
+  "icon": "loop"
+ },
+ "mute": {
+  "words": "Mute",
+  "icon": "mute"
+ },
+ "unmute": {
+  "words": "Unmute",
+  "icon": "speaker"
+ },
+ "zoom_in": {
+  "words": "Zoom in",
+  "icon": "zoomIn"
+ },
+ "zoom_out": {
+  "words": "Zoom out",
+  "icon": "zoomOut"
+ },
+ "zoom_fit": {
+  "words": "Fit scene",
+  "icon": "fit"
+ },
+ "remove": {
+  "words": "Remove",
+  "icon": "remove"
+ }
+};
+export const FIELDS = {
+ "world": {
+  "title": {
+   "label": "Title"
+  },
+  "background": {
+   "label": "Background",
+   "help": "What Claude should know before writing"
+  },
+  "budget": {
+   "label": "Budget",
+   "help": "The most it may cost, in dollars"
+  },
+  "aspect": {
+   "label": "Aspect ratio"
+  },
+  "fps": {
+   "label": "Frames per second"
+  },
+  "length": {
+   "label": "Length",
+   "help": "In seconds"
+  },
+  "bpm": {
+   "label": "Tempo",
+   "help": "Beats per minute"
+  },
+  "meter": {
+   "label": "Metre"
+  },
+  "video": {
+   "label": "Video model"
+  },
+  "platform": {
+   "label": "Made for",
+   "help": "Where it will be shown"
+  },
+  "stills": {
+   "label": "Picture model"
+  },
+  "previs": {
+   "label": "Pre-vis route"
+  },
+  "bin_days": {
+   "label": "Keep removed for",
+   "help": "Days before a removed thing is gone"
+  },
+  "campaign_file": {
+   "label": "Campaign file"
+  }
+ },
+ "film": {
+  "title": {
+   "label": "Title"
+  },
+  "about": {
+   "label": "About",
+   "help": "In a sentence or two"
+  },
+  "length": {
+   "label": "Length",
+   "help": "In seconds"
+  },
+  "background": {
+   "label": "Background",
+   "help": "What Claude should know before writing"
+  },
+  "budget": {
+   "label": "Budget",
+   "help": "The most it may cost, in dollars"
+  },
+  "arrivals": {
+   "label": "Gemini checks",
+   "help": "Every new take is sent to Google and checked"
+  },
+  "review_arrivals": {
+   "label": "Gemini checks",
+   "help": "Every new take is sent to Google and checked"
+  },
+  "order": {
+   "label": "Order"
+  },
+  "style": {
+   "label": "Style"
+  }
+ },
+ "scene": {
+  "name": {
+   "label": "Name"
+  },
+  "purpose": {
+   "label": "Purpose",
+   "help": "What the audience gets from it"
+  },
+  "value": {
+   "label": "How it turns",
+   "help": "How it opens, and how it closes"
+  },
+  "driver": {
+   "label": "Conflict",
+   "help": "Who wants what, and what stands against it"
+  },
+  "tone": {
+   "label": "Tone"
+  },
+  "blocking": {
+   "label": "Blocking",
+   "help": "Who stands and moves where"
+  },
+  "order": {
+   "label": "Order"
+  },
+  "film": {
+   "label": "Film"
+  },
+  "track": {
+   "label": "Preparation",
+   "help": "Quick, or full with pre-vis and blockout"
+  },
+  "motion": {
+   "label": "Motion source"
+  },
+  "motion_note": {
+   "label": "Motion note"
+  },
+  "time": {
+   "label": "Time of day"
+  },
+  "time_why": {
+   "label": "Reason"
+  },
+  "new_day": {
+   "label": "New day",
+   "help": "It starts a new day"
+  },
+  "scene_props": {
+   "label": "Loose props",
+   "help": "Nobody carries them"
+  },
+  "scene_props_why": {
+   "label": "Reason"
+  },
+  "wardrobe": {
+   "label": "Wardrobe"
+  },
+  "wardrobe_why": {
+   "label": "Reason"
+  },
+  "props": {
+   "label": "Carried props"
+  },
+  "props_why": {
+   "label": "Reason"
+  },
+  "injuries": {
+   "label": "Injuries"
+  },
+  "injuries_why": {
+   "label": "Reason"
+  },
+  "picture": {
+   "label": "Picture"
+  }
+ },
+ "beat": {
+  "text": {
+   "label": "Fact",
+   "help": "The one thing the audience learns"
+  },
+  "shots": {
+   "label": "Shots"
+  }
+ },
+ "shot": {
+  "name": {
+   "label": "Name"
+  },
+  "size": {
+   "label": "Shot size"
+  },
+  "lens": {
+   "label": "Lens",
+   "help": "In mm"
+  },
+  "height": {
+   "label": "Camera height"
+  },
+  "angle": {
+   "label": "Camera angle"
+  },
+  "move": {
+   "label": "Camera move"
+  },
+  "staging": {
+   "label": "Camera position"
+  },
+  "location": {
+   "label": "Place"
+  },
+  "cast": {
+   "label": "Characters"
+  },
+  "action": {
+   "label": "Action",
+   "help": "What happens, and how it is played"
+  },
+  "intent": {
+   "label": "Why this framing",
+   "help": "Why the camera sees it this way"
+  },
+  "why": {
+   "label": "Why this shot",
+   "help": "Why the film needs this shot"
+  },
+  "cut_out": {
+   "label": "Ends on",
+   "help": "What the cut away from it lands on"
+  },
+  "range_s": {
+   "label": "Time in scene"
+  },
+  "range": {
+   "label": "Time in scene",
+   "help": "In seconds, from and to"
+  },
+  "length": {
+   "label": "Length",
+   "help": "In seconds"
+  },
+  "beats": {
+   "label": "Beats",
+   "help": "Their numbers, like 3, 4"
+  },
+  "beat": {
+   "label": "Beat"
+  },
+  "keyframe": {
+   "label": "Keyframe",
+   "help": "A picture of it can start or end a run"
+  },
+  "notes": {
+   "label": "Notes"
+  }
+ },
+ "job": {
+  "name": {
+   "label": "Name"
+  },
+  "target": {
+   "label": "Model"
+  },
+  "duration_s": {
+   "label": "Length",
+   "help": "In seconds"
+  },
+  "duration": {
+   "label": "Length",
+   "help": "In seconds"
+  },
+  "quality": {
+   "label": "Quality"
+  },
+  "h3_final": {
+   "label": "Quality",
+   "help": "Quick, or full"
+  },
+  "aspect": {
+   "label": "Aspect ratio"
+  },
+  "h3_size": {
+   "label": "Pixel size"
+  },
+  "sound": {
+   "label": "Take sound",
+   "help": "The model's own, or silent"
+  },
+  "h3_mode": {
+   "label": "Mode"
+  },
+  "steps": {
+   "label": "Steps",
+   "help": "More is slower and finer"
+  },
+  "h3_seed": {
+   "label": "Seed",
+   "help": "The same number gives the same chances"
+  },
+  "h3_loras": {
+   "label": "LoRAs",
+   "help": "Small add-ons that change the look or the motion"
+  },
+  "shots": {
+   "label": "Shots"
+  },
+  "grade": {
+   "label": "Draft or final"
+  },
+  "guide": {
+   "label": "Guide video"
+  },
+  "video": {
+   "label": "Guide video"
+  },
+  "carries": {
+   "label": "Continues from",
+   "help": "The take it goes on from"
+  },
+  "context_from": {
+   "label": "Continues from",
+   "help": "The take it goes on from"
+  },
+  "continuity": {
+   "label": "Joins on"
+  },
+  "frames_per_segment": {
+   "label": "Frames per part"
+  },
+  "refs": {
+   "label": "Pictures sent",
+   "help": "In the order the prompt names them"
+  },
+  "pictures": {
+   "label": "Pictures sent",
+   "help": "In the order the prompt names them"
+  },
+  "images": {
+   "label": "Extra pictures"
+  },
+  "audio": {
+   "label": "Extra sounds"
+  },
+  "route": {
+   "label": "Provider"
+  },
+  "budget": {
+   "label": "Budget",
+   "help": "The most it may cost, in dollars"
+  },
+  "prompt": {
+   "label": "Prompt"
+  },
+  "locks": {
+   "label": "Fixed words",
+   "help": "Go into every prompt exactly as written"
+  }
+ },
+ "take": {
+  "model": {
+   "label": "Model"
+  },
+  "usd": {
+   "label": "Cost"
+  },
+  "date": {
+   "label": "Date"
+  },
+  "wrong": {
+   "label": "Problems"
+  },
+  "route": {
+   "label": "Fix in",
+   "help": "The page where it is mended"
+  },
+  "notes": {
+   "label": "Notes"
+  },
+  "prompt": {
+   "label": "Prompt"
+  },
+  "shots": {
+   "label": "Shots"
+  },
+  "pictures": {
+   "label": "Pictures sent",
+   "help": "In the order the prompt names them"
+  }
+ },
+ "line": {
+  "who": {
+   "label": "Speaker"
+  },
+  "text": {
+   "label": "Words"
+  },
+  "voice_id": {
+   "label": "Voice",
+   "help": "Empty: the character's own"
+  },
+  "at": {
+   "label": "Starts at",
+   "help": "Seconds into the scene"
+  },
+  "note": {
+   "label": "Delivery",
+   "help": "How it is said"
+  },
+  "pos": {
+   "label": "Order"
+  }
+ },
+ "audio": {
+  "label": {
+   "label": "Name"
+  },
+  "kind": {
+   "label": "Type"
+  },
+  "at": {
+   "label": "Starts at",
+   "help": "Seconds into the scene"
+  },
+  "in": {
+   "label": "Trim start",
+   "help": "Seconds left out at its start"
+  },
+  "gain": {
+   "label": "Volume",
+   "help": "In dB; 0 is as the file is"
+  },
+  "mute": {
+   "label": "Muted"
+  }
+ },
+ "cast": {
+  "name": {
+   "label": "Name"
+  },
+  "about": {
+   "label": "About",
+   "help": "Face, hair, build, clothes: what an eye sees"
+  },
+  "height": {
+   "label": "Height"
+  },
+  "colour": {
+   "label": "Guide colour",
+   "help": "Its block's colour in a guide video"
+  },
+  "sheet": {
+   "label": "Picture"
+  },
+  "voice": {
+   "label": "Voice"
+  },
+  "voice_name": {
+   "label": "ElevenLabs voice"
+  },
+  "voice_id": {
+   "label": "ElevenLabs id"
+  },
+  "locks": {
+   "label": "Fixed words",
+   "help": "Go into every prompt exactly as written"
+  },
+  "lora": {
+   "label": "LoRAs",
+   "help": "Small add-ons that change the look or the motion"
+  },
+  "real": {
+   "label": "Real source",
+   "help": "The real game or world it belongs to"
+  },
+  "real_refs": {
+   "label": "Source pictures"
+  }
+ },
+ "location": {
+  "name": {
+   "label": "Name"
+  },
+  "about": {
+   "label": "About",
+   "help": "What an eye sees there"
+  },
+  "plate": {
+   "label": "Picture"
+  },
+  "locks": {
+   "label": "Fixed words",
+   "help": "Go into every prompt exactly as written"
+  },
+  "real": {
+   "label": "Real source",
+   "help": "The real game or world it belongs to"
+  },
+  "real_refs": {
+   "label": "Source pictures"
+  }
+ },
+ "voice": {
+  "voice_name": {
+   "label": "ElevenLabs voice"
+  },
+  "voice_id": {
+   "label": "ElevenLabs id"
+  },
+  "voice": {
+   "label": "Voice clip",
+   "help": "A short recording that shows how it sounds"
+  },
+  "locks": {
+   "label": "Fixed words",
+   "help": "Go into every prompt exactly as written"
+  }
+ },
+ "library": {
+  "about": {
+   "label": "About",
+   "help": "What it shows"
+  },
+  "tags": {
+   "label": "Tags"
+  },
+  "kind": {
+   "label": "Type"
+  },
+  "cast": {
+   "label": "Characters"
+  },
+  "locations": {
+   "label": "Places"
+  },
+  "scenes": {
+   "label": "Scenes"
+  },
+  "route": {
+   "label": "Model"
+  },
+  "prompt": {
+   "label": "Prompt"
+  },
+  "surface": {
+   "label": "Made on"
+  },
+  "uses": {
+   "label": "Tries",
+   "help": "How many it took"
+  },
+  "change": {
+   "label": "Changes",
+   "help": "Only what is to differ"
+  },
+  "real": {
+   "label": "Real source",
+   "help": "The real game or world it belongs to"
+  },
+  "real_refs": {
+   "label": "Source pictures"
+  }
+ },
+ "style": {
+  "title": {
+   "label": "Name"
+  },
+  "words": {
+   "label": "Words"
+  },
+  "note": {
+   "label": "Inspiration",
+   "help": "Where it comes from"
+  },
+  "refs": {
+   "label": "Example pictures"
+  }
+ },
+ "lock": {
+  "title": {
+   "label": "Name"
+  },
+  "text": {
+   "label": "Words"
+  },
+  "kind": {
+   "label": "Type"
+  },
+  "owner": {
+   "label": "Belongs to"
+  }
+ },
+ "flag": {
+  "text": {
+   "label": "Reminder",
+   "help": "What is wrong or worth a look"
+  },
+  "cause": {
+   "label": "Cause"
+  }
+ },
+ "text": {
+  "version": {
+   "label": "Version"
+  },
+  "written": {
+   "label": "Date"
+  },
+  "why": {
+   "label": "Reason"
+  },
+  "words": {
+   "label": "Words"
+  }
+ },
+ "look": {
+  "title": {
+   "label": "Name"
+  },
+  "build": {
+   "label": "Model"
+  },
+  "loras": {
+   "label": "LoRAs",
+   "help": "Small add-ons that change the look or the motion"
+  },
+  "size": {
+   "label": "Pixel size"
+  },
+  "steps": {
+   "label": "Steps",
+   "help": "More is slower and finer"
+  },
+  "cfg": {
+   "label": "CFG",
+   "help": "How strictly it follows the prompt"
+  },
+  "sampler": {
+   "label": "Sampler"
+  },
+  "scheduler": {
+   "label": "Scheduler"
+  },
+  "shift": {
+   "label": "Shift"
+  },
+  "negative": {
+   "label": "Negative prompt"
+  }
+ }
+};

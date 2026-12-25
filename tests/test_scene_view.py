@@ -98,7 +98,8 @@ def test_the_place_is_kept_from_step_to_step():
         items: [chosen, { scene: 's01', shot: 's01_sh090', job: null }, { scene: 's02', shot: null, job: null }, none].map((x) => ['storyboard', 'shots', 'pick', 'cut', 'script'].map((s) => P.itemAt(s, x))),
       });""", rows=ROWS)
     assert got["job"] == got["other"] == got["compare"] == {"scene": "s01", "shot": None, "job": "j1"}
-    assert got["kept"] == got["board"] == {"scene": "s01", "shot": "s01_sh020", "job": "j1"}
+    assert got["kept"] == {"scene": "s01", "shot": "s01_sh020", "job": "j1"}
+    assert got["board"] == {"scene": "s01", "shot": None, "job": "j1"}  # the scene alone is named: no shot of it is chosen
     assert got["shot"] == {"scene": "s01", "shot": "s01_sh010", "job": "j1"} and got["dialog"]["shot"] == "s01_sh010"
     assert got["uncovered"] == {"scene": "s01_b", "shot": "s01_b_sh010", "job": None}
     assert got["scene"] == got["away"] == {"scene": "s02", "shot": None, "job": None} and got["unknown"] == [None] * 4

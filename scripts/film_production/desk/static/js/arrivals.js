@@ -2,6 +2,7 @@
 // by itself (desk/arrival_runs.py sends them). Here: the words of the switch in the film's settings, and what the film's
 // page says about it: what waits, what goes (and Stop), what was sent and when, what was not read, and Go on after a stop.
 
+import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, button, errorText, fmt } from "./ui.js";
 import { itemLabel, itemHref } from "./form.js";
@@ -64,11 +65,11 @@ export function arrivalsLine(ctx, fid, since, model) {
     }
     add(clear(el),
       h("div", {}, `on since ${fmt.datetime(since) || since}: each take and picture you add goes to Gemini`),
-      h("div", { class: `small ${w.stopped ? "amber" : "muted"}` }, typeof w.state === "string" ? w.state : `Gemini is reading ${itemLabel(w.state.key, model) || w.state.key}${w.state.waits ? `; ${w.state.waits}` : ""}.`),
-      w.going ? h("div", { class: "row" }, button("Stop", { small: true, title: "End the review that is going; what waits after it waits for Go on", onClick: () => press(api.reviewStop) })) : null,
-      w.stopped ? h("div", { class: "row" }, button("Go on", { small: true, title: "Send what waits, one at a time", onClick: () => press(api.reviewGoOn) }), h("span", { class: "small muted" }, "The stop holds for every film of this world, and so does Go on.")) : null,
+      h("div", { class: `small ${w.stopped ? "warn" : "muted"}` }, typeof w.state === "string" ? w.state : `Gemini is reading ${itemLabel(w.state.key, model) || w.state.key}${w.state.waits ? `; ${w.state.waits}` : ""}.`),
+      w.going ? h("div", { class: "row" }, button(act("stop"), { small: true, title: "End the review that is going; what waits after it waits for Go on", onClick: () => press(api.reviewStop) })) : null,
+      w.stopped ? h("div", { class: "row" }, button(act("start", "Go on"), { small: true, title: "Send what waits, one at a time", onClick: () => press(api.reviewGoOn) }), h("span", { class: "small muted" }, "The stop holds for every film of this world, and so does Go on.")) : null,
       sent,
-      w.left.length ? h("ul", { class: "small amber" }, w.left.map((x) => h("li", {}, `${itemLabel(x.key, model) || x.key} was not read: ${x.said}`))) : null,
+      w.left.length ? h("ul", { class: "small warn" }, w.left.map((x) => h("li", {}, `${itemLabel(x.key, model) || x.key} was not read: ${x.said}`))) : null,
       problem ? h("div", { class: "small red" }, problem) : null);
   };
   async function press(what) {

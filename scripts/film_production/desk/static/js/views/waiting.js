@@ -2,11 +2,11 @@
 // that failed, a take that is paid for and not here. Under it, one line for each thing a change left behind, with the
 // press that brings it up to date (outofdate.js). The count in the top bar is the first part alone.
 
+import { act } from "../icons.js";
 import { api } from "../api.js";
 import { h, add, clear, button, errorText, spinner } from "../ui.js";
 import { stepHref } from "../nav.js";
 import { ruleItem, ruleThere } from "../keys.js";
-import { onPath } from "../path.js";
 import { setBar } from "../bar.js";
 import { clearFailed, notMadeLabel, textRowHref } from "./film.js";
 import { behindRows } from "../outofdate.js";
@@ -33,7 +33,7 @@ function row(L, world, w) {
   const [what, go] = WAITS[w.kind];
   const key = rowKey(world, w);
   const film = arr(world.films).length > 1 ? (arr(world.films).find((f) => f.id === w.film) || {}).title : "";
-  const none = w.kind === "failed" ? "Put it aside" : w.kind === "unanswered" ? notMadeLabel(w) : null;
+  const none = w.kind === "failed" ? act("aside") : w.kind === "unanswered" ? notMadeLabel(w) : null;
   const clearIt = none ? button(none, { small: true, kind: "ghost", onClick: async () => {
     clearIt.disabled = true;
     if (await clearFailed(world.name, w) && live === L) {
@@ -61,7 +61,7 @@ function draw(L) {
       h("h2", {}, x.error ? x.title : h("a", { href: stepHref(x.name, null) }, x.title)),
       x.error ? h("p", { class: "red" }, "This world could not be read. ", h("a", { href: "#/" }, h("u", {}, "All worlds")), " says why.") : null,
       arr(x.items).map((w) => row(L, x, w)),
-      late.length ? [arr(x.items).length ? h("h3", {}, "Behind a change") : null, late] : null);
+      late.length ? [h("h3", {}, "Behind a change"), late] : null);
   }), worlds.length ? null : h("p", { class: "muted" }, "Nothing waits for you."));
   L.less.textContent = L.reading ? "Reading what your changes left behind" : "Older takes are not listed: each says on itself what it was made from.";
   if (held) {
@@ -97,7 +97,6 @@ export default {
   async mount(el, ctx) {
     const L = { el, ctx, worlds: null, behind: new Map(), seq: 0, reading: true };
     live = L;
-    onPath([["For you"]]);
     setBar(null);
     L.less = h("p", { class: "small faint" });
     L.list = h("div", {}, spinner());

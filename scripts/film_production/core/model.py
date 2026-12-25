@@ -12,6 +12,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 
+from . import kinds
 from .paid import PAID
 
 HAND, AI = "hand", "ai"
@@ -299,7 +300,7 @@ class Thing:
 
 class Character(Thing):
     BOOK, WHAT = "cast", "cast"
-    PROPS = (("about", "Who they are", True), ("height", "Height", False), ("colour", "Colour", False))
+    PROPS = kinds.props("cast", ("about", True), ("height", False), ("colour", False))
 
     def save(self) -> str:
         return f'fp {self.WHAT} {self.L.cli} set "{self.id}" --about "..."'
@@ -307,16 +308,15 @@ class Character(Thing):
 
 class Place(Character):
     BOOK, WHAT = "locations", "location"
-    PROPS = (("about", "What it is", True),)
+    PROPS = kinds.props("location", ("about", True))
 
 
 class Shot(Thing):
     CALLED = ("name",)
-    PROPS = (("name", "Name, in a few words", True), ("size", "Size", True), ("lens", "Lens (mm)", False), ("height", "Camera height", False), ("angle", "Angle", False),
-             ("move", "Camera move", True), ("staging", "Where the camera stands", False), ("location", "Place", True),
-             ("cast", "Who is in it", True), ("action", "What happens", True), ("intent", "Why this framing", False),
-             ("why", "Why this shot", False), ("cut_out", "Cut", False), ("range_s", "Time in the scene (s)", False),
-             ("beats", "Beats", False))
+    # in the order the briefs' marks were made with: another order would leave every prompt behind
+    PROPS = kinds.props("shot", ("name", True), ("size", True), ("lens", False), ("height", False), ("angle", False), ("move", True), ("staging", False),
+                        ("location", True), ("cast", True), ("action", True), ("intent", False), ("why", False), ("cut_out", False), ("range_s", False),
+                        ("beats", False))
 
     def __init__(self, world: World, row: dict, path: tuple, scene: "Scene"):
         super().__init__(world, row, path)
@@ -361,8 +361,7 @@ class Shot(Thing):
 
 
 class Scene(Thing):
-    PROPS = (("name", "Name", False), ("purpose", "What it is for", True), ("value", "What turns in it", False),
-             ("driver", "Who wants what", False), ("tone", "Tone", True), ("blocking", "Who stands where", False))
+    PROPS = kinds.props("scene", ("name", False), ("purpose", True), ("value", False), ("driver", False), ("tone", True), ("blocking", False))
 
     def __init__(self, world: World, row: dict, path: tuple):
         super().__init__(world, row, path)
@@ -407,18 +406,22 @@ class Scene(Thing):
     def film(self) -> dict | None:
         return next((f for f in self.L.data.get("films") or [] if f["id"] == self.row.get("film")), None)
 
-    def beats_of(self, shot: dict) -> list[tuple[int, str]]:
-        bc = self.fp.sibling("beats_check")
+    def beats(self) -> dict[int, str]:
+        """{number: words} of the scene's beats in use."""
         if self._beats is None:
+            bc = self.fp.beats_check()
             self._beats = {}
             # the later of the two texts: a beats list changed after the plan is the one its shots are numbered by
             when = {k: str((self.fp.current(self.fp.slot("scene", self.row, k)) or {}).get("date") or "") for k in ("plan", "beats")}
             for kind in sorted(when, key=lambda k: when[k], reverse=True):
                 if found := dict(bc.load_plan(self.text_of(kind), beats_only=True).beats):
-                    self._beats = found
+                    self._beats = {n: ADDED.sub("", text).strip() for n, text in found.items()}
                     break
-        nums = bc.parse_beat_spec(str(shot.get("beats") or "")) or []
-        return [(n, ADDED.sub("", self._beats[n]).strip()) for n in nums if n in self._beats]
+        return self._beats
+
+    def beats_of(self, shot: dict) -> list[tuple[int, str]]:
+        beats = self.beats()
+        return [(n, beats[n]) for n in self.fp.beats_check().parse_beat_spec(str(shot.get("beats") or "")) or [] if n in beats]
 
     def here(self) -> list[Fact]:
         """The scene's own time of day and what lies in it."""
@@ -442,7 +445,7 @@ class Scene(Thing):
                        Part(f"location:{n}", n, (), ("what it is",), f'fp location {self.L.cli} add "{n}" --about "..."'))
         style = self.style
         if style:
-            out.append(Part("style", f"The art style {style.get('title') or style['id']}",
+            out.append(Part("style", f"the style {style.get('title') or style['id']}",
                             (Fact("words", "In these words, whole", " ".join(str(style.get("words") or "").split())),)))
         return out
 
@@ -458,7 +461,7 @@ class Scene(Thing):
 class Job(Thing):
     """A run of a scene's shots that one model makes in one go."""
     CALLED = ("name",)
-    PROPS = (("name", "Name, in a few words", True), ("target", "Model", True), ("duration_s", "Length (s)", True))
+    PROPS = kinds.props("job", ("name", True), ("target", True), ("duration_s", True))
     SETTINGS = ("quality", "aspect", "sound", "h3_mode", "h3_size", "h3_final", "steps", "h3_seed", "h3_loras")  # who set them is kept, and no prompt is written from them
 
     def __init__(self, world: World, row: dict, path: tuple, scene: Scene):
@@ -534,7 +537,7 @@ class Job(Thing):
             return []
         said, out, shots, times = flat(text), [], self.shots, self.times()
         timed = [x[3] for x in self.fp.sibling("prompt_lint").timed_shots(text)] if (m := PAID.get(self.row.get("target"))) and m.timed else []
-        if len(shots) > 1:
+        if len(shots) > 1 and len(timed) != len(shots):  # a time range for each shot tells them all, also when a length changed since
             for i, s in enumerate(shots, 1):
                 at = times.get(s.short)
                 clock = [] if at is None else [f"{int(at) // 60:02d}:{at % 60:06.3f}", f"{int(at) // 60}:{at % 60:04.1f}"]

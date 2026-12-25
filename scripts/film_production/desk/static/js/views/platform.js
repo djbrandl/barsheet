@@ -2,6 +2,7 @@
 // text, project, source, state and the specialist's proposal, and the director's Accept or Decline, one press each;
 // then the capability list, shown as text.
 
+import { act } from "../icons.js";
 import { api } from "../api.js";
 import { h, clear, fmt, pill, button, emptyState, errorText, toast, attempt, spinner, section } from "../ui.js";
 import { richText } from "../markdown.js";
@@ -53,9 +54,9 @@ function itemCard(L, x) {
     arr(x.changed).length ? h("div", { class: "small muted" }, `changed: ${arr(x.changed).join(", ")}`) : null,
     x.note ? h("div", { class: "small muted" }, x.note) : null,
     h("div", { class: "row wrap" },
-      canRule ? button("Accept", { kind: "approve", small: true, onClick: () => rule(L, x, "accept") }) : null,
-      canRule ? button("Decline", { kind: "reject", small: true, onClick: () => rule(L, x, "decline") }) : null,
-      button("Discuss", { kind: "small ghost", onClick: () => L.ctx.discuss && L.ctx.discuss("platform", "Film platform", { mode: "ask", text: `About ${x.id}: ` }) })));
+      canRule ? button(act("accept"), { kind: "approve", small: true, onClick: () => rule(L, x, "accept") }) : null,
+      canRule ? button(act("dismiss", "Decline"), { kind: "reject", small: true, onClick: () => rule(L, x, "decline") }) : null,
+      button(act("ask", "Discuss"), { kind: "small ghost", onClick: () => L.ctx.discuss && L.ctx.discuss("platform", "Film platform", { mode: "ask", text: `About ${x.id}: ` }) })));
 }
 
 function paint(L) {
@@ -71,7 +72,7 @@ function paint(L) {
     h("div", { class: "row wrap pf-top" },
       h("p", { class: "small muted" }, "The platform conversation sits in the dock: the inbox, the capability list and the rules, outside any world."),
       h("span", { class: "spacer" }),
-      button("Discuss with the platform specialist", { kind: "small", onClick: () => L.ctx.discuss && L.ctx.discuss("platform", "Film platform") })),
+      button(act("ask", "Discuss with the platform specialist"), { kind: "small", onClick: () => L.ctx.discuss && L.ctx.discuss("platform", "Film platform") })),
     section("Inbox: waiting on a ruling", { count: waiting.length },
       waiting.length ? h("div", { class: "col" }, waiting.map((x) => itemCard(L, x))) : emptyState("Nothing is waiting on a ruling.")),
     rest.length ? section("Ruled and closed", { count: rest.length }, h("div", { class: "col" }, [...rest].reverse().map((x) => itemCard(L, x)))) : null,

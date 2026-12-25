@@ -2,6 +2,7 @@
 // whether it answers, whether its key is there, and what cannot run now. The server looks (desk/tool_health.py); this
 // page only shows it. It looks once when opened and again on "Check again", never by itself.
 
+import { act } from "../icons.js";
 import { api } from "../api.js";
 import { h, clear, fmt, button, errorText, spinner } from "../ui.js";
 
@@ -38,7 +39,7 @@ function toolRows(t) {
       h("td", { attrs: { "data-label": COLUMNS[1] } }, WIRED[t.wired] || "not known"),
       fact(COLUMNS[2], t.reach),
       fact(COLUMNS[3], t.key)),
-    t.build ? h("tr", { class: "hp-plan" }, h("td", { attrs: { colspan: "4" }, class: "small amber" }, t.build)) : null,
+    t.build ? h("tr", { class: "hp-plan" }, h("td", { attrs: { colspan: "4" }, class: "small warn" }, t.build)) : null,
     t.plan ? h("tr", { class: "hp-plan" }, h("td", { attrs: { colspan: "4" }, class: "small" }, planWords(t.plan))) : null,
     blocked.map((b) => h("tr", { class: "hp-blocked" }, h("td", { attrs: { colspan: "4" } }, h("b", {}, `Cannot run now: ${b.work}. `), b.why.join(" ")))));
 }
@@ -67,7 +68,7 @@ async function look(L) {
     if (live !== L || mine !== L.seq) return;
     clear(L.el).appendChild(h("div", { class: "col" },
       h("div", { class: "banner red" }, errorText(e)),
-      h("div", {}, button("Check again", { kind: "small", onClick: () => look(L) }))));
+      h("div", {}, button(act("refresh", "Check again"), { kind: "small", onClick: () => look(L) }))));
     return;
   }
   if (live !== L || mine !== L.seq) return;
@@ -77,7 +78,7 @@ async function look(L) {
       h("h1", { class: "section-title" }, headline(tools)),
       h("span", { class: "spacer" }),
       h("span", { class: "small faint" }, `checked ${fmt.datetime(new Date().toISOString())}`),
-      button("Check again", { kind: "small", onClick: () => look(L) })),
+      button(act("refresh", "Check again"), { kind: "small", onClick: () => look(L) })),
     h("table", { class: "hp" },
       h("thead", {}, h("tr", {}, COLUMNS.map((c) => h("th", { attrs: { scope: "col" } }, c)))),
       tools.map(toolRows)),

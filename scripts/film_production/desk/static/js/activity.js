@@ -2,6 +2,7 @@
 // one from a menu, and of a removal from Backup. The desk writes nothing here itself: an undo is the field op
 // change.revert, a new change in the same list.
 
+import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, button, modal, spinner, emptyState, errorText, toast } from "./ui.js";
 import { refusalView } from "./form.js";
@@ -33,7 +34,7 @@ const refusal = (rows) => h("div", { class: "fm-refusal", attrs: { role: "alert"
 /** What an undo brings back (a preview from the server) and the press that does it. `onDone` after it is done,
     `onFail` with the refusal's element; `cancel` closes; `removed`: it is a removed thing, which is put back. */
 function undoPreview(ctx, p, { onDone, onFail, cancel, removed = false }) {
-  const go = button(removed ? "Put it back" : "Undo it", { kind: "primary small", onClick: async () => {
+  const go = button(act(removed ? "put_back" : "undo"), { kind: "primary small", onClick: async () => {
     go.disabled = true;
     try {
       await api.set(ctx.project, { op: "change.revert", n: p.n, seen: p.seen });
@@ -50,13 +51,13 @@ function undoPreview(ctx, p, { onDone, onFail, cancel, removed = false }) {
     h("div", { class: "small muted" }, "This goes back, as a new change:"),
     p.fields.length ? fieldList(p.fields) : texts.length ? null : h("div", { class: "small faint" }, "Nothing differs any more."),
     texts.map((t) => h("div", {}, h("p", { class: "small muted" }, "The words now, and as they were:"), textRows(t.rows))),
-    p.notices.map((x) => h("div", { class: "small amber" }, x)),
-    h("div", { class: "row" }, go, button("Cancel", { kind: "ghost small", onClick: cancel })));
+    p.notices.map((x) => h("div", { class: "small warn" }, x)),
+    h("div", { class: "row" }, go, button(act("cancel"), { kind: "ghost small", onClick: cancel })));
   return { el, focus: () => go.focus() };
 }
 
 /** The More entry that undoes the last change of one item (its thread key). */
-export const undoItem = (ctx, key, label) => ["Undo the last change", () => openUndo(ctx, { item: key, label })];
+export const undoItem = (ctx, key, label) => [act("undo"), () => openUndo(ctx, { item: key, label })];
 
 /** Undo one change in a dialog that first shows what goes back: change `n` (a removal, from Backup), or the last of `item`. When the last one stays
     on record (a spend, a run), it is the newest one that can be undone, and the one passed over is named. */
@@ -73,7 +74,7 @@ export async function openUndo(ctx, { n = "last", item, label }) {
   }
   if (closed) return;
   if (p.n === null) return void add(clear(body), emptyState("There is no change to undo here."));
-  const list = button("Open Activity", { small: true, onClick: () => { m.close(); openActivity(ctx, item, label); } });
+  const list = button(act("history"), { small: true, onClick: () => { m.close(); openActivity(ctx, item, label); } });
   const place = h("div", {});
   add(clear(body),
     p.passed ? h("p", { class: "small muted" }, `Passed over, change ${p.passed.n} (${p.passed.events.join("; ")}): ${p.passed.why}`) : null,
@@ -93,11 +94,11 @@ export async function openUndo(ctx, { n = "last", item, label }) {
  * it, `item` (its thread key) and `label`: what goes back is shown first. `after`: a form that is still open reads itself again. */
 export function toastUndo(ctx, words, { n, item, label, after } = {}) {
   if (n) return void afterSave(ctx, { change: { n } }, words, { after });
-  note(words, item ? [button("Undo", { small: true, onClick: () => openUndo(ctx, { item, label }) })] : []);
+  note(words, item ? [button(act("undo"), { small: true, onClick: () => openUndo(ctx, { item, label }) })] : []);
 }
 
 /** The row of an item's More that shows who changed it, and when (`key`: its thread key). */
-export const activityItem = (ctx, key, label) => ["What happened to it", () => openActivity(ctx, key, label)];
+export const activityItem = (ctx, key, label) => [act("history"), () => openActivity(ctx, key, label)];
 
 function openActivity(ctx, key, label) {
   const project = ctx.project;
@@ -127,13 +128,13 @@ function openActivity(ctx, key, label) {
     add(list, out.changes.map(row));
     const old = out.changes.filter((c) => c.n === null).length;
     if (!out.next && out.older > old) add(list, h("div", { class: "small faint" }, `${out.older - old} more from before changes were kept.`));
-    if (out.next) add(list, h("div", { class: "act-more" }, button("Show earlier changes", { small: true, onClick: () => load(out.next) })));
+    if (out.next) add(list, h("div", { class: "act-more" }, button(act("history", "Show earlier changes"), { small: true, onClick: () => load(out.next) })));
   }
 
   function row(c) {
     const place = h("div", { class: "act-revert" });
     const known = c.n !== null;
-    const offer = () => add(clear(place), button("Undo", { small: true, title: "See what goes back first", onClick: () => preview(c, place, offer) }));
+    const offer = () => add(clear(place), button(act("undo"), { small: true, title: "See what goes back first", onClick: () => preview(c, place, offer) }));
     if (known && !c.reverted_by && !c.stays) offer();
     else if (known && c.stays) add(place, h("span", { class: "small faint" }, c.stays));
     return h("div", { class: "act-row", dataset: { n: known ? String(c.n) : "" } },

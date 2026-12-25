@@ -2,10 +2,12 @@
 
 Out: a scene, a shot, a run or a take goes with all it holds and the flags and reports on it. No file is deleted, and what its
 takes cost stays in the film's spend (`removed` in the ledger), so fp revert brings all of it back.
-Once more: a scene, a shot or a run under a new id, with its settings and its texts as files of its own; never its takes."""
+Once more: a scene, a shot or a run under a new id, with its settings and its texts as files of its own, never its takes; a
+spoken line behind its first one, without its sounds; somebody or a place under a new name, with the same picture."""
 from __future__ import annotations
 
 import copy
+import re
 
 from film_production.core import clock, cut
 
@@ -132,6 +134,32 @@ def copy_shot(fp, L, sc: dict, shot: dict) -> int:
         new["range_s"] = [clock.num(end), clock.num(end + end - start)]
     sc["shots"].insert(sc["shots"].index(shot) + 1, new)
     said = f"shot {new['id']} added as a copy of {shot['id']}"
+    L.save(said)
+    print(said)
+    return 0
+
+
+def copy_line(fp, L, sc: dict, line: dict) -> int:
+    """Behind the line. Its sounds stay the first one's, and it starts when nothing says."""
+    n = fp.next_line(sc)
+    new = {**copy.deepcopy(line), "id": f"l{n:02d}", "at_s": None}
+    sc["lines"].insert(sc["lines"].index(line) + 1, new)
+    sc["lines_seq"] = n
+    said = f"line {new['id']} added to {sc['id']} as a copy of {line['id']}"
+    L.save(said)
+    print(said)
+    return 0
+
+
+def copy_named(fp, L, what: str, book: dict, name: str) -> int:
+    """Somebody or a place under the next free name, unlocked. The words that are fixed for the first one stay the first one's."""
+    m = re.fullmatch(r"(.*\S) (\d+)", name)
+    of, n = (m.group(1), int(m.group(2)) + 1) if m else (name, 2)
+    while f"{of} {n}" in book:
+        n += 1
+    new = f"{of} {n}"
+    book[new] = {k: copy.deepcopy(v) for k, v in book[name].items() if k not in ("state", "state_log")}
+    said = f"{what} {new} added as a copy of {name}"
     L.save(said)
     print(said)
     return 0

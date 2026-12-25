@@ -1,14 +1,16 @@
 """What each thing of a world is called on the page: its place in the order and its name, never its code. A shot, a run and a
 take have a name of their own (`name`), written first by a model and changed by the director; without one they are called
-after what they hold: a shot after what happens in it, a run after the shots it makes, a take after what the director said
-of it, or else the shots that are in it."""
+after what they hold: a shot after what happens in it, a run after the shots it makes, a take after the shots that are in it.
+What the director wrote about a take is a note, never its name."""
 from __future__ import annotations
 
 import re
 
+from .kinds import KINDS
+
 WORDS = 7
 LOOSE = set("a an the and or but as at by for from in into of on onto over to up with his her their its he she it they that which while so".split())  # no word to end on
-KINDS = {"scene": "Scene", "shot": "Shot", "job": "Run", "take": "Take", "line": "Line"}
+ORDERED = ("scene", "beat", "shot", "job", "take", "line")  # the kinds that stand in an order
 
 
 def short(text, words: int = WORDS) -> str:
@@ -62,10 +64,7 @@ def run_name(jb: dict, order: dict, said: dict) -> str:
 
 
 def take_name(t: dict, order: dict, said: dict) -> str:
-    """What the director said of it first; until then the shots that are in it."""
-    for n in t.get("notes") or []:
-        if isinstance(n, dict) and n.get("by") in (None, "director") and (name := short(n.get("text"))):
-            return name
+    """The shots that are in it."""
     held = [x["id"] for x in (t.get("made_with") or {}).get("shots") or [] if isinstance(x, dict) and x.get("id") in order]
     return run_name({"shots": held}, order, said) if held else ""
 
@@ -122,11 +121,41 @@ def shot_mark(sid: str) -> str:
     return ("shot-" + re.sub(r"[^a-z0-9]+", "-", sid.lower()))[:32]
 
 
+def listed(words: list[str], last: str = "and") -> str:
+    """"a", "a and b", "a, b and c"; last: the word before the last one."""
+    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} {last} {words[-1]}" if words else ""
+
+
+def number(names: dict, key: str) -> str:
+    """"Run 1"; the name of a thing that stands in no order."""
+    x, kind = names[key], key.partition(":")[0]
+    return f"{KINDS[kind][0]} {x['n']}" if kind in ORDERED and x["n"] is not None else x["name"]
+
+
+def run_of(key: str) -> str:
+    """The run a take is of: "take:j1/2" -> "job:j1"."""
+    return "job:" + key.partition(":")[2].rpartition("/")[0]
+
+
 def call(names: dict, key: str) -> str:
-    """"Shot 3. Her gaze climbs"; the key itself when nothing is known of it."""
+    """As a heading says it: "Shot 3. Her gaze climbs", "Take 7 of Run 1. The whole scene"; the key itself when nothing is
+    known of it."""
     x = names.get(key)
     if x is None:
         return key.partition(":")[2] or key
-    word = KINDS.get(key.partition(":")[0])
-    head = f"{word} {x['n']}" if word and x["n"] is not None else ""
-    return ". ".join(p for p in (head, x["name"]) if p)
+    head = number(names, key)
+    if key.startswith("take:") and run_of(key) in names:
+        head += f" of {number(names, run_of(key))}"
+    return head if head == x["name"] else ". ".join(p for p in (head, x["name"]) if p)
+
+
+def in_words(names: dict, key: str, scene: bool = False) -> str:
+    """As a sentence says it: "Shot 3 (Her gaze climbs)"; scene: with the scene it is in before it."""
+    x = names.get(key)
+    if x is None:
+        return key.partition(":")[2] or key
+    if key.startswith("take:") and run_of(key) in names:
+        return f"{number(names, key)} of {in_words(names, run_of(key), scene)}"
+    head = number(names, key)
+    at = f"{number(names, 'scene:' + x['scene'])}, " if scene and x.get("scene") and f"scene:{x['scene']}" in names else ""
+    return head if head == x["name"] else f"{at}{head}{' (' + x['name'] + ')' if x['name'] else ''}"

@@ -8,8 +8,8 @@
 // as the next one (nextmessage.js).
 
 import { api } from "./api.js";
-import { h, add, clear, button, spinner, errorText, fmt, modal, toast, overlayOpen } from "./ui.js";
-import { icon, relabel } from "./icons.js";
+import { h, add, clear, button, spinner, errorText, fmt, modal, toast } from "./ui.js";
+import { act, sign, icon, relabel } from "./icons.js";
 import { itemHref, itemLabel } from "./form.js";
 import { readyButton } from "./runs.js";
 import { openRoutines, routineMessage } from "./routines.js";
@@ -19,7 +19,7 @@ import { tipsOf, setTips, dropTips } from "./tips.js";
 import { GEMINI, READS, MODELS, ALLOWANCE, UNPROVEN, stepOf, answering, goesTo, switched, whoOf, modelName } from "./models.js";
 import { nextMessages, WHY } from "./nextmessage.js";
 import { renderRich } from "./markdown.js";
-import { known, titleOf, told } from "./names.js";
+import { known, named, titleOf, told } from "./names.js";
 import { showWork, askedFor, writesPrompt, changeRows, doneWords } from "./work.js";
 
 const FOLLOW_KEY = "film-desk.follow";
@@ -224,7 +224,7 @@ export function mountPanel(el, shell) {
     updateControls();
   });
   const modelsLink = h("a", { class: "small", title: "The model each step starts with, on the world's page" }, "Defaults");
-  const hideBtn = button("Hide the conversation", { kind: "ghost small", title: "The / key opens it again", onClick: () => { closeMore(); if (shell.setDock) shell.setDock(false); } });
+  const hideBtn = button(act("hide_chat", "Hide the conversation"), { kind: "ghost small", title: "The / key opens it again", onClick: () => { closeMore(); if (shell.setDock) shell.setDock(false); } });
 
   // Follow: the screen moves to the item of a turn's first change (default on, remembered)
   const followBox = h("input", { type: "checkbox", checked: store("get", FOLLOW_KEY) !== "0" });
@@ -232,12 +232,12 @@ export function mountPanel(el, shell) {
   const followLabel = h("label", { class: "rev-cl-follow", title: "Open the item a turn changes first, unless you moved during the turn" }, followBox, " Follow");
 
   const threadLabel = h("span", { class: "rev-cl-thread-name truncate" });
-  const threadsBtn = button("Other conversations", { kind: "small ghost", onClick: () => { closeMore(); openThreadList(); } });
+  const threadsBtn = button(act("history", "Other conversations"), { kind: "small ghost", onClick: () => { closeMore(); openThreadList(); } });
   threadsBtn.setAttribute("aria-haspopup", "dialog");
-  const newBtn = button("New", { kind: "small ghost", onClick: () => newConversation() });
+  const newBtn = button(act("new"), { kind: "small ghost", onClick: () => newConversation() });
   newBtn.setAttribute("aria-label", "New conversation");
-  const noteBtn = button("Note a learning", { kind: "small ghost", onClick: () => { closeMore(); noteLearning(); } });
-  const routinesBtn = button("Routines", { kind: "small ghost", title: "Named procedures; one runs as a Do turn in the world conversation", onClick: () => { closeMore(); openRoutines((name) => runRoutineHere(name)); } });
+  const noteBtn = button(act("new", "Note a learning"), { kind: "small ghost", onClick: () => { closeMore(); noteLearning(); } });
+  const routinesBtn = button(sign("list", "Routines"), { kind: "small ghost", title: "Named procedures; one runs as a Do turn in the world conversation", onClick: () => { closeMore(); openRoutines((name) => runRoutineHere(name)); } });
   routinesBtn.setAttribute("aria-haspopup", "dialog");
   noteBtn.setAttribute("aria-haspopup", "dialog");
   const slot = h("div", { class: "rev-cl-slot" }); // holds the current thread's message list
@@ -260,7 +260,7 @@ export function mountPanel(el, shell) {
   });
   document.addEventListener("mousedown", (e) => { if (more.open && !more.contains(e.target)) closeMore(); });
   // Send, or Send next while a turn of this project runs: the message is held until that turn ends
-  const sendBtn = button("Send", { kind: "primary", onClick: () => send() });
+  const sendBtn = button(act("send"), { kind: "primary", onClick: () => send() });
 
   box.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -279,29 +279,29 @@ export function mountPanel(el, shell) {
 
   // one line per running turn: the open project's first, then any other world's
   const unsentWords = h("span", { class: "rev-cl-status-words", attrs: { role: "status" } });
-  const unsentLine = h("div", { class: "rev-cl-status", hidden: true }, unsentWords, button("Go to it", { kind: "small ghost", onClick: () => { const m = unsentElsewhere(); if (m) goTo(m.t); } }));
+  const unsentLine = h("div", { class: "rev-cl-status", hidden: true }, unsentWords, button(act("open", "Go to it"), { kind: "small ghost", onClick: () => { const m = unsentElsewhere(); if (m) goTo(m.t); } }));
   const statusHost = h("div", { class: "rev-cl-statuses", hidden: true }, unsentLine);
   let ticking = 0;
   // the same in the top bar while the panel is not on screen; nothing there otherwise
   let awayTurn = null;
   let awayTo = null;
   const awayGo = button("", { kind: "ghost small top-turn-go", onClick: () => { if (awayTo) goTo(awayTo); } });
-  const awayStop = button("Stop", { kind: "small", onClick: () => stop(awayTurn) });
+  const awayStop = button(act("stop"), { kind: "small", onClick: () => stop(awayTurn) });
   const away = h("span", { class: "top-turn", hidden: true }, awayGo, awayStop);
 
   // the held next message of the open project, shown from any of its threads
   const nextHead = h("div", { class: "rev-cl-next-head small" });
   const nextText = h("div", { class: "rev-cl-next-text" });
   const nextWhy = h("div", { class: "small muted", attrs: { role: "status" } });
-  const nextSend = button("Send now", { kind: "small", onClick: () => sendHeld() });
+  const nextSend = button(act("send", "Send now"), { kind: "small", onClick: () => sendHeld() });
   const nextBar = h("div", { class: "rev-cl-next", hidden: true, attrs: { role: "group", "aria-label": "Next message" } },
     nextHead,
     nextText,
     nextWhy,
     h("div", { class: "row wrap" },
       nextSend,
-      button("Edit", { kind: "small", title: "Back into the box", onClick: () => editHeld() }),
-      button("Remove", { kind: "small ghost", onClick: () => { next.take(project); focusBox(); } })));
+      button(act("write"), { kind: "small", title: "Back into the box", onClick: () => editHeld() }),
+      button(act("remove"), { kind: "small ghost", onClick: () => { next.take(project); focusBox(); } })));
 
   // a film Claude builds on, one text a turn: world -> {film, title, last (the message sent last), what, left}
   // kept for this tab, so that a page loaded again goes on with it
@@ -323,8 +323,8 @@ export function mountPanel(el, shell) {
   const ends = new Map(); // world -> what the last turn there did, for its pages: {words, t, bad, read, href, go}; gone when they move on
   const reviews = new Map(); // world -> [{change} or {note}]: saves whose review waits for the running turn
   const carrying = new Map(); // world -> the message that carries out what a review suggested, waiting likewise
-  const applyBtn = button("Apply this change", { kind: "small primary", onClick: () => applyProposal() });
-  const declineBtn = button("Do not apply", { kind: "small", onClick: () => declineProposal() });
+  const applyBtn = button(act("accept", "Apply this change"), { kind: "small primary", onClick: () => applyProposal() });
+  const declineBtn = button(act("dismiss", "Do not apply"), { kind: "small", onClick: () => declineProposal() });
   const proposalBar = h("div", { class: "rev-cl-proposal", hidden: true, attrs: { role: "group", "aria-label": "Proposed change" } },
     h("span", { class: "rev-cl-proposal-text" }, "Claude proposed a change."),
     h("span", { class: "spacer" }),
@@ -347,14 +347,14 @@ export function mountPanel(el, shell) {
     h("button", { class: "btn small rev-cl-chip", type: "button", dataset: { mode: id }, attrs: { "aria-pressed": "false" }, on: { click: () => setMode(id) } }, label));
   const modeLine = h("div", { class: "rev-cl-modeline" });
   const setWords = h("summary", {}); // who answers and what it may do, in one line; the choices are under it
-  const unproven = h("div", { class: "rev-cl-modeline amber", hidden: true }, UNPROVEN);
-  const switchLine = h("div", { class: "rev-cl-switched amber", hidden: true, attrs: { role: "status" } }); // who answers changed under typed words
+  const unproven = h("div", { class: "rev-cl-modeline warn", hidden: true }, UNPROVEN);
+  const switchLine = h("div", { class: "rev-cl-switched warn", hidden: true, attrs: { role: "status" } }); // who answers changed under typed words
   let sendsFor = ""; // what the list under the choice was read for
   const sends = sendsBox(() => { const t = cur(); return t && { t }; });
 
   const quickBtns = QUICK_PROMPTS.map((q) => button(q, { kind: "small", onClick: () => prefill(q) }));
   const quick = h("div", { class: "rev-cl-quick" }, quickBtns);
-  const missing = h("div", { class: "rev-cl-missing banner amber" });
+  const missing = h("div", { class: "rev-cl-missing banner warn" });
   const root = h("div", { class: "rev-cl", hidden: true },
     h("div", { class: "rev-cl-head" },
       h("h2", { class: "rev-cl-title" }, icon("claude"), "Chat"),
@@ -473,8 +473,8 @@ export function mountPanel(el, shell) {
   function statusLine(t) {
     const words = h("span", { attrs: { role: "status" } });
     const time = h("span", { class: "rev-cl-status-time", title: "How long this turn has run", attrs: { "aria-hidden": "true" } });
-    const go = button("Go to it", { kind: "small ghost", onClick: () => goTo(t) });
-    const stopBtn = button("Stop", { kind: "small", onClick: () => stop(t) });
+    const go = button(act("open", "Go to it"), { kind: "small ghost", onClick: () => goTo(t) });
+    const stopBtn = button(act("stop"), { kind: "small", onClick: () => stop(t) });
     const mark = spinner();
     mark.removeAttribute("role"); // the words beside it are the status
     mark.setAttribute("aria-hidden", "true");
@@ -649,7 +649,7 @@ export function mountPanel(el, shell) {
         const got = await api.geminiSends(isPlat(q.t.project) ? null : q.t.project, { key: q.t.key, film: page || "", of: q.reply || "" });
         if (mine !== seq) return;
         sum.textContent = `What is sent to Google (${got.sent.length + 1})`;
-        clear(list).append(h("li", {}, q.reply ? "the desk's question for a second opinion" : "your message"), ...got.sent.map((s) => h("li", {}, s)), ...got.left_out.map((s) => h("li", { class: "amber" }, `not sent: ${s}`)));
+        clear(list).append(h("li", {}, q.reply ? "the desk's question for a second opinion" : "your message"), ...got.sent.map((s) => h("li", {}, s)), ...got.left_out.map((s) => h("li", { class: "warn" }, `not sent: ${s}`)));
       } catch (e) {
         if (mine !== seq) return;
         sum.textContent = "What is sent";
@@ -718,7 +718,7 @@ export function mountPanel(el, shell) {
     threadsBtn.hidden = plat;
     // a change Claude proposed in another conversation waits there for an answer
     const waits = plat || !shell.threads ? 0 : shell.threads().filter((x) => x.proposal && x.key !== t.key).length;
-    relabel(threadsBtn, waits ? `Other conversations (${waits} ${waits === 1 ? "waits" : "wait"} for you)` : "Other conversations");
+    relabel(threadsBtn, sign("chat", waits ? `Other conversations (${waits} ${waits === 1 ? "waits" : "wait"} for you)` : "Other conversations"));
     moreSummary.classList.toggle("waits", waits > 0);
     noteBtn.hidden = plat;
     routinesBtn.hidden = plat;
@@ -736,7 +736,7 @@ export function mountPanel(el, shell) {
     box.placeholder = `${plat ? "Ask the platform specialist" : open ? "Say what to change, or ask" : general ? `Ask ${who} about this world` : `Ask ${who} about ${t.label}`}  ( / to write here)`;
     const r = runningT(t.project);
     const full = going || (!!r && !!next.of(t.project));
-    relabel(sendBtn, r || going ? "Send next" : "Send");
+    relabel(sendBtn, act("send", r || going ? "Send next" : "Send"));
     sendBtn.disabled = !found || full || !!(r && r.stopping);
     sendBtn.title = !found ? missingNow : full ? "One next message is held already: edit it, or remove it." : r ? "Held until the running turn ends, then sent" : "";
     newBtn.disabled = none || busyHere || t.busy;
@@ -803,6 +803,7 @@ export function mountPanel(el, shell) {
   /** Draw the stored turns, keeping the reader's place (or the foot, when they were at the foot). */
   function paintStored(t, data) {
     const keep = t.msgs.scrollTop;
+    t.unnamed = named() ? null : data; // drawn again when the names are there (retitle)
     // a redraw of turns already read is not news: the live region stays quiet while it is rebuilt
     t.msgs.setAttribute("aria-live", "off");
     requestAnimationFrame(() => t.msgs.setAttribute("aria-live", "polite"));
@@ -861,7 +862,7 @@ export function mountPanel(el, shell) {
     for (const o of had) el.appendChild(storedReplyNode(o, true));
     if (turn.ended !== "done" || !turn.at || typeof turn.text !== "string" || !turn.text.trim()) return el;
     const other = turn.role === GEMINI ? "claude" : GEMINI;
-    const ask = button(`${had.length ? "Another" : "Second"} opinion from ${whoOf(other)}`, { kind: "small ghost", onClick: () => secondOpinion(t, turn, el) });
+    const ask = button(act("ask", `${had.length ? "Another" : "Second"} opinion from ${whoOf(other)}`), { kind: "small ghost", onClick: () => secondOpinion(t, turn, el) });
     ask.classList.add("rev-cl-opinion-ask");
     ask.dataset.who = other;
     el.appendChild(h("div", { class: "rev-cl-opinion-foot" }, ask));
@@ -1037,7 +1038,7 @@ export function mountPanel(el, shell) {
     for (const old of [...host.querySelectorAll(":scope > .rev-cl-change")]) old.remove();
     host.prepend(...changeRows(changes).map((r) => h("div", { class: "rev-cl-change" },
       r.names.map(([words, link], i) => [i ? ", " : "", link ? h("a", { class: "rev-cl-change-label", href: link, title: "Open it" }, words) : h("span", { class: "rev-cl-change-label" }, words)]),
-      h("span", {}, `: ${/^Wrote [^.]*\.$/.test(r.words) && r.kind !== "job" ? "written" : r.words[0].toLowerCase() + r.words.slice(1)}`.replace(/\.$/, "")))));
+      h("span", {}, `: ${/^Wrote [^.]*\.$/.test(r.words) && r.kind !== "job" ? "written" : told(r.words[0].toLowerCase() + r.words.slice(1))}`.replace(/\.$/, "")))));
   }
 
   /** The flags a turn filed, each with Address, Make it a task and Ignore. */
@@ -1081,10 +1082,10 @@ export function mountPanel(el, shell) {
         h("div", { class: "small" }, `On ${told(label)}: ${told(f.text || "")}`),
         f.cause ? h("div", { class: "small faint" }, f.cause) : null,
         h("div", { class: "row wrap" },
-          button("Address", { kind: "small", onClick: () => discuss(item, label, { mode: "revise", text: f.text || "" }) }),
-          states.includes("task") && f.state !== "task" ? button("Make it a task", { kind: "small", onClick: () => set("task") }) : null,
+          button(act("accept", "Address"), { kind: "small", onClick: () => discuss(item, label, { mode: "revise", text: f.text || "" }) }),
+          states.includes("task") && f.state !== "task" ? button(act("accept", "Make it a task"), { kind: "small", onClick: () => set("task") }) : null,
           states.includes("ignored")
-            ? button("Ignore", {
+            ? button(act("dismiss", "Ignore"), {
                 kind: "small ghost",
                 onClick: async () => {
                   const note = await promptNote("Ignore this reminder");
@@ -1474,10 +1475,10 @@ export function mountPanel(el, shell) {
       left = left.filter((a) => !some.includes(a));
       for (const a of some) asks.get(a).replaceWith(h("span", { class: "small muted" }, "Asked for"));
       if (all && left.length < 2) all.remove();
-      else if (all) relabel(all, `Do all ${left.length}`);
+      else if (all) relabel(all, act("accept", `Do all ${left.length}`));
     };
-    const all = left.length > 1 ? button(`Do all ${left.length}`, { kind: "primary small", onClick: () => press(left) }) : null;
-    for (const a of left) asks.set(a, button("Do it", { kind: "small", onClick: () => press([a]) }));
+    const all = left.length > 1 ? button(act("accept", `Do all ${left.length}`), { kind: "primary small", onClick: () => press(left) }) : null;
+    for (const a of left) asks.set(a, button(act("accept", "Do it"), { kind: "small", onClick: () => press([a]) }));
     const by = h("input", { type: "checkbox", checked: store("get", CARRY_KEY) === "1" });
     by.addEventListener("change", () => store("set", CARRY_KEY, by.checked ? "1" : "0"));
     return h("div", { class: "rev-cl-actions", attrs: { role: "group", "aria-label": "What the review suggests" } },
@@ -1604,7 +1605,7 @@ export function mountPanel(el, shell) {
     modal({
       title: `Note a learning (${t.label})`,
       body: [area, h("label", { class: "small row" }, plat, " Also send it to the platform's inbox"), problem],
-      actions: [{ label: "Cancel", kind: "ghost" }, { label: "Note it", kind: "primary", onClick: (close) => save(close) }],
+      actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("remind", "Note it"), kind: "primary", onClick: (close) => save(close) }],
     });
   }
 
@@ -1617,7 +1618,7 @@ export function mountPanel(el, shell) {
         title,
         body: [h("label", { class: "small" }, "Note (optional)"), input],
         onClose: () => resolve(answer),
-        actions: [{ label: "Cancel", kind: "ghost" }, { label: "Ignore", kind: "primary", onClick: (close) => { answer = input.value.trim(); close(); } }],
+        actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("dismiss", "Ignore"), kind: "primary", onClick: (close) => { answer = input.value.trim(); close(); } }],
       });
       input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); answer = input.value.trim(); m.close(); } });
     });
@@ -1792,7 +1793,11 @@ export function mountPanel(el, shell) {
     away,
     repaint: () => paintStatus(),
     /** The project's data arrived or changed: the header names the project by its title. */
-    retitle: () => updateControls(),
+    retitle: () => {
+      const t = cur();
+      if (t && t.unnamed && named()) paintStored(t, t.unnamed);
+      updateControls();
+    },
     setFocus(f) {
       focus = f || null;
       if (cur()) updateControls(); // the general conversation is answered by the step on screen

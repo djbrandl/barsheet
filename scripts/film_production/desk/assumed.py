@@ -258,6 +258,27 @@ def drop(text: str, n: int, beats_check) -> str:
     return _without(text, lines, units, list(lines), {next(k for k, u in enumerate(units) if u.start == start)}, "beats", beats_check)
 
 
+def swap(text: str, n: int, bc) -> str:
+    """A beats list in which beats n and n + 1 have changed places: their words and tags move, the numbers stay in order, and
+    so does the structure, which names its beats by place."""
+    lines, at = text.replace("\r\n", "\n").split("\n"), {num: (a, b) for num, a, b, _ in beat_lines(text, bc)}
+    if n not in at or n + 1 not in at:
+        raise ValueError("There is no beat to change places with. Look again.")
+    (a, b), (c, d) = at[n], at[n + 1]
+    one, two = lines[a:b], lines[c:d]
+    for part, num in ((one, n + 1), (two, n)):
+        part[0] = re.sub(r"\d+", str(num), part[0], count=1)
+    return "\n".join([*lines[:a], *two, *lines[b:c], *one, *lines[d:]])
+
+
+def first_beat(name: str, said: str) -> str:
+    """The beats list of a scene that has none, with its first beat."""
+    said = " ".join(said.split())
+    if not said:
+        raise ValueError("A beat needs words.")
+    return f"# {name}: beats\n\n## Beats\n\n1. {said}\n\nCount: 1 beat\n"
+
+
 def put_in(text: str, after: int, said: str, bc) -> str:
     """A beats list with one more beat, after beat `after` (0: before the first) and in the same part of the structure; those
     behind it move down."""

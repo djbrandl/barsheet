@@ -6,7 +6,7 @@
 .cmp-row { display: grid; grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr); }
 .cmp-cell { display: grid; grid-template-columns: 34px minmax(0, 1fr); padding: 2px 8px 2px 0; color: var(--muted); }
 .cmp-cell.changed, .cmp-cell.added, .cmp-cell.removed { background: var(--raised); color: var(--text); }
-.cmp-n { text-align: right; padding-right: 10px; color: var(--faint); font-family: var(--mono); font-size: 12px; line-height: 1.7; }
+.cmp-n { text-align: right; padding-right: 10px; color: var(--faint); font-family: var(--mono); font-size: 13px; line-height: 1.7; }
 .cmp-text { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.5em; }
 .cmp-text mark { background: var(--grey-bg); color: var(--text); text-decoration: underline; text-underline-offset: 3px; border-radius: 2px; }
 .cmp-sign { text-align: center; color: var(--text); font-family: var(--mono); }

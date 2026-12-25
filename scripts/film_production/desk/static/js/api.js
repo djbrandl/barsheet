@@ -79,6 +79,8 @@ export const api = {
   backups: (p, measure = false) => request("GET", pUrl(p, `/backups${measure ? "?measure=1" : ""}`)),
   archive: (p) => request("POST", pUrl(p, "/archive"), {}),
   /** The film's cut as an edit list: {name, text, takes, sounds, length_s, gaps, left_out}. */
+  filmFile: (p, film) => request("GET", pUrl(p, "/film-file" + filmQuery(film))),
+  makeFilmFile: (p, film) => request("POST", pUrl(p, "/film-file"), { film }),
   editList: (p, film) => request("GET", pUrl(p, "/edit-list" + filmQuery(film))),
   /** Each shot's planned time against the time Gemini's newest watch of the whole cut saw it. */
   cutTimes: (p, film) => request("GET", pUrl(p, "/cut-times" + filmQuery(film))),

@@ -3,6 +3,7 @@
 // cap or budget. Opened: what every model refuses alike, then a card per model. Aiming the job is one press, the job form's
 // own Target field. The server says all of it; nothing is judged here.
 
+import { act } from "./icons.js";
 import { h, fmt, pill, button } from "./ui.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -23,7 +24,7 @@ function promptLine(p) {
 
 function aimPart(m, aim) {
   return h("div", { class: "md-aim" },
-    button("Use it for this run", { small: true, title: `Make ${m.label} the model of this run. Nothing is sent or run.`, onClick: () => aim(m) }),
+    button(act("use", "Use it for this run"), { small: true, title: `Make ${m.label} the model of this run. Nothing is sent or run.`, onClick: () => aim(m) }),
     m.uses ? h("div", { class: "small faint" }, h3Works(m)) : null);
 }
 
@@ -34,8 +35,8 @@ function card(m, open, aim) {
     h("div", { class: "row wrap" }, h("b", {}, m.label), m.now ? pill("current", "in use") : null),
     h("div", { class: "small muted" }, cost(m)),
     m.note ? h("div", { class: "small" }, m.note) : null,
-    h("div", { class: arr(m.problems).length ? "small amber" : "small" }, m.said),
-    cannot.length ? list(cannot, "small amber") : null,
+    h("div", { class: arr(m.problems).length ? "small warn" : "small" }, m.said),
+    cannot.length ? list(cannot, "small warn") : null,
     leaves.length ? [h("div", { class: "small" }, "Left behind:"), list(leaves, "small")] : null,
     promptLine(m.prompt),
     m.set ? aimPart(m, aim) : null,
@@ -55,7 +56,7 @@ export function modelCards(models, open, aim) {
     h("summary", {},
       h("span", { class: "fm-sub" }, "Models"),
       h("span", { class: "small" }, ` ${now ? `${shortName(now)} is in use` : "none is set"}. ${all.map((m) => `${shortName(m)}: ${count(m)}`).join(" · ")}`),
-      all.flatMap((m) => arr(m.money)).map((x) => h("div", { class: "small amber" }, x))),
-    shared.length ? [h("div", { class: "small" }, all.length === 2 ? "On both models:" : "On every model:"), list(shared, "small amber")] : null,
+      all.flatMap((m) => arr(m.money)).map((x) => h("div", { class: "small warn" }, x))),
+    shared.length ? [h("div", { class: "small" }, all.length === 2 ? "On both models:" : "On every model:"), list(shared, "small warn")] : null,
     h("div", { class: "md-cards" }, all.map((m) => card(m, open, aim))));
 }

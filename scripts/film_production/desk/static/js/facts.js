@@ -2,6 +2,7 @@
 // its time, its kind, its shot and what was seen or heard; the words are Gemini's. An answer that did not come as separate
 // facts says it is kept as text.
 
+import { inWords } from "./names.js";
 import { h, fmt, button } from "./ui.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -55,11 +56,11 @@ export function factRows(flags, { seek = null, lead = null } = {}) {
       h("div", { class: "row wrap" },
         time && seek ? button(time, { small: true, title: "Go to this time", onClick: () => seek(f.t) }) : time ? h("span", { class: "mono small" }, time) : null,
         h("span", { class: "small muted" }, factKind(f)),
-        item.startsWith("shot:") && !lead ? h("span", { class: "mono small muted" }, item.slice(5)) : null,
+        item.startsWith("shot:") && !lead ? h("span", { class: "small muted" }, inWords(item)) : null,
         lead ? lead(f) : null,
         f.state && f.state !== "open" ? h("span", { class: "small faint" }, f.state === "task" ? "made a task" : f.note ? `${f.state === "addressed" ? "closed" : f.state}: ${f.note}` : f.state) : null),
       h("div", { class: "fc-text" }, f.text || ""),
       factCaution(f) ? h("div", { class: "small muted" }, factCaution(f)) : null,
-      withoutWords(f.without) ? h("div", { class: "small amber" }, withoutWords(f.without)) : null);
+      withoutWords(f.without) ? h("div", { class: "small warn" }, withoutWords(f.without)) : null);
   }));
 }

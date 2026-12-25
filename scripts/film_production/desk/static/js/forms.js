@@ -2,13 +2,16 @@
 // scene, shot, cast member, location, library entry, job. Every Save is one `set` op; vocabularies come from the
 // model's `vocab`; after a save the model is re-read and the forms take its values without dropping what was typed.
 
+import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, gradePill, button, modal, confirmDialog, spinner, errorText, mediaThumb, field, toast } from "./ui.js";
-import { fieldForm, opAction, runOp, reviewButton, withoutReview, refusalView } from "./form.js";
-import { afterSave, note, fillMessage } from "./bar.js";
+import { fieldForm, opAction, runOp, reviewButton, withoutReview } from "./form.js";
+import { afterSave, note, carryNote, fillMessage } from "./bar.js";
+import { fieldOf } from "./kinds.js";
+import { KINDS } from "./schema.js";
 import { toastUndo } from "./activity.js";
 import { sourceFields } from "./sources.js";
-import { titleOf, shortTitle } from "./names.js";
+import { titleOf, shortTitle, inWords } from "./names.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 
@@ -43,7 +46,7 @@ function voicesBlock(again) {
   };
   paint();
   let busy = false;
-  const fetchBtn = button("Fetch my voices", {
+  const fetchBtn = button(act("fetch", "Fetch my voices"), {
     small: true,
     onClick: async () => {
       if (busy) return;
@@ -149,129 +152,41 @@ export function removeAction(ctx, label, body, shown) {
 }
 
 // ----------------------------------------------------------------------------- scene
-const sceneValues = (sc) => ({ name: sc.name, purpose: sc.purpose, value: sc.value, driver: sc.driver, tone: sc.tone, blocking: sc.blocking, order: sc.order, track: sc.track, motion: sc.motion && sc.motion.mode, motion_note: sc.motion && sc.motion.note, film: sc.film || "" });
-const filmOptions = (data) => arr(data.model.films).map((f) => [f.id, f.title ? `${f.id} ${f.title}` : f.id]);
-
-function sceneFields(data, adding) {
-  return [
-    ...(adding ? [{ key: "sid", label: "Scene id", kind: "text", required: true, hint: "Letters, digits, _ . or -, like s03." }] : []),
-    { key: "name", label: "Name", kind: "text", required: adding },
-    { key: "purpose", label: "Purpose", kind: "area", rows: 2 },
-    { key: "order", label: "Order", kind: "int" },
-    { key: "film", label: "Film", kind: "select", options: () => filmOptions(data), hint: adding ? "Empty: the only film." : "Moving a scene moves its shots, runs and takes with it." },
-    ...(adding ? [] : [
-      { key: "value", label: "What turns in it", kind: "text", hint: "How it opens, and how it closes." },
-      { key: "driver", label: "Who wants what", kind: "text" },
-      { key: "tone", label: "Tone", kind: "text" },
-      { key: "blocking", label: "Who stands where", kind: "area", rows: 2 },
-      { key: "track", label: "Track", kind: "select", options: () => vocab(data, "tracks") },
-      { key: "motion", label: "Motion for a local H3 run", kind: "select", options: () => vocab(data, "motion_modes") },
-      { key: "motion_note", label: "Motion note", kind: "text" },
-    ]),
-  ];
-}
-
-/** Edit a scene (scene.set) or remove it (scene.remove). */
-export function openSceneForm(ctx, sid) {
-  return formDialog(ctx, `Scene ${sid}`, {
-    build: (data, again, close, added) => {
-      const sc = sceneOf(data, sid);
-      if (!sc) return { el: h("p", { class: "red" }, `Scene ${sid} is not in the model.`) };
-      const form = fieldForm({ project: ctx.project, op: "scene.set", fixed: { sid }, fields: sceneFields(data, false), values: sceneValues(sc), model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
-      return {
-        el: h("div", {}, form.el,
-          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this scene", { op: "scene.remove", sid }, (res) => added(res, { said: `The scene ${sid} is removed.` })))),
-        refresh: (d) => { const s = sceneOf(d, sid); if (s) form.refresh(sceneValues(s)); },
-      };
-    },
-  });
-}
-
-/** Add a scene (scene.add); `onAdded(sid)` after the save. */
+/** Add a scene: what it is called, and what it is for. `onAdded(sid)` after the save. */
 export function openSceneAdd(ctx, onAdded) {
-  return formDialog(ctx, "Add a scene", {
-    build: (data, again, close, added) => {
-      const form = fieldForm({
-        // the open film goes with the add (fixed) unless the director picks another one in the field
-        project: ctx.project, op: "scene.add", fixed: ctx.film ? { film: ctx.film } : {}, fields: sceneFields(data, true), values: { sid: data.model.next.scene, film: ctx.film || "" }, saveLabel: "Add the scene", model: data.model,
-        onSaved: async (res) => {
-          const sid = res.change && typeof res.change.item === "string" ? res.change.item.replace(/^scene:/, "") : null;
-          added(res, sid && onAdded ? { go: () => onAdded(sid) } : {});
-          await refreshAll(ctx).catch(() => {});
-        },
-      });
-      return { el: form.el };
-    },
-  });
+  const name = h("input", { class: "input", type: "text", attrs: { maxlength: "120" } });
+  const purpose = h("textarea", { class: "textarea", rows: 2 });
+  smallForm({ title: "New scene", body: [field(fieldOf("scene", "name").label, name), field(fieldOf("scene", "purpose").label, purpose)], first: name, needs: "Say what the scene is called.", label: act("new", "Add the scene"), send: async () => {
+    const { next } = await api.model(ctx.project, ctx.film);
+    const res = await api.set(ctx.project, { op: "scene.add", sid: next.scene, name: name.value.trim(), ...(purpose.value.trim() ? { purpose: purpose.value.trim() } : {}), ...(ctx.film ? { film: ctx.film } : {}) });
+    afterSave(ctx, res, `${name.value.trim()} is added.`);
+    await refreshAll(ctx).catch(() => {});
+    carryNote();
+    if (onAdded) onAdded(next.scene);
+  } });
 }
 
-// ----------------------------------------------------------------------------- shot
-const shotValues = (s) => ({ ...s, ...(s.told || {}), range: s.range_s, beats: Array.isArray(s.beats) ? s.beats.join(",") : s.beats });
-
-function shotFields(data, adding) {
-  return [
-    ...(adding ? [{ key: "id", label: "Shot id", kind: "text", required: true }] : []),
-    // the ledger takes a new shot only with its range
-    { key: "range", label: "Time range on the scene's clock", kind: "range", required: adding },
-    { key: "beats", label: "Beats (numbers)", kind: "text", hint: "Like 3 or 3,4." },
-    { key: "beat", label: "Beat", kind: "text" },
-    { key: "size", label: "Size", kind: "text" },
-    { key: "lens", label: "Lens (mm)", kind: "num" },
-    { key: "height", label: "Height", kind: "text" },
-    { key: "angle", label: "Angle", kind: "text" },
-    { key: "move", label: "Move", kind: "text" },
-    { key: "intent", label: "Intent", kind: "area", rows: 2 },
-    { key: "location", label: "Place", kind: "select", options: () => [["", "(none)"], ...placeNames(data).map((n) => [n, n])] },
-    { key: "cast", label: "Cast", kind: "checks", options: () => castNames(data), empty: "No cast yet." },
-    { key: "action", label: "Action", kind: "area", rows: 3, hint: "What happens, and how it is played." },
-    { key: "why", label: "Why this shot", kind: "area", rows: 2 },
-    { key: "staging", label: "Where the camera stands", kind: "text" },
-    { key: "cut_out", label: "Cut out", kind: "text" },
-    { key: "keyframe", label: "Keyframe candidate", kind: "bool", boxText: "a keyframe candidate" },
-  ];
-}
-
-const findShot = (data, scene, id) => {
-  const sc = sceneOf(data, scene);
-  return sc ? arr(sc.shots).find((s) => s.id === id) || null : null;
-};
-
-/** Edit a shot (shot.set) or remove it (shot.remove). */
-export function openShotForm(ctx, scene, id, onRemoved) {
-  return formDialog(ctx, `Shot ${id}`, {
-    build: (data, again, close, added) => {
-      const s = findShot(data, scene, id);
-      if (!s) {
-        // a shot only the plan names: the ledger has no entry to edit, so the form adds one under that id
-        const adder = fieldForm({
-          project: ctx.project, op: "shot.add", fixed: { scene, id }, fields: shotFields(data, true).filter((f) => f.key !== "id"), values: {}, saveLabel: "Add it to the ledger", model: data.model,
-          onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); },
-        });
-        return { el: h("div", {}, h("p", { class: "small muted" }, `Shot ${id} is in the plan but not in the ledger. Saving adds it to the ledger with these fields.`), adder.el) };
-      }
-      const form = fieldForm({ project: ctx.project, op: "shot.set", fixed: { scene, id }, fields: shotFields(data, false), values: shotValues(s), model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
-      return {
-        el: h("div", {}, form.el,
-          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this shot", { op: "shot.remove", scene, id }, (res) => added(res, { said: `The shot ${id} is removed.`, after: onRemoved })))),
-        refresh: (d) => { const x = findShot(d, scene, id); if (x) form.refresh(shotValues(x)); },
-      };
-    },
-  });
-}
-
-/** Add a shot to a scene (shot.add); `beats`: the beat numbers it begins with. */
-export function openShotAdd(ctx, scene, beats) {
-  return formDialog(ctx, `Add a shot to ${scene}`, {
-    build: (data, again, close, added) => {
-      const form = fieldForm({
-        project: ctx.project, op: "shot.add", fixed: { scene }, model: data.model,
-        // beats it begins with are saved untouched too
-        fields: shotFields(data, true).map((f) => (beats && f.key === "beats" ? { ...f, always: true } : f)), values: { id: data.model.next.shots[scene], beats }, saveLabel: "Add the shot",
-        onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); },
-      });
-      return { el: form.el };
-    },
-  });
+/** A form of one or two fields: Enter in the first sends it; a refusal is said in it and keeps what was typed. */
+function smallForm({ title, body, first, needs, label, send }) {
+  const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
+  let busy = false;
+  const go = async (close) => {
+    if (busy) return;
+    clear(problem);
+    if (!first.value.trim()) { problem.textContent = needs; return void first.focus(); }
+    busy = true;
+    try {
+      await send();
+      close();
+    } catch (e) {
+      problem.textContent = errorText(e);
+    } finally {
+      busy = false;
+    }
+  };
+  const m = modal({ title, body: [body, problem], actions: [{ label: act("cancel"), kind: "ghost" }, { label, kind: "primary", onClick: go }] });
+  first.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); go(() => m.close()); } });
+  first.focus();
 }
 
 // ----------------------------------------------------------------------------- cast and locations
@@ -281,17 +196,16 @@ const placeEntry = (data, name) => arr(data.model.locations).find((l) => l.name 
 
 function castFields(data, name) {
   return [
-    ...(name ? [] : [{ key: "name", label: "Name", kind: "text", required: true }]),
-    { key: "sheet", label: "Sheet", kind: "select", options: () => pictureOptions(data, "cast", name), hint: pictureHint(name) },
-    { key: "voice", label: "Voice clip", kind: "select", options: () => inboxOptions(data, AUDIO_EXT), hint: "A sound from the inbox; (none) clears it." },
-    { key: "height", label: "Height", kind: "text" },
-    { key: "colour", label: "Colour", kind: "text" },
-    { key: "lora", label: "LoRA", kind: "text" },
+    { key: "sheet", kind: "select", options: () => pictureOptions(data, "cast", name), hint: pictureHint(name) },
+    { key: "voice", kind: "select", options: () => inboxOptions(data, AUDIO_EXT), hint: "A sound from the inbox; (none) clears it." },
+    { key: "height", kind: "text" },
+    { key: "colour", kind: "text" },
+    { key: "lora", kind: "text" },
     VOICES.list.length
-      ? { key: "voice_id", label: "Voice", kind: "select", options: voiceOptions, onPick: (id) => (id ? { voice_name: voiceName(id) } : {}), hint: "From the voices on the account. (none) clears it." }
-      : { key: "voice_id", label: "Voice id", kind: "text", hint: "The voice service's id for this character's voice. Empty clears it." },
-    { key: "voice_name", label: "Voice name", kind: "text", hint: "What the voice is called, for you." },
-    { key: "about", label: "About", kind: "area", rows: 3 },
+      ? { key: "voice_id", kind: "select", options: voiceOptions, onPick: (id) => (id ? { voice_name: voiceName(id) } : {}), hint: "From the voices on the account. (none) clears it." }
+      : { key: "voice_id", kind: "text", hint: "The voice service's id for this character's voice. Empty clears it." },
+    { key: "voice_name", kind: "text", hint: "What the voice is called, for you." },
+    { key: "about", kind: "area", rows: 3 },
     ...sourceFields(data, "cast", name),
   ];
 }
@@ -302,14 +216,14 @@ const NARRATOR = "narrator";
 function lineFields(data, adding) {
   const speakers = () => [...arr(data.model && data.model.cast).map((c) => [c.name, c.name]), [NARRATOR, "narrator"]];
   return [
-    { key: "who", label: "Speaker", kind: "select", options: speakers, required: adding, hint: "A cast member, or the narrator." },
-    { key: "text", label: "Text", kind: "area", rows: 3, required: adding },
+    { key: "who", kind: "select", options: speakers, required: adding, hint: "A cast member, or the narrator." },
+    { key: "text", kind: "area", rows: 3, required: adding },
     VOICES.list.length
-      ? { key: "voice_id", label: "Voice for this line only", kind: "select", options: voiceOptions, hint: "(none): the speaker's voice from the cast." }
-      : { key: "voice_id", label: "Voice id for this line only", kind: "text", hint: "Empty: the speaker's voice from the cast." },
-    { key: "at", label: "At (seconds on the scene's clock)", kind: "num", clearable: true },
-    { key: "note", label: "Note", kind: "text", hint: "How it is said, for the voice." },
-    ...(adding ? [{ key: "pos", label: "Place in the order", kind: "int", hint: "Empty: after the last line." }] : []),
+      ? { key: "voice_id", kind: "select", options: voiceOptions, hint: "(none): the speaker's voice from the cast." }
+      : { key: "voice_id", kind: "text", hint: "Empty: the speaker's voice from the cast." },
+    { key: "at", kind: "num", clearable: true },
+    { key: "note", kind: "text", hint: "How it is said, for the voice." },
+    ...(adding ? [{ key: "pos", kind: "int", hint: "Empty: after the last line." }] : []),
   ];
 }
 
@@ -323,7 +237,7 @@ const lineEntry = (data, scene, id) => {
 
 /** Add a spoken line to a scene (line.add). */
 export function openLineAdd(ctx, scene, onAdded) {
-  return formDialog(ctx, `Add a line to ${scene}`, {
+  return formDialog(ctx, `New line in ${inWords(`scene:${scene}`)}`, {
     build: (data, again, close, added) => {
       const form = fieldForm({
         project: ctx.project, op: "line.add", fixed: { scene }, fields: lineFields(data, true), values: { who: "", text: "" }, saveLabel: "Add", model: data.model, extra: voicesBlock(again),
@@ -334,36 +248,48 @@ export function openLineAdd(ctx, scene, onAdded) {
   });
 }
 
-/** Edit a spoken line (line.set); remove it (line.remove), with or without its placed sounds. */
+/** Edit a spoken line (line.set). */
 export function openLineForm(ctx, scene, id, onChanged) {
-  return formDialog(ctx, `${scene} line ${id}`, {
+  return formDialog(ctx, titleOf(`line:${scene}/${id}`), {
     build: (data, again, close, added) => {
       const v = lineEntry(data, scene, id);
-      if (!v) return { el: h("p", { class: "red" }, `${scene} has no line ${id}.`) };
+      if (!v) return { el: h("p", { class: "red" }, "This line is not there any more.") };
       const form = fieldForm({
         project: ctx.project, op: "line.set", fixed: { scene, id }, fields: lineFields(data, false), values: v, model: data.model, extra: voicesBlock(again),
         onSaved: async (res) => { added(res, { after: onChanged }); await refreshAll(ctx).catch(() => {}); },
       });
-      const done = (res) => { added(res, { said: `The line ${id} is removed.`, after: onChanged }); };
       return {
-        el: h("div", {}, form.el, h("div", { class: "fm-danger row wrap" },
-          removeAction(ctx, "Remove the line and its sounds", { op: "line.remove", scene, id, with_audio: true }, done),
-          removeAction(ctx, "Remove the line, keep its sounds", { op: "line.remove", scene, id, keep_audio: true }, done))),
+        el: form.el,
         refresh: (d) => { const x = lineEntry(d, scene, id); if (x) form.refresh(x); },
       };
     },
   });
 }
 
-/** Edit a cast member (cast.set), or add one when `name` is null; remove (cast.remove). */
+/** Add a character or a place (kind: cast | location): its name, a picture if there is one, and what it looks like. */
+export function openSubjectAdd(ctx, kind, onAdded) {
+  const K = KINDS[kind];
+  const name = h("input", { class: "input", type: "text", attrs: { maxlength: "80" } });
+  const file = h("input", { class: "input", type: "file", accept: "image/*" });
+  const about = h("textarea", { class: "textarea", rows: 3 });
+  smallForm({ title: `New ${K.word.toLowerCase()}`, body: [field(fieldOf(kind, "name").label, name), field("Its picture, or later", file), field(fieldOf(kind, "about").label, about)], first: name, needs: "It needs a name.", label: act("new", `Add the ${K.word.toLowerCase()}`), send: async () => {
+    const called = name.value.trim();
+    const picture = file.files[0] || null;
+    const up = picture ? await api.uploadBeside(ctx.project, picture) : null; // first, so that a file it cannot take adds nothing
+    const res = await api.set(ctx.project, { op: `${kind}.set`, name: called, ...(about.value.trim() ? { about: about.value.trim() } : {}) });
+    const got = up ? await api.set(ctx.project, { op: `${kind}.fill`, name: called, file: up.file.path }) : null;
+    afterSave(ctx, got || res, `${called} is added${up ? ", with its picture" : ""}.`);
+    await refreshAll(ctx).catch(() => {});
+    carryNote();
+    if (onAdded) onAdded(called);
+  } });
+}
+
+/** Edit a cast member (cast.set); remove (cast.remove). */
 export function openCastForm(ctx, name) {
-  return formDialog(ctx, name ? `Cast: ${name}` : "Add a cast member", {
+  return formDialog(ctx, name, {
     inbox: true,
     build: (data, again, close, added) => {
-      if (!name) {
-        const form = fieldForm({ project: ctx.project, op: "cast.set", fields: castFields(data, null), values: {}, saveLabel: "Add", model: data.model, extra: voicesBlock(again), onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
-        return { el: form.el };
-      }
       const c = castEntry(data, name);
       if (!c) return { el: h("p", { class: "red" }, `${name} is not in the cast.`) };
       const form = fieldForm({ project: ctx.project, op: "cast.set", fixed: { name }, fields: castFields(data, name), values: c, model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); }, extra: voicesBlock(again) });
@@ -377,22 +303,17 @@ export function openCastForm(ctx, name) {
 
 function placeFields(data, name) {
   return [
-    ...(name ? [] : [{ key: "name", label: "Name", kind: "text", required: true }]),
-    { key: "about", label: "About", kind: "area", rows: 3, hint: "What the place looks like. Words are enough to add it." },
-    { key: "plate", label: "Plate", kind: "select", options: () => pictureOptions(data, "locations", name), hint: pictureHint(name) },
+    { key: "about", kind: "area", rows: 3, hint: "What the place looks like. Words are enough to add it." },
+    { key: "plate", kind: "select", options: () => pictureOptions(data, "locations", name), hint: pictureHint(name) },
     ...sourceFields(data, "locations", name),
   ];
 }
 
-/** Edit a location (location.set), or add one when `name` is null; remove (location.remove). */
+/** Edit a place (location.set); remove (location.remove). */
 export function openLocationForm(ctx, name) {
-  return formDialog(ctx, name ? `Place: ${name}` : "Add a place", {
+  return formDialog(ctx, name, {
     inbox: true,
     build: (data, again, close, added) => {
-      if (!name) {
-        const form = fieldForm({ project: ctx.project, op: "location.set", fields: placeFields(data, null), values: {}, saveLabel: "Add", model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
-        return { el: form.el };
-      }
       const l = placeEntry(data, name);
       if (!l) return { el: h("p", { class: "red" }, `${name} is not a place of this world.`) };
       const form = fieldForm({ project: ctx.project, op: "location.set", fixed: { name }, fields: placeFields(data, name), values: l, model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
@@ -421,16 +342,16 @@ const routeOptions = (data) => [["", "(none)"], ...vocab(data, "lib_routes").map
 
 function libFields(data, { made = true, id = null } = {}) {
   return [
-    { key: "tags", label: "Tags", kind: "list", hint: "Lowercase words, comma separated (character, location, look, prop, voice...)." },
-    { key: "about", label: "About: what it shows, in words", kind: "area", rows: 3 },
-    { key: "cast", label: "Cast", kind: "checks", options: () => castNames(data), empty: "No cast yet." },
-    { key: "locations", label: "Places", kind: "checks", options: () => placeNames(data), empty: "No places yet." },
-    { key: "scenes", label: "Scenes", kind: "checks", options: () => arr(data.model.scenes).map((s) => [s.sid, s.name ? `${s.sid} ${s.name}` : s.sid]), empty: "No scenes yet." },
-    { key: "route", label: "Route: how it is or will be made", kind: "select", options: () => routeOptions(data) },
-    { key: "prompt", label: "Prompt: the words to make it with, or that made it", kind: "area", rows: 4 },
+    { key: "tags", kind: "list", hint: "Lowercase words, comma separated (character, location, look, prop, voice...)." },
+    { key: "about", kind: "area", rows: 3 },
+    { key: "cast", kind: "checks", options: () => castNames(data), empty: "No cast yet." },
+    { key: "locations", kind: "checks", options: () => placeNames(data), empty: "No places yet." },
+    { key: "scenes", kind: "checks", options: () => arr(data.model.scenes).map((s) => [s.sid, titleOf(`scene:${s.sid}`)]), empty: "No scenes yet." },
+    { key: "route", kind: "select", options: () => routeOptions(data) },
+    { key: "prompt", kind: "area", rows: 4 },
     ...(made ? [
-      { key: "surface", label: "Made on", kind: "text", hint: "Where a hand-made picture was made, like Gemini app." },
-      { key: "uses", label: "Generations it took", kind: "int", clearable: true, hint: "Empty clears it." },
+      { key: "surface", kind: "text", hint: "Where a hand-made picture was made, like Gemini app." },
+      { key: "uses", kind: "int", clearable: true, hint: "Empty clears it." },
     ] : []),
     ...sourceFields(data, null, id),
   ];
@@ -441,15 +362,15 @@ export function openLibraryForm(ctx, id) {
   return formDialog(ctx, titleOf(`library:${id}`), {
     build: (data, again, close, added) => {
       const e = libEntry(data, id);
-      if (!e) return { el: h("p", { class: "red" }, `${id} is not in the library.`) };
+      if (!e) return { el: h("p", { class: "red" }, "This picture is not there any more.") };
       const form = fieldForm({ project: ctx.project, op: "ref.set", fixed: { id }, fields: libFields(data, { id }), values: e, model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
       return {
         el: h("div", {},
           h("div", { class: "row wrap fm-libhead" },
-            e.wanted ? h("div", { class: "thumb placeholder" }, `wanted ${e.kind}`) : mediaThumb({ exists: !!e.url || e.kind === "text", url: e.url, kind: e.kind, name: e.path }),
+            e.wanted ? h("div", { class: "thumb placeholder" }, "not made yet") : mediaThumb({ exists: !!e.url || e.kind === "text", url: e.url, kind: e.kind, name: e.path }),
             h("div", {}, h("div", { class: "mono small" }, e.wanted ? "no file yet" : e.path), h("div", { class: "small muted" }, [e.kind, arr(e.used_by).length ? `used by ${arr(e.used_by).map((x) => titleOf(`job:${x}`)).join(", ")}` : "in no run yet"].join(" · ")))),
           form.el,
-          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove from the library", { op: "ref.remove", id }, (res) => added(res, { said: "It is taken out of the library. Its file stays." })))),
+          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this picture", { op: "ref.remove", id }, (res) => added(res, { said: "Removed. Its file stays on disk." })))),
         refresh: (d) => { const x = libEntry(d, id); if (x) form.refresh(x); },
       };
     },
@@ -462,7 +383,7 @@ export function openLibraryForm(ctx, id) {
  */
 export function openKreaPrompt(ctx, e) {
   const triggers = arr(e.look_now && e.look_now.settings && e.look_now.settings.triggers);
-  return formDialog(ctx, `The prompt of ${e.id}, ${e.about || "a picture"}`, {
+  return formDialog(ctx, `The prompt of ${titleOf(`library:${e.id}`)}`, {
     review: false, // it touches this one picture, which is not made yet
     build: (data, again, close, added) => {
       const guide = h("p", { class: "small muted" }, spinner(), " Reading the Krea guide...");
@@ -504,7 +425,7 @@ export function openKreaPrompt(ctx, e) {
       api.kreaGuide().then((g) => {
         guide.textContent = g.there ? "Under each field: what the Krea guide says goes in it."
           : "The Krea guide was not found in the ComfyUI folder, or its list changed. The check still runs.";
-        guide.className = `small ${g.there ? "muted" : "amber"}`;
+        guide.className = `small ${g.there ? "muted" : "warn"}`;
         for (const x of arr(g.fields)) if (hints.has(x.key)) hints.get(x.key).textContent = x.words;
       }, (err) => { guide.textContent = errorText(err); guide.className = "hint red"; });
       return {
@@ -540,7 +461,7 @@ export function openWantedAdd(ctx, preset = {}) {
   return formDialog(ctx, "Add a wanted asset", {
     build: (data, again, close, added) => {
       const fields = [
-        { key: "kind", label: "Kind", kind: "select", required: true, options: () => vocab(data, "ref_kinds") },
+        { key: "kind", kind: "select", required: true, options: () => vocab(data, "ref_kinds") },
         ...libFields(data, { made: false }).map((f) => (f.key === "about" ? { ...f, required: true } : f)),
       ];
       const form = fieldForm({
@@ -555,11 +476,11 @@ export function openWantedAdd(ctx, preset = {}) {
 
 /** A wanted picture with the look of picture `e` and the subject written here (ref.samelook). */
 export function openSameLook(ctx, e, done) {
-  return formDialog(ctx, `The look of ${e.id}, a different subject`, {
+  return formDialog(ctx, `The look of ${titleOf(`library:${e.id}`)}, a different subject`, {
     review: false, // a new entry, which nothing uses yet
     build: (data, again, close, added) => {
       const fields = libFields(data, { made: false }).filter((f) => f.key !== "route");
-      const first = (f) => (f.key === "about" ? { ...f, required: true, label: "What the new picture shows" } : f);
+      const first = (f) => (f.key === "about" ? { ...f, required: true, ask: "What the new picture shows" } : f);
       const open = ["about", "prompt"];
       const form = fieldForm({
         project: ctx.project, op: "ref.samelook", fixed: { id: e.id }, saveLabel: "Add the wanted picture", model: data.model,
@@ -585,10 +506,10 @@ const LOCK_OWNER_HINT = "Lens: none. Light: a place. Voice and behaviour: a cast
 function lockFields(data, adding) {
   const owners = () => [["", "(none)"], ...castNames(data).map((n) => [n, `${n} (cast)`]), ...placeNames(data).map((n) => [n, `${n} (place)`])];
   return [
-    { key: "kind", label: "Kind", kind: "select", required: adding, options: () => vocab(data, "lock_kinds").map((k) => [k, LOCK_WORDS[k] || k]) },
-    { key: "owner", label: "Owner", kind: "select", options: owners, hint: LOCK_OWNER_HINT, says: ["owner"] },
-    { key: "title", label: "Title", kind: "text" },
-    { key: "text", label: "The exact words", kind: "area", rows: 4, required: adding, hint: "Every prompt these words apply to should carry these words as written." },
+    { key: "kind", kind: "select", required: adding, options: () => vocab(data, "lock_kinds").map((k) => [k, LOCK_WORDS[k] || k]) },
+    { key: "owner", kind: "select", options: owners, hint: LOCK_OWNER_HINT, says: ["owner"] },
+    { key: "title", kind: "text" },
+    { key: "text", kind: "area", rows: 4, required: adding, hint: "Every prompt these words apply to should carry these words as written." },
   ];
 }
 
@@ -614,27 +535,27 @@ function lockHistory(k) {
       : h("p", { class: "small faint" }, "Still a draft; no state change yet."));
 }
 
-/** Add a lock (lock.add) when `id` is null; else edit its words (lock.set: the old words go to its history) or remove it. */
+/** New fixed words (lock.add) when `id` is null; else edit them (lock.set: the old words go to their history) or remove them. */
 export function openLockForm(ctx, id, preset = {}) {
-  return formDialog(ctx, id ? `Lock ${id}` : "Add a lock", {
+  return formDialog(ctx, id ? `Fixed words: ${titleOf(`lock:${id}`)}` : "New fixed words", {
     build: (data, again, close, added) => {
       if (!id) {
         const form = fieldForm({
-          project: ctx.project, op: "lock.add", fields: lockFields(data, true), saveLabel: "Add the lock", model: data.model,
+          project: ctx.project, op: "lock.add", fields: lockFields(data, true), saveLabel: "Add", model: data.model,
           values: { kind: preset.kind || "", owner: preset.owner || "" },
           onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); },
         });
         return { el: form.el };
       }
       const k = lockEntry(data, id);
-      if (!k) return { el: h("p", { class: "red" }, `There is no lock ${id}.`) };
+      if (!k) return { el: h("p", { class: "red" }, "These fixed words are not there any more.") };
       const form = fieldForm({ project: ctx.project, op: "lock.set", fixed: { id }, fields: lockFields(data, false), values: lockValues(k), model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
       const hist = h("div", {}, lockHistory(k));
       return {
         el: h("div", {},
-          k.state === "locked" ? h("p", { class: "small amber" }, `${id} is locked: its words cannot change and it cannot be removed until it is unlocked.`) : null,
+          k.state === "locked" ? h("p", { class: "small" }, "Locked: they cannot change until you unlock them.") : null,
           form.el, hist,
-          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this lock", { op: "lock.remove", id }, (res) => added(res, { said: `The lock ${id} is removed.` })))),
+          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove these words", { op: "lock.remove", id }, (res) => added(res, { said: "Removed." })))),
         refresh: (d) => { const x = lockEntry(d, id); if (x) { form.refresh(lockValues(x)); clear(hist).appendChild(lockHistory(x)); } },
       };
     },
@@ -672,15 +593,15 @@ function gradeBlock(ctx, data, sc, jb, again) {
     const res = await runOp(ctx.project, body, { host: result, model: data.model });
     if (res) await again();
   };
-  add(host, h("h3", { class: "fm-title" }, "Meant as"), facts, result);
+  add(host, h("h3", { class: "fm-title" }, fieldOf("job", "grade").label), facts, result);
   const paint = (job) => {
     clear(facts);
     const grades = vocab(data, "grades");
     add(facts,
       h("div", { class: "row wrap" },
         gradePill(job.grade),
-        grades.includes("draft") && job.grade !== "draft" ? button("Make it a draft", { small: true, onClick: () => go({ op: "job.grade", scene: sc.sid, id: jb.id, grade: "draft" }) }) : null,
-        grades.includes("final") && job.grade !== "final" ? button("Make final", { small: true, onClick: () => go({ op: "job.grade", scene: sc.sid, id: jb.id, grade: "final" }) }) : null));
+        grades.includes("draft") && job.grade !== "draft" ? button(act("settings", "Make it a draft"), { small: true, onClick: () => go({ op: "job.grade", scene: sc.sid, id: jb.id, grade: "draft" }) }) : null,
+        grades.includes("final") && job.grade !== "final" ? button(act("settings", "Make it final"), { small: true, onClick: () => go({ op: "job.grade", scene: sc.sid, id: jb.id, grade: "final" }) }) : null));
   };
   paint(jb);
   return { el: host, refresh: (job) => paint(job) };
@@ -689,7 +610,7 @@ function gradeBlock(ctx, data, sc, jb, again) {
 function refsBlock(ctx, data, sc, jb, again) {
   const host = h("div", { class: "fm-block" });
   // the add row is built once so what is being chosen survives a re-read
-  const pick = h("select", { class: "select", attrs: { "aria-label": "Library entry" } });
+  const pick = h("select", { class: "select", attrs: { "aria-label": "Picture" } });
   const role = h("select", { class: "select", attrs: { "aria-label": "Role" } });
   const at = h("input", { class: "input narrow", type: "number", step: "any", attrs: { "aria-label": "At, seconds (an anchor)" } });
   const pos = h("input", { class: "input narrow", type: "number", min: "1", step: "1", attrs: { "aria-label": "Position (empty: last)" } });
@@ -698,7 +619,7 @@ function refsBlock(ctx, data, sc, jb, again) {
   let job = jb;
   const fillPick = () => {
     const keep = pick.value;
-    clear(pick).appendChild(h("option", { value: "" }, "Choose an entry..."));
+    clear(pick).appendChild(h("option", { value: "" }, "Choose a picture..."));
     for (const e of arr(model.library)) pick.appendChild(h("option", { value: e.id }, `${e.id} · ${e.kind} · ${e.path}`));
     pick.value = arr(model.library).some((e) => e.id === keep) ? keep : "";
     const keepRole = role.value;
@@ -748,9 +669,9 @@ function refsBlock(ctx, data, sc, jb, again) {
           r.at_s !== null && r.at_s !== undefined ? h("span", { class: "small muted" }, `at ${r.at_s} s`) : null,
           h("span", { class: "small muted truncate" }, e ? "" : "not in the library"),
           h("span", { class: "spacer" }),
-          button("Up", { small: true, kind: "small ghost", disabled: i === 0, title: "Send it one place earlier", onClick: () => setRef(r, { pos: i }) }),
-          button("Down", { small: true, kind: "small ghost", disabled: i === refs.length - 1, title: "Send it one place later", onClick: () => setRef(r, { pos: i + 2 }) }),
-          button("Remove", {
+          button(act("move_earlier"), { small: true, kind: "small ghost", disabled: i === 0, title: "Send it one place earlier", onClick: () => setRef(r, { pos: i }) }),
+          button(act("move_later"), { small: true, kind: "small ghost", disabled: i === refs.length - 1, title: "Send it one place later", onClick: () => setRef(r, { pos: i + 2 }) }),
+          button(act("remove"), {
             small: true, kind: "small ghost", title: `Stop sending ${r.ref} as ${r.role}`,
             onClick: async () => {
               const res = await runOp(ctx.project, { op: "job.ref.remove", scene: sc.sid, id: jb.id, ref: r.ref, role: r.role }, { host: listOut, model });
@@ -760,7 +681,7 @@ function refsBlock(ctx, data, sc, jb, again) {
     })));
   };
   const clearAll = opAction({
-    project: ctx.project, label: "Remove all", kind: "small ghost", body: { op: "job.ref.clear", scene: sc.sid, id: jb.id },
+    project: ctx.project, label: act("remove", "Remove all"), kind: "small ghost", body: { op: "job.ref.clear", scene: sc.sid, id: jb.id },
     onDone: async (res) => {
       toastUndo(ctx, `${titleOf(`job:${jb.id}`)} sends no pictures or sounds any more. They stay in Assets.`, { n: res.change && res.change.n, after: again });
       await again();
@@ -773,7 +694,7 @@ function refsBlock(ctx, data, sc, jb, again) {
     h("p", { class: "small faint" }, "Up and Down change the order they are sent in; the menu says what each one is for."),
     list,
     listOut,
-    h("div", { class: "row wrap fm-addref" }, pick, role, at, pos, button("Add", { kind: "small primary", onClick: () => addRef() })),
+    h("div", { class: "row wrap fm-addref" }, pick, role, at, pos, button(act("add"), { kind: "small primary", onClick: () => addRef() })),
     addOut,
     clearAll.el);
   return { el: host, refresh: (d, j) => { model = d.model; job = j; fillPick(); paint(); } };
@@ -806,7 +727,7 @@ function segmentsBlock(ctx, data, sc, jb, again) {
       const out = segOut;
       return h("li", {},
         h("div", { class: "row wrap" }, h("span", { class: "small muted" }, `segment ${k}`), panel, seed,
-          button("Save", {
+          button(act("save"), {
             small: true,
             onClick: async () => {
               const body = { op: "job.segment.set", scene: sc.sid, id: jb.id, k };
@@ -818,7 +739,7 @@ function segmentsBlock(ctx, data, sc, jb, again) {
               if (await runOp(ctx.project, body, { host: out, model })) await again();
             },
           }),
-          button("Remove", { small: true, kind: "small ghost", onClick: async () => { if (await runOp(ctx.project, { op: "job.segment.remove", scene: sc.sid, id: jb.id, k }, { host: out, model })) await again(); } })));
+          button(act("remove"), { small: true, kind: "small ghost", onClick: async () => { if (await runOp(ctx.project, { op: "job.segment.remove", scene: sc.sid, id: jb.id, k }, { host: out, model })) await again(); } })));
     })));
   };
   paint();
@@ -827,7 +748,7 @@ function segmentsBlock(ctx, data, sc, jb, again) {
     list,
     segOut,
     h("div", { class: "row wrap" }, addPanel, addSeed,
-      button("Add a segment", {
+      button(act("new", "New part"), {
         small: true, kind: "small primary",
         onClick: async () => {
           clear(addOut);
@@ -843,7 +764,7 @@ function segmentsBlock(ctx, data, sc, jb, again) {
         },
       })),
     addOut,
-    opAction({ project: ctx.project, label: "Clear the chain", kind: "small ghost", body: { op: "job.segment.clear", scene: sc.sid, id: jb.id }, onDone: async (res) => { toastUndo(ctx, `The chain of ${titleOf(`job:${jb.id}`)} is cleared.`, { n: res.change && res.change.n, after: again }); await again(); } }).el);
+    opAction({ project: ctx.project, label: act("clear", "Clear the chain"), kind: "small ghost", body: { op: "job.segment.clear", scene: sc.sid, id: jb.id }, onDone: async (res) => { toastUndo(ctx, `The chain of ${titleOf(`job:${jb.id}`)} is cleared.`, { n: res.change && res.change.n, after: again }); await again(); } }).el);
   return { el: host, refresh: (d, j) => { model = d.model; job = j; paint(); } };
 }
 
@@ -860,23 +781,23 @@ export function openJobForm(ctx, jid) {
       const basics = fieldForm({
         project: ctx.project, op: "job.set", fixed, title: "The run", model: data.model, onSaved: again, values: jobBasics(jb),
         fields: [
-          { key: "target", label: "Model", kind: "select", options: () => vocab(cur, "targets").map((t) => [t, (cur.model.vocab.target_labels || {})[t] || t]) },
-          { key: "duration", label: "Length (seconds)", kind: "num" },
-          { key: "shots", label: "Shots", kind: "checks", options: shotOpts, empty: "The scene has no shots." },
+          { key: "target", kind: "select", options: () => vocab(cur, "targets").map((t) => [t, (cur.model.vocab.target_labels || {})[t] || t]) },
+          { key: "duration", kind: "num" },
+          { key: "shots", kind: "checks", options: shotOpts, empty: "The scene has no shots." },
           // the desk picks the route from the target; only a job.json written by hand can hold another
-          ...(jb.by_hand ? [{ key: "route", label: "Provider route", kind: "text" }] : []),
+          ...(jb.by_hand ? [{ key: "route", kind: "text" }] : []),
         ],
       });
       const h3form = fieldForm({
         project: ctx.project, op: "job.set", fixed, title: "H3", model: data.model, onSaved: again, values: h3Values(jb),
         fields: [
-          { key: "video", label: "Guide video (a file of this world)", kind: "text", placeholder: "jobs/j1/clip.mp4", hint: "Empty clears it." },
-          { key: "images", label: "Pictures sent besides the ones above", kind: "int" },
-          { key: "audio", label: "Sounds sent besides the ones above", kind: "int" },
-          { key: "h3_mode", label: "Mode", kind: "select", options: () => [["", "from its pictures"], ...vocab(cur, "h3_modes")] },
-          { key: "continuity", label: "Continuity", kind: "select", options: () => vocab(cur, "continuity") },
-          { key: "context_from", label: "Goes on from (run/take, or none)", kind: "text", placeholder: "none" },
-          { key: "frames_per_segment", label: "Frames per segment (a chain)", kind: "int" },
+          { key: "video", kind: "text", placeholder: "jobs/j1/clip.mp4", hint: "Empty clears it." },
+          { key: "images", kind: "int" },
+          { key: "audio", kind: "int" },
+          { key: "h3_mode", kind: "select", options: () => [["", "from its pictures"], ...vocab(cur, "h3_modes")] },
+          { key: "continuity", kind: "select", options: () => vocab(cur, "continuity") },
+          { key: "context_from", kind: "text", placeholder: "none" },
+          { key: "frames_per_segment", kind: "int" },
         ],
       });
       const grade = gradeBlock(ctx, data, sc, jb, again);
@@ -949,6 +870,7 @@ export function openJobAdd(ctx, scene, onAdded, only) {
       };
       const limit = () => { const n = ((sc() || {}).pictures || {})[at.target]; return n === null || n === undefined ? Infinity : n; };
       const sent = () => picturesOf(data, sc(), at.shots).filter((p) => !at.out.has(key(p))).slice(0, limit());
+      const inShots = () => [...new Set(arr(sc() && sc().shots).filter((x) => at.shots.includes(x.id)).flatMap((x) => [...arr(x.cast), x.location].filter(Boolean)))];
       const paintPictures = () => {
         const all = picturesOf(data, sc(), at.shots);
         const go = sent().map(key);
@@ -956,8 +878,8 @@ export function openJobAdd(ctx, scene, onAdded, only) {
         add(clear(pictureBox),
           all.length ? h("div", { class: "row wrap" }, all.map((p) => h("label", { class: "fm-checkitem small" },
             tick(go.includes(key(p)), (on) => { at.out[on ? "delete" : "add"](key(p)); paintPictures(); }, over.includes(p)), " ", mediaThumb(p.file), " ", p.name)))
-            : h("span", { class: "small faint" }, at.shots.length ? "The cast and places of these shots have no picture yet." : "Tick a shot: the pictures of its cast and places come with it."),
-          over.length ? h("div", { class: "small amber" }, limit() ? `The model takes ${limit()} ${limit() === 1 ? "picture" : "pictures"}, so these are not sent: ${over.map((p) => p.name).join(", ")}.` : `A chained take sends its own pictures only, so these are not sent: ${over.map((p) => p.name).join(", ")}.`) : null);
+            : h("span", { class: "small faint" }, !at.shots.length ? "Tick a shot: the pictures of its cast and places come with it." : inShots().length ? `${inShots().join(", ")}: no picture yet.` : "Nobody is set in these shots, and no place: say who is in each on its own page. Then their pictures come with it."),
+          over.length ? h("div", { class: "small warn" }, limit() ? `The model takes ${limit()} ${limit() === 1 ? "picture" : "pictures"}, so these are not sent: ${over.map((p) => p.name).join(", ")}.` : `A chained take sends its own pictures only, so these are not sent: ${over.map((p) => p.name).join(", ")}.`) : null);
       };
       const start = () => { const left = free(); at.shots = only && at.scene === scene && !only.some((id) => left.includes(id)) ? only : left; // every shot without a run yet, unless it was asked for ones that have one
         at.out = new Set(); paintShots(); paintPictures(); };
@@ -967,12 +889,12 @@ export function openJobAdd(ctx, scene, onAdded, only) {
       const fillRow = h("label", { class: "fm-checkitem small" }, fill, " Have Claude write its prompt and choose its settings. Nothing is started.");
       const fields = [
         { key: "scene", label: "Scene", kind: "select", required: true, options: () => arr(data.model.scenes).map((s) => [s.sid, titleOf(`scene:${s.sid}`)]), onPick: (v) => { at.scene = v; start(); form.refresh(values()); } },
-        { key: "name", label: "Name", kind: "text", hint: "Empty: it is called after its shots." },
-        { key: "duration", label: "Length (seconds)", kind: "num", always: true },
-        { key: "target", label: "Model", kind: "select", always: true, options: () => vocab(data, "targets").map((t) => [t, (data.model.vocab.target_labels || {})[t] || t]), onPick: (v) => { at.target = v; paintPictures(); for (const x of [fillRow, pictureBox]) x.closest(".fm-row").hidden = v === "own"; } },
-        { key: "grade", label: "Meant as", kind: "select", options: () => [["", "Not said"], ...vocab(data, "grades").map((g) => [g, g === "draft" ? "A draft, to try things" : g === "final" ? "The final one" : g])] },
-        { key: "shots", label: "Shots", ...own(shotBox, () => at.shots) },
-        { key: "pictures", label: "Pictures it sends", ...own(pictureBox, () => sent().map((p) => ({ [p.what]: p.name }))) },
+        { key: "name", kind: "text", hint: "Empty: it is called after its shots." },
+        { key: "duration", kind: "num", always: true },
+        { key: "target", kind: "select", always: true, options: () => vocab(data, "targets").map((t) => [t, (data.model.vocab.target_labels || {})[t] || t]), onPick: (v) => { at.target = v; paintPictures(); for (const x of [fillRow, pictureBox]) x.closest(".fm-row").hidden = v === "own"; } },
+        { key: "grade", kind: "select", options: () => [["", "Not said"], ...vocab(data, "grades").map((g) => [g, g === "draft" ? "A draft, to try things" : g === "final" ? "The final one" : g])] },
+        { key: "shots", ...own(shotBox, () => at.shots) },
+        { key: "pictures", ...own(pictureBox, () => sent().map((p) => ({ [p.what]: p.name }))) },
         { key: "fill", label: "Prompt and settings", ...own(fillRow, () => undefined) }, // the page's own: never sent
       ];
       form = fieldForm({
@@ -991,95 +913,16 @@ export function openJobAdd(ctx, scene, onAdded, only) {
   });
 }
 
-// ----------------------------------------------------------------------------- sound on a scene's timeline
-const soundEntry = (data, scene, id) => {
-  const sc = arr(data.model && data.model.scenes).find((x) => x.sid === scene);
-  return sc ? arr(sc.audio).find((a) => a.id === id) || null : null;
-};
-
-/** Edit a placed sound (the audio set route: label, start, head trim, gain, mute) or take it off the timeline. */
-export function openSoundForm(ctx, scene, id) {
-  return formDialog(ctx, `${scene} sound ${id}`, {
-    build: (data, again, close, added) => {
-      const a = soundEntry(data, scene, id);
-      if (!a) return { el: h("p", { class: "red" }, `${scene} has no sound ${id}.`) };
-      const label = h("input", { class: "input", type: "text", value: a.label || "", id: `snd-label-${id}` });
-      const at = h("input", { class: "input narrow", type: "number", step: "any", value: String(a.at_s ?? 0), id: `snd-at-${id}` });
-      const inn = h("input", { class: "input narrow", type: "number", step: "any", min: "0", value: String(a.in_s ?? 0), id: `snd-in-${id}` });
-      const gain = h("input", { class: "input narrow", type: "number", step: "0.5", value: String(a.gain_db ?? 0), id: `snd-gain-${id}` });
-      const mute = h("input", { type: "checkbox", checked: !!a.mute, id: `snd-mute-${id}` });
-      const out = h("div", { class: "fm-out", attrs: { role: "status" } });
-      let cur = a;
-      let busy = false;
-      const save = async () => {
-        if (busy) return;
-        clear(out);
-        const body = { scene, id };
-        const said = [];
-        const numOf = (el, what) => { const n = Number(el.value); if (el.value.trim() === "" || !Number.isFinite(n)) throw new Error(`${what} is a number.`); return n; };
-        try {
-          if (label.value.trim() !== (cur.label || "")) { body.label = label.value.trim(); said.push(`label: ${body.label}`); }
-          const atN = numOf(at, "The start"); if (atN !== (cur.at_s ?? 0)) { body.at = atN; said.push(`starts at ${atN} s`); }
-          const inN = numOf(inn, "The head trim"); if (inN !== (cur.in_s ?? 0)) { body.in = inN; said.push(`skips ${inN} s at its head`); }
-          const gN = numOf(gain, "The gain"); if (gN !== (cur.gain_db ?? 0)) { body.gain = gN; said.push(`gain ${gN} dB`); }
-          if (mute.checked !== !!cur.mute) { body.mute = mute.checked; said.push(mute.checked ? "muted" : "not muted"); }
-        } catch (e) {
-          return add(out, h("div", { class: "hint red", attrs: { role: "alert" } }, e.message));
-        }
-        if (!said.length) return add(out, h("div", { class: "small muted" }, "Nothing changed."));
-        busy = true;
-        try {
-          await api.audioSet(ctx.project, body);
-          added({}, { said: `The sound ${id} is saved: ${said.join(", ")}.` });
-          await refreshAll(ctx).catch(() => {});
-        } catch (e) {
-          add(out, refusalView(e));
-        }
-        busy = false;
-      };
-      for (const el of [label, at, inn, gain]) el.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); save(); } });
-      const removeOut = h("div", { class: "fm-out" });
-      const remove = button("Take it off the timeline", {
-        kind: "small danger",
-        onClick: async () => {
-          clear(removeOut);
-          try {
-            const res = await api.audioRemove(ctx.project, { scene, id });
-            added({ removed: true, change: { n: res.n } }, { said: `${id} is off ${scene}'s timeline. The file stays.` });
-            await refreshAll(ctx).catch(() => {});
-          } catch (e) {
-            add(removeOut, refusalView(e));
-          }
-        },
-      });
-      return {
-        el: h("div", { class: "fm" },
-          h("p", { class: "small muted" }, `${a.kind} · ${a.file ? a.file.path : "no file"}${a.made_from ? ` · made from line ${a.made_from.line}${a.made_from.current ? "" : ", out of date"}` : ""}`),
-          h("div", { class: "fm-fields" },
-            h("div", { class: "field" }, h("label", { htmlFor: label.id }, "Label"), label),
-            h("div", { class: "field" }, h("label", { htmlFor: at.id }, "Starts at (seconds on the scene's clock)"), at),
-            h("div", { class: "field" }, h("label", { htmlFor: inn.id }, "Skips at its head (seconds)"), inn),
-            h("div", { class: "field" }, h("label", { htmlFor: gain.id }, "Gain (dB)"), gain),
-            h("label", { class: "row fm-check", htmlFor: mute.id }, mute, h("span", { class: "small" }, "muted"))),
-          h("div", { class: "row wrap fm-foot" }, button("Save", { kind: "primary small", onClick: () => save() })),
-          out,
-          h("div", { class: "fm-danger" }, remove, removeOut)),
-        refresh: (d) => { const x = soundEntry(d, scene, id); if (x) cur = x; },
-      };
-    },
-  });
-}
-
 // ----------------------------------------------------------------------------- flags
 /** File a flag on an item (flag.add, by the director). `item` is its thread key ("project", "job:j1", ...). */
 export function openFlagAdd(ctx, item) {
-  return formDialog(ctx, `Add a flag on ${item}`, {
+  return formDialog(ctx, item === "project" ? "Remind me" : `Remind me: ${titleOf(item)}`, {
     build: (data, again, close, added) => {
       const form = fieldForm({
-        project: ctx.project, op: "flag.add", fixed: { item }, saveLabel: "Add the flag", review: false, model: data.model,
+        project: ctx.project, op: "flag.add", fixed: { item }, saveLabel: "Add", review: false, model: data.model,
         fields: [
-          { key: "text", label: "What is wrong or worth a look", kind: "area", rows: 3, required: true },
-          { key: "cause", label: "Cause", kind: "text", hint: "What it comes from, when you know." },
+          { key: "text", kind: "area", rows: 3, required: true },
+          { key: "cause", kind: "text", hint: "What it comes from, when you know." },
         ],
         values: {},
         onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); },
@@ -1102,29 +945,29 @@ const projectValues = (d) => {
 
 /** The project's own fields (project.set): title, format and route. The bar length follows from the tempo and metre. */
 export function openProjectFacts(ctx) {
-  return formDialog(ctx, "Project facts", {
+  return formDialog(ctx, "Name, shape and tools", {
     build: (data, again, close, added) => {
       const d = ctx.data || {};
       const form = fieldForm({
         project: ctx.project, op: "project.set", saveLabel: "Save", model: data.model, values: projectValues(d),
-        onSaved: async (res) => { added(res, { said: "The project's facts are saved." }); await refreshAll(ctx).catch(() => {}); },
+        onSaved: async (res) => { added(res, { said: "Saved." }); await refreshAll(ctx).catch(() => {}); },
         fields: [
-          { key: "title", label: "Title", kind: "text", says: ["title"] },
-          { key: "aspect", label: "Aspect (width:height)", kind: "text", placeholder: "16:9", says: ["aspect"] },
-          { key: "fps", label: "Frames per second", kind: "int", says: ["frame rate"] },
-          { key: "length", label: "Target length (seconds)", kind: "num", clearable: true, hint: "Empty clears it.", says: ["target length"] },
-          { key: "bpm", label: "Tempo (bpm)", kind: "num", clearable: true, hint: "Empty clears it; the bar length follows.", says: ["tempo", "bpm"] },
-          { key: "meter", label: "Metre", kind: "text", placeholder: "3/4", says: ["metre", "meter"] },
-          { key: "video", label: "Video route", kind: "text", says: ["video route"] },
-          { key: "platform", label: "Platform", kind: "text", says: ["platform route"] },
-          { key: "stills", label: "Pictures are made with", kind: "select", hint: "What a new picture starts on. Each picture can be made with another.", options: () => [["", "(none)"], ...makersOf(data.model).map((m) => [m.route, m.label])], says: ["stills route"] },
-          { key: "previs", label: "Pre-vis route", kind: "text", says: ["previs route"] },
-          { key: "bin_days", label: "Keep removed things for (days)", kind: "int", hint: "What was removed or edited over can be put back for this long, then it goes for good; 0 keeps it for good. A new time counts from today for what is already kept, so nothing goes at once. Archives are never emptied.", says: ["removed things"] },
-          { key: "campaign_file", label: "Campaign file", kind: "text", hint: "The whole path of your own campaign file, a .md or .txt outside this platform. It is read when a change is drafted from session notes and written only when you press Write. Empty clears it.", says: ["campaign file"] },
+          { key: "title", kind: "text", says: ["title"] },
+          { key: "aspect", kind: "text", placeholder: "16:9", says: ["aspect"] },
+          { key: "fps", kind: "int", says: ["frame rate"] },
+          { key: "length", kind: "num", clearable: true, hint: "Empty clears it.", says: ["target length"] },
+          { key: "bpm", kind: "num", clearable: true, hint: "Empty clears it; the bar length follows.", says: ["tempo", "bpm"] },
+          { key: "meter", kind: "text", placeholder: "3/4", says: ["metre", "meter"] },
+          { key: "video", kind: "text", says: ["video route"] },
+          { key: "platform", kind: "text", says: ["platform route"] },
+          { key: "stills", kind: "select", hint: "What a new picture starts on. Each picture can be made with another.", options: () => [["", "(none)"], ...makersOf(data.model).map((m) => [m.route, m.label])], says: ["stills route"] },
+          { key: "previs", kind: "text", says: ["previs route"] },
+          { key: "bin_days", kind: "int", hint: "What was removed or edited over can be put back for this long, then it goes for good; 0 keeps it for good. A new time counts from today for what is already kept, so nothing goes at once. Archives are never emptied.", says: ["removed things"] },
+          { key: "campaign_file", kind: "text", hint: "The whole path of your own campaign file, a .md or .txt outside this platform. It is read when a change is drafted from session notes and written only when you press Write. Empty clears it.", says: ["campaign file"] },
         ],
       });
       return {
-        el: h("div", {}, form.el, h("p", { class: "small muted" }, "A spend cap is not a field of the project: it is set per run, on Runs.")),
+        el: h("div", {}, form.el, h("p", { class: "small muted" }, "What a run may cost is set on the run.")),
         // the project's own read, not the shell's copy, which catches up only after the save
         refresh: () => api.project(ctx.project).then((pd) => form.refresh(projectValues(pd)), () => {}),
       };
@@ -1150,7 +993,7 @@ export function openTextForm(ctx, scope, kind, { textUrl = null, version = null,
       if (!textUrl) area.value = area.defaultValue = start;
       if (textUrl) {
         area.placeholder = "Reading the current version...";
-        api.text(textUrl).then((r) => { if (!area.value) area.value = area.defaultValue = (r && r.text) || ""; area.placeholder = ""; }, (e) => { area.placeholder = ""; add(out, h("div", { class: "small amber" }, `The current text could not be read: ${errorText(e)}`)); });
+        api.text(textUrl).then((r) => { if (!area.value) area.value = area.defaultValue = (r && r.text) || ""; area.placeholder = ""; }, (e) => { area.placeholder = ""; add(out, h("div", { class: "small warn" }, `The current text could not be read: ${errorText(e)}`)); });
       }
       const store = async (review) => {
         if (busy) return;
@@ -1167,7 +1010,7 @@ export function openTextForm(ctx, scope, kind, { textUrl = null, version = null,
           await refreshAll(ctx).catch(() => {});
         }
       };
-      const save = button("Save as a new version", { kind: "primary small", onClick: () => store(false) });
+      const save = button(act("save", "Save as a new version"), { kind: "primary small", onClick: () => store(false) });
       return {
         el: h("div", { class: "fm" },
           h("p", { class: "small muted" }, version ? `${textUrl ? `Starts from ${version}. ` : ""}Saving adds a version, which is then the one in use; the earlier ones stay.` : start ? "Write over the outline, or draft it another way: the headings are what the desk reads. Saving adds the first version." : "Saving adds the first version."),

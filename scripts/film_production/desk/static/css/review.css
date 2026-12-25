@@ -3,26 +3,19 @@
 [hidden] { display: none !important; }
 
 /* ---------------------------------------------------------------- shots and pick: layout */
-.rev-sub { font-size: 14px; font-weight: 600; color: var(--text); }
+.rev-sub { font-size: 15px; font-weight: 600; color: var(--text); }
 
 /* ---------------------------------------------------------------- runs and pick: job header */
-.rev-fig { font-size: 20px; font-weight: 600; }
+.rev-fig { font-size: 22px; font-weight: 600; }
 .rev-price-in { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .rev-price-out { min-height: 20px; }
 .rev-line { padding: 2px 0; overflow-wrap: anywhere; }
 .rev-line.red { color: var(--red); }
-.rev-line.amber { color: var(--amber); }
 .rev-line.muted { color: var(--muted); }
 .rev-check-out:empty { display: none; }
-.rev-notices { display: flex; flex-direction: column; gap: 4px; }
 .rev-locks { display: flex; flex-direction: column; }
 .rev-lockrow { gap: 4px 14px; padding: 6px 0; border-top: 1px solid var(--line-soft); }
 .rev-lockrow a:hover { text-decoration: underline; }
-
-/* ---------------------------------------------------------------- pick: a rejection's symptoms and where they send the work */
-.rev-symptoms { display: flex; flex-direction: column; border-top: 1px solid var(--line-soft); }
-.rev-symptom { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line-soft); cursor: pointer; }
-.rev-symptom > span { display: flex; flex-direction: column; gap: 1px; }
 
 /* ---------------------------------------------------------------- takes: a new take (the paid path) */
 /* first in its section it needs no line above it: the title row has one */
@@ -53,7 +46,7 @@
 .rev-videos { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
 .rev-videos.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .rev-vwrap { min-width: 0; }
-.rev-vcap { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.rev-vcap { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
 .rev-video { width: 100%; max-height: 62vh; background: #0c0d0e; border: 1px solid var(--line); border-radius: var(--radius-s); object-fit: contain; }
 .rev-vstatus:empty { display: none; }
 .rev-vstatus { margin-top: 8px; }
@@ -91,35 +84,35 @@
 .rev-cl-by { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .rev-cl-by-field { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 .rev-cl-model { flex: 1; min-width: 0; width: auto; padding: 3px 6px; font-size: 13px; }
-.rev-cl-sends { font-size: 12px; color: var(--muted); }
+.rev-cl-sends { font-size: 13px; color: var(--muted); }
 .rev-cl-sends ul { max-height: 160px; margin: 4px 0 0; padding-left: 18px; overflow-y: auto; overflow-wrap: anywhere; }
 .rev-cl-switched { padding: 6px 14px 0; font-size: 13px; }
 .rev-cl-msgs > .rev-cl-msg:has(~ .rev-cl-msg) > .rev-cl-opinion-foot { display: none; } /* only the last reply asks for one */
 /* a second opinion, under the reply it is about */
 .rev-cl-msg.opinion { margin-top: 10px; padding-left: 10px; border-left: 2px solid var(--line); }
 .rev-cl-opinion-foot { margin-top: 2px; }
-.rev-cl-opinion-foot .btn { padding-left: 0; padding-right: 0; color: var(--muted); font-size: 12px; }
+.rev-cl-opinion-foot .btn { padding-left: 0; padding-right: 0; color: var(--muted); font-size: 13px; }
 .rev-cl-opinion-foot .btn:hover { background: transparent; color: var(--text); text-decoration: underline; }
 .rev-cl .banner { margin: 8px 14px 0; font-size: 13px; }
 .rev-cl-slot { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .rev-cl-msgs { flex: 1; min-height: 0; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 14px; }
-.rev-cl-hint { color: var(--muted); font-size: 14px; max-width: 40ch; }
+.rev-cl-hint { color: var(--muted); font-size: 15px; max-width: 40ch; }
 .rev-cl-msg { display: flex; flex-direction: column; gap: 4px; }
-.rev-cl-who { font-size: 12px; font-weight: 600; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.rev-cl-who { font-size: 13px; font-weight: 600; color: var(--muted); display: flex; align-items: center; gap: 6px; }
 .rev-cl-msg.user .rev-cl-text { background: var(--raised); border: 1px solid var(--line-soft); border-radius: var(--radius-s); padding: 7px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .rev-cl-run { overflow-wrap: anywhere; line-height: 1.55; }
-.rev-cl-line { font-size: 12px; overflow-wrap: anywhere; }
+.rev-cl-line { font-size: 13px; overflow-wrap: anywhere; }
 .rev-cl-line.quiet { color: var(--faint); }
 .rev-cl-line.red { color: var(--red); }
-.rev-cl-mode { padding: 1px 6px; border: 1px solid var(--line); border-radius: 3px; font-size: 11px; font-weight: 400; color: var(--muted); }
+.rev-cl-mode { padding: 1px 6px; border: 1px solid var(--line); border-radius: 3px; font-size: 13px; font-weight: 400; color: var(--muted); }
 /* a turn's tool activity: one closed disclosure; blocked commands neutral unless the turn failed */
-.rev-cl-steps { font-size: 12px; color: var(--muted); }
+.rev-cl-steps { font-size: 13px; color: var(--muted); }
 .rev-cl-steps > summary { cursor: pointer; width: max-content; padding: 1px 0; }
 .rev-cl-steps > summary:hover { color: var(--text); }
 .rev-cl-steplist { margin: 4px 0 0; padding-left: 18px; color: var(--muted); font-family: var(--mono); overflow-wrap: anywhere; }
 .rev-cl-steps.failed .denied, .rev-cl-steps.failed > summary { color: var(--red); }
 .rev-cl-proposal { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 14px 0; padding: 7px 10px; border: 1px solid var(--amber-line); border-radius: var(--radius-s); background: var(--amber-bg); font-size: 13px; }
-.rev-cl-follow { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); cursor: pointer; }
+.rev-cl-follow { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); cursor: pointer; }
 .rev-cl-opts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .rev-cl-learn { display: flex; flex-direction: column; gap: 6px; margin: 8px 14px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--raised); font-size: 13px; }
 .rev-cl-learn-head { color: var(--muted); }
@@ -134,13 +127,13 @@ a.rev-cl-change-label:hover { text-decoration: underline; }
 .rev-cl-flags { display: flex; flex-direction: column; gap: 6px; }
 .rev-cl-flag { display: flex; flex-direction: column; gap: 3px; padding-top: 5px; border-top: 1px solid var(--line-soft); }
 .rev-cl-quick { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px 0; }
-.rev-cl-modes { padding: 0 14px 12px; font-size: 12px; color: var(--muted); }
+.rev-cl-modes { padding: 0 14px 12px; font-size: 13px; color: var(--muted); }
 .rev-cl-modes > summary { width: max-content; max-width: 100%; padding: 2px 0; cursor: pointer; }
 .rev-cl-modes > summary:hover { color: var(--text); }
 .rev-cl-modes[open] > * + * { margin-top: 8px; }
 .rev-cl-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .rev-cl-chip[aria-pressed="true"] { background: var(--hover); border-color: var(--text); font-weight: 600; }
-.rev-cl-modeline { font-size: 12px; color: var(--muted); }
+.rev-cl-modeline { font-size: 13px; color: var(--muted); }
 .rev-cl-modeline.amber { color: var(--amber); }
 /* what Claude is doing: one line per running turn, under the messages */
 .rev-cl-statuses { display: flex; flex-direction: column; gap: 6px; padding: 8px 14px; border-top: 1px solid var(--line-soft); }

@@ -2,6 +2,7 @@
 // films and scenes in them, ticked to be made; another drafts the change to the director's campaign file, shown beside
 // the file and written only on their press.
 
+import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, button, field, modal, moreMenu, promptDialog, spinner, errorText, reader, toast } from "./ui.js";
 import { runOp, refusalView } from "./form.js";
@@ -86,9 +87,9 @@ function cutShort(ctx, d, reload) {
     const c = ctx();
     if (!await finish(c, await runOp(c.project, { op: "session.mend", how }, { host: out }), reload, words, out, false)) back.disabled = leave.disabled = false;
   };
-  const back = button("Put the text from before back", { kind: "primary small", onClick: () => press("back", "The campaign file is as it was before.") });
-  const leave = button("Leave it as it is", { small: true, onClick: () => press("leave", "The campaign file is left as it is.") });
-  return h("div", { class: "banner amber", attrs: { role: "alert" } }, h("p", {}, d.cut_short),
+  const back = button(act("undo", "Put the text from before back"), { kind: "primary small", onClick: () => press("back", "The campaign file is as it was before.") });
+  const leave = button(act("dismiss", "Leave it as it is"), { small: true, onClick: () => press("leave", "The campaign file is left as it is.") });
+  return h("div", { class: "banner warn", attrs: { role: "alert" } }, h("p", {}, d.cut_short),
     h("div", { class: "row wrap" }, back, leave, h("span", { class: "small" }, "What the file holds now is kept too.")), out);
 }
 
@@ -98,9 +99,9 @@ function session(ctx, d, s, reload) {
     h("div", { class: "ses-head" },
       h("h3", {}, s.title), h("span", { class: "small muted" }, `added ${fmt.datetime(s.date)}`),
       h("span", { class: "fl-row-acts" },
-        s.notes && s.notes.text_url ? button("Read the notes", { small: true, onClick: () => reader({ title: s.title, textUrl: s.notes.text_url }) })
-          : h("span", { class: "small amber" }, "The text of these notes is missing from the world's folder."),
-        moreMenu(`the notes ${s.title}`, [["Remove these notes", () => removeNotes(ctx(), s)], activityItem(c, `session:${s.id}`, s.title)]))),
+        s.notes && s.notes.text_url ? button(act("open", "Read the notes"), { small: true, onClick: () => reader({ title: s.title, textUrl: s.notes.text_url }) })
+          : h("span", { class: "small warn" }, "The text of these notes is missing from the world's folder."),
+        moreMenu(`the notes ${s.title}`, [[act("remove", "Remove these notes"), () => removeNotes(ctx(), s)], activityItem(c, `session:${s.id}`, s.title)]))),
     h("h4", { class: "ses-sub" }, "Films and scenes"), found(ctx, d, s, reload),
     h("h4", { class: "ses-sub" }, "Campaign file"), campaign(ctx, d, s, reload));
 }
@@ -146,7 +147,7 @@ function waitingCard(ctx, s, wait, place, reload) {
   const isOn = (x) => (picked.has(x.id) ? picked.get(x.id) === "accept" : x.strong);
   const withAdded = (x) => picked.get(`${x.id}+`) !== "strike"; // the lines Claude added go along unless their tick is taken
   const ticked = () => wait.filter(isOn);
-  const all = button(`Make all ${wait.length}`, { small: true, onClick: () => {
+  const all = button(act("start", `Make all ${wait.length}`), { small: true, onClick: () => {
     for (const x of wait) picked.set(x.id, "accept");
     press();
   } });
@@ -206,7 +207,7 @@ function waitingCard(ctx, s, wait, place, reload) {
 // ----------------------------------------------------------------------------- the campaign file
 function campaign(ctx, d, s, reload) {
   const x = s.campaign;
-  const settings = button("Set the campaign file", { small: true, onClick: () => setCampaignFile(ctx, d.campaign_file) });
+  const settings = button(act("upload", "Set the campaign file"), { small: true, onClick: () => setCampaignFile(ctx, d.campaign_file) });
   const draft = (words = "Draft the campaign change") => askButton(ctx, s, "campaign", d.sessions, words, !past);
   const line = (words, kind, ...more) => h("div", { class: "row wrap" }, h("span", { class: kind }, words), more);
   const past = !x ? null : x.state === "written" ? h("p", { class: "small muted" }, `Written to the campaign file ${fmt.datetime(x.at)}.`)
@@ -214,7 +215,7 @@ function campaign(ctx, d, s, reload) {
   if (d.cut_short) return h("p", { class: "small muted" }, "Waits until the campaign file is put right, above.");
   if (x && (x.state === "ready" || x.state === "blocked")) return change(ctx, s, x, draft, reload);
   if (!d.campaign_file) return h("div", {}, past, line("No campaign file is set for this world.", "muted", settings));
-  if (d.file_problem) return h("div", {}, past, line(d.file_problem, "small amber", settings));
+  if (d.file_problem) return h("div", {}, past, line(d.file_problem, "small warn", settings));
   return h("div", {}, past, x && x.state !== "drafting" ? h("div", { class: "row" }, draft("Draft another change"))
     : line(x ? "Claude started on a change and has not finished it." : "Nothing drafted yet.", "muted", draft()));
 }
@@ -228,14 +229,14 @@ function change(ctx, s, x, draft, reload) {
     const res = await runOp(c.project, { op, id: s.id, seen: x.mark }, { host: out });
     if (!await finish(c, res, reload, words, out)) write.disabled = strike.disabled = false;
   };
-  const write = button("Write it to the campaign file", { kind: "primary small", onClick: () => press("session.write", "The campaign file is written.") });
-  const strike = button("Strike it", { small: true, onClick: () => press("session.strike", "The change is struck. The campaign file is as it was.") });
+  const write = button(act("write", "Write it to the campaign file"), { kind: "primary small", onClick: () => press("session.write", "The campaign file is written.") });
+  const strike = button(act("remove", "Remove it"), { small: true, onClick: () => press("session.strike", "The change is struck. The campaign file is as it was.") });
   const blocked = x.state === "blocked";
   return h("div", {},
-    blocked ? h("p", { class: "small amber" }, x.why) : null,
+    blocked ? h("p", { class: "small warn" }, x.why) : null,
     x.rows.length ? [
       h("div", { class: "cmp-head small muted" }, h("span", {}, blocked ? "The file when this was drafted" : "The campaign file now"), h("span", {}, `With the change: ${n} ${n === 1 ? "line differs" : "lines differ"}`)),
-      textRows(x.rows)] : h("p", { class: "small amber" }, "The drafted text cannot be shown."),
+      textRows(x.rows)] : h("p", { class: "small warn" }, "The drafted text cannot be shown."),
     h("div", { class: "row wrap ses-acts" }, blocked || !x.rows.length ? null : write, strike, blocked ? draft() : null,
       blocked ? null : h("span", { class: "small muted" }, "A copy of the file is kept first, and Undo puts it back.")),
     out);
@@ -306,6 +307,6 @@ export function openSessionAdd(ctx) {
       field("Title", title, "Such as the date, or what the table called the night."),
       field("Notes", area, "They stay in this world's folder. What is typed here is kept until it is added."),
       h("label", { class: "ses-now" }, now, h("span", {}, "Draft from them now", h("span", { class: "small muted" }, ": the films and scenes, then the change to the campaign file when that is set"))), out],
-    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Add the notes", kind: "primary", onClick: () => submit() }],
+    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("new", "Add the notes"), kind: "primary", onClick: () => submit() }],
   });
 }

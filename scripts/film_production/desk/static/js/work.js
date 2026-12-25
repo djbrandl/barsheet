@@ -3,7 +3,9 @@
 // did. claude.js holds the turn and says here what there is to show. Also: a message the desk sends, and a change a turn
 // made, in plain words.
 
+import { act } from "./icons.js";
 import { h, add, clear, button, spinner } from "./ui.js";
+import { fieldOf } from "./kinds.js";
 import { inWords, titleOf, told, known } from "./names.js";
 import { MODELS, sizeWords } from "./words.js";
 
@@ -38,7 +40,7 @@ function going(x) {
   const mark = spinner();
   mark.removeAttribute("role");
   mark.setAttribute("aria-hidden", "true");
-  const stop = button(x.stopping ? "Stopping..." : "Stop", { small: true, onClick: x.onStop });
+  const stop = button(act("stop", x.stopping ? "Stopping..." : "Stop"), { small: true, onClick: x.onStop });
   stop.disabled = !!x.stopping;
   return [mark, h("div", { class: "work-words", attrs: { role: "status" } }, h("b", {}, x.what), x.doing ? h("span", { class: "muted" }, ` ${x.doing}.`) : null, x.then ? h("span", { class: "muted" }, ` ${x.then}`) : null),
     h("span", { class: "work-time", attrs: { "aria-hidden": "true" } }), stop];
@@ -47,10 +49,10 @@ function going(x) {
 function asks(x) {
   return [h("div", { class: "work-words", attrs: { role: "status" } }, h("b", {}, "Claude asks: "), told(x.text)),
     h("div", { class: "work-answers" }, arr(x.answers).map((a, i) => button(told(a), { small: true, kind: i ? "" : "primary", onClick: () => x.onAnswer(a) })),
-      button("You decide", { small: true, title: "Claude takes what it thinks fits best, and goes on", onClick: () => x.onAnswer("You decide: take what you think fits best, and go on.") }), button("Answer in my own words", { small: true, onClick: x.onOwn }), button("Close", { kind: "ghost small", onClick: x.onClose }))];
+      button(act("accept", "You decide"), { small: true, title: "Claude takes what it thinks fits best, and goes on", onClick: () => x.onAnswer("You decide: take what you think fits best, and go on.") }), button(act("ask", "Answer in my own words"), { small: true, onClick: x.onOwn }), button(act("cancel", "Close"), { kind: "ghost small", onClick: x.onClose }))];
 }
 
-const ended = (x) => [h("div", { class: `work-words${x.bad ? " amber" : ""}`, attrs: { role: "status" } }, x.words), arr(x.acts), button("Close", { kind: "ghost small", onClick: x.onClose })];
+const ended = (x) => [h("div", { class: `work-words${x.bad ? " warn" : ""}`, attrs: { role: "status" } }, x.words), arr(x.acts), button(act("cancel", "Close"), { kind: "ghost small", onClick: x.onClose })];
 
 // ----------------------------------------------------------------------------- a message the desk sends, in words
 // a routine: what the director asked for, and what Claude is doing; %: what it is for
@@ -102,10 +104,14 @@ export const writesPrompt = (message, job) => {
 
 // ----------------------------------------------------------------------------- what a turn changed, in words
 const TEXT = { story: "the idea", script: "the script", song: "the song brief", beats: "the beats", plan: "the shot plan", prompt: "the prompt", stills: "the shot pictures", previs: "the pre-vis", blockout: "the blockout", refs: "the style pictures" };
-const HIDE = /^(package|order|film|track|motion\..*|keyframe_candidate|h3\.(continuity|segments.*|stage|seed|mode)|state|tags|sha1|key|kind|route|on_ladder)$/;
-const LABEL = { name: "name", purpose: "purpose", about: "what it is", range_s: "time", size: "size", lens: "lens", height: "camera height", move: "move", action: "what happens", cut_out: "how it ends", staging: "where the camera stands",
-  why: "why this shot", intent: "what it does", beats: "beats", location: "place", cast: "who is in it", duration_s: "length", duration: "length", shots: "shots", refs: "pictures it sends", target: "model", grade: "meant as", quality: "quality", aspect: "shape",
-  sound: "sound", generate_audio: "sound", "h3.steps": "steps", "h3.loras": "LoRAs", text: "words", who: "who says it", voice: "voice", title: "title", angle: "angle", background: "background", lines: "spoken lines" };
+const HIDE = /^(package|images|audio|order|film|track|motion\..*|keyframe_candidate|h3\.(continuity|segments.*|stage|seed|mode)|state|tags|sha1|key|kind|route|on_ladder)$/;
+/** A field of a thing as the page beside it calls it, inside a sentence: "camera position". */
+const labelOf = (kind, key) => {
+  const last = key.replace(/^.*\./, "");
+  const { label = last.replace(/_/g, " ") } = [last, `h3_${last}`, NAMED[last]].map((k) => (k ? fieldOf(kind, k) : {})).find((x) => x.label) || {};
+  return label.replace(/^[A-Z](?=[a-z]*(\s|$))/, (c) => c.toLowerCase());
+};
+const NAMED = { generate_audio: "sound" };
 
 const short = (v, n = 60) => { const s = String(v).replace(/\s+/g, " ").trim(); return s.length > n ? `${s.slice(0, n).replace(/\s+\S*$/, "")}\u2026` : s; };
 const saidAs = (key, v) => (key === "size" ? sizeWords(v) : key === "target" ? MODELS[v] || v : key === "lens" ? `${v} mm` : key === "move" && /^hold$/i.test(v) ? "none" : key === "duration_s" || key === "duration" ? `${v} s` : key === "range_s" ? `${String(v).replace(", ", " to ")} s` : short(v));
@@ -136,7 +142,7 @@ export function changeSaid(c) {
     for (const f of fields) {
       if (wrote.includes(f) || HIDE.test(f.field) || ["h3.width", "h3.height", "h3.final"].includes(f.field)) continue;
       const key = f.field;
-      const label = LABEL[key] || key.replace(/^.*\./, "").replace(/_/g, " ");
+      const label = labelOf(kind, key);
       if (empty(f.after)) more.push(`${label} taken out`);
       else more.push(empty(f.before) ? `${label}: ${saidAs(key, f.after)}` : `${label}: ${saidAs(key, f.after)} instead of ${saidAs(key, f.before)}`);
     }
@@ -172,7 +178,7 @@ export function changeRows(changes) {
 export function doneWords(changes) {
   const rows = changeRows(changes);
   const words = [];
-  const noun = { shot: ["shot", "shots"], scene: ["scene", "scenes"], cast: ["person", "people"], location: ["place", "places"], job: ["run", "runs"], library: ["picture", "pictures"], line: ["spoken line", "spoken lines"] };
+  const noun = { shot: ["shot", "shots"], scene: ["scene", "scenes"], cast: ["character", "characters"], location: ["place", "places"], job: ["run", "runs"], library: ["picture", "pictures"], line: ["spoken line", "spoken lines"] };
   const n = new Map();
   for (const r of rows) {
     if (/^Wrote /.test(r.words)) words.push(low(r.words.split(". ")[0].replace(/\.$/, "")) + (r.kind === "job" ? ` of ${r.names.map((x) => x[0]).join(", ")}` : ""));

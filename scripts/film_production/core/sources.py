@@ -123,7 +123,7 @@ def pictures_behind(data: dict) -> list[dict]:
     for book, field in DRAWN.items():
         for name, x in (data["bible"].get(book) or {}).items():
             if isinstance(x, dict) and x.get(field) and x.get("drawn_from") and x["drawn_from"] != of_words(x):
-                add(f"{'cast' if book == 'cast' else 'location'}:{name}", f"{name}'s {field} is from before the description changed", "about")
+                add(f"{'cast' if book == 'cast' else 'location'}:{name}", f"{name}'s picture is from before the description changed", "about")
     for sc in data.get("scenes") or []:
         for sh in sc.get("shots") or []:
             for kind in ("board", "paint"):

@@ -3,6 +3,7 @@
 // belongs to it (the film's song beside the idea, the spoken lines beside the script) at the right. Edit opens it where it
 // stands and the bar holds the saves; what is typed and not saved is kept while they look elsewhere.
 
+import { act, sign, wordsOf } from "../icons.js";
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, errorText, refusalWords, toast, attempt, spinner, versionSelect } from "../ui.js";
 import { richText } from "../markdown.js";
@@ -15,9 +16,8 @@ import { runOp } from "../form.js";
 import { askDraft, boardPress } from "../routines.js";
 import { clipItem, clipLine, openClipIdea } from "../clipidea.js";
 import { setBar, afterSave } from "../bar.js";
-import { onPath } from "../path.js";
-import { redraw, plainHead, props, links, columns } from "../thing.js";
-import { titleOf, say } from "../names.js";
+import { redraw, plainHead, props, links, refList, columns } from "../thing.js";
+import { say } from "../names.js";
 
 // kind -> [its name, the words for it in a sentence]
 const WORDS = { story: ["Idea", "the idea"], script: ["Script", "the script"], song: ["Song brief", "the song brief"] };
@@ -95,9 +95,9 @@ const editKey = (L, kind) => `${L.project}|${scopeOf(L, kind)}|${kind}`;
 function chainOf(L, kind) {
   const at = (step, item) => stepHref(L.project, L.film, step, item);
   const scenes = arr(L.ctx.data && L.ctx.data.scenes); // the open film's
-  if (kind === "story") return links([hasBasis(L) ? ["The film's background", at("")] : null], [blockOf(L, "script").current ? ["Script", at("script")] : null]);
-  if (kind === "script") return links([blockOf(L, "story").current ? ["Idea", at("idea")] : null], scenes.map((s) => [titleOf(`scene:${s.id}`), at("storyboard", s.id)]));
-  return links([], [["Every film of this world", stepHref(L.project, null)]]);
+  if (kind === "story") return links(["Written from", [hasBasis(L) ? [sign("film", "The film's background"), at("")] : null]], ["Became", [blockOf(L, "script").current ? [sign("script", "The script"), at("script")] : null]]);
+  if (kind === "script") return links(["Written from", [blockOf(L, "story").current ? [sign("idea", "The idea"), at("idea")] : null]], ["Became", refList(scenes.map((s) => `scene:${s.id}`), (k) => at("storyboard", k.slice(6)))]);
+  return links(["Heard in", [[sign("world", "Every film of this world"), stepHref(L.project, null)]]]);
 }
 
 /** What Claude added to the version in use, for assumed.js. */
@@ -133,7 +133,7 @@ function emptyWords(L, kind) {
 function draw(L) {
   if (!L.data) return;
   const kind = L.kind;
-  const [label, words] = WORDS[kind];
+  const [, words] = WORDS[kind];
   const block = blockOf(L, kind);
   const v = chosenOf(L, kind);
   const version = arr(block.versions).find((x) => x.v === v) || null;
@@ -142,7 +142,6 @@ function draw(L) {
   else if (version && typed.has(key) && typed.get(key).first && !typed.get(key).text.trim()) typed.delete(key); // Claude wrote one meanwhile
   else if (version && typed.has(key) && typed.get(key).first) Object.assign(typed.get(key), { first: false, v: version.v, base: version.seen }); // and words are in the box: they would be a version beside it
   L.edit = typed.get(key) || null;
-  onPath([[WORDS[L.kinds[0]][0], stepHref(L.project, L.film, STEP_OF[L.kinds[0]])], kind === L.kinds[0] ? null : [label]]);
   L.ctx.setFocus({ view: STEP_OF[L.kinds[0]], label: words, thread: arr(block.versions).length ? threadOf(L, kind) : null });
   redraw(L.main, [kind, v, !!L.edit, L.edit ? null : block, L.edit && L.edit.first, hasBasis(L), L.edit ? null : arr(L.ctx.data && L.ctx.data.scenes).map((s) => [s.id, s.name]), !!blockOf(L, "script").current, !!blockOf(L, "song").current], () => {
     const text = h("div", { class: "st-text" });
@@ -174,14 +173,14 @@ function nextStep(L, kind) {
   const [there, routine, draft, step] = kind === "story"
     ? [blockOf(L, "script").current, "script-from-story", "Draft the script", "script"]
     : [scenes, "script-to-scenes", "Draft the scenes", "storyboard"];
-  return there ? { label: `Next: ${STEP_LABELS[step]}`, href: stepHref(L.project, film, step) }
-    : { label: `Next: ${draft[0].toLowerCase()}${draft.slice(1)}`, icon: "claude", title: "Claude writes a first draft; what it writes is then the one in use", onClick: () => askDraft(L.ctx, routine, film) };
+  return there ? { label: act("open", `Next: ${STEP_LABELS[step]}`), href: stepHref(L.project, film, step) }
+    : { label: act("write_ai", `Next: ${draft[0].toLowerCase()}${draft.slice(1)}`), title: "Claude writes a first draft; what it writes is then the one in use", onClick: () => askDraft(L.ctx, routine, film) };
 }
 
 /** The one step after this text by itself, as a row of More. */
 function justNext(L, kind) {
   const n = nextStep(L, kind);
-  return n.href ? [n.label, () => L.ctx.navigate(n.href)] : [n.label.replace("Next: draft", "Draft only"), n.onClick];
+  return n.href ? [n.label, () => L.ctx.navigate(n.href)] : [act("write_ai", wordsOf(n.label).replace("Next: draft", "Draft only")), n.onClick];
 }
 
 function readBar(L, kind, version) {
@@ -189,10 +188,10 @@ function readBar(L, kind, version) {
   const block = blockOf(L, kind);
   const versions = arr(block.versions);
   const at = { scope: scopeOf(L, kind), kind, what: words };
-  const write = { label: version ? "Edit" : "Write it", icon: "edit", onClick: () => edit(L, kind, version) };
-  const claude = { label: "Ask Claude to change it", icon: "claude", onClick: () => L.ctx.discuss(threadOf(L, kind), words, { mode: "do", text: `Change ${words}: ` }) };
+  const write = { label: act("write", version ? "Edit" : "Write it"), onClick: () => edit(L, kind, version) };
+  const claude = { label: act("ask"), onClick: () => L.ctx.discuss(threadOf(L, kind), words, { mode: "do", text: `Change ${words}: ` }) };
   if (!version) {
-    const draft = kind === "script" && blockOf(L, "story").current ? { label: `Draft ${words}`, icon: "claude", onClick: () => askDraft(L.ctx, "script-from-story", L.data.film) } : null;
+    const draft = kind === "script" && blockOf(L, "story").current ? { label: act("write_ai", `Draft ${words}`), onClick: () => askDraft(L.ctx, "script-from-story", L.data.film) } : null;
     const all = draft && boardPress(L.ctx);
     return setBar({ state: `No ${words.replace(/^the /, "")} yet.`, what: words, others: draft ? [all ? draft : null, write] : [],
       main: all || draft || write, more: [undoItem(L.ctx, threadOf(L, kind), words)] });
@@ -207,7 +206,7 @@ function readBar(L, kind, version) {
       compareItem(L.ctx, { scope: scopeOf(L, kind), kind, what: words, count: versions.length, v: version.v }),
       kind === "story" ? clipItem(L.ctx, "Start again from a clip") : null,
       undoItem(L.ctx, threadOf(L, kind), words), activityItem(L.ctx, threadOf(L, kind), words),
-      !inUse ? ["Remove this version", () => removeVersions(L, kind, version.v, [version.v])]
+      !inUse ? [act("remove", "Remove this version"), () => removeVersions(L, kind, version.v, [version.v])]
         : olderOf(block).length ? [`Remove the older versions (${olderOf(block).length})`, () => removeVersions(L, kind, "older", olderOf(block).map((x) => x.v))] : null,
       inUse ? [`Wipe ${words}`, () => wipe(L, kind, versions.map((x) => x.v))] : null],
   });
@@ -247,19 +246,19 @@ function editor(L, kind) {
 function editBar(L, kind) {
   const e = L.edit;
   const block = blockOf(L, kind);
-  const fresh = { label: "Save as a new version", onClick: () => save(L, kind, false) };
-  const over = { label: "Save", icon: "check", onClick: () => save(L, kind, true) };
+  const fresh = { label: act("save", "Save as a new version"), onClick: () => save(L, kind, false) };
+  const over = { label: act("save"), onClick: () => save(L, kind, true) };
   if (e.first) {
-    return setBar({ state: hasBasis(L) ? "Write it here, or let Claude draft it from what you wrote about the film." : "Write it here, or start from a clip.", main: { ...fresh, label: "Save the idea", icon: "check" }, what: "the idea",
-      others: [{ label: "Start from a clip", title: "Gemini reads the clip as a story, then Claude writes an idea from it: shows what is uploaded first", onClick: () => openClipIdea(L.ctx) },
-        hasBasis(L) ? { label: "Have Claude draft it", icon: "claude", onClick: () => askDraft(L.ctx, "story-from-idea", L.data.film) } : null].filter(Boolean),
+    return setBar({ state: hasBasis(L) ? "Write it here, or let Claude draft it from what you wrote about the film." : "Write it here, or start from a clip.", main: { ...fresh, label: act("save", "Save the idea") }, what: "the idea",
+      others: [{ label: act("new", "Start from a clip"), title: "Gemini reads the clip as a story, then Claude writes an idea from it: shows what is uploaded first", onClick: () => openClipIdea(L.ctx) },
+        hasBasis(L) ? { label: act("write_ai", "Have Claude draft it"), onClick: () => askDraft(L.ctx, "story-from-idea", L.data.film) } : null].filter(Boolean),
       more: [undoItem(L.ctx, threadOf(L, kind), "the idea")] });
   }
   setBar({
     state: !e.v ? "Saving writes the first version." : e.over ? `You are changing version ${vnum(e.v)}.` : `Saving writes a new version; version ${vnum(e.v)} stays.`,
-    main: e.over ? over : { ...fresh, label: e.v ? fresh.label : "Save", icon: "check" }, what: "saving",
-    others: [{ label: "Cancel", onClick: () => { typed.delete(editKey(L, kind)); draw(L); } }, e.over ? fresh : null].filter(Boolean),
-    more: [["Save, and have Claude look at what else it touches", () => save(L, kind, e.over, true)]],
+    main: e.over ? over : { ...fresh, label: e.v ? fresh.label : act("save", "Save") }, what: "saving",
+    others: [{ label: act("cancel"), onClick: () => { typed.delete(editKey(L, kind)); draw(L); } }, e.over ? fresh : null].filter(Boolean),
+    more: [[act("ask", "Save, and have Claude look at what else it touches"), () => save(L, kind, e.over, true)]],
   });
   if (e.over && block.current !== e.v) e.over = false; // another version came into use meanwhile
 }
@@ -382,7 +381,7 @@ function paintSong(L) {
       f && f.exists && f.url ? h("audio", { src: f.url, controls: true, preload: "metadata" }) : h("p", { class: "small red" }, "Its file is not on this PC."),
       h("p", { class: "small muted" }, "It plays under every scene on Cut."),
       h("div", { class: "row wrap" }, choose("Use another file"),
-        button("Take it off", { small: true, kind: "ghost", onClick: () => attempt(() => setSong(L, "")) }), picker));
+        button(act("leave_out"), { small: true, kind: "ghost", onClick: () => attempt(() => setSong(L, "")) }), picker));
     return;
   }
   const waiting = h("div", { class: "col" });
@@ -391,7 +390,7 @@ function paintSong(L) {
     if (live !== L || !waiting.isConnected || !found.length) return;
     add(waiting, h("div", { class: "small muted" }, "Sound already in this world's inbox"),
       found.map((f) => h("div", { class: "row wrap" }, h("span", { class: "truncate" }, f.name),
-        button("Use this one", { small: true, onClick: () => attempt(() => setSong(L, f.path)) }))));
+        button(act("use"), { small: true, onClick: () => attempt(() => setSong(L, f.path)) }))));
   }, () => {}); // the drop still works
 }
 

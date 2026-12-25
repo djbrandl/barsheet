@@ -113,8 +113,8 @@ def test_a_word_finds_the_thing_and_its_address_opens_its_page(desk, tmp_path): 
       });
     """, worlds)
     at = "#/p/alpha/f/f01/"
-    assert out["cast"] == [["Cast", "Zoë/Ann #1", at + "assets/cast%3AZo%C3%AB%2FAnn%20%231", False]]
-    assert out["take"] == ["Take", "Take 2. Flat", at + "pick/j_a/2", False]
+    assert out["cast"] == [["Character", "Zoë/Ann #1", at + "assets/cast%3AZo%C3%AB%2FAnn%20%231", False]]
+    assert out["take"] == ["Take", "Take 2 of Run 1. No action yet", at + "pick/j_a/2", False]
     assert out["script"] == ["Version", "Script v1", at + "script/script%3Av1", False]
     assert out["plan"] == ["Version", "Plan v1 of Scene 1 (One)", at + "storyboard/s01", True]
     assert out["refs"] == ["Version", "Reference set v1 of Scene 1 (One)", at + "assets/rung%3As01%2Frefs%40v1", False]
@@ -332,10 +332,10 @@ def test_a_start_says_so_at_once_and_its_button_is_gone(tmp_path):
 def test_every_icon_named_is_drawn_and_a_step_has_one(tmp_path):
     out = page_code(tmp_path, """
       const src = readFileSync('js/icons.js', 'utf8');
-      const block = (a, b) => src.split(a)[1].split(b)[0];
-      const drawn = [...block('const PATHS = {', '\\n};').matchAll(/^  (\\w+): "M/gm)].map((m) => m[1]);
-      const named = [...block('const SECTIONS = {', '\\n};').matchAll(/: "(\\w+)"/g), ...block('const ACTIONS = [', '\\n];').matchAll(/\\/, "(\\w+)"\\]/g)].map((m) => m[1]);
+      const drawn = [...src.split('const PATHS = {')[1].split('\\n};')[0].matchAll(/^  (\\w+): "M/gm)].map((m) => m[1]);
       const { STEPS } = await import('./js/nav.js');
+      const { KINDS, ACTS } = await import('./js/schema.js');
+      const named = [...Object.values(KINDS), ...Object.values(ACTS)].map((x) => x.icon);
       out({ named: named.length, missing: [...named, 'film', ...STEPS, 'claude'].filter((x) => !drawn.includes(x)) });
     """)
     assert out["named"] > 50 and out["missing"] == []

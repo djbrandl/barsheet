@@ -47,7 +47,7 @@
 /* ---- package and reports ---- */
 .pk { display: flex; flex-direction: column; gap: 8px; }
 .pk-prompt summary { cursor: pointer; }
-.pk-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; background: var(--raised);
+.pk-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 13px; background: var(--raised);
   padding: 8px 10px; border-radius: var(--radius-s); max-height: 320px; overflow: auto; margin: 6px 0 0; }
 .pk-refs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .pk-ref { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -114,7 +114,7 @@
 /* the Health page: a row per tool, and under it what cannot run */
 .hp { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
 .hp th, .hp td { text-align: left; vertical-align: top; padding: 10px 16px 10px 0; font-weight: 400; overflow-wrap: anywhere; }
-.hp thead th { font-size: 12px; color: var(--muted); padding: 4px 16px 6px 0; }
+.hp thead th { font-size: 13px; color: var(--muted); padding: 4px 16px 6px 0; }
 .hp tbody { border-top: 1px solid var(--line-soft); }
 .hp tbody th { width: 34%; font-weight: 600; }
 .hp tbody th .small { font-weight: 400; }
@@ -125,7 +125,7 @@
   .hp thead { display: none; }
   .hp tr, .hp tbody th, .hp td { display: block; width: auto; padding: 2px 0; }
   .hp tbody { display: block; padding: 10px 0; }
-  .hp td[data-label]::before { content: attr(data-label) ": "; font-size: 12px; color: var(--faint); }
+  .hp td[data-label]::before { content: attr(data-label) ": "; font-size: 13px; color: var(--faint); }
   .hp td[data-label] > div:first-child { display: inline; }
 }
 .btn[aria-disabled="true"] { opacity: .55; cursor: progress; }
@@ -133,7 +133,7 @@
 /* the run panel: prepare, confirm, running, end (runs.js) */
 .rn { display: flex; flex-direction: column; gap: 8px; }
 .rn-body { display: flex; flex-direction: column; gap: 8px; }
-.rn-lines { margin: 6px 0 0; padding: 8px 10px; max-height: 240px; overflow: auto; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-s); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rn-lines { margin: 6px 0 0; padding: 8px 10px; max-height: 240px; overflow: auto; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-s); font-family: var(--mono); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .rn-list { margin: 0; padding-left: 18px; }
 .rn-facts { gap: 6px 16px; }
 .rn-facts dd .rn-list { padding-left: 16px; }

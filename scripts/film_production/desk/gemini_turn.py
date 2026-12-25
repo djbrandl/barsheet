@@ -304,7 +304,7 @@ def world_text(app, p: Packet, name: str, item, focus: dict) -> None:
         facts.append(f"The conversation is about {about.label}: {about.context}")
     for f in films:
         fact("item_film", f["id"])
-        facts.append(f"What is next in film {f['id']}: {fp.next_work(L, f)[1] or 'nothing'}; "
+        facts.append(f"What is next in film {f['id']}: {fp.next_work(L, f, live=app.live(name, L, base))[1] or 'nothing'}; "
                      f"{len(app.waiting_view(L, name, base, f))} waiting on the director")
         for s in fp.film_scenes(data, f):
             fact("item_scene", s["id"])

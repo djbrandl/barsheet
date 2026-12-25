@@ -3,7 +3,7 @@
 // press that brings the rest up to date; it stays until the next save, until they go to another page, or until it is closed.
 
 import { h, add, clear, button, errorText, toast, moreMenu } from "./ui.js";
-import { icon, face } from "./icons.js";
+import { act, sign, face, wordsOf } from "./icons.js";
 import { api } from "./api.js";
 import { startReview } from "./form.js";
 import { say, inWords, setNames, known } from "./names.js";
@@ -14,14 +14,14 @@ const strip = () => document.getElementById("note");
 const arr = (x) => (Array.isArray(x) ? x : []);
 
 // ----------------------------------------------------------------------------- the bar
-/** A press for the bar: {label, icon, onClick or href, disabled, title, kind, key}. A node is taken as it is. */
+/** A press for the bar: {label (act() or words), onClick or href, disabled, title, kind, key}. A node is taken as it is. */
 export function press(x, main = false) {
   if (!x || x.nodeType) return x || null;
-  const inside = x.icon ? [icon(x.icon), x.label] : face(x.label);
+  const inside = face(x.label);
   const cls = `btn${main ? " primary" : ""}${x.kind ? ` ${x.kind}` : ""}`;
   const el = x.href && !x.disabled ? h("a", { class: cls, href: x.href, title: x.title }, inside)
     : h("button", { class: cls, type: "button", title: x.title, disabled: x.disabled, on: x.onClick ? { click: x.onClick } : {} }, inside);
-  el.dataset.key = `bar:${x.key || x.label}`;
+  el.dataset.key = `bar:${x.key || wordsOf(x.label)}`;
   if (x.rule) el.dataset.rule = x.rule;
   return el;
 }
@@ -97,7 +97,7 @@ async function undo(ctx, n) {
 
 /** The Undo of change `n`; done() once it went back. */
 export function undoButton(ctx, n, done) {
-  const b = button("Undo", { small: true, onClick: async () => {
+  const b = button(act("undo"), { small: true, onClick: async () => {
     b.disabled = true;
     if (await undo(ctx, n) && done) await done();
     b.disabled = false;
@@ -120,7 +120,7 @@ export function note(words, acts = []) {
   clear(el);
   el.hidden = !words;
   if (!words) return;
-  add(el, h("div", { class: "note-words" }, words), acts, button("Close", { kind: "ghost small note-close", onClick: () => note(null) }));
+  add(el, h("div", { class: "note-words" }, words), acts, button(act("cancel", "Close"), { kind: "ghost small note-close", onClick: () => note(null) }));
 }
 
 /** After a save: `said` ("Saved."), what it caused, Undo, and Claude's look at what else follows. `review`: that look begins at once. */
@@ -136,11 +136,11 @@ export function afterSave(ctx, res, said = "Saved.", { review = false, after } =
   const n = res.change && res.change.n;
   const busy = (fn) => async (e) => { const b = e.currentTarget; b.disabled = true; try { await fn(); } catch (err) { toast(errorText(err), "error"); } b.disabled = false; };
   const acts = [];
-  if (runs.length) acts.push(button(`Have Claude rewrite ${runs.length === 1 ? "it" : "them"}`, { small: true, onClick: busy(async () => { note(null); await catchUp(ctx, runs); }) }));
+  if (runs.length) acts.push(button(act("write_ai", `Have Claude rewrite ${runs.length === 1 ? "it" : "them"}`), { small: true, onClick: busy(async () => { note(null); await catchUp(ctx, runs); }) }));
   else if (rest.length && ctx.project) acts.push(h("a", { class: "btn small", href: `#/p/${encodeURIComponent(ctx.project)}/out-of-date` }, "See them"));
-  if (n) acts.push(button("Undo", { small: true, onClick: busy(async () => { if (await undo(ctx, n) && after) after(); }) }));
+  if (n) acts.push(button(act("undo"), { small: true, onClick: busy(async () => { if (await undo(ctx, n) && after) after(); }) }));
   if (res.change && review) toast(startReview(res.change));
-  else if (res.change && res.change.item) acts.push(button("What else does it touch?", { kind: "ghost small", title: "Claude reads what this was made from and what is made from it, and suggests what to do", onClick: () => toast(startReview(res.change)) }));
+  else if (res.change && res.change.item) acts.push(button(sign("touches", "What else does it touch?"), { kind: "ghost small", title: "Claude reads what this was made from and what is made from it, and suggests what to do", onClick: () => toast(startReview(res.change)) }));
   note(words, acts);
 }
 

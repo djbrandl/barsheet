@@ -141,7 +141,7 @@ def layout(L, film: dict, probe=None) -> dict:
                 laid[-1]["end_s"] = off + length
             else:
                 out["gaps"][-1][1] = off + length
-        for sh in [*played, *(older if played is shots else ())]:
+        for sh in [*played, *(() if cut_.by_hand(sc) else older)]:
             s = sh["range_s"]
             on_ = [(t, min(t["end_s"], off + s[1]) - max(t["at_s"], off + s[0])) for t in laid] if s else []
             on_ = [(t, n) for t, n in on_ if n > EDGE_S]
@@ -213,18 +213,19 @@ def frame_size(aspect, bits: int) -> tuple[int, int]:
     return (even(side * ratio), side) if ratio >= 1 else (side, even(side / ratio))
 
 
-def commands(ffmpeg: list[str], cut: dict, aspect, cap: int, out: Path) -> tuple[list[list[str]], dict[str, str]]:
+def commands(ffmpeg: list[str], cut: dict, aspect, cap: int, out: Path, full: tuple[int, int] | None = None) -> tuple[list[list[str]], dict[str, str]]:
     """The ffmpeg runs that join the cut into `out`, in order, and the text files they read, by name. One run, or for a cut
     with too many files for one command: its pictures and its sounds in parts, then the parts together. The parts and the text
-    files are named without a folder: they are run in a folder of their own."""
-    whole = _join(ffmpeg, cut, aspect, cap, _pieces(cut), cut["laid"], cut["sounds"], out)
+    files are named without a folder: they are run in a folder of their own. full: the frame of a film to keep (film_file.py), at its
+    best and as large as it comes; aspect and cap then say nothing."""
+    whole = _join(ffmpeg, cut, aspect, cap, _pieces(cut), cut["laid"], cut["sounds"], out, full)
     if len(subprocess.list2cmdline(whole)) <= LINE_MAX:
         return [whole], {}
     pieces, heard = _pieces(cut), [*(t for t in cut["laid"] if t["sound"]), *cut["sounds"]]
     for n in AT_ONCE:
         some = lambda xs: [xs[i:i + n] for i in range(0, len(xs), n)]  # noqa: B023, E731
-        pictures = [_join(ffmpeg, cut, aspect, cap, p, [], [], Path(f"part_{i:03d}.mov")) for i, p in enumerate(some(pieces))]
-        sounds = [_join(ffmpeg, cut, aspect, cap, [], [x for x in p if "job" in x], [x for x in p if "job" not in x], Path(f"sound_{i:03d}.wav"))
+        pictures = [_join(ffmpeg, cut, aspect, cap, p, [], [], Path(f"part_{i:03d}.mov"), full) for i, p in enumerate(some(pieces))]
+        sounds = [_join(ffmpeg, cut, aspect, cap, [], [x for x in p if "job" in x], [x for x in p if "job" not in x], Path(f"sound_{i:03d}.wav"), full)
                   for i, p in enumerate(some(heard))]
         if max(len(subprocess.list2cmdline(c)) for c in [*pictures, *sounds]) <= LINE_MAX:
             break
@@ -232,7 +233,7 @@ def commands(ffmpeg: list[str], cut: dict, aspect, cap: int, out: Path) -> tuple
     mix = "".join(f"[{i}:a:0]" for i in range(1, len(names) + 1)) + f"amix=inputs={len(names)}:duration=first:normalize=0[a]"
     last = [*ffmpeg, *QUIET, "-f", "concat", "-safe", "0", "-i", "parts.txt", *(x for f in names for x in ("-i", f)),
             *(["-filter_complex", mix] if names else []), "-map", "0:v:0", *(["-map", "[a]"] if names else []),
-            *_encode(cut, cap, bool(names)), str(out)]
+            *_encode(cut, cap, bool(names), full), str(out)]
     return [*pictures, *sounds, last], {"parts.txt": "".join(f"file '{c[-1]}'\n" for c in pictures)}
 
 
@@ -244,17 +245,19 @@ def _pieces(cut: dict) -> list[tuple]:
     return sorted([(t["at_s"], t["end_s"], t) for t in cut["laid"]] + [(g[0], g[1], None) for g in cut["gaps"]], key=lambda p: p[0])
 
 
-def _encode(cut: dict, cap: int, sound: bool) -> list[str]:
+def _encode(cut: dict, cap: int, sound: bool, full=None) -> list[str]:
+    if full:
+        return [*(["-c:a", "aac", "-b:a", "256000"] if sound else []), "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-movflags", "+faststart"]
     bits = str(picture_bits(cut["length_s"], cap))
     return [*(["-c:a", "aac", "-b:a", str(SOUND_BPS)] if sound else []), "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
             "-maxrate", bits, "-bufsize", bits, "-movflags", "+faststart"]
 
 
-def _join(ffmpeg: list[str], cut: dict, aspect, cap: int, pieces: list[tuple], heard: list[dict], sounds: list[dict], out: Path) -> list[str]:
+def _join(ffmpeg: list[str], cut: dict, aspect, cap: int, pieces: list[tuple], heard: list[dict], sounds: list[dict], out: Path, full=None) -> list[str]:
     """One run: the pieces' pictures one after another, and under them, on the cut's whole clock, the own sound of the takes in
     `heard` and the laid `sounds`. Into a .mov or a .wav it makes a part, whose picture or sound loses next to nothing."""
     fps = cut["fps"]
-    w, h = frame_size(aspect, picture_bits(cut["length_s"], cap))
+    w, h = full or frame_size(aspect, picture_bits(cut["length_s"], cap))
     frames = lambda s: int(s * fps + 0.5)  # noqa: E731
     args, chains, video, audio = [], [], [], []
     laid = {id(t) for t in heard if t["sound"]}
@@ -292,7 +295,7 @@ def _join(ffmpeg: list[str], cut: dict, aspect, cap: int, pieces: list[tuple], h
         chains.append(f"anullsrc=r=48000:cl=stereo,atrim=duration={cut['length_s']:.3f}[base]")
         chains.append(f"[base]{''.join(audio)}amix=inputs={len(audio) + 1}:duration=first:normalize=0[a]")
     encode = (["-c:v", "libx264", "-preset", "ultrafast", "-crf", "10", "-bf", "0"] if out.suffix == ".mov"
-              else ["-c:a", "pcm_f32le"] if out.suffix == ".wav" else _encode(cut, cap, bool(audio)))
+              else ["-c:a", "pcm_f32le"] if out.suffix == ".wav" else _encode(cut, cap, bool(audio), full))
     return [*ffmpeg, *QUIET, *args, "-filter_complex", ";".join(chains), *(["-map", "[v]"] if video else []),
             *(["-map", "[a]"] if audio else []), *encode, str(out)]
 

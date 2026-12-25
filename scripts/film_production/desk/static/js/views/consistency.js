@@ -2,6 +2,7 @@
 // the cast list, the places, the locks and the backgrounds in one pass; each contradiction is a row with both places it stands in. The
 // read is a turn of the world's conversation, which shows it running; the list here is the last finished one.
 
+import { act } from "../icons.js";
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, spinner, errorText, toast } from "../ui.js";
 import { ALLOWANCE, UNPROVEN } from "../models.js";
@@ -23,8 +24,8 @@ function placeRow(p) {
     h("a", { href: p.link }, p.label),
     h("span", { class: "muted" }, p.line ? `, line ${p.line}` : ""),
     ": ", h("q", {}, p.quote),
-    h("span", { class: p.found > 1 ? "muted" : "amber" }, foundText(p)),
-    p.changed ? h("span", { class: "amber" }, " Changed since this was read.") : null);
+    h("span", { class: p.found > 1 ? "muted" : "warn" }, foundText(p)),
+    p.changed ? h("span", { class: "warn" }, " Changed since this was read.") : null);
 }
 
 /** The section's body, kept while the page redraws around it. -> {el, reload, stop} */
@@ -57,7 +58,7 @@ export function consistencyBody(ctx) {
       last.missing.length ? h("p", { class: "small muted wd-note" }, `Not read: ${last.missing.join("; ")}.`) : null,
       last.rows.length ? null : h("p", {}, "Gemini named no contradiction."),
       last.rows.map((r) => {
-        const press = button("Flag it", { small: true, title: "Files it as an open flag, by Gemini, on the cast member or place it names, else on the world", onClick: () => flagRow(last, r, press) });
+        const press = button(act("remind"), { small: true, title: "Files it as an open flag, by Gemini, on the cast member or place it names, else on the world", onClick: () => flagRow(last, r, press) });
         return h("div", { class: "fl-row" },
           h("div", { class: "fl-row-text" }, h("span", {}, r.what), h("ul", { class: "wd-places small" }, placeRow(r.a), placeRow(r.b))),
           h("div", { class: "fl-row-acts" }, r.flag ? h("span", { class: "small muted" }, `Flag ${r.flag.id}, ${r.flag.state}`) : press));
@@ -70,7 +71,7 @@ export function consistencyBody(ctx) {
   function draw(d) {
     const gemini = (ctx().health && ctx().health.gemini) || {};
     const why = !gemini.found ? "Gemini's tool (agy) was not found on this PC." : !d.ready ? "No film of this world has a script that can be read yet." : "";
-    const press = button("Check for contradictions (sends to Google)", { small: true, disabled: !!why || d.running, onClick: () => {
+    const press = button(act("check_gemini", "Check for contradictions (sends to Google)"), { small: true, disabled: !!why || d.running, onClick: () => {
       const said = ctx().checkWorld((refused) => { // it has ended: a refusal has no line in the conversation's file
         if (gone) return;
         if (refused) problem.textContent = refused;
@@ -83,15 +84,15 @@ export function consistencyBody(ctx) {
     clear(el);
     add(el,
       h("p", { class: "small muted wd-note" }, `Gemini reads every script, the cast list, the places, the locks and the backgrounds in one pass, words only. Time: ${d.time}. ${ALLOWANCE}`),
-      gemini.found && !gemini.proven ? h("p", { class: "small amber wd-note" }, UNPROVEN) : null,
+      gemini.found && !gemini.proven ? h("p", { class: "small warn wd-note" }, UNPROVEN) : null,
       h("div", { class: "row wrap" }, press,
         d.running ? h("span", { class: "small muted" }, spinner(), " Reading. The conversation shows it, with Stop.") : why ? h("span", { class: "small muted" }, why) : null),
       problem,
       d.sends.length || d.cut.length ? h("details", { class: "small wd-note", open, on: { toggle: (e) => { if (e.target.isConnected) open = e.target.open; } } },
         h("summary", {}, `What is sent to Google (${d.sends.length}${d.cut.length ? `, and ${d.cut.length} not or not whole` : ""})`),
-        h("ul", { class: "wd-places" }, d.sends.map((s) => h("li", {}, s)), d.cut.map((s) => h("li", { class: "amber" }, s)),
-          d.missing.map((s) => h("li", { class: "amber" }, `not sent: ${s}`)))) : null,
-      !d.running && ENDED[d.ended] ? h("p", { class: "small amber" }, `The newest read ${ENDED[d.ended]}${d.last ? "; this is the one before it." : "."}`) : null,
+        h("ul", { class: "wd-places" }, d.sends.map((s) => h("li", {}, s)), d.cut.map((s) => h("li", { class: "warn" }, s)),
+          d.missing.map((s) => h("li", { class: "warn" }, `not sent: ${s}`)))) : null,
+      !d.running && ENDED[d.ended] ? h("p", { class: "small warn" }, `The newest read ${ENDED[d.ended]}${d.last ? "; this is the one before it." : "."}`) : null,
       d.last ? lastRead(d.last) : null);
     clearTimeout(timer);
     if (d.running) timer = setTimeout(reload, POLL_MS);

@@ -5,7 +5,7 @@
 /* ---------------------------------------------------------------- groups and cards */
 
 .sb-fold { margin-top: 4px; }
-.sb-fold > summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 4px 0; margin-bottom: 8px; }
+.sb-fold > summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; margin-bottom: 8px; }
 .sb-fold > summary:hover { color: var(--text); }
 .ct > * + * { margin-bottom: 8px; }
 .ct-clash { max-width: 90ch; overflow-wrap: anywhere; }
@@ -19,7 +19,3 @@
 .st-lines { display: flex; flex-direction: column; min-width: 0; }
 .st-lines > .section:last-child { margin-bottom: 0; }
 
-/* who made a property: beside its value, quiet until it is the director's */
-.kv .made { margin-left: 8px; padding: 0 8px; min-height: 22px; font-size: 12px; vertical-align: baseline; }
-.made.hand { color: var(--text); border-color: currentColor; }
-.made.ai { color: var(--muted); }

@@ -5,12 +5,13 @@
 // too when nothing stands against it. Then the running state from GET run, the end sentence, the tool's last line and a
 // link to the result. A refusal is shown as the server's sentence.
 
+import { act, sign } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, button, spinner, errorText, modal, fmt } from "./ui.js";
 import { itemHref } from "./form.js";
 import { goesOn } from "./arrivals.js";
 import { reviewPanel } from "./reviewpanel.js";
-import { told, titleOf, inWords } from "./names.js";
+import { told, titleOf, inWords, numberOf } from "./names.js";
 import { PAYS } from "./words.js";
 
 const POLL_MS = 2000;
@@ -26,7 +27,7 @@ const KIND = {
     stop: (p, it) => api.localStop(p, { job: it.item }),
     go: () => "Start the render",
     mine: (run, it) => run.job === it.item,
-    link: (p, it, model) => [itemHref(p, `job:${it.item}`, model), "Open the job on Runs"],
+    link: (p, it, model) => [itemHref(p, `job:${it.item}`, model), "Open the run"],
   },
   voice: {
     title: "Speak these lines",
@@ -93,7 +94,7 @@ export function sendsRows(sends, { plain = false } = {}) {
       mark ? h("span", { class: "rn-mark" }, ` (${mark})`) : null,
     ];
   };
-  const after = goesOn(sends) ? h("div", { class: "small amber" }, goesOn(sends)) : null;
+  const after = goesOn(sends) ? h("div", { class: "small warn" }, goesOn(sends)) : null;
   return [
     ["Prompt", plain && sends.prompt ? promptName(sends.prompt) : promptWords(sends.prompt)],
     ["What will be sent", files.length
@@ -149,7 +150,7 @@ function quoteView(kind, q) {
   const writes = typeof q.writes === "string" ? q.writes : many(q.writes).join("; ");
   const tail = [
     ["What it writes", writes || h("span", { class: "faint" }, "nothing listed")],
-    kind === "local" ? null : ["Problems", many(q.problems).length ? h("div", { class: "amber" }, listOr(many(q.problems).map(String), "")) : h("span", { class: "muted" }, "none found")],
+    kind === "local" ? null : ["Problems", many(q.problems).length ? h("div", { class: "warn" }, listOr(many(q.problems).map(String), "")) : h("span", { class: "muted" }, "none found")],
     ...sendsRows(q.sends),
   ];
   // the tool's whole sentence about what it writes stays with its own lines, folded
@@ -171,7 +172,7 @@ function quoteView(kind, q) {
     const each = q.n > 1 ? `, ${cents(q.usd_each)} each` : "";
     return [
       facts([
-        ["Picture", [q.choose ? (q.n > 1 ? `${q.n} pictures to choose from, for ` : "one picture to choose from, for ") : "", q.about || q.entry, q.changed ? h("div", { class: "amber" }, "What would be sent changed since the page was read. This is what it is now.") : null]],
+        ["Picture", [q.choose ? (q.n > 1 ? `${q.n} pictures to choose from, for ` : "one picture to choose from, for ") : "", q.about || q.entry, q.changed ? h("div", { class: "warn" }, "What would be sent changed since the page was read. This is what it is now.") : null]],
         ["Cost", q.bring ? `nothing: ${q.bring === 1 ? "it was" : `${q.bring} pictures were`} paid for already and did not arrive` : `${cents(q.usd)}${each}, by the prices of ${fmt.date(`${q.rates_date}T12:00:00`)}`],
         ["Made with", `${q.maker}, over ${q.provider}`],
         q.bring ? null : timeRow(q.time),
@@ -185,7 +186,7 @@ function quoteView(kind, q) {
     const s = q.settings || {};
     return [
       facts([
-        ["Picture", [q.choose ? (q.n > 1 ? `${q.n} pictures to choose from, for ` : "one picture to choose from, for ") : "", q.about || q.entry, q.changed ? h("div", { class: "amber" }, "Its words or look changed since the page was read. This is what they are now.") : null]],
+        ["Picture", [q.choose ? (q.n > 1 ? `${q.n} pictures to choose from, for ` : "one picture to choose from, for ") : "", q.about || q.entry, q.changed ? h("div", { class: "warn" }, "Its words or look changed since the page was read. This is what they are now.") : null]],
         ["Cost", "none: it is made on this PC"],
         timeRow(q.time),
         ["Look", lookWords(q.look || {})],
@@ -203,13 +204,13 @@ function quoteView(kind, q) {
   const skipped = many(q.skipped).map((x) => (typeof x === "string" ? x : `${x.id || ""} ${x.why || x.reason || ""}`.trim()));
   return [
     facts([
-      ["What will run", lines.length ? `${lines.length} ${lines.length === 1 ? "line" : "lines"} of scene ${q.scene || ""} spoken` : `no line of scene ${q.scene || ""} is spoken`],
+      ["What will run", lines.length ? `${lines.length} ${lines.length === 1 ? "line" : "lines"} of ${inWords(`scene:${q.scene}`)}, spoken` : `No line of ${inWords(`scene:${q.scene}`)} is spoken`],
       ["On", `ElevenLabs${q.model ? `, model ${q.model}` : ""}`],
       ["Cost", `${q.chars ? `${q.chars} characters of the account's allowance` : "Nothing is sent: no characters to speak"}${q.left ? `; left on it: ${String(q.left).replace(/\s*\([^()]*\)$/, "")}` : ""}`],
       timeRow(q.time),
       ...tail,
       lines.length ? ["Lines", listOr(lines.map((ln) => [
-        h("span", { class: "mono" }, ln.id), ` ${ln.who}: "${ln.text || ""}", ${ln.voice_name || "no voice"}, ${ln.chars} characters`,
+        h("span", { class: "muted" }, numberOf(`line:${q.scene}/${ln.id}`)), ` ${ln.who}: "${ln.text || ""}", ${ln.voice_name || "no voice"}, ${ln.chars} characters`,
         ln.at_s !== null && ln.at_s !== undefined ? ` at ${fmt.tc(ln.at_s)}` : "", ln.file ? `, to ${ln.file}` : ""]), "")] : null,
       skipped.length ? ["Skipped", listOr(skipped, "")] : null,
     ]),
@@ -264,7 +265,7 @@ export function runPanel(ctx, it) {
     if (it.page) return paintPage();
     const keepFocus = document.activeElement && body.contains(document.activeElement) ? document.activeElement.dataset.rn : null;
     clear(body);
-    if (S.other) add(body, h("p", { class: "small amber" }, S.other));
+    if (S.other) add(body, h("p", { class: "small warn" }, S.other));
     if (S.earlier && S.run && S.phase !== "ended") add(body, h("p", { class: "small muted" }, `The last ${RUN_WORDS[it.kind]} here${S.run.ended ? `, ended ${fmt.datetime(S.run.ended)}` : ""}: ${S.run.outcome || S.run.state}`));
     if (S.phase === "running") {
       const since = elapsedText();
@@ -281,12 +282,12 @@ export function runPanel(ctx, it) {
       const own = [r.said ? `last line: ${r.said}` : "", r.report ? `report: ${r.report}` : "", r.log ? `log: ${r.log}` : ""].filter(Boolean);
       add(body,
         S.earlier ? h("div", { class: "small muted" }, `The last ${RUN_WORDS[it.kind]} here${r.ended ? `, ended ${fmt.datetime(r.ended)}` : ""}:`) : null,
-        h("div", { class: `rn-end ${r.state === "done" ? "" : "amber"}`, attrs: { role: "status" } }, r.outcome || r.state),
+        h("div", { class: `rn-end ${endLook(r.state)}`, attrs: { role: "status" } }, r.outcome || r.state),
         href && (it.kind !== "still" || r.state === "done") ? h("div", {}, h("a", { class: "btn small", href }, words)) : null, // no picture, nothing to open
         toolLines(own));
     }
     if ((S.phase === "idle" || S.phase === "ended" || S.phase === "refused") && !filled() && !S.opening) {
-      const prep = button(S.phase === "idle" ? "Check" : "Check again", { kind: "primary small", onClick: () => prepare() });
+      const prep = button(act("check", S.phase === "idle" ? "Check" : "Check again"), { kind: "primary small", onClick: () => prepare() });
       prep.dataset.rn = "prepare";
       add(body,
         S.phase === "idle" ? h("p", { class: "small muted" }, "Check shows exactly what would run, what it costs and how long such runs took. Nothing starts until you press the button that starts it.") : null,
@@ -317,7 +318,7 @@ export function runPanel(ctx, it) {
       add(body, h("div", { class: "rn-state", attrs: { role: "status" } }, spinner(), " Being made on this PC", since ? [", ", S.elapsedEl, " so far."] : ".", " You can leave this page."));
     } else if (S.run && !["done", "stopped"].includes(S.run.state) && (S.phase === "ended" || S.earlier)) { // a stop was the director's own
       const r = S.run;
-      add(body, h("div", { class: "rn-end amber", attrs: { role: "status" } }, `${S.earlier ? "The last render" : "The render"}${r.ended ? `, ended ${fmt.datetime(r.ended)}` : ""}: ${r.outcome || r.state}`),
+      add(body, h("div", { class: `rn-end ${endLook(r.state)}`, attrs: { role: "status" } }, `${S.earlier ? "The last render" : "The render"}${r.ended ? `, ended ${fmt.datetime(r.ended)}` : ""}: ${r.outcome || r.state}`),
         toolLines([r.said ? `last line: ${r.said}` : "", r.report ? `report: ${r.report}` : "", r.log ? `log: ${r.log}` : ""].filter(Boolean)));
     }
     if (S.error) refusal(body, S.error);
@@ -344,7 +345,7 @@ export function runPanel(ctx, it) {
   }
 
   function stopButton() {
-    const b = button(S.stopping ? "Stopping..." : "Stop", { small: true, title: S.run && S.run.paid ? "Asks for no more pictures. The one that was asked for is paid, so it is waited for" : "Takes this render out of ComfyUI; anything else there goes on", onClick: halt });
+    const b = button(act("stop", S.stopping ? "Stopping..." : "Stop"), { small: true, title: S.run && S.run.paid ? "Asks for no more pictures. The one that was asked for is paid, so it is waited for" : "Takes this render out of ComfyUI; anything else there goes on", onClick: halt });
     b.dataset.rn = "stop";
     if (S.stopping) b.setAttribute("aria-disabled", "true");
     return b;
@@ -353,14 +354,14 @@ export function runPanel(ctx, it) {
   function confirmRow() {
     if (S.phase === "starting") return h("div", { class: "muted small", attrs: { role: "status" } }, spinner(), " Starting...");
     const open = it.kind === "still" && !S.quote.bring ? arr(S.quote.open) : []; // asked for and not answered: no other goes out before that is settled
-    if (open.length) return h("div", { class: "rn-confirm" }, open.map((r) => h("div", { class: "rn-line amber" }, h("div", {}, r.said),
-      r.running ? null : h("div", { class: "row" }, button("It was not made", { small: true, title: "Closes this request, so the picture can be asked for again. Look at the provider's own page first.", onClick: () => notMade(r.take) })))));
+    if (open.length) return h("div", { class: "rn-confirm" }, open.map((r) => h("div", { class: "rn-line warn" }, h("div", {}, r.said),
+      r.running ? null : h("div", { class: "row" }, button(act("accept", "It was not made"), { small: true, title: "Closes this request, so the picture can be asked for again. Look at the provider's own page first.", onClick: () => notMade(r.take) })))));
     const fix = it.fix ? it.fix() : null; // what mends a notice comes first, and the start stands behind it
-    const go = button(fix ? `${K.go(S.quote)} as it is` : K.go(S.quote), { kind: fix ? "run-go" : "primary run-go", onClick: () => start() });
+    const go = button(act("start", fix ? `${K.go(S.quote)} as it is` : K.go(S.quote)), { kind: fix ? "run-go" : "primary run-go", onClick: () => start() });
     go.dataset.rn = "start";
     const moved = arr(S.quote.changed);
     return h("div", { class: "rn-confirm" },
-      moved.length ? h("div", { class: "rn-line amber", attrs: { role: "alert" } }, `Nothing was started, because this is not what was shown: ${moved.join("; ")}. Above is what it is now.`) : null,
+      moved.length ? h("div", { class: "rn-line warn", attrs: { role: "alert" } }, `Nothing was started, because this is not what was shown: ${moved.join("; ")}. Above is what it is now.`) : null,
       missingView([...new Set([...(it.kind === "local" ? many(S.quote.problems) : []), ...arr(S.quote.notices), ...(it.against ? it.against() : [])].map(String))]),
       fix,
       h("div", { class: "row wrap" }, go));
@@ -477,7 +478,7 @@ export function openRun(ctx, it) {
   const review = it.kind === "review";
   const panel = review ? reviewPanel(ctx, it) : runPanel(ctx, { ...it, done: it.told ? (run) => { m.close(); it.told(run); } : null });
   const m = modal({
-    title: `${it.title || (review ? "Review with Gemini" : KIND[it.kind].title)}${it.label ? `: ${it.label}` : ""}`,
+    title: `${it.title || (review ? "Check with Gemini" : KIND[it.kind].title)}${it.label ? `: ${it.label}` : ""}`,
     body: panel.el,
     wide: true,
     onClose: () => { panel.stop(); if (it.closed) it.closed(); },
@@ -486,22 +487,24 @@ export function openRun(ctx, it) {
   if (first) first.focus();
 }
 
-/** "Review with Gemini" for an item key (take, rung, shot, library, cast, location). */
+/** "Check with Gemini" for an item key (take, rung, shot, library, cast, location). */
 export function reviewButton(ctx, key, label) {
-  return [button("Review with Gemini", { small: true, title: "Shows what would be sent first", onClick: () => openRun(ctx, { kind: "review", item: key, label }) })];
+  return [button(act("check_gemini"), { small: true, title: "Shows what would be sent first", onClick: () => openRun(ctx, { kind: "review", item: key, label }) })];
 }
+/** How the end of a run looks: a failure is red, one that was stopped or came is plain. */
+export const endLook = (state) => (["done", "stopped"].includes(state) ? "" : "red");
+
 /** The same, as a row of the item's More. file: one picture of several. */
-export const reviewItem = (ctx, key, label, file) => ["Review with Gemini", () => openRun(ctx, { kind: "review", item: key, label, file })];
+export const reviewItem = (ctx, key, label, file) => [act("check_gemini"), () => openRun(ctx, { kind: "review", item: key, label, file })];
 
 /** A READY entry from a turn: the button that opens that item's run panel (paid: the job on Runs). */
 export function readyButton(ctx, r) {
-  const words = { review: "Review with Gemini", local: "Check local render", paid: "Check paid take", voice: "Speak these lines" }[r.kind];
+  const words = { review: "Check with Gemini", local: "Check this render", paid: "Check this take", voice: "Speak these lines" }[r.kind];
   if (!words || typeof r.key !== "string") return null;
   const [kind, id] = [r.key.slice(0, r.key.indexOf(":")), r.key.slice(r.key.indexOf(":") + 1)];
   const label = r.label || r.key;
-  // a job reads as its id ("Check local render: j1"); anything else as the server labels it
-  const short = kind === "job" ? id : label;
-  return button(`${words}: ${short}`, {
+  const short = kind === "job" ? titleOf(r.key) : label;
+  return button(sign("run", `${words}: ${short}`), {
     kind: "primary small",
     title: "opens the check; nothing starts yet",
     onClick: () => {

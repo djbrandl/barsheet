@@ -1,16 +1,21 @@
 // barsheet: what each thing is called: its place in the order and its name, never its code. The server says it (core/names.py)
 // in every read of the world and in the answer to every save; a sentence the tool wrote with codes in it is said with names.
 
+import { KINDS } from "./schema.js";
+
 let book = {};
 let codes = null; // the pattern of every code a sentence can hold
 let shorts = new Map(); // "sh040" -> the keys of the shots called so, one per scene
 let here = null; // the scene on screen: a thing of another scene is said with its scene in front
-const WORDS = { scene: "Scene", shot: "Shot", job: "Run", take: "Take", line: "Line" };
+const WORDS = Object.fromEntries(["scene", "beat", "shot", "job", "take", "line"].map((k) => [k, KINDS[k].word])); // the kinds that stand in an order
 const SPOKEN = ["scene", "shot", "job", "library", "lock", "film"]; // kinds whose bare code is said with a name
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const kindOf = (key) => String(key).slice(0, String(key).indexOf(":"));
 const idOf = (key) => String(key).slice(String(key).indexOf(":") + 1);
+
+/** Whether the names of a world are read: words said before that still hold its codes. */
+export const named = () => !!codes;
 
 export function setNames(names) {
   if (!names || typeof names !== "object") return;
@@ -45,7 +50,7 @@ export function withNames(names, build) {
 
 export const setScene = (sid) => { here = sid || null; };
 
-/** {n, name, own, scene} of a thing by its thread key, or null. */
+/** {n, name, own, scene, state, why} of a thing by its thread key, or null. */
 export const known = (key) => (Object.hasOwn(book, key) ? book[key] : null);
 
 /** The name alone; `spare` when the thing is not known. */
@@ -58,11 +63,20 @@ export function numberOf(key) {
   return x.n !== null && WORDS[kindOf(key)] ? `${WORDS[kindOf(key)]} ${x.n}` : x.name;
 }
 
-/** "Run 1. The whole scene", as a heading or a row says it. */
+/** The run a take is of: "take:j1/2" -> "job:j1". */
+const runOf = (key) => `job:${idOf(key).replace(/\/[^/]*$/, "")}`;
+/** "Run 1. The whole scene", as a heading or a row says it; a take says its run: "Take 7 of Run 1. The whole scene". */
 export function titleOf(key) {
   const x = known(key);
   if (!x) return idOf(key);
+  if (kindOf(key) === "take" && known(runOf(key))) return [`${numberOf(key)} of ${numberOf(runOf(key))}`, x.name].filter(Boolean).join(". ");
   return x.n !== null && WORDS[kindOf(key)] ? [`${WORDS[kindOf(key)]} ${x.n}`, x.name].filter(Boolean).join(". ") : x.name;
+}
+
+/** As titleOf, with its scene in front when that is not the one on screen: "Scene 2, Run 1. The whole scene". */
+export function placed(key) {
+  const x = known(key);
+  return x && x.scene && x.scene !== here && known(`scene:${x.scene}`) ? `${numberOf(`scene:${x.scene}`)}, ${titleOf(key)}` : titleOf(key);
 }
 
 /** "1. The whole scene", where the word before it is said already. */
@@ -77,6 +91,7 @@ export function inWords(key) {
   if (!x) return idOf(key);
   const at = x.scene && x.scene !== here && known(`scene:${x.scene}`) ? `Scene ${known(`scene:${x.scene}`).n}, ` : "";
   if (x.n === null || !WORDS[kindOf(key)]) return x.name;
+  if (kindOf(key) === "take" && known(runOf(key))) return `${numberOf(key)} of ${inWords(runOf(key))}`;
   return `${at}${WORDS[kindOf(key)]} ${x.n}${x.name ? ` (${x.name})` : ""}`;
 }
 

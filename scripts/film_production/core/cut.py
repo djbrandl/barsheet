@@ -107,9 +107,21 @@ def no_video(t: dict) -> bool:
     return str(t.get("path") or "").lower().endswith(".json")
 
 
-def to_pick(jb: dict) -> list[dict]:
-    """The takes that wait for the director."""
-    return [t for t in jb["takes"] if t.get("verdict") == "pending" and not no_video(t)]
+def videos(jb: dict) -> list[dict]:
+    """The job's takes that hold a video."""
+    return [t for t in jb["takes"] if not no_video(t)]
+
+
+def to_pick(sc: dict, jb: dict) -> list[dict]:
+    """The takes that wait for the director: those nothing was said about that came after the job's last pick, but for those
+    whose every shot a later take, of another job, already shows on the cut. One that was passed over can still be picked,
+    and waits no more."""
+    return [t for t in since_picked(jb) if t.get("verdict") in (None, "pending") and not no_video(t) and not _passed_over(sc, jb, t)]
+
+
+def _passed_over(sc: dict, jb: dict, t: dict) -> bool:
+    on = [on_the_cut(sc, s) for s in jb.get("shots") or [] if shows(sc, t, s)]
+    return bool(on) and all(x and x[0] is not jb and str(x[1].get("date") or "") > str(t.get("date") or "~") for x in on)
 
 
 def since_picked(jb: dict) -> list[dict]:
@@ -270,20 +282,38 @@ def left_off(sc: dict, shots: list[dict]) -> set[str]:
     return {s["id"] for s in shots if short_id(sc, s["id"]) in off}
 
 
+def by_hand(sc: dict) -> bool:
+    """Whether the director moved or left out a shot on the cut."""
+    return bool(sc.get("cut_order") or sc.get("cut_off"))
+
+
 def arranged(sc: dict, shots: list[dict]) -> list[dict]:
-    """The shots as the cut plays them: one after the other in cut_order, each as long as it is, without those left out.
-    The plan and the runs keep their own times. The same list when nothing was moved or left out."""
+    """The shots as the cut plays them: one after the other in cut_order, each as long as it is planned and filmed (played_s),
+    without those left out. The plan and the runs keep their own times: a shot planned longer after its take was picked plays
+    as it was filmed until another take is picked, one planned shorter ends sooner. The same list when nothing differs from the plan."""
     order, off = cut_order(sc, shots), left_off(sc, shots)
     timed = {s["id"]: range_of(s) for s in shots if range_of(s)}
-    if not off & set(timed) and order == cut_order({}, shots):
+    long = {sid: played_s(sc, sid, b - a) for sid, (a, b) in timed.items()}
+    as_planned = not off & set(timed) and order == cut_order({}, shots)
+    if as_planned and all(abs(long[sid] - (b - a)) < 1e-6 for sid, (a, b) in timed.items()):
         return shots
-    at, by, out = min(r[0] for r in timed.values()), {s["id"]: s for s in shots}, []
+    by, out = {s["id"]: s for s in shots}, []
+    at, planned = min(r[0] for r in timed.values()), None
     for sid in order:
-        if sid not in off:
-            a, b = timed[sid]
-            out.append({**by[sid], "range_s": [base.num(round(x, 6)) for x in (at, at + b - a)]})
-            at += b - a
+        if sid in off:
+            continue
+        a, b = timed[sid]
+        if as_planned:  # what the plan leaves empty between two shots, or lays over each other, stays so
+            at += a - (a if planned is None else planned)
+        out.append({**by[sid], "range_s": [base.num(round(x, 6)) for x in (at, at + long[sid])]})
+        at, planned = at + long[sid], b
     return out
+
+
+def played_s(sc: dict, shot_id: str, planned: float) -> float:
+    """How long a shot is on the cut: as planned, and never longer than the take on the cut has it."""
+    on = on_the_cut(sc, shot_id)
+    return min(planned, dict(filmed(on[1]).short(sc)).get(short_id(sc, shot_id)) or planned) if on else planned
 
 
 STEPS = ("earlier", "later", "off", "on", "planned")
@@ -320,7 +350,7 @@ def lay(sc: dict, shots: list[dict], older: list[dict] = (), carrier=on_the_cut)
     Neighbouring shots that also follow each other in the file are one piece. Where two shots share a time, the one that
     starts first has it. Shots moved or left out on the cut are laid as arranged() has them, and then alone."""
     laid, played = [], arranged(sc, shots)
-    for group in (played, older if played is shots else ()):
+    for group in (played, () if by_hand(sc) else older):
         for (a, b), sid in sorted((r, s["id"]) for s in group if (r := range_of(s))):
             if not (got := carrier(sc, sid)):
                 continue

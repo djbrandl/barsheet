@@ -3,11 +3,12 @@
 // and one button that sends exactly that. A list that no longer holds is made again and shown again; the press is always on
 // a list that was seen. Then the running state with Stop, how it ended, and the way to the report.
 
+import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, button, spinner, errorText, fmt } from "./ui.js";
 import { itemHref, itemLabel } from "./form.js";
 import { stepHref } from "./nav.js";
-import { quoteFacts, listOr, timeRow } from "./runs.js";
+import { endLook, quoteFacts, listOr, timeRow } from "./runs.js";
 
 const POLL_MS = 2000;
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -78,7 +79,7 @@ export function reviewPanel(ctx, it) {
     const where = film ? stepHref(project, it.item.slice(5), "cut") : itemHref(project, it.item, S.model);
     const log = [r.said, r.report && `report: ${r.report}`, r.log && `log: ${r.log}`].filter(Boolean);
     return [
-      h("div", { class: `rn-end ${r.state === "done" ? "" : "amber"}`, attrs: { role: "status" } }, r.outcome || r.state),
+      h("div", { class: `rn-end ${endLook(r.state)}`, attrs: { role: "status" } }, r.outcome || r.state),
       r.state === "refused" && r.said ? h("p", { class: "small" }, r.said.replace(/^refused: ./, (m) => m.slice(-1).toUpperCase())) : null,
       r.state === "turned" && toolWords(r.said) ? h("p", { class: "small" }, `Its words for it: "${toolWords(r.said)}".`) : null,
       r.state === "done" && where ? h("div", {}, h("a", { class: "btn small", href: where }, "Go to the report")) : null,
@@ -89,19 +90,19 @@ export function reviewPanel(ctx, it) {
   function paint() {
     if (S.over) return;
     clear(body);
-    if (S.other) add(body, h("p", { class: "small amber" }, S.other));
-    if (S.notice) add(body, h("p", { class: "small amber", attrs: { role: "status" } }, S.notice));
+    if (S.other) add(body, h("p", { class: "small warn" }, S.other));
+    if (S.notice) add(body, h("p", { class: "small warn", attrs: { role: "status" } }, S.notice));
     if (S.phase === "look" || S.phase === "listing") add(body, h("div", { class: "muted small" }, spinner(), " Listing what would go to Gemini. Nothing is sent yet."));
     if (S.phase === "running") {
       S.clock = h("span", { class: "mono" }, elapsed());
       add(body, h("div", { class: "rn-state", attrs: { role: "status" } }, spinner(), " Gemini is at it: ", S.clock),
         h("p", { class: "small muted" }, "You can close this; it goes on."),
-        h("div", { class: "row" }, button("Stop", { small: true, title: "What Gemini has by then may have been uploaded", onClick: stopIt })));
+        h("div", { class: "row" }, button(act("stop"), { small: true, title: "What Gemini has by then may have been uploaded", onClick: stopIt })));
     }
     if (S.phase === "ended" && S.run) add(body, endView(S.run));
     if (S.phase === "ready" || S.phase === "sending") {
       const q = S.quote;
-      const go = button("Send to Gemini", { kind: "primary small", onClick: send });
+      const go = button(act("send", "Send to Google"), { kind: "primary small", onClick: send });
       if (S.phase === "sending") go.setAttribute("aria-disabled", "true");
       add(body,
         S.earlier && !it.brief ? h("div", { class: "small muted" }, `The last one here${S.earlier.ended ? `, ${fmt.datetime(S.earlier.ended)}` : ""}: ${S.earlier.outcome || S.earlier.state}`) : null,
@@ -110,7 +111,7 @@ export function reviewPanel(ctx, it) {
         h("div", { class: "row wrap" }, go, h("span", { class: "small muted" }, "Nothing is sent before this press.")));
     }
     if (S.error) add(body, refused(S.error));
-    if (S.phase === "ended" || S.phase === "refused") add(body, h("div", { class: "row" }, button(S.phase === "ended" ? "Send it again" : "Read again", { small: true, title: "Lists what would go first", onClick: () => { S.notice = ""; list(); } })));
+    if (S.phase === "ended" || S.phase === "refused") add(body, h("div", { class: "row" }, button(act("refresh", S.phase === "ended" ? "Send it again" : "Read again"), { small: true, title: "Lists what would go first", onClick: () => { S.notice = ""; list(); } })));
   }
 
   /** Make the list. Nothing is sent. */

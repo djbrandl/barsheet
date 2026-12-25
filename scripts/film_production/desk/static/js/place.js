@@ -42,8 +42,11 @@ export function placeOf(step, params, scenes, was = NOWHERE) {
   const [item, second] = arr(params);
   if (!item) return null;
   if (step === "storyboard" || step === "cut") {
-    const same = was.scene === item;
-    return { scene: item, shot: (step === "storyboard" && second) || (same ? was.shot : null), job: same ? was.job : null };
+    if (arr(scenes).length && !scenes.some((s) => s.id === item)) { // a shot named without its scene
+      const of = sceneOfShot(scenes, item);
+      return of ? { scene: of.id, shot: step === "storyboard" ? item : null, job: null } : null;
+    }
+    return { scene: item, shot: (step === "storyboard" && second) || null, job: was.scene === item ? was.job : null }; // the scene alone: no shot of it is chosen
   }
   if (step !== "shots" && step !== "pick") return null;
   if (item.startsWith("test:")) return null;
@@ -68,4 +71,7 @@ export function itemAt(step, at) {
   return at.job || (at.shot ? `shot:${at.shot}` : at.scene ? `scene:${at.scene}` : null);
 }
 
-export const placeHref = (project, film, step) => stepHref(project, film, step, itemAt(step, placeIn(project, film)));
+export function placeHref(project, film, step) {
+  const at = placeIn(project, film);
+  return stepHref(project, film, step, itemAt(step, at)) + (step === "storyboard" && at.scene && at.shot ? `/${encodeURIComponent(at.shot)}` : "");
+}

@@ -2,6 +2,7 @@
 // Facts only: what the package holds and what is missing from it; who wrote a report, when, and whether the file it
 // reviewed has changed since.
 
+import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, pill, gradePill, button, spinner, errorText, reader, mediaThumb, openFile } from "./ui.js";
 import { opAction, runOp } from "./form.js";
@@ -9,7 +10,7 @@ import { modelCards, shortName, h3Works } from "./jobmodels.js";
 import { answerWords, factRows, withFacts, withoutWords } from "./facts.js";
 import { stepHref } from "./nav.js";
 import { promptCheck } from "./promptcheck.js";
-import { told, titleOf } from "./names.js";
+import { told, titleOf, inWords } from "./names.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 
@@ -27,7 +28,7 @@ export function packagePanel(ctx, jid, out, counted = () => {}) {
   // the facts are repainted; the Write package action stays put, so its result and the keyboard focus survive a reread
   const body = h("div", {}, h("div", { class: "muted small" }, spinner(), " Compiling the package..."));
   const write = opAction({
-    project: ctx.project, label: "Write package", kind: "small primary", body: { op: "package.write", job: jid },
+    project: ctx.project, label: act("export", "Write the package"), kind: "small primary", body: { op: "package.write", job: jid },
     onDone: async () => { await refreshAll(ctx).catch(() => {}); await reload(); },
   });
   write.el.hidden = true;
@@ -146,7 +147,7 @@ export function reportsBlock(ctx, key, { title = "Reports", seek = null, none = 
         factRows(here, { lead: (f) => {
           const m = /^take:([^/]+)\/(\d+)$/.exec(f.of || "");
           if (/^film:/.test(f.of || "")) return h("a", { class: "small", href: stepHref(ctx.project, f.of.slice(5), "cut") }, "the whole cut");
-          return m ? h("a", { class: "small", href: `${stepHref(ctx.project, ctx.film, "pick", m[1])}/${m[2]}` }, `take ${m[2]} of ${m[1]}`) : h("span", { class: "small muted" }, String(f.of || "").replace(/^rung:/, ""));
+          return m ? h("a", { class: "small", href: `${stepHref(ctx.project, ctx.film, "pick", m[1])}/${m[2]}` }, inWords(f.of)) : h("span", { class: "small muted" }, inWords(String(f.of || "")));
         } }));
     }
     if (!reports.length) {
@@ -163,9 +164,9 @@ export function reportsBlock(ctx, key, { title = "Reports", seek = null, none = 
           r.arrival ? h("span", { class: "small muted" }, "sent by the film's review on arrival") : null,
           r.stale ? pill("stale", "file changed since") : null,
           r.verified ? null : pill("none", "not verified as having read the file"),
-          withoutWords(r.unread) ? h("span", { class: "small amber", title: "The reviewer did not confirm opening it" }, withoutWords(r.unread)) : null,
+          withoutWords(r.unread) ? h("span", { class: "small warn", title: "The reviewer did not confirm opening it" }, withoutWords(r.unread)) : null,
           r.file && r.file.exists && r.file.text_url
-            ? button("Read", { small: true, onClick: () => reader({ title: `${r.id}: ${r.path || ""}`, textUrl: r.file.text_url }) })
+            ? button(act("open", "Read"), { small: true, onClick: () => reader({ title: "Gemini's report", textUrl: r.file.text_url }) })
             : h("span", { class: "small faint" }, "the report file is not on disk"),
           answerWords(r) ? h("span", { class: "small muted" }, answerWords(r)) : null,
           shown.includes(r) && arr(r.flags).length ? factRows(r.flags, { seek }) : null))));

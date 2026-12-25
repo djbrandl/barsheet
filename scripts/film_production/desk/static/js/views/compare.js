@@ -4,15 +4,15 @@
 // the take's own page. Takes stand in the jobs' and takes' order: nothing here ranks them.
 
 import { h, add, clear, fmt, button } from "../ui.js";
-import { relabel } from "../icons.js";
+import { act, relabel } from "../icons.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
 import { stepHref } from "../nav.js";
-import { titleOf, inWords } from "../names.js";
+import { titleOf, numberOf, known, inWords } from "../names.js";
 import { ruleItem } from "../keys.js";
 import { verdictPresses } from "../verdicts.js";
-import { takeSays } from "../sceneview.js";
-import { verdictClass, patch, jobHref } from "./shots.js";
+import { isIn, mark, stateSays, stateWords } from "../kinds.js";
+import { patch, jobHref } from "./shots.js";
 
 const SPEEDS = [0.25, 0.5, 1];
 const DRIFT_S = 0.2; // while playing, a take is put back in place only past this
@@ -21,7 +21,6 @@ const MOST = 4;
 const playable = (t) => !t.failed && !!t.file && t.file.kind === "video" && t.file.exists && !!t.file.url;
 const idOf = (x) => `${x.job.id}/${x.take.n}`;
 const nameOf = (x) => titleOf(`take:${idOf(x)}`);
-const longName = (x) => `${titleOf(`job:${x.job.id}`)}, ${nameOf(x)}`;
 
 /** Every take of the job and of the jobs that share a shot with it: [{job, take}] in their order. */
 function everyTake(jobs, job) {
@@ -57,11 +56,15 @@ export function sharedStart(takes) {
 export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule }) {
   let list = takesOfShots(jobs, job);
   let without = everyTake(jobs, job).length - list.length; // takes with no video here: said, not shown
-  // the two newest of the job itself, else of what covers its shots
   const own = list.filter((x) => x.job.id === job.id);
-  const known = new Set(list.map(idOf));
-  let ids = (chosen || []).filter((id) => known.has(id));
-  if (ids.length < 2) ids = (own.length > 1 ? own : list).slice(-2).map(idOf);
+  const there = new Set(list.map(idOf));
+  let ids = (chosen || []).filter((id) => there.has(id));
+  if (ids.length < 2) { // the one they came from, the one in the cut, one that waits, then the newest
+    const newest = [...(own.length > 1 ? own : list)].reverse();
+    const wanted = [...ids, ...newest.filter((x) => isIn(`take:${idOf(x)}`, "in_cut")).map(idOf), ...newest.filter((x) => isIn(`take:${idOf(x)}`, "waits")).map(idOf), ...newest.map(idOf)];
+    const two = [...new Set(wanted)].slice(0, 2);
+    ids = list.map(idOf).filter((id) => two.includes(id));
+  }
   const columns = new Map(); // id -> column
 
   let at = 0; // the shared clock, in seconds
@@ -79,7 +82,7 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
   const end = () => Math.max(0, ...live().map((c) => lengthOf(c) + c.wait));
 
   // ---- the controls
-  const playBtn = button("Play", { small: true, onClick: () => toggle() });
+  const playBtn = button(act("play"), { small: true, onClick: () => toggle() });
   const range = h("input", { class: "rev-scrub", type: "range", min: 0, max: 0, step: "any", value: 0, attrs: { "aria-label": "Position in the takes" } });
   const timeEl = h("span", { class: "rev-time mono" });
   const speedBtns = SPEEDS.map((r) => button(`${r}x`, { small: true, onClick: () => setRate(r) }));
@@ -90,7 +93,7 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
   const grid = h("div", { class: "tc-grid" });
 
   function reflect() {
-    relabel(playBtn, playing ? "Pause" : "Play");
+    relabel(playBtn, act(playing ? "pause" : "play"));
     SPEEDS.forEach((r, i) => speedBtns[i].setAttribute("aria-pressed", String(r === rate)));
     for (const b of soundSeg.children) b.setAttribute("aria-pressed", String(b.dataset.id === sound));
   }
@@ -195,11 +198,13 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
     c.video.addEventListener("error", () => { if (!destroyed && columns.get(id) === c) lost(c); });
     c.size = h("span", { class: "small faint" });
     c.head = h("div", {});
-    c.verdict = h("div", {});
+    const said = verdictPresses((verdict, words) => rule(verdict, c.x.job, c.x.take, words));
+    c.presses = said.presses;
+    c.verdict = h("div", {}, said.note);
     c.reports = reportsBlock(ctx, key, { title: "What Gemini lists", seek: (t) => { pause(); seek(t + c.wait); }, none: "No Gemini review of this take yet." });
     c.el = ruleItem(h("div", { class: "tc-col" },
-      c.head, h("div", {}, c.video), c.verdict,
-      h("div", {}, c.reports.el, h("div", { class: "row wrap" }, reviewButton(ctx, key, nameOf(x))))), id, longName(x));
+      h("div", { class: "tc-top" }, c.head, c.presses), h("div", {}, c.video), c.verdict,
+      h("div", {}, c.reports.el, h("div", { class: "row wrap" }, reviewButton(ctx, key, nameOf(x))))), id, nameOf(x));
     return c;
   }
 
@@ -232,7 +237,7 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
     note.hidden = !note.textContent;
 
     clear(soundSeg);
-    add(soundSeg, [...shown.map((c) => [c.id, together.length > 1 ? longName(c.x) : `Take ${c.x.take.n}`]), ["none", "None"]].map(([id, label]) => {
+    add(soundSeg, [...shown.map((c) => [c.id, together.length > 1 ? nameOf(c.x) : numberOf(`take:${idOf(c.x)}`)]), ["none", "None"]].map(([id, label]) => {
       const b = button(label, { small: true, onClick: () => setSound(id) });
       b.dataset.id = id;
       return b;
@@ -259,24 +264,24 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
     const several = new Set(list.map((x) => x.job.id)).size > 1;
     missing.textContent = without ? `${without === 1 ? "1 take has" : `${without} takes have`} no video here and cannot be shown.` : "";
     missing.hidden = !without;
-    patch(chips, JSON.stringify([ids, list.map((x) => [idOf(x), x.take.verdict])]), () => h("div", { class: "rev-strip" }, list.map((x) => {
+    patch(chips, JSON.stringify([ids, list.map((x) => known(`take:${idOf(x)}`))]), () => h("div", { class: "rev-strip" }, list.map((x) => {
       const id = idOf(x);
       const on = ids.includes(id);
       return h("button", {
         class: `rev-chip${on ? " active" : ""}`, type: "button",
-        title: on && ids.length <= 2 ? "Two takes stay shown: add another before taking this one away" : !on && ids.length >= MOST ? `At most ${MOST} at once: take one away first` : `${nameOf(x)}, ${takeSays(x.take.verdict)}`,
+        title: on && ids.length <= 2 ? "Two takes stay shown: add another before taking this one away" : !on && ids.length >= MOST ? `At most ${MOST} at once: take one away first` : `${nameOf(x)}, ${stateWords(`take:${idOf(x)}`)}`,
         attrs: { "aria-pressed": String(on), "aria-disabled": String(on ? ids.length <= 2 : ids.length >= MOST) },
         on: { click: () => { choose(id); const again = chips.querySelector(`[data-id="${CSS.escape(id)}"]`); if (again) again.focus(); } },
         dataset: { id },
-      }, h("span", { class: `dot ${verdictClass(x.take.verdict)}` }), several ? longName(x) : nameOf(x));
+      }, mark(`take:${idOf(x)}`), several ? nameOf(x) : numberOf(`take:${idOf(x)}`));
     })));
     for (const c of cols()) {
       const { job: j, take } = c.x;
-      patch(c.head, JSON.stringify([take.verdict, take.date, take.usd]), () => h("div", { class: "tc-head" },
-        h("a", { href: jobHref(ctx, "pick", j, take.n), title: "The take on its own, with its guide, notes and log" }, h("b", {}, nameOf(c.x)), j.id === job.id ? "" : `, ${titleOf(`job:${j.id}`)}`),
-        h("span", { class: verdictClass(take.verdict) === "pending" ? "you" : "muted" }, takeSays(take.verdict)),
+      c.presses.firstElementChild.hidden = isIn(`take:${idOf(c.x)}`, "in_cut"); // it is the one in use
+      patch(c.head, JSON.stringify([known(`take:${idOf(c.x)}`), take.date, take.usd]), () => h("div", { class: "tc-head" },
+        h("a", { href: jobHref(ctx, "pick", j, take.n), title: `${nameOf(c.x)}, on its own with its guide, notes and log` }, h("b", {}, several ? nameOf(c.x) : numberOf(`take:${idOf(c.x)}`))),
+        stateSays(`take:${idOf(c.x)}`),
         c.size));
-      if (!c.verdict.childElementCount) add(c.verdict, verdictPresses((verdict, said) => rule(verdict, c.x.job, c.x.take, said)));
     }
   }
 
@@ -290,13 +295,13 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
     },
   };
   player.el = h("div", { class: "rev-controls" },
-    h("div", { class: "row rev-scrubrow" }, playBtn, button("Frame back", { small: true, onClick: () => step(-1) }), button("Frame forward", { small: true, onClick: () => step(1) }), range, timeEl),
+    h("div", { class: "row rev-scrubrow" }, playBtn, button(act("frame_back"), { small: true, onClick: () => step(-1) }), button(act("frame_forward"), { small: true, onClick: () => step(1) }), range, timeEl),
     h("div", { class: "row wrap rev-opts" },
       h("div", { class: "rev-opt" }, h("span", { class: "faint small" }, "Speed"), h("div", { class: "rev-seg", attrs: { role: "group", "aria-label": "Speed" } }, speedBtns)),
-      h("div", { class: "rev-opt" }, h("span", { class: "faint small" }, "Sound"), soundSeg),
-      h("span", { class: "faint small" }, "Space plays, left and right step a frame, comma and full stop change speed. N and P choose a take, A uses it, R sets it aside")));
+      h("div", { class: "rev-opt" }, h("span", { class: "faint small" }, "Sound"), soundSeg)));
+  player.el.title = "Space plays, left and right step a frame, comma and full stop change the speed. N and P choose a take, A uses it, R sets it aside.";
 
-  const el = h("div", { class: "col-p tc" }, chips, missing, note, grid, player.el);
+  const el = h("div", { class: "col-p tc" }, chips, player.el, missing, note, grid);
   layout();
 
   return {

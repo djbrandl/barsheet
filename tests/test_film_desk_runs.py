@@ -198,8 +198,8 @@ def test_quote_fields(desk):
     assert (q["route"], q["prompt"], q["files"], q["bytes"]) == ("fal-seedance", {"v": "v1"}, 1, 200)
     assert q["uploads"] == [{"kind": "video", "path": "jobs/j_a/clip.mp4", "bytes": 200, "size": "200 bytes",
                              "exists": True}]
-    assert q["sends"]["job"] == "j_a" and q["sends"]["problems"] == [] and "the scene One has no beats list yet" in q["notices"]
-    assert "is a final; notices: the scene One has no beats list yet" in q["gate_line"] and str(desk.tmp) not in json.dumps(q)
+    assert q["sends"]["job"] == "j_a" and q["sends"]["problems"] == [] and any(x.startswith("the scene One has no beats list, plan, ") for x in q["notices"])
+    assert "is a final; notices: " in q["gate_line"] and "the scene One has no beats list, plan, " in q["gate_line"] and str(desk.tmp) not in json.dumps(q)
     assert (q["job"], q["usd"], q["usd_source"], q["take"], q["seconds"], q["res"], q["expires_s"], q["first_take"]) \
         == ("j_a", 1.32, "runner", 1, 5, "480p", 300, True)
     assert len(q["id"]) >= 30
@@ -1336,7 +1336,8 @@ def test_each_end_of_a_local_render_is_one_sentence(lw, monkeypatch):
         m.setattr(runs.comfy_canvas, "read", lambda url: {"running": 0, "pending": 0, "holds": False, "id": None, "lines": []})
         lw.mgr.local_start("alpha", q["quote"], "j1")
     run = tool_done(lw.mgr, "alpha", "local")
-    assert (run["state"], run["exit"], run["outcome"]) == ("refused", 3, runs.LOCAL_END["refused"])
+    assert (run["state"], run["exit"], run["outcome"]) == (
+        "refused", 3, "Not started: ComfyUI is working on something else now. Start this again when that is done.")
     assert run["said"].startswith("refused: ComfyUI's queue is not empty")
     lw.comfy.pending = []
     monkeypatch.setenv("STUB_FAIL", "1")
@@ -1883,9 +1884,9 @@ def test_check_facts_say_what_the_paid_check_uploads_without_running_it(desk):
     assert f["gate"]["ok"] and f["sends"]["prompt"]["v"] == "v1"
     found = [x.startswith("prompt v1, ") for x in f["notices"]]  # what the prompt check finds stands first
     assert found[0] and found == sorted(found, reverse=True)
-    assert [x for x in f["notices"] if not x.startswith("prompt v1, ")] == [f"the scene One has no {r} yet" for r in (
-        "beats list", "plan", "stills", "pre-vis", "reference pictures")] + [
-        "this job names no shots, so its take has no place in the cut"]
+    assert [x for x in f["notices"] if not x.startswith("prompt v1, ")] == [
+        "this job names no shots, so its take has no place in the cut",
+        "the scene One has no beats list, plan, stills, pre-vis or reference pictures yet: a run starts without them too"]
     assert desk.calls("") == []  # nothing ran: not the runner, not its check
     refused(409, desk.mgr.check_facts, "alpha", "nope")
     refused(404, desk.mgr.check_facts, "nobody", "j_a")
@@ -2165,11 +2166,11 @@ def test_a_draft_with_no_guide_video_quotes_and_runs_through_the_stand_in(desk):
 
 def test_a_final_with_no_guide_video_is_quoted_and_its_track_says_whether_one_is_missed(desk):
     add_no_guide_job(desk.alpha, "j_f", "final")
-    missed = "this job has no guide clip"
+    missed = "guide clip"
     for track, said in (("full", True), ("direct", False)):
         on_track(desk.alpha, track)
         f = desk.mgr.check_facts("alpha", "j_f")
-        assert (f["grade"], f["upload_count"], f["gate"]["ok"], missed in f["notices"]) == ("final", 0, True, said)
+        assert (f["grade"], f["upload_count"], f["gate"]["ok"], missed in " ".join(f["notices"])) == ("final", 0, True, said)
         q = ready(desk.mgr, job="j_f")
         assert q["uploads"] == [] and "is a final" in q["gate_line"] and (missed in q["gate_line"]) is said
 

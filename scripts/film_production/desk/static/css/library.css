@@ -3,7 +3,7 @@
 /* ---------------------------------------------------------------- shared bits */
 .lib-plain { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .lib-fold { margin-top: 10px; }
-.lib-fold > summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 2px 0; }
+.lib-fold > summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 2px 0; }
 .lib-fold > summary:hover { color: var(--text); }
 .lib-hidden { display: none; }
 
@@ -11,12 +11,12 @@
 /* a card's presses stay one row at its narrowest: words without their icons */
 .src-line { display: flex; flex-direction: column; gap: 6px; }
 .src-thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
-.src-thumbs .thumb { width: 96px; font-size: 11px; }
+.src-thumbs .thumb { width: 96px; font-size: 13px; }
 .src-group { margin-top: 12px; }
-.src-name { font-size: 14px; font-weight: 600; margin: 0 0 2px; }
+.src-name { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
 
 .lib-look { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.lib-look-title { font-size: 14px; font-weight: 600; color: var(--text); }
+.lib-look-title { font-size: 15px; font-weight: 600; color: var(--text); }
 .lib-note { max-width: 90ch; overflow-wrap: anywhere; }
 .lib-files { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .lib-files > .grid { align-self: stretch; }
@@ -70,12 +70,11 @@
 .as-ready-shot { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .as-ready-row a:hover { text-decoration: underline; }
 .as-needs { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; min-width: 0; }
-.as-need { font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
+.as-need { font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
 .as-need a, .as-need > span { display: inline; }
 .as-need-word { margin-left: 5px; color: var(--faint); }
 /* missing is not refused: it is worth a look, so amber; red stays for what failed */
-.as-need.missing .as-need-word { color: var(--you); }
-.as-need.caution .as-need-word { color: var(--muted); }
+.as-need.missing .as-need-word { color: var(--text); font-weight: 600; }
 .as-need.none { color: var(--faint); }
 @container (max-width: 760px) {
   .as-ready-row { grid-template-columns: 7rem minmax(0, 1fr); }
@@ -85,12 +84,10 @@
 
 /* states, locks, wanted, voices, guides: aligned rows divided by rules */
 .as-changed { margin-top: 2px; }
-.as-state:not([hidden]) { display: flex; flex-direction: column; gap: 2px; }
-.as-state .select { align-self: flex-start; width: auto; min-width: 7rem; }
 .as-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .as-item { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line-soft); min-width: 0; }
 .as-item-head { gap: 4px 12px; }
-.as-words { margin: 0; padding: 0; font-size: 14px; max-width: 80ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.as-words { margin: 0; padding: 0; font-size: 15px; max-width: 80ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .as-words::before { content: "\201C"; color: var(--faint); }
 .as-words::after { content: "\201D"; color: var(--faint); }
 .as-prompt { margin: 0; padding: 10px 12px; background: var(--raised); border-radius: var(--radius-s); font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 90ch; }

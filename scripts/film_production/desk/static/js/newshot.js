@@ -1,8 +1,9 @@
 // barsheet: a shot comes into a scene with one press: after another one (those behind it move along), or into a hole in
 // the scene's time. It opens at once, and what it is is said there. Its picture is made with the world's picture model, or is the director's own file.
 
+import { act } from "./icons.js";
 import { api } from "./api.js";
-import { h, toast, errorText, modal, overlayOpen } from "./ui.js";
+import { h, toast, errorText, modal, overlayOpen, Told } from "./ui.js";
 import { afterSave, note, carryNote } from "./bar.js";
 import { stepHref } from "./nav.js";
 import { openRun } from "./runs.js";
@@ -15,6 +16,9 @@ const arr = (x) => (Array.isArray(x) ? x : []);
 
 /** scene: of the storyboard. where: {after: shot id} | {a, b} (a hole) | nothing: the end; beat: the one it is for. */
 export async function addShot(ctx, scene, where = {}, beat = null) {
+  if (adding) return; // one press, one shot
+  adding = true;
+  note("Adding a shot...");
   try {
     const { next } = await api.model(ctx.project, ctx.film);
     const id = next.shots[scene.id];
@@ -22,14 +26,18 @@ export async function addShot(ctx, scene, where = {}, beat = null) {
     const last = timed[timed.length - 1];
     const at = where.a !== undefined ? { range: [where.a, where.b] } : where.after ? { after: where.after } : last ? { after: last.id } : { range: [0, 2] };
     const res = await api.set(ctx.project, { op: "shot.add", scene: scene.id, id, ...at, ...(beat === null ? {} : { beats: String(beat) }) });
-    afterSave(ctx, res, "Shot added.");
+    afterSave(ctx, res, "Shot added.", { after: () => ctx.navigate(stepHref(ctx.project, ctx.film, "storyboard", scene.id)) });
     await ctx.refreshProject();
     carryNote();
     ctx.navigate(`${stepHref(ctx.project, ctx.film, "storyboard", scene.id)}/${encodeURIComponent(id)}`);
   } catch (e) {
+    note(null);
     toast(errorText(e), "error");
+  } finally {
+    adding = false;
   }
 }
+let adding = false;
 
 /** Whether a tag is the mark of the shot a picture is made for, not a word of the director's. */
 export const ofShot = (tag) => /^shot-/.test(tag);
@@ -67,7 +75,7 @@ export async function makePicture(ctx, scene, shot) {
   /** The picture as an entry with this prompt; its id. */
   async function kept() {
     const words = area.value.trim();
-    if (!words) throw new Error("Say what the picture shows.");
+    if (!words) throw new Told("Say what the picture shows.");
     const who = { cast: shot.cast, locations: shot.location ? [shot.location] : [] };
     if (!e) {
       const res = await api.set(ctx.project, { op: "ref.want", kind: "image", about, prompt: words, tags: ["storyboard", tagOf(shot)], ...who, scenes: [scene.id], route: maker.route });
@@ -113,7 +121,7 @@ export async function makePicture(ctx, scene, shot) {
   });
   const m = modal({ title: `Make the picture of ${titleOf(`shot:${shot.id}`)}`, wide: true,
     body: [h("p", { class: "muted" }, "This is what it is made from. Change anything, or have Claude fill in what is not said, such as the light, the clothes and the background."), area, problem],
-    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Have Claude fill the gaps", onClick: () => fill() }, { label: "Make it", kind: "primary", onClick: () => make() }] });
+    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("write_ai", "Have Claude fill the gaps"), onClick: () => fill() }, { label: act("start", "Make it"), kind: "primary", onClick: () => make() }] });
   area.focus();
   area.setSelectionRange(0, 0);
   area.scrollTop = 0;

@@ -1,26 +1,28 @@
 // barsheet: Pick (#/p/<world>/f/<film>/pick[/<job>[/<take n>] | scene:<id> | shot:<id>], or /pick/compare:<job>: compare.js).
 // The scene's rows above choose a take; the page is that take: the player, what it was made from, and the director's
-// notes. Use this take, Not this one and Note are in the bar. Not this one asks what is wrong beside the player, and "Have
+// notes. Use this, Set aside and Note are in the bar. Say what is wrong stands beside the player, and "Have
 // Claude fix the prompt" carries it into the run's next prompt. The player is never built again while the take is the same.
 
+import { readFilm } from "../filmdata.js";
+import { held, hold, letGo } from "../kept.js";
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, field, spinner, toast, attempt, modal, errorText, isTyping, lightbox, openFile } from "../ui.js";
-import { relabel } from "../icons.js";
+import { act, sign, relabel } from "../icons.js";
 import { activityItem } from "../activity.js";
 import { reportsBlock } from "../panels.js";
 import { openRun } from "../runs.js";
 import { GOES_ON } from "../arrivals.js";
 import { stepHref } from "../nav.js";
-import { approveTake, rejectTake, routeHref, routeWords } from "../verdicts.js";
+import { approveTake, setTakeAside, routeHref, routeWords } from "../verdicts.js";
 import { setBar, note, undoButton } from "../bar.js";
-import { onPath } from "../path.js";
-import { redraw, props, nameHead, links, chipList, plainHead, columns } from "../thing.js";
-import { titleOf, inWords, say } from "../names.js";
+import { redraw, props, nameHead, links, refList, plainHead, columns } from "../thing.js";
+import { isIn, stateOf, stateSays } from "../kinds.js";
+import { titleOf, numberOf, inWords, known, say } from "../names.js";
 import { MODELS } from "../words.js";
 import { removeItem, spentStays } from "../things.js";
 import { openOwnVideo } from "../ownvideo.js";
 import { compareView, compareHref, takesOfShots } from "./compare.js";
-import { verdictClass, parseItem, jobAt, jobHref, listedJobs, awaitRewrite, pictureName } from "./shots.js";
+import { parseItem, jobAt, jobHref, listedJobs, awaitRewrite, pictureName } from "./shots.js";
 
 const SPEEDS = [0.25, 0.5, 1];
 const DRIFT_S = 0.25; // while playing, the guide is re-seeked only past this; play, pause, seek and rate change resync exactly
@@ -85,7 +87,8 @@ export default {
     add(el, spinner());
     let data;
     try {
-      [data, mine.model] = await Promise.all([api.takes(ctx.project, mine.film), api.model(ctx.project, mine.film).catch(() => null)]);
+      const reads = readFilm(ctx.project, ctx.data, { film: mine.film });
+      [data, mine.model] = await Promise.all([reads.takes, reads.model.catch(() => null)]);
     } catch (e) {
       if (S !== mine) return;
       add(clear(el), h("div", { class: "banner red" }, errorText(e)));
@@ -158,7 +161,8 @@ async function refetch() {
   const mine = S;
   if (!mine) return;
   const seq = ++mine.seq;
-  const [data, model] = await Promise.all([api.takes(mine.project, mine.film), api.model(mine.project, mine.film).catch(() => mine.model)]);
+  const reads = readFilm(mine.project, mine.ctx.data, { film: mine.film });
+  const [data, model] = await Promise.all([reads.takes, reads.model.catch(() => mine.model)]);
   if (S !== mine || seq !== mine.seq) return;
   mine.data = data;
   mine.model = model;
@@ -171,7 +175,7 @@ async function afterWrite(project) {
   const mine = S;
   if (!mine || mine.project !== project) return;
   try {
-    await mine.ctx.refreshProject();
+    mine.ctx.data = (await mine.ctx.refreshProject()) || mine.ctx.data;
   } catch (e) {
     toast(errorText(e), "error");
   }
@@ -199,15 +203,22 @@ function resolveSelection() {
   const withTakes = jobs.filter((j) => j.takes.length);
   let job = jobAt(jobs, want, (j) => j.takes.length > 0);
   if (job === null) return { kind: "none", place: true, scene: want.scene || null };
-  if (!job) job = withTakes.find((j) => j.on_ladder) || withTakes[0] || null;
+  if (!job) job = withTakes.find((j) => isIn(`job:${j.id}`, "waits")) || withTakes.find((j) => isIn(`job:${j.id}`, "in_cut", "part")) || withTakes.find((j) => j.on_ladder) || withTakes[0] || null;
   if (!job) return tests.length ? { kind: "test", log: tests[0] } : { kind: "none" };
   let take = null;
   if (job.takes.length) {
     if (want.n !== undefined) take = job.takes.find((t) => t.n === want.n) || null;
     else if (S.pin && S.pin.job === job.id) take = job.takes.find((t) => t.n === S.pin.n) || null;
-    if (!take) take = job.takes.reduce((latest, t) => (t.n > latest.n ? t : latest));
+    if (!take) take = job.takes.findLast((t) => isIn(takeKey(job, t), "waits")) || job.takes.find((t) => isIn(takeKey(job, t), "in_cut")) || job.takes[job.takes.length - 1];
   }
   S.pin = take ? { job: job.id, n: take.n } : null;
+  S.cameFrom = S.pin;
+  if (take && !S.noting && !S.turning) { // words begun on this take and left there
+    const left = held(typedKey("note", job, take));
+    if (left) S.noting = { t: left.t };
+    const wrong = held(typedKey("wrong", job, take));
+    if (wrong) S.turning = { key: takeKey(job, take), why: new Set(arr(wrong.why)), text: wrong.text || "" };
+  }
   return { kind: "job", job, take };
 }
 
@@ -231,14 +242,15 @@ function announceFocus() {
 
 function render() {
   S.sel = resolveSelection();
-  renderDetail();
   announceFocus();
+  renderDetail();
 }
 
 // ----------------------------------------------------------------------------- what is selected
 const WRONG = { identity: "Face or costume", place: "Place", look: "Light or colour", voice: "Voice", acting: "Acting", staging: "Position", camera: "Camera", missing: "Something missing", pacing: "Timing", artefact: "Glitch", sound: "Sound", other: "Other" };
 const wrongWords = (key) => WRONG[key] || (S.symptoms.find((x) => x.key === key) || {}).label || key;
 const takeKey = (job, take) => `take:${job.id}/${take.n}`;
+const typedKey = (what, job, take) => `${S.project}|${what}:${job.id}/${take.n}`;
 const hrefOf = (step, item) => stepHref(S.project, S.film, step, item);
 const modelJob = (job) => arr(S.model && S.model.scenes).flatMap((x) => arr(x.jobs)).find((x) => x.id === job.id) || null;
 const entryOf = (id) => arr(S.model && S.model.library).find((x) => x.id === id) || null;
@@ -249,16 +261,14 @@ function renderDetail() {
   S.root.classList.toggle("framed", sel.kind !== "compare");
   if (sel.kind === "none") {
     resetPane();
-    onPath([["Pick"]]);
     const scene = sel.scene || null;
     redraw(S.detail, ["none", sel.place, scene], () => columns(h("div", {}, plainHead(sel.place ? "No takes of this yet" : "No takes yet"),
       h("p", { class: "muted" }, "A take is what a run gives back. Start a run, and it is watched and picked here."), testsFold())));
-    setBar({ main: { label: "Go to its run", href: hrefOf("shots", scene ? `scene:${scene}` : null) } });
+    setBar({ main: { label: act("open", "Go to its run"), href: hrefOf("shots", scene ? `scene:${scene}` : null) } });
     return undefined;
   }
   if (sel.kind === "test") {
     resetPane();
-    onPath([["Pick"], [`Test ${sel.log.job}`]]);
     redraw(S.detail, ["test", sel.log, S.data.tests.length], () => columns(h("div", {}, plainHead(`Test ${sel.log.job}, take ${sel.log.take}`),
       h("p", { class: "muted" }, "It was logged outside the film's runs, so there is no video here and nothing to pick."), loggedView(sel.log), recordedView(sel.log), testsFold())));
     setBar(null);
@@ -268,25 +278,23 @@ function renderDetail() {
   const { job, take } = sel;
   if (!take) {
     resetPane();
-    onPath([[titleOf(`scene:${job.scene}`), hrefOf("storyboard", job.scene)], [titleOf(`job:${job.id}`)]]);
     redraw(S.detail, ["empty", job.id], () => columns(h("div", {}, plainHead("No takes yet"), h("p", { class: "muted" }, `${titleOf(`job:${job.id}`)} has not given one back.`), testsFold())));
-    setBar({ main: { label: "Go to its run", href: jobHref(S.ctx, "shots", job) }, others: [ownOther(job)] });
+    setBar({ main: { label: act("open", "Go to its run"), href: jobHref(S.ctx, "shots", job) }, others: [ownOther(job)] });
     return undefined;
   }
   return renderReview(job, take);
 }
 
 function renderCompare(job) {
-  onPath([[titleOf(`scene:${job.scene}`), hrefOf("storyboard", job.scene)], [titleOf(`job:${job.id}`), jobHref(S.ctx, "shots", job)], ["Takes side by side"]]);
-  setBar({ state: "Space plays them together.", main: { label: "One take at a time", href: jobHref(S.ctx, "pick", job) } });
+  setBar({ state: "Space plays them together.", main: { label: act("open", "One take at a time"), href: jobHref(S.ctx, "pick", job) } });
   if (S.compare && S.compare.key === job.id) return S.compare.view.update(S.data.jobs, job);
   resetPane();
   delete S.detail.dataset.sig;
   const view = compareView({
     ctx: S.ctx, jobs: S.data.jobs, job, fps: S.fps,
-    chosen: S.compared.get(job.id),
+    chosen: S.compared.get(job.id) || (S.cameFrom && S.cameFrom.job === job.id ? [`${job.id}/${S.cameFrom.n}`] : null),
     onChoose: (ids) => S.compared.set(job.id, ids),
-    rule: (verdict, j, take, note) => (verdict === "approve" ? approve(j, take, note) : decide(j, take, (project) => rejectTake(project, j.id, take.n, S.symptoms, WRONG, note), "is set aside")),
+    rule: (verdict, j, take, note) => (verdict === "approve" ? approve(j, take, note) : decide(j, take, (project) => setTakeAside(project, j.id, take.n, note), "is set aside")),
   });
   S.compare = { key: job.id, view };
   S.player = view.player;
@@ -311,7 +319,6 @@ function testsFold() {
 // ----------------------------------------------------------------------------- one take
 /** What the page shows of the take is patched around the player, which is never built again while the take is the same. */
 function renderReview(job, take) {
-  onPath([[titleOf(`scene:${job.scene}`), hrefOf("storyboard", job.scene)], [titleOf(`job:${job.id}`), jobHref(S.ctx, "shots", job)], [titleOf(takeKey(job, take))]]);
   const key = [job.id, take.n, take.file && take.file.url, job.guide && job.guide.url, S.fps, take.failed ? `failed:${take.error}` : ""].join("|");
   if (S.reviewKey !== key) {
     resetPane();
@@ -320,7 +327,7 @@ function renderReview(job, take) {
   }
   const m = modelJob(job);
   const turned = isTurned(takeKey(job, take));
-  redraw(S.rev.right, [titleOf(takeKey(job, take)), titleOf(`job:${job.id}`), take, turned, turned && [...S.turning.why], S.noting, m && m.refs, job.prompt && job.prompt.v, arr(job.shots).map((id) => titleOf(`shot:${id}`))], () => rightView(job, take, m));
+  redraw(S.rev.right, [known(takeKey(job, take)), known(`job:${job.id}`), take, turned, turned && [...S.turning.why], S.noting, m && m.refs, job.prompt && job.prompt.v, arr(job.shots).map((id) => known(`shot:${id}`))], () => rightView(job, take, m));
   S.rev.gemini.hidden = turned;
   renderBar(job, take);
 }
@@ -332,7 +339,7 @@ function buildReview(job, take) {
   // the times go to that place in the player, when there is one
   const playable = !take.failed && playableVideo(take.file);
   const film = arr(S.ctx.data && S.ctx.data.films).find((f) => f.id === S.film);
-  const goes = film && film.review_arrivals && !take.failed && verdictClass(take.verdict) === "pending";
+  const goes = film && film.review_arrivals && isIn(takeKey(job, take), "waits");
   R.reports = reportsBlock(S.ctx, takeKey(job, take), { title: "What Gemini sees", seek: playable ? (t) => S && S.player && S.player.seek(t) : null, none: goes ? `${GOES_ON}: a take you add or run is uploaded to Google for Gemini's facts by itself.` : "" });
   add(R.gemini, R.reports.el);
   let left;
@@ -342,7 +349,7 @@ function buildReview(job, take) {
     S.player = buildPlayer({ takeUrl: take.file.url, guideUrl: guide ? guide.url : null, fps: S.fps, onTick: (t) => {
       if (Math.floor(t) === Math.floor(R.t)) { R.t = t; return; }
       R.t = t;
-      if (R.noteBtn) relabel(R.noteBtn, `Note at ${mmss(t)}`);
+      if (R.noteBtn) relabel(R.noteBtn, act("note", `Note at ${mmss(t)}`));
     } });
     left = S.player.el;
   } else left = h("div", { class: "pic-none" }, h("p", {}, "This take has no video on disk."), take.file && take.file.name ? h("p", { class: "faint small" }, take.file.name) : null);
@@ -358,16 +365,15 @@ function rightView(job, take, m) {
   const pictures = arr(w && w.refs).map((r) => {
     const e = entryOf(r.id);
     const f = e && e.file;
-    return f && f.exists ? [`${pictureName(e)}'s picture${now.has(r.id) ? "" : ", an earlier one"}`.replace(/^(.{40,})'s picture/, "$1"), () => (f.kind === "image" ? lightbox([f], 0) : openFile(f, S.project)), "As this take was given it"] : null;
+    return f && f.exists ? [sign("picture", `${pictureName(e)}${now.has(r.id) ? "" : ", an earlier picture"}`), () => (f.kind === "image" ? lightbox([f], 0) : openFile(f, S.project)), "As this take was given it"] : null;
   });
   const prompt = w && w.prompt && arr(job.prompt ? job.prompt.versions : job.earlier).find((x) => x.v === w.prompt);
   const head = [
-    nameHead(S.ctx, key, (name) => ({ op: "take.name", id: job.id, n: take.n, name })),
-    links([[titleOf(`job:${job.id}`), jobHref(S.ctx, "shots", job)],
-      chipList(`${arr(w ? w.shots : job.shots).length} shots`, arr(w ? w.shots : job.shots).map((id) => [titleOf(`shot:${id}`), `${hrefOf("storyboard", job.scene)}/${enc(id)}`])),
-      pictures, prompt && prompt.file ? [`Its prompt, ${w.prompt}`, () => openFile(prompt.file, S.project), !job.prompt ? "The run has none in use now" : w.prompt === job.prompt.v ? "The prompt the run has now" : `The run has ${job.prompt.v} now`]
-        : take.own_prompt ? ["Its own prompt", () => openFile(take.own_prompt, S.project), "As it was changed in ComfyUI"] : null],
-    [verdictClass(take.verdict) === "approved" ? ["The cut", hrefOf("cut")] : null]),
+    nameHead(S.ctx, key, (name) => ({ op: "take.name", id: job.id, n: take.n, name }), h("a", { href: jobHref(S.ctx, "shots", job), title: titleOf(`job:${job.id}`) }, numberOf(`job:${job.id}`))),
+    links(["Shows", refList(arr(w ? w.shots : job.shots).map((id) => `shot:${id}`), (k) => `${hrefOf("storyboard", job.scene)}/${enc(k.slice(5))}`)],
+      ["Was sent", [pictures, prompt && prompt.file ? [sign("prompt", w.prompt === (job.prompt || {}).v ? "The run's prompt" : "An earlier prompt"), () => openFile(prompt.file, S.project), !job.prompt ? "The run has none in use now" : w.prompt === job.prompt.v ? "The prompt the run has now" : `The run has ${job.prompt.v} now`]
+        : take.own_prompt ? [sign("prompt", "Its own prompt"), () => openFile(take.own_prompt, S.project), "As it was changed in ComfyUI"] : null]],
+      ["Plays in", isIn(key, "in_cut") ? [[sign("cut", "The cut"), hrefOf("cut", job.scene)]] : []]),
     takesOfShots(S.data.jobs, job).length > 1 ? h("p", {}, h("a", { class: "btn small", href: compareHref(S.ctx, job) }, "Compare it with the other takes")) : null];
   if (isTurned(key)) return h("div", {}, head, wrongView(job, take));
   const mine = arr(take.notes).filter((n) => n.by !== "claude");
@@ -376,9 +382,9 @@ function rightView(job, take, m) {
   const f = take.file;
   return h("div", {}, head,
     props(S.ctx, key, [
-      { key: "model", label: "Made by", node: h("div", { class: "props-say" }, w && w.own ? ["Your own video", fmt.date(take.date), take.usd ? fmt.money(take.usd) : ""].filter(Boolean).join(", ") : [MODELS[target] || target, w && w.by_hand ? "by hand in ComfyUI" : "", fmt.date(take.date), take.usd ? fmt.money(take.usd) : "free"].filter(Boolean).join(", ")) },
-      arr(take.symptoms).length ? { key: "wrong", label: "Wrong with it", node: h("div", { class: "props-say" }, take.symptoms.map(wrongWords).join(", ")) } : null,
-      routes(job, take).length ? { key: "route", label: "Fix it in", node: h("div", { class: "row wrap" }, routes(job, take)) } : null]),
+      { key: "model", node: h("div", { class: "props-say" }, w && w.own ? ["Your own video", fmt.date(take.date), take.usd ? fmt.money(take.usd) : ""].filter(Boolean).join(", ") : [MODELS[target] || target, w && w.by_hand ? "by hand in ComfyUI" : "", fmt.date(take.date), take.usd ? fmt.money(take.usd) : "free"].filter(Boolean).join(", ")) },
+      arr(take.symptoms).length ? { key: "wrong", node: h("div", { class: "props-say" }, take.symptoms.map(wrongWords).join(", ")) } : null,
+      routes(job, take).length ? { key: "route", node: h("div", { class: "row wrap" }, routes(job, take)) } : null]),
     h("h2", {}, "Your notes"),
     S.noting ? noteBox(job, take) : null,
     mine.length ? mine.map(noteRow) : S.noting ? null : h("p", { class: "muted" }, S.player ? "None yet. Pause where something happens and press Note: it is pinned to that moment." : "None yet."),
@@ -409,21 +415,26 @@ const noteRow = (n) => h("div", { class: "st-note" },
 function noteBox(job, take) {
   const at = S.noting.t;
   const area = h("textarea", { class: "textarea", rows: 3, placeholder: "What you see here", dataset: { key: `note:${job.id}/${take.n}`, kept: "" }, attrs: { "aria-label": "Your note" } });
+  const typed = typedKey("note", job, take);
+  area.value = (held(typed) || {}).text || "";
+  area.addEventListener("input", () => hold(typed, area.value.trim() ? { text: area.value, t: at } : null));
+  const drop = () => { letGo(typed); S.noting = null; render(); };
   const send = async () => {
     const text = area.value.trim();
     if (!text) return area.focus();
     const res = await attempt(() => api.takeNote(S.project, { job: job.id, take: take.n, text, ...(at === null ? {} : { t: at }) }));
     if (!res || !S) return undefined;
+    letGo(typed);
     S.noting = null;
     note("Your note is on the take.");
     return afterWrite(S.project);
   };
   area.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
-    if (e.key === "Escape") { e.stopPropagation(); S.noting = null; render(); }
+    if (e.key === "Escape") { e.stopPropagation(); drop(); }
   });
   return h("div", { class: "note-new" }, at === null ? null : h("div", { class: "small muted" }, `At ${mmss(at)}`), area,
-    h("div", { class: "row" }, button("Add the note", { small: true, onClick: send }), button("Cancel", { small: true, kind: "ghost", onClick: () => { S.noting = null; render(); } })));
+    h("div", { class: "row" }, button(act("note", "Add the note"), { small: true, onClick: send }), button(act("cancel"), { small: true, kind: "ghost", onClick: drop })));
 }
 
 function startNote(job, take) {
@@ -441,10 +452,11 @@ function wrongView(job, take) {
   const T = S.turning;
   const area = h("textarea", { class: "textarea", rows: 5, placeholder: "What should be different. It is carried into the next prompt.", dataset: { key: `wrong:${T.key}`, kept: "" }, attrs: { "aria-label": "In your words" } });
   area.value = area.defaultValue = T.text;
-  area.addEventListener("input", () => { T.text = area.value; });
+  const keep = () => hold(typedKey("wrong", job, take), { text: T.text, why: [...T.why] });
+  area.addEventListener("input", () => { T.text = area.value; keep(); });
   return [h("h2", {}, "What is wrong with it?"),
     h("div", { class: "wrong", attrs: { role: "group", "aria-label": "What is wrong with it" } }, S.symptoms.map((x) => h("button", { type: "button", title: x.label, dataset: { key: `w:${x.key}` }, attrs: { "aria-pressed": T.why.has(x.key) ? "true" : "false" },
-      on: { click: (e) => { if (T.why.has(x.key)) T.why.delete(x.key); else T.why.add(x.key); e.currentTarget.setAttribute("aria-pressed", String(T.why.has(x.key))); } } }, wrongWords(x.key)))),
+      on: { click: (e) => { if (T.why.has(x.key)) T.why.delete(x.key); else T.why.add(x.key); e.currentTarget.setAttribute("aria-pressed", String(T.why.has(x.key))); keep(); } } }, wrongWords(x.key)))),
     h("h2", {}, "In your words"), area];
 }
 
@@ -456,6 +468,9 @@ function turnDown(job, take) {
   render();
 }
 
+/** One press sets it aside; what is wrong with it can be said after. */
+const asideNow = (job, take) => decide(job, take, (project) => setTakeAside(project, job.id, take.n), "is set aside", [button(act("note", "Say what is wrong"), { small: true, onClick: () => { note(null); if (S) turnDown(job, take); } })]);
+
 /** Set aside with its reasons; `again`: Claude rewrites the prompt with them, shown on the run when it is done. */
 async function setAside(job, take, again) {
   const T = S.turning;
@@ -463,8 +478,9 @@ async function setAside(job, take, again) {
   const why = [...T.why];
   if (again && !text && !why.length) return void toast("Say what is wrong first: press what it is, or write it.", "error");
   const had = arr(take.notes).some((n) => n.by !== "claude" && text.includes(n.text)) && text.split("\n").length === arr(take.notes).filter((n) => n.by !== "claude").length;
-  const done = await decide(job, take, (project) => attempt(() => api.takeVerdict(project, { job: job.id, take: take.n, verdict: "reject", ...(text && !had ? { note: text } : {}), ...(why.length ? { symptoms: why } : {}) })), "is set aside");
+  const done = await decide(job, take, (project) => setTakeAside(project, job.id, take.n, had ? "" : text, why), "is set aside");
   if (!done || !S) return undefined;
+  letGo(typedKey("wrong", job, take));
   S.turning = null;
   if (!again) return render();
   const ctx = S.ctx;
@@ -482,36 +498,37 @@ const ownOther = (job) => ({ label: "Use my own video", key: "own", title: "A vi
 
 function renderBar(job, take) {
   const key = takeKey(job, take);
-  const is = verdictClass(take.verdict);
+  const is = stateOf(key);
   const turned = isTurned(key);
-  const rest = S.data.jobs.filter((j) => j.on_ladder || j.id === job.id).flatMap((j) => j.takes.map((t) => ({ job: j, take: t }))).filter((x) => verdictClass(x.take.verdict) === "pending" && !x.take.failed && takeKey(x.job, x.take) !== key);
-  const sig = JSON.stringify([key, titleOf(key), take.verdict, take.failed, turned, rest.map((x) => takeKey(x.job, x.take)), takesOfShots(S.data.jobs, job).length]);
+  const rest = S.data.jobs.filter((j) => j.on_ladder || j.id === job.id).flatMap((j) => j.takes.map((t) => ({ job: j, take: t }))).filter((x) => isIn(takeKey(x.job, x.take), "waits") && takeKey(x.job, x.take) !== key);
+  const sig = JSON.stringify([known(key), turned, rest.map((x) => takeKey(x.job, x.take)), takesOfShots(S.data.jobs, job).length]);
   if (sig === S.barSig) return;
   S.barSig = sig;
-  const run = { label: "Set up a new take", icon: "shots", title: "Opens its run, with the prompt and pictures it has now. You start it there.", href: jobHref(S.ctx, "shots", job) };
+  const run = { label: act("new", "New take"), title: "Opens its run, with the prompt and pictures it has now. You start it there.", href: jobHref(S.ctx, "shots", job) };
   if (turned) {
-    setBar({ state: is === "rejected" ? "Set aside already." : "", main: { label: "Have Claude fix the prompt", icon: "claude", title: "Claude rewrites the prompt with what you say here. You start the run.", onClick: () => setAside(job, take, true) },
-      others: [{ label: "Back", kind: "ghost", onClick: () => { S.turning = null; render(); } }, { label: "Just set it aside", onClick: () => setAside(job, take, false) }] });
+    setBar({ state: is === "aside" ? "Set aside already." : "", main: { label: act("write_ai", "Have Claude fix the prompt"), title: "Claude rewrites the prompt with what you say here. You start the run.", onClick: () => setAside(job, take, true) },
+      others: [{ label: act("cancel", "Back"), kind: "ghost", onClick: () => { letGo(typedKey("wrong", job, take)); S.turning = null; render(); } }, { label: act("save", "Save what is wrong"), onClick: () => setAside(job, take, false) }] });
     return;
   }
-  const pin = { label: S.player ? `Note at ${mmss(S.rev.t)}` : "Add a note", icon: "note", key: "note", onClick: () => startNote(job, take) };
-  const no = { label: "Not this one", icon: "reject", title: "Key: R", onClick: () => turnDown(job, take) };
-  const use = { label: "Use this take", icon: "check", title: "Key: A", onClick: () => approve(job, take) };
-  const next = rest[0] ? { label: "Next one that waits", href: takeHash(rest[0].job, rest[0].take.n), title: inWords(takeKey(rest[0].job, rest[0].take)) } : null;
-  const spec = take.failed ? { state: h("span", { class: "red" }, "It failed, so there is nothing to pick."), main: run }
-    : is === "approved" ? { state: "This is the one in the cut.", main: next || { label: "Go to the cut", href: hrefOf("cut") }, others: [pin, no] }
-      : is === "rejected" ? { state: "Set aside.", main: run, others: [next || pin, use] }
-        : is === "pending" ? { state: h("span", { class: "you" }, "Waits for you"), main: use, others: [pin, no] }
-          : { state: `${String(take.verdict)}.`, main: run, others: [next || pin, use] };
+  const pin = { label: act("note", S.player ? `Note at ${mmss(S.rev.t)}` : "Write a note"), key: "note", onClick: () => startNote(job, take) };
+  const no = { label: act("aside"), title: "Key: R", onClick: () => asideNow(job, take) };
+  const use = { label: act("use"), title: "Key: A", onClick: () => approve(job, take) };
+  const next = rest[0] ? { label: act("watch", "Next one that waits"), href: takeHash(rest[0].job, rest[0].take.n), title: inWords(takeKey(rest[0].job, rest[0].take)) } : null;
+  const state = stateSays(key);
+  const spec = is === "failed" ? { state, main: run }
+    : is === "in_cut" ? { state, main: next || { label: act("open", "Open the cut"), href: hrefOf("cut", job.scene) }, others: [pin, no] }
+      : is === "waits" ? { state, main: use, others: [pin, no] }
+        : is === "aside" ? { state, main: next || run, others: [next ? run : pin, use] }
+          : { state, main: next || use, others: next ? [use, no] : [pin, no] };
   const f = take.file;
   setBar({ ...spec, what: titleOf(key), more: [
     spec.main === run ? null : [run.label, () => S.ctx.navigate(run.href)],
-    arr(spec.others).includes(pin) ? null : ["Add a note", pin.onClick],
-    f && f.exists ? ["Ask Gemini what it sees", () => openRun(S.ctx, { kind: "review", item: key, label: titleOf(key) })] : null,
-    ["Use my own video", ownOther(job).onClick],
-    is === "rejected" ? ["Have Claude fix the prompt", () => turnDown(job, take)] : null,
-    f && f.exists && f.url ? ["Save the file", () => { const a = h("a", { href: f.url, download: f.name }); document.body.appendChild(a); a.click(); a.remove(); }] : null,
-    ["Write what worked in the take log", () => openCall(job, take)],
+    arr(spec.others).includes(pin) ? null : [act("note", "Write a note"), pin.onClick],
+    f && f.exists ? [act("check_gemini"), () => openRun(S.ctx, { kind: "review", item: key, label: titleOf(key) })] : null,
+    [act("upload", "Use my own video"), ownOther(job).onClick],
+    is === "aside" ? [act("write_ai", "Have Claude fix the prompt"), () => turnDown(job, take)] : null,
+    f && f.exists && f.url ? [act("export", "Save the file"), () => { const a = h("a", { href: f.url, download: f.name }); document.body.appendChild(a); a.click(); a.remove(); }] : null,
+    [act("note", "Write what worked in the take log"), () => openCall(job, take)],
     activityItem(S.ctx, key, titleOf(key)),
     removeItem(S.ctx, "take", key, { op: "take.remove", id: job.id, n: take.n }, jobHref(S.ctx, "pick", job), spentStays([take]))] });
   S.rev.noteBtn = [...document.querySelectorAll("#bar [data-key]")].find((x) => x.dataset.key === "bar:note") || null;
@@ -548,7 +565,7 @@ function recordedView(log) {
   if (log.win) add(dl, h("dt", {}, "Worked"), h("dd", { class: "rev-text" }, log.win));
   if (log.fail) add(dl, h("dt", {}, "Did not"), h("dd", { class: "rev-text" }, log.fail));
   if (log.verdict) add(dl, h("dt", {}, "Verdict"), h("dd", { class: "rev-text" }, log.verdict));
-  if (log.passed) add(dl, h("dt", {}, "Test"), h("dd", {}, pill("passed", "marked passed")));
+  if (log.passed) add(dl, h("dt", {}, "Test"), h("dd", {}, "Marked passed"));
   if (log.judged) add(dl, h("dt", {}, "Recorded"), h("dd", {}, fmt.date(log.judged)));
   return h("div", { class: "rev-recorded" }, dl);
 }
@@ -565,7 +582,7 @@ function openCall(job, take) {
     body: [
       h("p", { class: "muted" }, "Claude reads it before it writes the next prompt. It picks nothing."),
       field("What worked", win), field("What did not", fail)],
-    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Save to the take log", kind: "primary", onClick: async (close) => {
+    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("note", "Save to the take log"), kind: "primary", onClick: async (close) => {
       const body = { job: job.id, take: take.n };
       if (win.value.trim()) body.win = win.value.trim();
       if (fail.value.trim()) body.fail = fail.value.trim();
@@ -582,7 +599,7 @@ function openCall(job, take) {
 }
 
 /** A verdict: sent, the page redrawn, and said over the bar with its Undo. -> the server's answer, or null. */
-async function decide(job, take, ask, words) {
+async function decide(job, take, ask, words, acts = []) {
   const project = S.project;
   const ctx = S.ctx;
   if (S.deciding) return null;
@@ -596,7 +613,7 @@ async function decide(job, take, ask, words) {
   if (!res) return null;
   await afterWrite(project);
   const said = arr(res.notices).filter((x) => typeof x === "string" && x.trim()).map((x) => say(x, job.scene));
-  note([h("b", {}, `${titleOf(takeKey(job, take))} ${words}.`), said.length ? ` ${said.join(" ")}` : ""], [undoButton(ctx, res.change, () => afterWrite(project))]);
+  note([h("b", {}, `${titleOf(takeKey(job, take))} ${words}.`), said.length ? ` ${said.join(" ")}` : ""], [...acts, undoButton(ctx, res.change, () => afterWrite(project))]);
   return res;
 }
 
@@ -677,13 +694,13 @@ function buildPlayer({ takeUrl, guideUrl, fps, onTick }) {
   const duration = () => (Number.isFinite(take.duration) ? take.duration : 0);
 
   // ---- controls
-  const playBtn = button("Play", { small: true, onClick: () => toggle() });
-  const backBtn = button("Frame back", { small: true, onClick: () => step(-1) });
-  const fwdBtn = button("Frame forward", { small: true, onClick: () => step(1) });
+  const playBtn = button(act("play"), { small: true, onClick: () => toggle() });
+  const backBtn = button(act("frame_back"), { small: true, onClick: () => step(-1) });
+  const fwdBtn = button(act("frame_forward"), { small: true, onClick: () => step(1) });
   const range = h("input", { class: "rev-scrub", type: "range", min: 0, max: 0, step: "any", value: 0, attrs: { "aria-label": "Position in the take" } });
   const timeEl = h("span", { class: "rev-time mono" }, `${fmt.tc(0)} / ${fmt.tc(0)}`);
   const speedBtns = SPEEDS.map((r) => button(`${r}x`, { small: true, onClick: () => setRate(r) }));
-  const loopBtn = button("Loop: off", { small: true, onClick: () => setLoop(!take.loop) });
+  const loopBtn = button(act("loop", "Loop: off"), { small: true, onClick: () => setLoop(!take.loop) });
   const soundOptions = guide ? [["take", "The take"], ["guide", "The guide"], ["none", "None"]] : [["take", "The take"], ["none", "None"]];
   const soundBtns = soundOptions.map(([id, label]) => button(label, { small: true, onClick: () => setSound(id) }));
 
@@ -692,7 +709,7 @@ function buildPlayer({ takeUrl, guideUrl, fps, onTick }) {
     soundOptions.forEach(([id], i) => soundBtns[i].setAttribute("aria-pressed", String(id === sound)));
     loopBtn.setAttribute("aria-pressed", String(take.loop));
     loopBtn.textContent = take.loop ? "Loop: on" : "Loop: off";
-    relabel(playBtn, take.paused ? "Play" : "Pause");
+    relabel(playBtn, act(take.paused ? "play" : "pause"));
   };
 
   // ---- sync

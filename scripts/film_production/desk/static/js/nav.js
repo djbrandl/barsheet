@@ -1,12 +1,11 @@
 // The step navigation's words and addresses, shared by every page.
 // A film's address is #/p/<world>/f/<film>/<step>[/<item>]; #/p/<world> is the world page.
 
-export const STEPS = ["idea", "script", "storyboard", "assets", "shots", "pick", "cut"];
+import { PAGES } from "./schema.js";
 
-export const STEP_LABELS = {
-  film: "Film", idea: "Idea", script: "Script", storyboard: "Storyboard",
-  assets: "Assets", shots: "Runs", pick: "Pick", cut: "Cut",
-};
+/** {step: its name}, the film's own page first: the model's (schema.js). */
+export const STEP_LABELS = PAGES;
+export const STEPS = Object.keys(PAGES).slice(1);
 
 export function stepHref(world, film, step, item) {
   const w = `#/p/${encodeURIComponent(world)}`;
@@ -40,4 +39,20 @@ export const QUEUE_HREF = "#/runs";
 
 export function filmQuery(film) {
   return film ? `?film=${encodeURIComponent(film)}` : "";
+}
+
+/** The page where a need of the server's (core/standing.py) is met. */
+export function needHref(project, film, n) {
+  const at = (step, item) => stepHref(project, film, step, item);
+  const id = n.key.slice(n.key.indexOf(":") + 1);
+  switch (n.act) {
+    case "watch": { const [job, take] = id.split("/"); return `${at("pick", job)}/${take}`; }
+    case "write": return n.rung === "story" ? at("idea") : n.rung === "script" ? at("script") : n.rung === "prompt" ? at("shots", id) : at("storyboard", n.scene);
+    case "add": return n.rung === "prompt" ? at("shots", `scene:${n.scene}`) : at("storyboard", n.scene);
+    case "make": return n.rung === "stills" ? at("storyboard", n.scene) : at("assets", `rung:${n.scene}/${n.rung}`);
+    case "picture": return at("assets", n.key.replace(/^location:/, "place:"));
+    case "voice": return at("assets", `voice:${id}`);
+    case "finish": return at("cut");
+    default: return at("shots", id); // look, fetch, start: a run
+  }
 }

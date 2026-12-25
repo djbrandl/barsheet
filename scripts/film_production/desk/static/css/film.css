@@ -1,12 +1,5 @@
-/* barsheet: the lamps (fs-lamp), the film page's rows (fl-*), the worlds and films with their pictures (face*) and the
-   world page (wd-*). Pictures have square corners; colour is the lamps only. */
-
-/* ---------------------------------------------------------------- the lamps */
-.fs-lamp { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 0; flex: none; }
-.fs-lamp.you { background: var(--you); }
-.fs-lamp.ring { border: 2px solid var(--you); background: transparent; }
-.fs-lamp.machine { background: var(--machine); }
-.fs-lamp.stop { background: var(--stop); }
+/* barsheet: the film page's rows (fl-*), the worlds and films with their pictures (face*) and the
+   world page (wd-*). Pictures have square corners; colour is the marks only. */
 
 /* ---------------------------------------------------------------- the work area: the whole film */
 .fl-work { max-width: 1180px; }

@@ -4,6 +4,8 @@
 // do. After a save a form of one thing closes with a short notice (forms.js); one that stays open says so and lists what no
 // longer agrees.
 
+import { fieldOf } from "./kinds.js";
+import { sign, wordsOf } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, button, field, errorText } from "./ui.js";
 import { stepHref } from "./nav.js";
@@ -27,7 +29,7 @@ export function withoutReview(build) {
 
 /** The second button beside a Save: the same save, then the review. Null where a save has none (h() skips it). */
 export function reviewButton(label, onClick) {
-  return without ? null : button(`${label} with agent review`, { kind: "small", title: "Saves it, then Claude reads what it was made from and what was made from it, and suggests what to do", onClick });
+  return without ? null : button(sign("touches", `${wordsOf(label)} with agent review`), { kind: "small", title: "Saves it, then Claude reads what it was made from and what was made from it, and suggests what to do", onClick });
 }
 
 // The shell's starter of a review (set by main.js): (change) -> what became of it, a sentence.
@@ -150,7 +152,7 @@ export function resultView(project, res, model) {
   const affected = Array.isArray(res && res.affected) ? res.affected.filter((x) => x && typeof x === "object") : null;
   return h("div", { class: "fm-result", attrs: { role: "status" } },
     res && res.ok ? h("div", { class: "fm-sub" }, "Saved") : null,
-    saveNotices(res).map((l) => h("div", { class: "small amber" }, l)),
+    saveNotices(res).map((l) => h("div", { class: "small warn" }, l)),
     affected === null
       ? h("div", { class: "small faint" }, "The list of what no longer agrees could not be read after this save.")
       : affected.length ? affectedList(project, affected, model, "What no longer agrees") : null);
@@ -355,7 +357,9 @@ function buildControl(spec, onInput) {
  * stays in the form as an unsaved change, and res.unsaved says so: a form that closes on its save stays open then. An add
  * takes no typing while it is saved.
  */
-export function fieldForm({ project, op, fixed = {}, fields, values = {}, title, saveLabel = "Save", model, onSaved, extra, review = true }) {
+export function fieldForm({ project, op, fixed = {}, fields: given, values = {}, title, saveLabel = "Save", model, onSaved, extra, review = true }) {
+  const kind = { project: "world", ref: "library", continuity: "scene" }[op.split(".")[0]] || op.split(".")[0];
+  const fields = given.map((f) => { const x = fieldOf(kind, f.key); return { ...f, label: f.ask || x.label || f.label, /* ask: the question it is here */ hint: f.hint || x.help }; });
   let server = {};
   const rows = new Map(); // key -> {spec, ctl, problem}
   const result = h("div", { class: "fm-out" });
