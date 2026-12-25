@@ -323,6 +323,9 @@ MAX_DRAIN = 64 * 1024 * 1024
 MAX_TEXT = 400_000
 MAX_FILES = 500
 CHUNK = 256 * 1024
+# a video or sound asked for "from here on" is answered this much at a time, and the browser asks for the next piece: Firefox stops reading
+# one it has enough of and keeps its connection, and after six of those (its most for one site) no page of the desk loads any more
+PIECE = 256 * 1024
 GENERIC = "The desk could not do that. The server log has the reason."
 RESERVED = {"con", "prn", "aux", "nul", "conin$", "conout$", *(f"com{i}" for i in range(10)),
             *(f"lpt{i}" for i in range(10))}
@@ -7462,7 +7465,8 @@ def make_handler(app: App):
                     return self._send(416, b"", "text/plain", {"Content-Range": f"bytes */{size}"})
                 if m.group(1):
                     start = int(m.group(1))
-                    end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+                    last = int(m.group(2)) if m.group(2) else start + PIECE - 1 if ctype.startswith(("video/", "audio/")) else size - 1
+                    end = min(last, size - 1)
                 else:
                     start = max(size - int(m.group(2)), 0)
                 if start >= size or start > end:

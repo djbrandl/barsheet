@@ -1371,6 +1371,27 @@ def test_a_video_the_browser_stops_reading_is_let_go_without_an_error(tmp_path, 
         d.close()
 
 
+def test_a_video_is_given_in_pieces_so_a_browser_never_sits_on_its_connections(tmp_path):
+    """Firefox stops reading a long answer and keeps the connection: six of those, and no page of the desk loads any more."""
+    d = Desk(tmp_path)
+    try:
+        data = bytes(range(256)) * 4096
+        touch(d.alpha / "jobs/j_a/long.mp4", data)
+        got = b""
+        while len(got) < len(data):
+            status, body, hdrs = d.get("/media/alpha/jobs/j_a/long.mp4", headers={"Range": f"bytes={len(got)}-"})
+            assert status == 206 and 0 < len(body) <= server.PIECE
+            assert hdrs["content-range"] == f"bytes {len(got)}-{len(got) + len(body) - 1}/{len(data)}"
+            got += body
+        assert got == data
+        status, body, _ = d.get("/media/alpha/jobs/j_a/long.mp4", headers={"Range": f"bytes=0-{len(data) - 1}"})
+        assert status == 206 and body == data  # an end that is named is kept to
+        touch(d.alpha / "jobs/j_a/big.png", data)
+        assert d.get("/media/alpha/jobs/j_a/big.png", headers={"Range": "bytes=0-"})[1] == data  # a picture comes whole
+    finally:
+        d.close()
+
+
 def test_a_message_that_cannot_be_encoded_never_takes_a_slot(claude_desk):
     d = claude_desk
     status, body, _ = d.post("/api/claude", raw=b'{"project":"alpha","message":"hi \\ud800"}', ctype="application/json")
