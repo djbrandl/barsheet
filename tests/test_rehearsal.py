@@ -46,6 +46,13 @@ def test_a_pause_a_reaction_and_the_end_need_their_seconds():
     assert "All 4 shots last about as long" in said([shot(str(i), 2 * i, 2 * i + 2) for i in range(4)], [], 8)[0]
 
 
+@pytest.mark.parametrize("text, s", [
+    ("1.5 s after the door shuts", 1.5), ("after 2 s she stops, for one second", 1), ("at 3 s, 1.5 s long", 1.5), ("None.", 0), ("no pause", 0),
+    ("after 2 seconds", pace.PAUSE_S), ("no one moves for 2 s", 2), ("she waits", pace.PAUSE_S), ("", 0)])
+def test_a_pause_is_as_long_as_it_says_and_not_as_late(text, s):
+    assert pace.pause_s(text) == s
+
+
 def test_the_rehearsal_has_every_shot_at_its_time_and_a_lines_time_follows_the_shot(pdesk):
     d = pdesk
     at = lambda: d.get("/api/projects/beta/rehearsal?scene=s01")[1]  # noqa: E731
@@ -139,6 +146,57 @@ def test_a_rehearsals_take_waits_for_nobody_and_plays_in_the_rehearsal_until_it_
     assert fp.main(["take", str(L.dir), jb["id"], "1", "approve"]) in (0, None)               # used in the film after all
     _, sc = scene_of(d)
     assert rehearsals.of(sc, "j_paid") == [] and cut.on_the_cut(sc, "s01_sh010")[0]["id"] == jb["id"]
+
+
+def rehearse(d):
+    ok(d, {"op": "job.rehearse", "scene": "s01", "id": "j_paid"})
+    return rehearsals.of(scene_of(d)[1], "j_paid")
+
+
+def test_rehearsing_again_keeps_what_was_made(paid):
+    d = paid
+    jb, = rehearse(d)
+    ok(d, {"op": "job.copy", "scene": "s01", "id": jb["id"]})
+    both = [x["id"] for x in rehearsals.of(scene_of(d)[1], "j_paid")]
+    assert len(both) == 2 and [x["id"] for x in rehearse(d)] == both                       # another try at the same shots stays
+    ok(d, {"op": "job.remove", "scene": "s01", "id": both[1]})
+    # a run too long for one take of H3: a part each; the one that is there keeps its shots whichever of them is gone
+    ok(d, {"op": "shot.set", "scene": "s01", "id": "s01_sh010", "length": 9})
+    ok(d, {"op": "shot.set", "scene": "s01", "id": "s01_sh020", "length": 9})
+    ok(d, {"op": "job.set", "scene": "s01", "id": "j_paid", "duration": 18})
+    one, two = rehearse(d)
+    assert [x["shots"] for x in (one, two)] == [["s01_sh010"], ["s01_sh020"]] and one["id"] == jb["id"]
+    ok(d, {"op": "job.remove", "scene": "s01", "id": one["id"]})
+    again = {x["shots"][0]: x["id"] for x in rehearse(d)}
+    assert again["s01_sh020"] == two["id"] and again["s01_sh010"] not in (one["id"], two["id"])
+
+
+def test_a_rehearsal_goes_with_its_run_and_one_for_a_paid_model_is_none(paid):
+    d = paid
+    jb, = rehearse(d)
+    out = ok(d, {"op": "scene.copy", "sid": "s01"})
+    L = d.app.load("beta")[0]
+    new = next(sc for sc in L.data["scenes"] if sc["id"] == out["change"]["item"].split(":")[1])
+    ids = {x["id"] for x in new["jobs"]}
+    assert [x["rehearses"] in ids for x in new["jobs"] if x.get("rehearses")] == [True]
+    out = ok(d, {"op": "job.remove", "scene": "s01", "id": "j_paid"})
+    assert not {"j_paid", jb["id"]} & {x["id"] for x in scene_of(d)[1]["jobs"]} and "with 1 rehearsal" in " ".join(out["lines"])
+    n = out["change"]["n"]
+    ok(d, {"op": "change.revert", "n": n, "seen": d.get(f"/api/projects/beta/activity/preview?n={n}")[1]["seen"]})
+    assert rehearsals.of(scene_of(d)[1], "j_paid")[0]["id"] == jb["id"]
+    ok(d, {"op": "job.set", "scene": "s01", "id": jb["id"], "target": "happywan"})
+    assert rehearsals.of(scene_of(d)[1], "j_paid") == []
+
+
+def test_the_film_does_not_wait_for_a_rehearsal(paid):
+    d = paid
+    jb, = rehearse(d)
+    L, sc = scene_of(d)
+    film = L.data["films"][0]
+    quiet = [n.words for n in standing.Things(fp, L).needs(film)]
+    for state in ("failed", "going"):
+        T = standing.Things(fp, L, live={jb["id"]: (state, "")})
+        assert [n.words for n in T.needs(film)] == quiet and T.coming([sc]) == [] and T.job(sc, jb) == state
 
 
 def test_a_copied_films_rehearsal_is_of_the_copied_run(paid):

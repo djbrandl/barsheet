@@ -243,7 +243,7 @@ A job's Package has one line, "Models": what the job is aimed at, and how many p
 
 ## Shoot: a paid run rehearsed in H3
 
-"Rehearse in H3 first", on a run that costs money, makes a run beside it that films the same shots with the same pictures, small (832x480 in 16:9) and free on this PC, and Claude writes its prompt in H3's form from the paid run's words. The director starts it; 13 seconds took about 3 minutes on this PC. A run longer than H3's 15 seconds gets one rehearsal per stretch of whole shots. It is there to see how the words are read as action before the paid model reads them.
+"Rehearse in H3 first", on a run that costs money, makes a run beside it that films the same shots with the same pictures, small (832x480 in 16:9) and free on this PC, and Claude writes its prompt in H3's form from the paid run's words. The director starts it; 13 seconds took about 3 minutes on this PC. A run longer than H3's 15 seconds gets one rehearsal per stretch of whole shots. It is there to see how the words are read as action before the paid model reads them. Put on a model that costs money, it is a run like any other; removed with its run, copied with it.
 
 - Its take is watched, never picked: it is not on the cut, waits for nobody and counts as nobody's progress.
 - **Say what to change** has Claude decide whether the scene or the wording is at fault, change that, and write the next rehearsal prompt. **Take it to Run 1** has Claude bring the paid run's prompt up to what the rehearsal settled. "Use this" takes the take into the film after all; the rehearsal is then a run like any other.

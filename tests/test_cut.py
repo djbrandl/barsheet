@@ -160,7 +160,7 @@ def test_a_shot_trimmed_by_eye_plays_that_part_of_its_take_and_the_rest_closes_u
     assert cut.set_trim(sc, t, "s01_b", {"in_s": 3.5, "out_s": 5})
     assert not cut.set_trim(sc, t, "s01_b", {"in_s": 3.5, "out_s": 5})                    # the same again changes nothing
     assert plays(sc) == [(["a"], 0, 3, 0), (["b"], 3, 4.5, 3.5), (["c"], 4.5, 7.5, 6)]
-    assert cut.source_of(sc, sc["shots"], "s01_b") == (3.5, 5) and cut.by_hand(sc)
+    assert cut.source_of(sc, sc["shots"], "s01_b") == (3.5, 5) and not cut.by_hand(sc)
     cut.set_trim(sc, t, "s01_b", {"in_s": 2, "out_s": 7})                                 # longer than planned: the file has it
     assert plays(sc) == [(["a"], 0, 3, 0), (["b"], 3, 8, 2), (["c"], 8, 11, 6)]
     assert cut.arrange(sc, sc["shots"], "planned", None) and "trim" not in t and plays(sc) == [(["a", "b", "c"], 0, 9, 0)]
@@ -217,3 +217,30 @@ def test_laid_sounds_and_notes_keep_their_moment_in_the_picture():
     change(lambda: cut.arrange(sc, sc["shots"], "off", "s01_b"))
     sc["audio"][1]["at_s"] = 1                                                            # moved by hand since: it is where the director put it
     assert change(lambda: cut.arrange(sc, sc["shots"], "planned", None)) == 1 and at() == [0, 1, 6.5, 7]
+
+
+def test_a_trim_leaves_the_takes_of_shots_the_plan_no_longer_names_on_the_cut():
+    old = {"id": "j0", "shots": ["s01_old"], "takes": [take(1, "approved", [("old", 5)])]}
+    sc = scene(("j1", ["s01_a"], [take(1, "approved", [("a", 5)])]), ("j2", ["s01_c"], [take(1, "approved", [("c", 5)])]))
+    sc["jobs"].append(old)
+    sc["shots"] = [{"id": "s01_a", "range_s": [0, 5]}, {"id": "s01_c", "range_s": [10, 15]}]
+    gone = [{"id": "s01_old", "range_s": [5, 10]}]
+    laid = lambda: [(x["job"]["id"], x["start_s"], x["end_s"]) for x in cut.lay(sc, sc["shots"], gone)]  # noqa: E731
+    assert laid() == [("j1", 0, 5), ("j0", 5, 10), ("j2", 10, 15)]
+    cut.set_trim(sc, sc["jobs"][0]["takes"][0], "s01_a", {"in_s": 0, "out_s": 5, "lead_s": 0, "tail_s": 0.5})
+    assert laid() == [("j1", 0, 5), ("j0", 5, 10), ("j2", 10, 15)]
+    cut.set_trim(sc, sc["jobs"][0]["takes"][0], "s01_a", {"in_s": 0, "out_s": 3, "lead_s": 0, "tail_s": 0})
+    assert laid() == [("j1", 0, 3), ("j0", 3, 8), ("j2", 8, 13)]                             # it moves along like the plan's
+
+
+@pytest.mark.parametrize("shot, at, new", [("b", 6, {"in_s": 2, "out_s": 5}), ("a", 4.5, {"in_s": 0, "out_s": 3})])
+def test_a_sound_whose_moment_is_trimmed_off_is_back_with_it(shot, at, new):
+    sc = scene(("j1", ["s01_a"], [take(1, "approved", [("a", 5)])]), ("j2", ["s01_b"], [take(1, "approved", [("b", 5)])]))
+    sc["shots"] = [{"id": "s01_a", "range_s": [0, 5]}, {"id": "s01_b", "range_s": [5, 10]}]
+    sc["audio"] = [{"id": "a01", "kind": "voice", "at_s": at}]
+    t = sc["jobs"]["ab".index(shot)]["takes"][0]
+    for trim in (new, None):
+        was = cut.moments(sc, sc["shots"])
+        cut.set_trim(sc, t, f"s01_{shot}", trim)
+        cut.follow(sc, was, cut.moments(sc, sc["shots"]))
+    assert sc["audio"] == [{"id": "a01", "kind": "voice", "at_s": at}]

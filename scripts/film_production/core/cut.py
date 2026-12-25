@@ -110,7 +110,7 @@ def picked_take(jb: dict) -> dict | None:
 
 def shown_take(scenes: list[dict]) -> dict | None:
     """The take a film is shown by: the first scene's pick that is there, else the newest take with a video."""
-    jobs = [jb for sc in scenes for jb in sc["jobs"]]
+    jobs = [jb for sc in scenes for jb in rehearsals.runs(sc)]
     return next((t for jb in jobs if (t := picked_take(jb))), None) \
         or next((t for jb in reversed(jobs) for t in reversed(jb["takes"]) if t.get("path") and not no_video(t)), None)
 
@@ -296,8 +296,8 @@ def left_off(sc: dict, shots: list[dict]) -> set[str]:
 
 
 def by_hand(sc: dict) -> bool:
-    """Whether the director moved, left out or trimmed a shot on the cut."""
-    return bool(sc.get("cut_order") or sc.get("cut_off") or any(t.get("trim") for jb in sc["jobs"] for t in all_picked(jb)))
+    """Whether the director moved a shot on the cut or left one out."""
+    return bool(sc.get("cut_order") or sc.get("cut_off"))
 
 
 # --------------------------------------------------------------------------- trimmed: which part of its take a shot plays
@@ -341,8 +341,9 @@ def moments(sc: dict, shots: list[dict]) -> list[tuple[str, float, float, float]
 
 def follow(sc: dict, before: list[tuple[str, float, float, float]], after: list[tuple[str, float, float, float]]) -> int:
     """The laid voices and sounds keep their moment in the picture when the cut changes, and so do the notes; a song stays where it
-    is. Under a shot that is gone from the cut a thing stays where it is and keeps whose it was ("under"), so it finds its moment
-    again with the shot, unless it was moved by hand since. How many sounds moved."""
+    is. Under a shot that is gone from the cut a thing stays where it is; one whose moment is trimmed off stays in step with the
+    shot. Both keep whose they were ("under"), so they find their moment again with it, unless moved by hand since. How many
+    sounds moved."""
     now = {x[0]: x for x in after}
 
     def move(thing: dict, key: str) -> bool:
@@ -356,10 +357,11 @@ def follow(sc: dict, before: list[tuple[str, float, float, float]], after: list[
             shot, src = x[0], x[3] + t - x[1]
         else:
             return False
-        if y := now.get(shot):
+        y = now.get(shot)
+        if y:
             thing[key] = base.num(round(max(0.0, y[1] + src - y[3]), 3))
-        else:
-            thing["under"] = {"shot": shot, "src_s": base.num(round(src, 6)), "t": t}
+        if not y or not y[1] - 1e-3 <= y[1] + src - y[3] < y[2] - 1e-3:
+            thing["under"] = {"shot": shot, "src_s": base.num(round(src, 6)), "t": thing[key]}
         return thing[key] != t
 
     moved = sum(move(x, "at_s") for x in sc.get("audio") or [] if x.get("kind") != "song")
@@ -389,6 +391,22 @@ def arranged(sc: dict, shots: list[dict]) -> list[dict]:
             at += a - (a if planned is None else planned)
         out.append({**by[sid], "range_s": [base.num(round(x, 6)) for x in (at, at + long[sid])]})
         at, planned = at + long[sid], b
+    return out
+
+
+def left_over(sc: dict, shots: list[dict], older: list[dict]) -> list[dict]:
+    """The shots the plan no longer names, at their times on the cut: they move along with what stands before them, as the plan's do.
+    None once the director moved or left out a shot."""
+    if by_hand(sc):
+        return []
+    ends = sorted((p[1], r[1]) for s, x in zip(sorted((s for s in shots if range_of(s)), key=lambda s: range_of(s)[0]),
+                                               sorted((s for s in arranged(sc, shots) if range_of(s)), key=lambda s: range_of(s)[0]))
+                  if (p := range_of(s)) and (r := range_of(x)))
+    out = []
+    for s in older:
+        if r := range_of(s):
+            by = next((played - planned for planned, played in reversed(ends) if planned <= r[0] + 1e-6), 0)
+            out.append({**s, "range_s": [base.num(round(x + by, 6)) for x in r]})
     return out
 
 
@@ -439,7 +457,7 @@ def lay(sc: dict, shots: list[dict], older: list[dict] = (), carrier=on_the_cut)
     Neighbouring shots that also follow each other in the file are one piece. Where two shots share a time, the one that
     starts first has it. Shots moved or left out on the cut are laid as arranged() has them, and then alone."""
     laid, played = [], arranged(sc, shots)
-    for group in (played, () if by_hand(sc) else older):
+    for group in (played, left_over(sc, shots, list(older))):
         for (a, b), sid in sorted((r, s["id"]) for s in group if (r := range_of(s))):
             if not (got := carrier(sc, sid)):
                 continue

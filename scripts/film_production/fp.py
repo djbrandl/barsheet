@@ -4382,7 +4382,9 @@ def aim_at(job: dict, target: str) -> list[str]:
     if not kept:
         del job["kept"]
     job["target"] = target
-    return [f"prompt {sl['current'] or 'none yet'} (was {before})"] if before != sl["current"] else []
+    own_run = target != "h3" and job.pop("rehearses", None)  # for a model that costs money it is a run like any other
+    return (["a run of its own, no rehearsal"] if own_run else []) + (
+        [f"prompt {sl['current'] or 'none yet'} (was {before})"] if before != sl["current"] else [])
 
 
 def set_sent(L: Ledger, a, job: dict, how: str) -> list[str]:
@@ -4464,12 +4466,19 @@ def _rehearse_job(L: Ledger, sc: dict, job: dict) -> int:
     pieces = rehearsals.parts([(s, n) for _, s, n in timed] if len(timed) == len(job["shots"]) else [], float(job["duration_s"]), load_targets().H3_MAX_SINGLE_S)
     there, w_h = rehearsals.of(sc, job["id"]), rehearsals.size((L.data.get("format") or {}).get("aspect"))
     ids, said = [jb["id"] for x in L.data["scenes"] for jb in x["jobs"]], []
+    pieces = [(shots or list(job["shots"]), secs) for shots, secs in pieces]
+    left, found = list(there), {}
+    for close in (lambda jb, shots: set(jb["shots"]) == set(shots), lambda jb, shots: set(jb["shots"]) & set(shots)):
+        for i, (shots, _) in enumerate(pieces):  # the part that films the same shots, else one that films some of them
+            if i not in found and (jb := next((x for x in left if close(x, shots)), None)):
+                found[i] = jb
+                left.remove(jb)
     for i, (shots, secs) in enumerate(pieces):
-        new = {"shots": shots or list(job["shots"]), "duration_s": num(round(secs, 3)), "refs": rehearsals.sent(job.get("refs") or [])}
-        if i < len(there):
-            if moved := [k for k, v in new.items() if there[i].get(k) != v]:
-                there[i].update(copy.deepcopy(new))
-                said.append(f"job {there[i]['id']} set: {', '.join({'duration_s': 'duration', 'refs': 'pictures'}.get(k, k) for k in moved)} as job {job['id']}")
+        new = {"shots": shots, "duration_s": num(round(secs, 3)), "refs": rehearsals.sent(job.get("refs") or [])}
+        if jb := found.get(i):
+            if moved := [k for k, v in new.items() if jb.get(k) != v]:
+                jb.update(copy.deepcopy(new))
+                said.append(f"job {jb['id']} set: {', '.join({'duration_s': 'duration', 'refs': 'pictures'}.get(k, k) for k in moved)} as job {job['id']}")
             continue
         jid = free_id(L, ids, "j1", _taken_ids(L))
         ids.append(jid)
@@ -4478,8 +4487,8 @@ def _rehearse_job(L: Ledger, sc: dict, job: dict) -> int:
                            "h3": {**no_h3("none"), "width": w_h[0], "height": w_h[1]}, "prompt": empty_slot(),
                            "inputs": {"video": None, "images": 0, "audio": 0}, "takes": []})
         said.append(f"job {jid} added, a rehearsal of {job['id']}")
-    for extra in there[len(pieces):]:  # the run is shorter now: a part that was filmed stays to be looked at
-        if not extra["takes"]:
+    for extra in left:  # the run is shorter now: a part with a prompt or a take of its own stays to be looked at
+        if not extra["takes"] and not has_words(extra) and not any(set(extra["shots"]) == set(shots) for shots, _ in pieces):
             sc["jobs"].remove(extra)
             said.append(f"job {extra['id']} taken out: {job['id']} has no such part now")
     if said:
@@ -4986,6 +4995,8 @@ def add_take(job: dict, f: Path, L: Ledger, usd=None, request_id=None, date=None
             "target": target, "made_with": mw}
     job["takes"].append(take)
     sup = cut.decide(job["takes"], take, verdict) if verdict != "pending" else []
+    if verdict == "approved":  # used in the film: a run like any other
+        job.pop("rehearses", None)
     if note:  # a decided take's note is the director's verdict note; a pending take's is the registrar's
         add_note(take, note, t, "director" if verdict != "pending" else "claude", date)
     if r and target not in ("h3", OWN) and mw is None:
@@ -7454,7 +7465,8 @@ def cmd_look(a):
 def _current_jobs(sc: dict) -> list[dict]:
     """The scene's current jobs: those on the ladder, the open replacements and the drafts. Any other final job is history."""
     on = [jb["id"] for jb in ladder_jobs(sc)]
-    return [jb for jb in sc["jobs"] if jb["id"] in on or job_grade(jb) == "draft" or replacing(sc, jb)]
+    keep = {jb["id"] for jb in rehearsals.runs(sc) if jb["id"] in on or job_grade(jb) == "draft" or replacing(sc, jb)}
+    return [jb for jb in sc["jobs"] if (jb.get("rehearses") or jb["id"]) in keep]  # a rehearsal goes with its run
 
 
 def _taken_ids(L: Ledger) -> set[str]:

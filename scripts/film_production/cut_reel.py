@@ -153,7 +153,7 @@ def layout(L, film: dict, probe=None) -> dict:
                 name = f"take {y['take']['n']} of {y['job']['id']}"
                 out["own"].append({"scene": sid, "label": f"{name}, its own sound", "path": y["take"]["path"],
                                    "sha1": y["take"].get("sha1"), "file": f, "src_s": y["in_s"], "at_s": off + y["start_s"], "end_s": off + b, "gain_db": 0.0})
-        for sh in [*played, *(() if cut_.by_hand(sc) else older)]:
+        for sh in [*played, *cut_.left_over(sc, shots, older)]:
             s = sh["range_s"]
             on_ = [(t, min(t["end_s"], off + s[1]) - max(t["at_s"], off + s[0])) for t in laid] if s else []
             on_ = [(t, n) for t, n in on_ if n > EDGE_S]

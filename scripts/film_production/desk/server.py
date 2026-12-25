@@ -2486,7 +2486,7 @@ class App:
                                 "state": "running" if u["running"] else u["unread"]})
                 elif jb["id"] in unfetched:
                     out.append({**row, "kind": "unfetched", "what": f"{jb['id']}: a take is paid for and not here yet"})
-                elif gone or record:
+                elif (gone or record) and not jb.get("rehearses"):
                     out.append({**row, "kind": "failed", "queue": gone["id"] if gone else None,
                                 "take": {"job": jb["id"], "n": record["n"]} if record else None,
                                 "what": f"{jb['id']}: "
@@ -4379,7 +4379,7 @@ class App:
             one, said = world.scene(sc["id"]), spoken.get(sc.get("film")) or {}
             jobs, who, who_made = [], one.who, {s.id: s for s in one.shots}
             for jb in sc["jobs"]:
-                jobs.append({"id": jb["id"], "target": jb.get("target"), "grade": fp.job_grade(jb),
+                jobs.append({"id": jb["id"], "target": jb.get("target"), "rehearses": jb.get("rehearses"), "grade": fp.job_grade(jb),
                              "duration": jb.get("duration_s"), "shots": jb.get("shots") or [],
                              "route": jb.get("route"), "refs": jb.get("refs") or [], "h3": jb.get("h3"),
                              "inputs": jb.get("inputs") or {}, "by_hand": self.by_hand(reg, L, jb),

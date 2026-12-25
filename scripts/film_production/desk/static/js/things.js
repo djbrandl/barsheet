@@ -120,6 +120,10 @@ export async function rehearseRun(ctx, job) {
   const made = arr(all && all.jobs).filter((j) => j.rehearses === job.id);
   const bare = made.filter((j) => !j.prompt || !j.prompt.v);
   if (!made.length) return;
+  if (res.change && res.change.n) {
+    afterSave(ctx, { ...res, caused: [] }, `${titleOf(`job:${(bare[0] || made[0]).id}`)} films what ${inWords(`job:${job.id}`)} films, small and free.`, { after: () => ctx.navigate(jobHref(ctx, job)) });
+    carryNote();
+  }
   if (bare.length) ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: bare.map((j) => rehearseMessage(j.id, job.id, true)).join("\n\n") });
   ctx.navigate(jobHref(ctx, bare[0] || made[0]));
 }

@@ -9,7 +9,7 @@ from __future__ import annotations
 import copy
 import re
 
-from film_production.core import clock, cut
+from film_production.core import clock, cut, rehearsals
 
 
 def held_by(L, fp, at: list) -> dict[str, list]:
@@ -18,12 +18,12 @@ def held_by(L, fp, at: list) -> dict[str, list]:
     return {key: [x["id"] for x in L.data.get(key) or [] if on(x)] for key in ("flags", "reports")}
 
 
-def remove(fp, L, what: str, ident: str, sc: dict, at: list, jobs: list[dict], ids: list[str], take_out) -> int:
+def remove(fp, L, what: str, ident: str, sc: dict, at: list, jobs: list[dict], ids: list[str], take_out, also: list[list] = ()) -> int:
     """take_out(data, scene): takes it out of a copy of the ledger. jobs: the runs it holds, with the takes that go. ids: what
-    is not given again, since an undo brings it back."""
+    is not given again, since an undo brings it back. also: where else in the ledger something goes with it."""
     if going := fp.run_going(L, [at], {jb["id"] for jb in jobs if what != "take"}):
         raise fp.refusal(f"A run is going ({going}). Remove this when it has ended.")
-    held, data = held_by(L, fp, at), copy.deepcopy(L.data)
+    held, data = {k: [x for p in (at, *also) for x in held_by(L, fp, p)[k]] for k in ("flags", "reports")}, copy.deepcopy(L.data)
     take_out(data, next(x for x in data["scenes"] if x["id"] == sc["id"]))
     for key, gone in held.items():
         if gone:
@@ -38,7 +38,7 @@ def remove(fp, L, what: str, ident: str, sc: dict, at: list, jobs: list[dict], i
     if new := [said for key, said in fp.ledger_problems(L, data).items() if key not in there]:
         raise fp.refusal(f"This cannot be removed as things stand: {new[0]}", " | ".join(new[1:6]) or None)
     L.data = data
-    n = [(len(jobs) if what == "scene" else 0, "job"), (takes if what != "take" else 0, "take"), (len(held["flags"]), "flag"),
+    n = [(len(jobs) if what == "scene" else 0, "job"), (len(jobs) - 1 if what == "job" else 0, "rehearsal"), (takes if what != "take" else 0, "take"), (len(held["flags"]), "flag"),
          (len(held["reports"]), "report")]
     with_ = [f"{k} {w}{'' if k == 1 else 's'}" for k, w in n if k]
     said = f"{what} {ident} removed" + (f" with {', '.join(with_)}" if with_ else "")
@@ -68,9 +68,13 @@ def remove_shot(fp, L, sc: dict, shot: dict) -> int:
 
 
 def remove_job(fp, L, sc: dict, job: dict) -> int:
+    """With its rehearsals: without the run there is nothing they are of."""
+    jobs = [job, *rehearsals.of(sc, job["id"])]
+    ids, at = [x["id"] for x in jobs], ["scenes", sc["id"], "jobs"]
+
     def out(data, scene):
-        scene["jobs"] = [x for x in scene["jobs"] if x["id"] != job["id"]]
-    return remove(fp, L, "job", job["id"], sc, ["scenes", sc["id"], "jobs", job["id"]], [job], [job["id"]], out)
+        scene["jobs"] = [x for x in scene["jobs"] if x["id"] not in ids]
+    return remove(fp, L, "job", job["id"], sc, [*at, job["id"]], jobs, ids, out, [[*at, x] for x in ids[1:]])
 
 
 def remove_take(fp, L, sc: dict, job: dict, take: dict) -> int:

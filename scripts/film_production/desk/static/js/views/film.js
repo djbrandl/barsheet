@@ -338,7 +338,7 @@ function sceneTable(L) {
   const cell = (words, href) => h("td", {}, words ? h("a", { href }, words) : h("span", { class: "faint" }, "none"));
   const board = new Map(arr(L.film.board && L.film.board.scenes).map((s) => [s.id || s.sid, s]));
   const rows = arr(d.scenes).map((s) => {
-    const jobs = arr(s.jobs);
+    const jobs = arr(s.jobs).filter((j) => !j.rehearses);
     const takes = jobs.flatMap((j) => arr(j.takes).map((t) => `take:${j.id}/${t.n}`));
     const here = board.get(s.id) || {};
     const last = takes.findLast((k) => isIn(k, "waits")) || takes.find((k) => isIn(k, "in_cut")) || takes[takes.length - 1];

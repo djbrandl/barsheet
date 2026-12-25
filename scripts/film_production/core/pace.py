@@ -12,6 +12,8 @@ _WORDS = {"a": 1.0, "an": 1.0, "one": 1.0, "two": 2.0, "three": 3.0, "four": 4.0
 _N = r"\d+(?:[.,]\d+)?|\.\d+"
 _LENGTH = re.compile(rf"\b(?:(?P<half>half(?: of)?(?: an?)?|(?:a|one) half(?: of)?(?: an?)?)|(?P<w>{'|'.join(_WORDS)})(?P<and> and a half)?(?: (?:full|whole|long))?"
                      rf")(?:-| )seconds?\b|(?<![\w.:])(?P<n>{_N})(?:\s*-\s*|\s*)(?:s|secs?|seconds?)\b", re.I)
+_WHERE = re.compile(r"\b(?:at|after|before|from|until|by)(?: the| about| around| roughly)?\s*$", re.I)
+_NONE = re.compile(r"\W*(?:none|no|no pause|n/a|without)\W*", re.I)
 # words by which a prompt shows that nothing moves on
 STILL = re.compile(r"\b(?:hold(?:s|ing)?|still(?:ness)?|paus(?:e|es|ing)|beats?|silen(?:t|ce)|quiet|waits?|waiting|breaths?|breathes?|motionless|fr(?:eezes?|ozen)|"
                    r"stops?|(?:nothing|no one|nobody|neither) moves|lingers?|unmoving|for (?:about |almost )?[\w.,-]+(?: (?:and a|a) half| of an?)? ?s(?:ec(?:ond)?s?)?)\b", re.I)
@@ -19,19 +21,21 @@ STILL = re.compile(r"\b(?:hold(?:s|ing)?|still(?:ness)?|paus(?:e|es|ing)|beats?|
 
 def seconds(text: str | None) -> float | None:
     """The first length a text gives, in seconds: "1.5 s", "two seconds", "half a second", "one and a half seconds"."""
-    if not (m := _LENGTH.search(text or "")):
-        return None
+    return _value(m) if (m := _LENGTH.search(text or "")) else None
+
+
+def _value(m: re.Match) -> float:
     if m["n"]:
         return float(m["n"].replace(",", "."))
     return 0.5 if m["half"] else _WORDS[m["w"].lower()] + (0.5 if m["and"] else 0)
 
 
 def pause_s(text: str | None) -> float:
-    """How long a shot holds still by its pause; 0 for none."""
-    if not (text or "").strip():
+    """How long a shot holds still by its pause; 0 for none. "At 3 s" and "after 2 seconds" say where it falls, not how long it is."""
+    text = (text or "").strip()
+    if not text or _NONE.fullmatch(text):
         return 0.0
-    n = seconds(text)
-    return PAUSE_S if n is None else n
+    return next((_value(m) for m in _LENGTH.finditer(text) if not _WHERE.search(text[:m.start()])), PAUSE_S)
 
 
 def line_s(text: str | None) -> float:

@@ -94,9 +94,13 @@ export function trimmer(opts) {
     clearTimeout(timer);
     timer = 0;
     if (!now || same(v, now.trim)) return null;
-    const [value, k] = [{ ...v }, last];
+    const [value, k, on, was] = [{ ...v }, last, now, now.trim];
     now.trim = value; // what is saved is not saved again
-    return opts.save(value, k, now.shot);
+    return Promise.resolve(opts.save(value, k, now.shot)).then((ok) => {
+      if (ok !== false || now !== on || on.trim !== value) return;
+      on.trim = was; // it was not saved: the trimmer shows what plays
+      if (!held && !timer) { v = { ...was }; paint(); }
+    });
   }
 
   /** The frame to look at while a handle moves: the last one that plays, at an end. */

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
-from . import cut, kinds, names
+from . import cut, kinds, names, rehearsals
 
 LIVE = ("going", "no_answer", "unfetched", "failed", "queued")
 GOING = ("going", "no_answer", "unfetched", "failed")  # one that is lined up is begun by nobody but the director
@@ -176,7 +176,7 @@ class Things:
         need = next((n for n in self.needs_of(sc) if not n.passed), None)
         if need and need.act in ("watch", "look", "fetch"):
             return "failed" if need.act == "look" and any(f"job:{jb['id']}" == need.key and self.job(sc, jb) == "failed" for jb in sc["jobs"]) else "waits"
-        if any(self.now(jb["id"]) == "going" for jb in sc["jobs"]):
+        if any(self.now(jb["id"]) == "going" for jb in rehearsals.runs(sc)):
             return "going"
         if need is None:
             return "in_cut" if sc["jobs"] else "open"
@@ -191,7 +191,7 @@ class Things:
                 for t in reversed(self.waits(sc, jb)):
                     key = f"take:{jb['id']}/{t.get('n')}"
                     out.append(Need("take", "watch", key, f"{self.call(key)} waits for you", **at))
-            for jb in sc["jobs"]:
+            for jb in rehearsals.runs(sc):  # a rehearsal that failed is said on its own page: the film does not wait for it
                 state, why = self.live.get(jb["id"]) or (None, "")
                 if state is None and jb["takes"] and self.take(sc, jb, jb["takes"][-1]) == "failed":
                     state = "failed"
@@ -212,7 +212,7 @@ class Things:
         fp, out = self.fp, []
         key = f"scene:{sc['id']}"
         jobs, open_ = fp.ladder_jobs(sc), self.open_shots(sc)
-        begun = any(cut.videos(jb) for jb in sc["jobs"])  # the scene is past its preparation
+        begun = any(cut.videos(jb) for jb in rehearsals.runs(sc))  # the scene is past its preparation
         has = lambda rung: fp.in_use(fp.slot("scene", sc, rung))  # noqa: E731
 
         def need(rung, act, about, words, why="", passed=False):
@@ -261,7 +261,7 @@ class Things:
 
     def coming(self, scenes: list[dict]) -> list[str]:
         """The runs that are being made: they stand between the scenes and the end, and nobody has to do a thing."""
-        return [jb["id"] for sc in scenes for jb in sc["jobs"] if self.now(jb["id"]) == "going"]
+        return [jb["id"] for sc in scenes for jb in rehearsals.runs(sc) if self.now(jb["id"]) == "going"]
 
     def voices(self, scenes: list[dict]) -> list[Need]:
         """Who speaks and is heard nowhere yet: missing, and never what comes next."""

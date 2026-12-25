@@ -847,9 +847,9 @@ export function openJobAdd(ctx, scene, onAdded, only) {
     build: (data, again, close, added) => {
       const at = { scene: scene || (arr(data.model.scenes)[0] || {}).sid || "", target: "", shots: [], out: new Set() };
       const sc = () => sceneOf(data, at.scene);
-      const free = () => { const made = arr(sc() && sc().jobs).flatMap((j) => arr(j.shots)); const all = arr(sc() && sc().shots).map((x) => x.id), left = all.filter((x) => !made.includes(x)); return left.length ? left : all; };
+      const free = () => { const made = arr(sc() && sc().jobs).filter((j) => !j.rehearses).flatMap((j) => arr(j.shots)); const all = arr(sc() && sc().shots).map((x) => x.id), left = all.filter((x) => !made.includes(x)); return left.length ? left : all; };
       // the model of the last run of this scene, or of the film; a film with no run yet begins with the free one
-      at.target = [...arr(data.model.scenes).flatMap((s) => arr(s.jobs)), ...arr(sc() && sc().jobs)].map((j) => j.target).filter((t) => t && t !== "own").pop() || "h3";
+      at.target = [...arr(data.model.scenes).flatMap((s) => arr(s.jobs)), ...arr(sc() && sc().jobs)].filter((j) => !j.rehearses).map((j) => j.target).filter((t) => t && t !== "own").pop() || "h3";
       const shotBox = h("div", { class: "fm-checks", attrs: { role: "group", "aria-label": "Shots" } });
       const pictureBox = h("div", { attrs: { role: "group", "aria-label": "Pictures it sends" } });
       const key = (p) => `${p.what}:${p.name}`;

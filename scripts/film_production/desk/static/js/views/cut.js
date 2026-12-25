@@ -1150,10 +1150,11 @@ async function saveTrim(mine, v, k, shot) {
   const at = k === "out" ? (s) => s.end - 1 / mine.D.fps : (s) => s.start;
   const how = k === "lead" ? { lead: v.lead } : k === "tail" ? { tail: v.tail } : { from: v.in, to: v.out, lead: v.lead, tail: v.tail };
   const sound = k === "lead" || k === "tail";
-  await arrange(mine, { step: "trim", shot, ...how }, sound ? "Its sound is trimmed." : "It is trimmed.", sound);
-  if (T !== mine || mine.trim.busy()) return;
+  if (!await arrange(mine, { step: "trim", shot, ...how }, sound ? "Its sound is trimmed." : "It is trimmed.", sound)) return false;
+  if (T !== mine || mine.trim.busy()) return true;
   const s = mine.D.shots.find((y) => y.id === shot);
   if (s && !mine.eng.playing) seek(mine, at(s));
+  return true;
 }
 
 /** The chosen thing as the cut has it: {kind, id, x}, or null. */
@@ -1274,10 +1275,11 @@ async function dropSound(mine, a) {
 /** One change of what the cut plays of its shots, with its Undo. Voices and sounds keep their moment in the picture; the song stays. */
 async function arrange(mine, how, said, still = false) {
   const res = await attempt(() => api.set(mine.project, { op: "scene.cut", sid: mine.D.scene.id, ...how }));
-  if (!res) return;
+  if (!res) return false;
   if (T === mine && how.step === "off") mine.selected = null;
   afterSave(mine.ctx, res, `${said}${still || !mine.D.audio.some((a) => a.kind !== "song") ? "" : how.step === "off" ? " Sounds laid under it stay." : " The sounds under the picture keep their moment."}`, { after: () => afterWrite(mine, mine.project) });
   await afterWrite(mine, mine.project);
+  return true;
 }
 
 /** The film's song laid by hand on this scene alone: the other scenes keep the film's. */
