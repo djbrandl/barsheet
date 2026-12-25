@@ -268,7 +268,7 @@ export const STATES = {
    "mark": "ready"
   },
   "none_picked": {
-   "words": "no take picked",
+   "words": "no take in the cut",
    "mark": "ready"
   },
   "ready": {
@@ -294,7 +294,7 @@ export const STATES = {
    "mark": "done"
   },
   "not_shown": {
-   "words": "picked, not in the cut",
+   "words": "used, but another shows",
    "mark": "off"
   },
   "was_in_cut": {
@@ -310,7 +310,7 @@ export const STATES = {
    "mark": "you"
   },
   "not_picked": {
-   "words": "not picked",
+   "words": "not used",
    "mark": "off"
   }
  },
@@ -411,15 +411,114 @@ export const STATES = {
   }
  }
 };
+export const LINKS = {
+ "story": {
+  "film": "Written from",
+  "script": "Became"
+ },
+ "script": {
+  "story": "Written from",
+  "scene": "Became"
+ },
+ "song": {
+  "film": "Heard in"
+ },
+ "scene": {
+  "script": "Written from",
+  "shot": "Made of",
+  "job": "Filmed by",
+  "take": "Plays",
+  "audio": "Sounds",
+  "cut": "Plays in"
+ },
+ "shot": {
+  "scene": "Belongs to",
+  "beat": "Shows",
+  "job": "Filmed by",
+  "take": "Seen in"
+ },
+ "job": {
+  "scene": "Belongs to",
+  "shot": "Films",
+  "cast": "Shows"
+ },
+ "take": {
+  "job": "Made by",
+  "shot": "Shows",
+  "library": "Was sent",
+  "cut": "Plays in"
+ },
+ "cast": {
+  "shot": "Seen in",
+  "job": "Sent by",
+  "take": "Made into",
+  "style": "Drawn in",
+  "world": "Belongs to"
+ },
+ "library": {
+  "cast": "Shows",
+  "job": "Sent by"
+ },
+ "voice": {
+  "cast": "Voice of",
+  "line": "Speaks"
+ },
+ "audio": {
+  "line": "Comes from",
+  "song": "Comes from"
+ }
+};
 export const PAGES = {
  "film": "Film",
  "idea": "Idea",
  "script": "Script",
  "storyboard": "Storyboard",
  "assets": "Assets",
- "shots": "Runs",
- "pick": "Pick",
+ "shoot": "Shoot",
  "cut": "Cut"
+};
+export const WAS_STEP = {
+ "shots": "shoot",
+ "pick": "shoot"
+};
+export const RUNG_STEP = {
+ "story": "idea",
+ "song": "idea",
+ "script": "script",
+ "beats": "storyboard",
+ "plan": "storyboard",
+ "stills": "storyboard",
+ "board": "storyboard",
+ "previs": "assets",
+ "blockout": "assets",
+ "refs": "assets",
+ "paint": "assets",
+ "prompt": "shoot",
+ "draft": "shoot",
+ "final": "shoot",
+ "take": "shoot",
+ "finish": "cut"
+};
+export const KIND_STEP = {
+ "story": "idea",
+ "song": "idea",
+ "script": "script",
+ "line": "script",
+ "scene": "storyboard",
+ "beat": "storyboard",
+ "shot": "storyboard",
+ "cast": "assets",
+ "location": "assets",
+ "voice": "assets",
+ "library": "assets",
+ "ref": "assets",
+ "look": "assets",
+ "style": "assets",
+ "lock": "assets",
+ "job": "shoot",
+ "take": "shoot",
+ "timeline": "cut",
+ "audio": "cut"
 };
 export const STEP_STATES = {
  "done": {
@@ -458,7 +557,7 @@ export const ACTS = {
  },
  "use": {
   "words": "Use this",
-  "icon": "pick"
+  "icon": "use"
  },
  "aside": {
   "words": "Set aside",
@@ -1191,6 +1290,9 @@ export const FIELDS = {
   }
  },
  "library": {
+  "name": {
+   "label": "Name"
+  },
   "about": {
    "label": "About",
    "help": "What it shows"

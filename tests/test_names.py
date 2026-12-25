@@ -35,7 +35,7 @@ def test_everything_has_its_place_and_a_name():
     assert [said[f"take:j1/{n}"] for n in (1, 2, 3)] == ["Take 1 of Run 1. The whole scene", "Take 2 of Run 1. The whole scene", "Take 3 of Run 1. The one"]
     assert said["line:s01/l01"] == "Line 1. Let's begin"
     assert (said["audio:s01/a01"], said["audio:s01/a02"]) == ("hum_v2", "Voice: Let's begin")
-    assert (said["library:r1"], said["library:r2"], said["library:r3"]) == ("Ann's picture", "Ann's picture, 2", "the hall")
+    assert (said["library:r1"], said["library:r2"], said["library:r3"]) == ("Ann's picture 1", "Ann's picture 2", "the hall")
     assert said["lock:K1"] == "Ann look"
     assert names.call(b, "job:gone") == "gone"
 
@@ -99,3 +99,14 @@ def test_shots_come_go_grow_and_change_places_and_the_rest_moves_along(tmp_path,
     assert not run("shot", p, "s01", "set", ids["a"], "--step", "earlier")
     assert run("shot", p, "s01", "remove", ids["a"])
     assert scene()[0] == {"d": [0, 2], "c": [2, 4], "b": [4, 7]} and ids["a"] not in scene()[2]
+
+
+def test_a_picture_takes_the_name_the_director_gives_it(tmp_path):
+    p = str(tmp_path / "w")
+    for args in (["init", p, "--title", "W"], ["ref", p, "want", "--kind", "image", "--about", "a mill"], ["ref", p, "want", "--kind", "image", "--about", "a mill"]):
+        assert fp.main(args) in (0, None)
+    said = lambda: {k: (x["name"], x["own"]) for k, x in names.book(fp.Ledger(p).load().data).items() if k.startswith("library:")}  # noqa: E731
+    assert said() == {"library:r001": ("A mill 1", False), "library:r002": ("A mill 2", False)}
+    assert fp.main(["ref", p, "set", "r001", "--name", "The mill at dusk"]) in (0, None)
+    assert said() == {"library:r001": ("The mill at dusk", True), "library:r002": ("A mill", False)}
+    assert fp.main(["ref", p, "set", "r001", "--name", ""]) in (0, None) and not said()["library:r001"][1]

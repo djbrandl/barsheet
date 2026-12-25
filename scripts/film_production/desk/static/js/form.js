@@ -86,10 +86,10 @@ export function itemHref(project, key, model, film = null) {
       return sc ? `${to(filmOf(sc), "storyboard", sc.sid)}/${enc(id)}` : to(here, "storyboard");
     }
     case "job":
-      return to(filmOf(sceneOfJob(id)), "shots", id);
+      return to(filmOf(sceneOfJob(id)), "shoot", id);
     case "take": {
       const [jid, n] = id.split("/");
-      const href = to(filmOf(sceneOfJob(jid)), "pick", jid);
+      const href = to(filmOf(sceneOfJob(jid)), "shoot", jid);
       return n ? `${href}/${enc(n)}` : href;
     }
     case "timeline":

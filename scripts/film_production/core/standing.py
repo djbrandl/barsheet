@@ -275,11 +275,13 @@ class Things:
         return list(out.values())
 
     def texts(self, film: dict) -> list[Need]:
-        """The idea and the script; passed once a scene is begun without them."""
+        """The idea and the script; passed once what comes after them is there without them."""
         fp = self.fp
         begun = any(fp.in_use(fp.slot("scene", sc, "beats")) or sc["shots"] or sc["jobs"] for sc in fp.film_scenes(self.data, film))
-        return [Need(kind, "write", f"film:{film['id']}", f"The film has no {word} yet", film=film["id"], passed=begun)
-                for kind, word in (("story", "idea"), ("script", "script")) if not fp.slot("film", film, kind)["versions"]]
+        there = {kind: bool(fp.in_use(fp.slot("film", film, kind))) for kind in ("story", "script")}
+        past = {"story": begun or there["script"], "script": begun}  # what is written from it is there
+        return [Need(kind, "write", f"film:{film['id']}", f"The film has no {word} yet", film=film["id"], passed=past[kind])
+                for kind, word in (("story", "idea"), ("script", "script")) if not there[kind]]
 
     def drafts(self, film: dict) -> int:
         """How many of the takes on the film's cut were made as drafts."""
@@ -327,7 +329,7 @@ class Things:
         """A need as the pages have it, with the step it belongs to."""
         return None if n is None else {**asdict(n), "step": self.fp.step_key(self.fp.step(n.rung))}
 
-    # ------------------------------------------------------------------------- the seven steps
+    # ------------------------------------------------------------------------- the six steps
     def steps(self, film: dict) -> dict[str, str]:
         """{step: done | current | open | skipped | ahead}. done: nothing of it is missing. open: begun, and something is. skipped: the
         film went on without it."""

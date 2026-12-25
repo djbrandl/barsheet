@@ -8,7 +8,7 @@
 // selection is film/<job:jid | scene:sid>). The older addresses (text, refs, story, takes, timeline, editor, film)
 // are sent on to their new homes.
 
-import { STEP_STATES } from "./schema.js";
+import { STEP_STATES, WAS_STEP } from "./schema.js";
 import { namePaid } from "./words.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, toast, errorText, button, closeOverlays, overlayOpen, openFile } from "./ui.js";
@@ -32,8 +32,7 @@ import idea from "./views/idea.js";
 import script from "./views/script.js";
 import storyboard from "./views/storyboard.js";
 import assets from "./views/assets.js";
-import shots from "./views/shots.js";
-import pick from "./views/pick.js";
+import shoot from "./views/shoot.js";
 import cut from "./views/cut.js";
 import { mountPanel, PLATFORM_SPACE } from "./claude.js";
 import { readFilm } from "./filmdata.js";
@@ -50,8 +49,7 @@ const PAGES = {
   script: { view: script, focus: "the script and its spoken lines" },
   storyboard: { view: storyboard, focus: "the storyboard" },
   assets: { view: assets, focus: "the assets" },
-  shots: { view: shots, focus: "the runs" },
-  pick: { view: pick, focus: "the takes to pick from" },
+  shoot: { view: shoot, focus: "the runs and their takes" },
   cut: { view: cut, focus: "the cut" },
 };
 const DOCK_KEY = "film-desk.dock";
@@ -80,7 +78,7 @@ const state = {
   focus: null,
   run: false, // a render is going for the open world (from the rev poll)
   still: false, // and what it makes is a picture for the library, not a take
-  take: null, // the take Pick shows: {job, n}
+  take: null, // the take Shoot shows: {job, n}
   earlier: false, // the scene view shows the runs that newer ones took over from
 };
 let panel = null;
@@ -114,6 +112,7 @@ function parseHash() {
   if (!parts[3]) return { project, legacy: { tab: "enter", params: [] } };
   const step = parts[4] || "";
   if (step === "film") return { project, legacy: { tab: "film", params: parts.slice(5), film: parts[3] } }; // one piece of the film, as older links name it
+  if (WAS_STEP[step]) return { project, legacy: { tab: WAS_STEP[step], params: parts.slice(5), film: parts[3] } }; // a step by the name it had
   if (step && !STEPS.includes(step)) return { project, legacy: { tab: "unknown", params: [], film: parts[3] } };
   return { project, film: parts[3], tab: step, params: parts.slice(5) };
 }
@@ -170,10 +169,12 @@ async function legacyTarget(project, { tab, params, film: named }) {
       const fid = params[0] ? ofScene(params[0]) : null;
       return fid ? stepHref(project, fid, "storyboard", params[0]) + (params[1] ? `/${enc(params[1])}` : "") : fallback("storyboard");
     }
+    case "shoot": // a run, a take of it, or a place: as it was said
+      return fallback("shoot") + params.map((x) => `/${enc(x)}`).join("");
     case "takes": {
       const fid = params[0] ? ofJob(params[0]) : null;
-      if (!fid) return fallback("shots");
-      return params[1] ? `${stepHref(project, fid, "pick", params[0])}/${enc(params[1])}` : stepHref(project, fid, "shots", params[0]);
+      if (!fid) return fallback("shoot");
+      return params[1] ? `${stepHref(project, fid, "shoot", params[0])}/${enc(params[1])}` : stepHref(project, fid, "shoot", params[0]);
     }
     case "timeline": {
       const fid = params[0] ? ofScene(params[0]) : null;
@@ -324,7 +325,7 @@ async function route() {
       stand(r.project, r.film, at);
       if (at.shot && r.tab === "storyboard") state.params = [at.scene, at.shot];
     }
-    else if (!here().scene && !["shots", "pick"].includes(r.tab) && sceneRows().length) stand(r.project, r.film, { scene: sceneRows()[0].id }); // the first scene is the one a page opens on
+    else if (!here().scene && r.tab !== "shoot" && sceneRows().length) stand(r.project, r.film, { scene: sceneRows()[0].id }); // the first scene is the one a page opens on
     else if (!r.params.length) state.params = [itemAt(r.tab, placeIn(r.project, r.film))].filter(Boolean); // no place named: where they stood
   }
   state.take = null;
@@ -395,7 +396,7 @@ function defaultFocus() {
 function setFocus(focus) {
   let f = focus;
   if (f && f.label && state.film && state.tab && state.project) see(state.project, state.film, location.hash, `${STEP_LABELS[state.tab]}: ${say(f.label).replace(/^the (?=Run|Scene|Shot)/, "")}`);
-  if (f && f.job && (state.tab === "shots" || state.tab === "pick")) shown(f);
+  if (f && f.job && state.tab === "shoot") shown(f);
   const ff = filmFacts();
   if (f && ff && typeof f.label === "string") {
     const step = state.tab ? STEP_LABELS[state.tab] : "Film";
@@ -739,7 +740,7 @@ function settingsMenu() {
 /** The way to what needs the director, on every page, with how much there is in every world. */
 function waitingLink() {
   const n = ((state.projects && state.projects.projects) || []).reduce((sum, p) => sum + (p.waiting || 0), 0);
-  return h("a", { class: "top-platform top-waiting", href: "#/waiting", title: "Takes to pick, runs that failed, and what fell behind a change", attrs: { "aria-label": n ? `For you: ${n}` : "For you", ...(state.tab === "waiting" ? { "aria-current": "page" } : {}) } },
+  return h("a", { class: "top-platform top-waiting", href: "#/waiting", title: "Takes that wait for you, runs that failed, and what fell behind a change", attrs: { "aria-label": n ? `For you: ${n}` : "For you", ...(state.tab === "waiting" ? { "aria-current": "page" } : {}) } },
     icon("bell"), "For you", n ? h("b", { attrs: { "aria-hidden": "true" } }, String(n)) : null);
 }
 
@@ -788,7 +789,7 @@ function renderTop() {
 }
 
 // ----------------------------------------------------------------------------- the place in the film
-const IN_SCENE = ["storyboard", "shots", "pick", "cut"]; // the steps that look at one scene
+const IN_SCENE = ["storyboard", "shoot", "cut"]; // the steps that look at one scene
 const sceneRows = () => (state.data && Array.isArray(state.data.scenes) ? state.data.scenes : []);
 const here = () => placeIn(state.project, state.film);
 
@@ -800,13 +801,13 @@ function moveTo(at) {
   renderHead();
 }
 
-/** Runs and Pick say which job, and which take, they show: the place follows when the address left it open. */
+/** Shoot says which job, and which take, it shows: the place follows when the address left it open. */
 function shown({ job, take }) {
   const was = here();
   const n = take === undefined ? null : take;
   if (was.job === job && (state.take ? state.take.job === job && state.take.n === n : n === null)) return;
   state.take = n === null ? null : { job, n };
-  const at = was.job === job ? was : placeOf("shots", [job], sceneRows(), was);
+  const at = was.job === job ? was : placeOf("shoot", [job], sceneRows(), was);
   if (at) moveTo(at);
 }
 
@@ -821,7 +822,7 @@ function buildScene(F) {
   const at = here();
   const jobs = ((F.takes && F.takes.jobs) || []).filter((j) => j.scene === scene.id);
   const go = (step, item) => navigate(stepHref(name, fid, step, item));
-  const addJob = (shotIds) => openJobAdd(ctx(), scene.id, (jid) => go("shots", jid), shotIds);
+  const addJob = (shotIds) => openJobAdd(ctx(), scene.id, (jid) => go("shoot", jid), shotIds);
   // the runs a newer one took over from are out of sight, but not the one that is open, nor while the newer one has no take
   const keep = jobs.some((j) => (j.on_ladder ? !(j.takes || []).length : j.id === at.job));
   return sceneView({
@@ -835,10 +836,10 @@ function buildScene(F) {
     },
     onJob: (j) => {
       stand(name, fid, { scene: scene.id, job: j.id });
-      go("shots", j.id);
+      go("shoot", j.id);
     },
     onAddScene: () => openSceneAdd(ctx(), (sid) => go("storyboard", sid)),
-    onTake: (j, n) => navigate(`${stepHref(name, fid, "pick", j.id)}/${n}`),
+    onTake: (j, n) => navigate(`${stepHref(name, fid, "shoot", j.id)}/${n}`),
     onNoShot: (g) => addShot(ctx(), scene, g),
     onBeatShot: (n) => addShot(ctx(), scene, {}, n),
     // one more at the end of each row: after what is chosen in it, else the last
@@ -857,7 +858,7 @@ function buildScene(F) {
 // ----------------------------------------------------------------------------- the scene's rows under the top bar
 let headSeq = 0;
 
-/** Storyboard, Runs and Pick stand under the open scene's rows. Cut draws those itself, on its own clock, and has the
+/** Storyboard and Shoot stand under the open scene's rows. Cut draws those itself, on its own clock, and has the
     scenes to choose from when there are more than one. The steps that look at the whole film have nothing here. */
 async function renderHead(fresh = false) {
   const name = state.project;
@@ -892,9 +893,9 @@ function panelShown() {
   return !!state.space && (narrow.matches ? on.contains("sheet-open") : !on.contains("dock-closed"));
 }
 
-// Pick and Cut are for looking: the picture has the room there, and the conversation is a press away. Each sort of page keeps
+// Shoot and Cut are for looking: the picture has the room there, and the conversation is a press away. Each sort of page keeps
 // its own choice.
-const looking = () => ["pick", "cut"].includes(state.tab);
+const looking = () => ["shoot", "cut"].includes(state.tab);
 const dockKey = () => (looking() ? `${DOCK_KEY}.look` : DOCK_KEY);
 function foldDock() {
   if (els.dock.contains(document.activeElement)) return; // they are writing in it
@@ -1021,7 +1022,7 @@ async function start() {
     return;
   }
   mountDockEdge();
-  panel = mountPanel(els.dock, { health: state.health, onTurnDone, refreshThreads, threads: threadList, setDock, panelShown, navMark, follow: followTo, changed, turnBegan: () => { if (state.tab === "shots") updateView(); }, viewCtx: () => ctx(), buildEnded: () => { updateView(); } });
+  panel = mountPanel(els.dock, { health: state.health, onTurnDone, refreshThreads, threads: threadList, setDock, panelShown, navMark, follow: followTo, changed, turnBegan: () => { if (state.tab === "shoot") updateView(); }, viewCtx: () => ctx(), buildEnded: () => { updateView(); } });
   setReviewStarter((change) => panel.review({ change })); // a save pressed with "agent review"
   bindKeys({ root: els.main, dock: els.dock, view: () => state.view, jump });
   // one key to the composer: "/" outside a field, or Ctrl+/ anywhere

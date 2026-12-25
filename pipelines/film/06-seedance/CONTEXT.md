@@ -1,4 +1,4 @@
-# Runs, Pick, Cut: Seedance prompt, take, finish
+# Shoot, Cut: Seedance prompt, take, finish
 
 The prompt is written from the blockout hand-off sheet and the locked sheets, in one grammar. Every paid run needs my go for that spend, after I have seen the prompt and the price line.
 

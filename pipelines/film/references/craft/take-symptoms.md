@@ -1,6 +1,6 @@
 # Craft: where a rejected take goes back to
 
-Used at Pick. A rejection names what was wrong (`fp take <p> <job> <n> reject --symptom <key>`); the symptom names the step that owns the cause and the page that holds the fix. The table is the same one `fp symptoms` prints. It is the house fix ladder (`pipelines/film/rules.md`, Fix ladder) in finer keys; where the two differ, the ladder wins.
+Used at Shoot. A rejection names what was wrong (`fp take <p> <job> <n> reject --symptom <key>`); the symptom names the step that owns the cause and the page that holds the fix. The table is the same one `fp symptoms` prints. It is the house fix ladder (`pipelines/film/rules.md`, Fix ladder) in finer keys; where the two differ, the ladder wins.
 
 | Key | The take shows | Goes back to | The fix is in |
 |---|---|---|---|

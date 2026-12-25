@@ -1,10 +1,11 @@
-// barsheet: Runs (#/p/<world>/f/<film>/shots[/<job> | scene:<id> | shot:<id>]). The scene's rows above choose a run; the page
-// under them is that run: its prompt, changed where it is read, and beside it what it is made from, its model, its length
-// and the pictures it sends. Starting it, and whatever stands before that, is in the bar. The takes it gives are watched on Pick.
+// barsheet: the run, the left half of Shoot (shoot.js): its prompt, changed where it is read, the pictures it sends, what it is
+// made from, its model, its length and its settings; and over the take beside it what became of the last press: a take being
+// made, one refused, one paid for and not here yet. runBar says what starts it and whatever stands before that.
 
+import { LINKS } from "../schema.js";
 import { held, hold, letGo } from "../kept.js";
 import { api, ApiError } from "../api.js";
-import { h, add, clear, fmt, button, field, spinner, toast, attempt, modal, promptDialog, errorText, refusalWords, openFile } from "../ui.js";
+import { h, add, clear, fmt, button, field, spinner, toast, attempt, modal, promptDialog, errorText, refusalWords, openFile, patch } from "../ui.js";
 import { act, icon, face, wordsOf } from "../icons.js";
 import { activityItem, undoItem } from "../activity.js";
 import { openJobForm, openJobAdd, openFlagAdd } from "../forms.js";
@@ -12,7 +13,8 @@ import { packagePanel } from "../panels.js";
 import { versionMenu } from "../verdicts.js";
 import { runPanel, quoteFacts, sendsRows, timeRow, budgetRow, budgetOver, paidRow, routeWords } from "../runs.js";
 import { stepHref, QUEUE_HREF } from "../nav.js";
-import { carrierOf, sceneOfShot } from "../place.js";
+import { jobHref } from "../place.js";
+import { S, afterWrite, paintBar, hrefOf, modelJob, entryOf } from "../shootstate.js";
 import { continuityLines } from "../continuity.js";
 import { askDraft } from "../routines.js";
 import { setBar, afterSave, note, briefMessage, fillMessage, catchUp } from "../bar.js";
@@ -23,70 +25,22 @@ import { openByHand } from "../byhand.js";
 import { ownVideo, openOwnVideo } from "../ownvideo.js";
 import { loraStack, sendLoras } from "../looks.js";
 import { tipsOf, dropTips, onTips } from "../tips.js";
-import { titleOf, shortTitle, inWords, known, say, numberOf } from "../names.js";
-import { loadFilm, readFilm } from "../filmdata.js";
+import { titleOf, shortTitle, inWords, known, say, nameOf } from "../names.js";
 import { MODELS } from "../words.js";
 
 const RESOLUTIONS = ["480p", "720p", "1080p"];
 const PRICE_DEBOUNCE_MS = 400;
 
-let S = null; // the state of the mounted view; null while unmounted
 const typedKey = (job) => `${S.project}\n${job.id}\n${job.target}`;
 const AWAITED = new Map(); // "<project>\n<job>" -> the version Claude was asked to rewrite: the next one is shown with what it changed
 
 const enc = encodeURIComponent;
 const arr = (x) => (Array.isArray(x) ? x : []);
 
-// ----------------------------------------------------------------------------- shared with Pick
-/** Rebuild `box` only when `sig` differs from the last build, so a refresh does not disturb focus. */
-export function patch(box, sig, build) {
-  if (box.dataset.sig === sig) return;
-  box.dataset.sig = sig;
-  clear(box);
-  const content = build();
-  if (content) add(box, content);
-}
-
-/** What the address names: a job (and take), [jid] or [jid, n], also job:<jid> or take:<jid>/<n>; or scene:<id>, shot:<id>. */
-export function parseItem(ctx) {
-  const raw = ctx.item || (Array.isArray(ctx.params) ? ctx.params.join("/") : "") || "";
-  const it = String(raw).replace(/^(job|take):/, "");
-  if (!it) return {};
-  const place = /^(scene|shot):(.+)$/.exec(it);
-  if (place) return { [place[1]]: place[2] };
-  const [job, n] = it.split("/");
-  return { job: job || undefined, n: n !== undefined && n !== "" && Number.isFinite(Number(n)) ? Number(n) : undefined };
-}
-
-/** A step's address for a job (and a take), in the film on screen, else the job's own film. */
-export function jobHref(ctx, step, job, n) {
-  const film = ctx.film || (job && job.film) || null;
-  const base = stepHref(ctx.project, film, step, job ? job.id : null);
-  return n !== undefined && n !== null ? `${base}/${enc(n)}` : base;
-}
-
-/** The jobs of the film scene by scene: those that carry its shots and the open replacements, and `on` (the one on
- * screen) even when a newer one took over from it: what N and P go through. */
-export function listedJobs(jobs, on) {
-  const order = [...new Set(jobs.map((j) => j.scene))];
-  return order.flatMap((sid) => jobs.filter((j) => j.scene === sid && (j.on_ladder || j.id === on)));
-}
-
-/** The job an address stands for: the one it names, the one that carries its shot, or its scene's first (`first`: which
- * of them comes before the rest). null when that shot or scene has none; undefined when the address names no place. */
-export function jobAt(jobs, want, first = () => true) {
-  if (want.shot) return carrierOf(jobs, want.shot);
-  if (want.scene) {
-    const mine = jobs.filter((j) => j.scene === want.scene && j.on_ladder);
-    return mine.find((j) => !j.replaces && first(j)) || mine.find(first) || mine[0] || null;
-  }
-  return want.job ? jobs.find((j) => j.id === want.job) : undefined;
-}
-
 /** What the job itself has against a run: the same failure twice, each locked lock its prompt lacks, each real design with no source picture. */
 const against = (job) => [...(job.same_failure || []), ...(job.lock_notices || []), ...(job.real_notices || [])];
 
-/** The prompt of a run is being rewritten by Claude: when the new version is there, Runs shows what it changed. */
+/** The prompt of a run is being rewritten by Claude: when the new version is there, the run shows what it changed. */
 export function awaitRewrite(project, job) {
   AWAITED.set(`${project}\n${job.id}`, job.prompt ? job.prompt.v : "");
 }
@@ -120,118 +74,44 @@ function mendOf(job, mend = false) {
   };
 }
 
-// ----------------------------------------------------------------------------- mount / update / unmount
-export default {
-  async mount(el, ctx) {
-    const mine = {
-      root: el,
-      ctx,
-      project: ctx.project,
-      film: ctx.film || null,
-      data: null,
-      seq: 0,
-      sel: null,
-      openFolds: new Set(), // the folds of the page left open
-      model: null, // the world's model: the library, and what each run sends
-      aff: null, // what is out of date
-      queueRows: null, // the run queue, once read
-      barSig: null,
-      jobKey: null,
-      pane: null,
-      focusKey: null,
-      priceTimer: 0,
-      priceSeq: 0,
-      detail: null,
-      tk: null, // the "A new take" state of the job on screen; dropped with the job, quote included
-      runStatus: null, // the last answer of api.run, shared by every job of this project
-      runError: null,
-      runSeq: 0,
-      runTimer: 0,
-      sawRunning: new Set(), // run ids seen going on this page: only those report their new take when they finish
-      finished: new Set(),
-      dismissed: new Set(),
-      startedTake: null,
-      resuming: null,
-      clearing: false,
-      typedIds: {}, // what the director typed as a request's id, by "job/take"
-    };
-    el.classList.add("framed");
-    S = mine;
-    mine.deaf = onTips((project, job) => { if (S === mine && project === mine.project && mine.jobKey === job) paintTips(); });
-    add(el, spinner());
-    let data;
-    try {
-      const reads = readFilm(ctx.project, ctx.data, { film: mine.film });
-      [data, mine.model] = await Promise.all([reads.takes, reads.model.catch(() => null)]);
-    } catch (e) {
-      if (S !== mine) return;
-      add(clear(el), h("div", { class: "banner red" }, errorText(e)));
-      return;
-    }
-    if (S !== mine) return;
-    mine.data = data;
-    add(clear(el),
-      (mine.detail = h("div", { class: "stage" })));
-    render();
-    loadRun();
-    loadQueue();
-    readBehind();
-  },
+// ----------------------------------------------------------------------------- the run's part of the page's state
+export const runState = () => ({
+  openFolds: new Set(), // the folds of the page left open
+  queueRows: null, // the run queue, once read
+  jobKey: null,
+  pane: null,
+  priceTimer: 0,
+  priceSeq: 0,
+  tk: null, // the "A new take" state of the job on screen; dropped with the job, quote included
+  runStatus: null, // the last answer of api.run, shared by every job of this project
+  runError: null,
+  runSeq: 0,
+  runTimer: 0,
+  sawRunning: new Set(), // run ids seen going on this page: only those report their new take when they finish
+  finished: new Set(),
+  dismissed: new Set(),
+  startedTake: null,
+  resuming: null,
+  clearing: false,
+  typedIds: {}, // what the director typed as a request's id, by "job/take"
+});
 
-  async update(ctx) {
-    if (!S) return;
-    const moved = ctx.item !== S.ctx.item;
-    S.ctx = ctx;
-    if (!S.data) return; // the first fetch failed or has not finished: nothing is on screen to patch
-    if (moved) render(); // from what is held; the refetch below brings it up to date
-    loadRun();
-    await refetch();
-  },
-
-  /** The next or previous job of the film. */
-  step(dir) {
-    if (!S || !S.data) return null;
-    const { job } = resolveSelection();
-    const jobs = listedJobs(S.data.jobs, job && job.id);
-    const to = jobs[jobs.findIndex((j) => job && j.id === job.id) + dir];
-    if (!to) return jobs.length ? `That is the ${dir > 0 ? "last" : "first"} run.` : "No runs in this film yet.";
-    S.ctx.navigate(jobHref(S.ctx, "shots", to));
-    return null;
-  },
-
-  unmount() {
-    if (S) {
-      S.deaf();
-      clearTimeout(S.priceTimer);
-      clearTimeout(S.runTimer);
-      clearTake();
-      if (S.pane && S.pane.local) S.pane.local.stop();
-    }
-    S = null;
-  },
-};
-
-async function refetch() {
+/** The page is on: suggestions for the prompt on screen are shown as they come. */
+export function openRunPart() {
   const mine = S;
-  if (!mine) return;
-  const seq = ++mine.seq;
-  const reads = readFilm(mine.project, mine.ctx.data, { film: mine.film });
-  const [data, model] = await Promise.all([reads.takes, reads.model.catch(() => mine.model)]);
-  if (S !== mine || seq !== mine.seq) return;
-  mine.data = data;
-  mine.model = model;
-  render();
-  readBehind();
+  mine.deaf = onTips((project, job) => { if (S === mine && project === mine.project && mine.jobKey === job) paintTips(); });
 }
 
-/** What is out of date, for the line that says a prompt is behind its shots; the page does not wait for it. */
-async function readBehind() {
-  const mine = S;
-  if (!mine || !mine.ctx.data) return;
-  const F = await loadFilm(mine.project, mine.ctx.data, { film: mine.film }).catch(() => null);
-  if (S !== mine || !F) return;
-  mine.aff = F.aff;
-  renderBar();
+/** Another run, or no run, is shown; `gone`: the page is left. */
+export function closeRunPart(gone = false) {
+  clearTimeout(S.priceTimer);
+  clearTake();
+  if (S.pane && S.pane.local) S.pane.local.stop();
+  S.jobKey = null;
+  S.pane = null;
+  if (!gone) return;
+  S.deaf();
+  clearTimeout(S.runTimer);
 }
 
 /**
@@ -242,81 +122,30 @@ function runOf(job) {
   return job.run || { kind: null, route: null, why_not: null };
 }
 
-/** After a write: redraw the shell around the view, then refetch the takes and patch. */
-async function afterWrite(project) {
-  const mine = S;
-  if (!mine || mine.project !== project) return;
-  try {
-    mine.ctx.data = (await mine.ctx.refreshProject()) || mine.ctx.data;
-  } catch (e) {
-    toast(errorText(e), "error");
-  }
-  try {
-    await refetch();
-  } catch (e) {
-    toast(errorText(e), "error");
-  }
-}
-
-// ----------------------------------------------------------------------------- selection
-function resolveSelection() {
-  const { jobs } = S.data;
-  const want = parseItem(S.ctx);
-  const at = jobAt(jobs, want);
-  if (at === null) return { kind: "none", shot: want.shot || null, scene: want.scene || (sceneOfShot((S.ctx.data || {}).scenes, want.shot) || {}).id || null };
-  const job = at || jobs.find((j) => j.on_ladder) || jobs[0] || null;
-  return job ? { kind: "job", job } : { kind: "none", shot: null, scene: null };
-}
-
-function announceFocus() {
-  const { sel } = S;
-  const focus = sel.kind === "job" ? { view: "shots", job: sel.job.id, label: `the job ${sel.job.id}`, thread: `job:${sel.job.id}` } : null;
-  const key = focus ? JSON.stringify(focus) : "";
-  if (key === S.focusKey) return;
-  S.focusKey = key;
-  if (focus) S.ctx.setFocus(focus);
-}
-
-function render() {
-  S.sel = resolveSelection();
-  announceFocus();
-  renderDetail();
-}
-
 // ----------------------------------------------------------------------------- the run on the page
 const thread = (job) => `job:${job.id}`;
-const hrefOf = (step, item) => stepHref(S.project, S.film, step, item);
-const modelJob = (job) => arr(S.model && S.model.scenes).flatMap((x) => arr(x.jobs)).find((x) => x.id === job.id) || null;
-const entryOf = (id) => arr(S.model && S.model.library).find((x) => x.id === id) || null;
 const seconds = (x) => (typeof x === "number" ? `${Number(x.toFixed(2))} s` : "");
 
-/** What a picture is called: whom or where it shows, else the start of its own words. */
-export function pictureName(e) {
-  if (!e) return "a picture that is gone";
-  const of = [...arr(e.cast), ...arr(e.locations)].join(", ");
-  const words = String(e.about || e.id);
-  return of || (words.length > 46 ? `${words.slice(0, 44).trimEnd()}...` : words);
-}
+/** What a picture or file of the library is called. */
+const pictureName = (id) => nameOf(`library:${id}`, "a picture that is gone");
 
-function renderNone(sel) {
-  resetPane();
+/** A scene, or a shot, that no run films yet. */
+export function showNoRun(sel, tests) {
   const scenes = arr(S.ctx.data && S.ctx.data.scenes);
   const scene = sel.scene ? scenes.find((s) => s.id === sel.scene) : scenes.find((s) => s.shots > 0); // in the film's order
   const name = sel.shot ? titleOf(`shot:${sel.shot}`) : scene ? titleOf(`scene:${scene.id}`) : "No scenes yet";
   const shots = scene && scene.shots;
-  redraw(S.detail, ["none", name, shots, sel.shot], () => columns(h("div", {}, plainHead(name),
+  redraw(S.detail, ["none", name, shots, sel.shot, S.data.tests.length], () => columns(h("div", {}, plainHead(name),
     h("p", { class: "muted" }, sel.shot ? "No run films this shot yet. A run sends one prompt and its pictures to a video model, and gives takes back."
       : shots ? "No runs yet. A run films some or all of the scene's shots in one go: it sends one prompt and its pictures to a video model, and gives takes back."
-        : "It has no shots yet, so there is nothing to film. Its shots are made on the Storyboard."))));
-  const open = { label: act("new", "New run"), onClick: () => openJobAdd(S.ctx, scene ? scene.id : null, (jid) => S && S.ctx.navigate(jobHref(S.ctx, "shots", { id: jid })), sel.shot ? [sel.shot] : undefined) };
+        : "It has no shots yet, so there is nothing to film. Its shots are made on the Storyboard."), tests)));
+  const open = { label: act("new", "New run"), onClick: () => openJobAdd(S.ctx, scene ? scene.id : null, (jid) => S && S.ctx.navigate(jobHref(S.ctx, { id: jid })), sel.shot ? [sel.shot] : undefined) };
   setBar(!shots ? { main: { label: act("open", "Go to the storyboard"), href: hrefOf("storyboard", scene ? scene.id : null) } }
     : sel.shot ? { main: open } : { main: { label: act("write_ai", "Have Claude write a run"), onClick: () => askDraft(S.ctx, "scenes-to-prompt", scene.id) }, others: [open] });
 }
 
-function renderDetail() {
-  const { sel } = S;
-  if (sel.kind === "none") return renderNone(sel);
-  const { job } = sel;
+/** The run in its half of the page, patched where it changed. */
+export function showRun(job) {
   const runSig = JSON.stringify([runOf(job), runOf(job).kind === "local" ? job.pictures : null]); // a local render that sends other pictures is checked again
   if (S.jobKey !== job.id || S.pane.runSig !== runSig) buildJobPane(job, runSig);
   const P = S.pane;
@@ -335,26 +164,17 @@ function renderDetail() {
   }
   const m = modelJob(job);
   redraw(P.right, [known(thread(job)), job.shots.map((id) => known(`shot:${id}`)), job.made, job.target, job.settings, job.duration_s, job.grade, job.history, job.replaces, job.carries_on,
-    job.guide && [job.guide.name, job.guide.exists], m && m.refs, arr(m && m.refs).map((r) => pictureName(entryOf(r.ref))), job.takes.map((t) => known(`take:${job.id}/${t.n}`))], () => rightView(job, m));
+    job.guide && [job.guide.name, job.guide.exists], m && m.refs, arr(m && m.refs).map((r) => [entryOf(r.ref), pictureName(r.ref)])], () => factsView(job, m));
+  redraw(P.name, [known(thread(job)), job.replaces, job.history, job.shots.map((id) => known(`shot:${id}`)), known(`scene:${job.scene}`)], () => nameView(job));
   if (P.kind === "own") {
-    paintOwn(job);
-    return void renderBar();
+    return void paintOwn(job);
   }
   paintPrompt(job);
   paintTips();
   patch(P.locks, JSON.stringify([job.locks || [], job.continuity]), () => locksView(job));
   if (P.cap) patch(P.cap, JSON.stringify([job.cap, job.spend]), () => capView(job));
   patch(P.count, JSON.stringify([job.takes.length, S.data.caps]), () => countLine(job, S.data.caps));
-  renderTake();
-}
-
-function resetPane() {
-  clearTimeout(S.priceTimer);
-  clearTake();
-  if (S.pane && S.pane.local) S.pane.local.stop();
-  S.jobKey = null;
-  S.pane = null;
-  S.barSig = null;
+  paintGoing();
 }
 
 /** A fold of the page; which are open holds from run to run. */
@@ -368,39 +188,38 @@ function fold(title, ...body) {
 function buildJobPane(job, runSig) {
   const run0 = runOf(job);
   const kind = run0.why_not ? null : run0.kind; // the server's reason stands for the press whenever it gives one
-  resetPane();
+  closeRunPart();
   S.jobKey = job.id;
-  delete S.detail.dataset.sig;
-  const P = { runSig, kind, live: h("div", {}), right: h("div", {}), locks: h("div", {}), count: h("div", {}), sends: h("div", {}), cap: null, head: h("div", {}), text: h("div", { class: "prompt-room" }) };
+  const P = { runSig, kind, live: h("div", {}), name: h("div", {}), right: h("div", {}), locks: h("div", {}), count: h("div", {}), sends: h("div", {}), cap: null, head: h("div", {}), text: h("div", { class: "prompt-room" }) };
   P.out = h("div", { class: "fm-out" });
   P.pkg = packagePanel(S.ctx, job.id, P.out);
   P.pkgRev = S.ctx.data ? S.ctx.data.rev : null;
   S.pane = P;
   if (kind === "own") {
     P.own = ownVideo(S.ctx, job, () => finishRun());
-    add(clear(S.detail), columns(h("div", { class: "run-left" }, P.head, P.own.el), h("div", {}, P.right)));
+    add(clear(S.runHost), P.name, P.head, P.own.el, P.right);
+    clear(S.liveHost);
     return;
   }
   buildPrompt(job, P);
   let sends = [P.sends];
   if (kind === "local") {
-    P.local = runPanel(S.ctx, { kind: "local", item: job.id, page: { facts: P.sends, changed: () => S && S.pane === P && P.local && renderBar() } });
+    P.local = runPanel(S.ctx, { kind: "local", item: job.id, page: { facts: P.sends, changed: () => S && S.pane === P && P.local && paintBar() } });
     add(P.live, P.local.el);
   } else if (kind === "paid") sends = paidSection(job, P);
   if (kind !== "paid") add(P.live, P.earlier = h("div", {})); // paid requests from before the run was changed to this
-  add(clear(S.detail), columns(
-    h("div", { class: "run-left" }, P.live, P.head, P.text),
-    h("div", {}, P.right,
-      kind ? fold("Exactly what is sent", sends) : null,
-      fold("What must stay the same", P.locks),
-      fold("Other models, and the package", P.out, P.pkg.el, P.count))));
+  add(clear(S.liveHost), P.live);
+  add(clear(S.runHost), P.name, P.head, P.text, P.right,
+    kind ? fold("Exactly what is sent", sends) : null,
+    fold("What must stay the same", P.locks),
+    fold("Other models, and the package", P.out, P.pkg.el, P.count));
   if (P.price) P.price();
 }
 
 /** What stands over the drop box of a run whose takes are the director's own files. */
 function paintOwn(job) {
   redraw(S.pane.head, [job.earlier && job.earlier.length, job.takes.length], () => h("div", {}, h("h2", {}, "Your own video"),
-    h("p", { class: "muted" }, `Nothing is made here: no prompt, no settings, no cost. Drop a video in, and it is this run's next take, to watch and pick like any other.${arr(job.earlier).length ? " The prompts it had are kept: choose their model again and they come back." : ""}`)));
+    h("p", { class: "muted" }, `Nothing is made here: no prompt, no settings, no cost. Drop a video in, and it is this run's next take, to watch and use like any other.${arr(job.earlier).length ? " The prompts it had are kept: choose their model again and they come back." : ""}`)));
 }
 
 // ---- its properties
@@ -448,21 +267,27 @@ function openLoras(job, now) {
   stack.focus();
 }
 
-function rightView(job, m) {
+/** What the run is, over its prompt: its name, where it belongs and what it films. */
+function nameView(job) {
+  const old = job.replaces ? `It ${job.replaces}.` : job.history;
+  return h("div", {}, nameHead(S.ctx, thread(job), (name) => ({ op: "job.set", scene: job.scene, id: job.id, name })),
+    old ? h("p", { class: "muted small" }, say(old, job.scene)) : null,
+    links([LINKS.job.scene, [ref(`scene:${job.scene}`, hrefOf("storyboard", job.scene))]], [LINKS.job.shot, refList(job.shots.map((id) => `shot:${id}`), (k) => `${hrefOf("storyboard", job.scene)}/${enc(k.slice(5))}`), "no shots yet"]));
+}
+
+/** What the run is made from and with, under its prompt: the pictures it sends, whom they show, its model and settings. */
+function factsView(job, m) {
   const ctx = S.ctx;
   const key = thread(job);
   const made = job.made || {};
   const set = (k, op = "job.set") => (v) => ({ op, scene: job.scene, id: job.id, [k]: v });
   const refs = arr(m && m.refs);
   const people = [...new Set(refs.flatMap((r) => { const e = entryOf(r.ref); return [...arr(e && e.cast).map((n) => `cast:${n}`), ...arr(e && e.locations).map((n) => `place:${n}`)]; }))];
-  const old = job.replaces ? `It ${job.replaces}.` : job.history;
   const all = arr((arr(S.model && S.model.scenes).find((x) => x.sid === job.scene) || {}).shots).map((x) => x.id).sort((a, b) => (known(`shot:${a}`) || {}).n - (known(`shot:${b}`) || {}).n);
   return h("div", {},
-    nameHead(ctx, key, set("name")),
-    old ? h("p", { class: "muted small" }, say(old, job.scene)) : null,
-    links(["Belongs to", [ref(`scene:${job.scene}`, hrefOf("storyboard", job.scene))]], ["Films", refList(job.shots.map((id) => `shot:${id}`), (k) => `${hrefOf("storyboard", job.scene)}/${enc(k.slice(5))}`), "no shots yet"],
-      ["Sends", people.map((k) => ref(k.replace(/^place:/, "location:"), hrefOf("assets", k)))],
-      ["Gave", refList([...job.takes].reverse().map((t) => `take:${job.id}/${t.n}`), (k) => `${jobHref(ctx, "pick", job)}/${k.split("/").pop()}`, numberOf), "no take yet"]),
+    job.target === "own" ? null : [h("h2", {}, fieldOf("job", "refs").label), picturesView(job, refs)],
+    people.length ? links([LINKS.job.cast, people.map((k) => ref(k.replace(/^place:/, "location:"), hrefOf("assets", k)))]) : null,
+    h("h2", {}, "Settings"),
     props(ctx, key, [
       { key: "target", kind: "select", value: job.target, options: Object.entries(MODELS), by: made.target, body: set("target"), said: "Saved. Each model keeps its own prompt and settings." },
       { key: "duration", kind: "text", value: seconds(job.duration_s), by: made.duration_s, made: "duration_s", body: set("duration"),
@@ -473,7 +298,6 @@ function rightView(job, m) {
       job.guide && job.target !== "own" ? { key: "guide", node: h("div", { class: "props-say" }, h("button", { type: "button", class: "linkish", on: { click: () => openFile(job.guide, S.project) } }, job.guide.name), job.guide.exists ? null : " (not on disk)") } : null,
       job.carries_on ? { key: "carries", node: h("div", { class: `props-say${job.carries_on.there ? "" : " warn"}` }, inWords(`take:${job.carries_on.take}`), job.carries_on.there ? null : ": not a take yet") } : null,
     ]),
-    job.target === "own" ? null : [h("h2", {}, fieldOf("job", "refs").label), picturesView(job, refs)],
     whoKey(Object.values(made).includes("ai")));
 }
 
@@ -492,7 +316,7 @@ function picturesView(job, refs) {
   return h("div", { class: "sent" }, refs.map((r) => {
     const e = entryOf(r.ref);
     const f = e && e.file;
-    const name = pictureName(e);
+    const name = pictureName(r.ref);
     const sort = f && KIND_WORDS[f.kind] ? f.kind : null;
     count[sort] = (count[sort] || 0) + 1;
     const called = sort ? `${sort === "image" && job.target === "h3" ? "Picture" : KIND_WORDS[sort]} ${count[sort]}` : "";
@@ -514,7 +338,7 @@ function openSent(job, r, called) {
   const inUse = new Set([...arr(S.model.cast).map((c) => c.sheet), ...arr(S.model.locations).map((l) => l.plate)].map((f) => (f && f.path) || f).filter(Boolean));
   const others = lib.filter(same).sort((a, b) => inUse.has(b.path) - inUse.has(a.path));
   const out = h("div", { class: "hint red", attrs: { role: "alert" } });
-  const m = modal({ title: `${called}: ${pictureName(e)}`, wide: true, body: [h("img", { class: "pic-big", src: e.file.url, alt: pictureName(e) }),
+  const m = modal({ title: `${called}: ${pictureName(e.id)}`, wide: true, body: [h("img", { class: "pic-big", src: e.file.url, alt: pictureName(e.id) }),
     others.length ? [h("h3", {}, "Send another in its place"), h("div", { class: "sent choose" }, others.map((x) => h("button", { type: "button", class: "sent-pick", on: { click: async () => {
       try {
         const res = await api.set(S.project, { op: "job.ref.set", scene: job.scene, id: job.id, ref: e.id, role: r.role, by: x.id });
@@ -525,7 +349,7 @@ function openSent(job, r, called) {
         return;
       }
       if (S) await afterWrite(S.project);
-    } } }, h("img", { src: x.file.url, alt: "", loading: "lazy" }), h("span", {}, pictureName(x), inUse.has(x.path) ? h("span", { class: "faint" }, ", in use now") : null))))] : h("p", { class: "muted" }, "There is no other picture of it."), out],
+    } } }, h("img", { src: x.file.url, alt: "", loading: "lazy" }), h("span", {}, pictureName(x.id), inUse.has(x.path) ? h("span", { class: "faint" }, ", in use now") : null))))] : h("p", { class: "muted" }, "There is no other picture of it."), out],
   actions: [{ label: act("open", "Open it on Assets"), onClick: (close) => { close(); S.ctx.navigate(hrefOf("assets", `library:${e.id}`)); } }, { label: act("cancel", "Close"), kind: "ghost" }] });
 }
 
@@ -541,13 +365,13 @@ function addPicture(job, refs) {
       try {
         const res = await api.set(S.project, { op: "job.ref.add", scene: job.scene, id: job.id, ref: e.id, role: roleOf(e) });
         m.close();
-        afterSave(S.ctx, res, `Saved. The run sends ${pictureName(e)} too.`);
+        afterSave(S.ctx, res, `Saved. The run sends ${pictureName(e.id)} too.`);
       } catch (err) {
         out.textContent = errorText(err);
         return;
       }
       if (S) await afterWrite(S.project);
-    } } }, e.file.kind === "image" ? h("img", { src: e.file.url, alt: "", loading: "lazy" }) : h("div", { class: "sent-file" }, e.file.kind), h("span", {}, pictureName(e)))))
+    } } }, e.file.kind === "image" ? h("img", { src: e.file.url, alt: "", loading: "lazy" }) : h("div", { class: "sent-file" }, e.file.kind), h("span", {}, pictureName(e.id)))))
       : h("p", { class: "muted" }, "Every picture this model can take is sent already. New ones are made or added on Assets."), out],
   actions: [{ label: act("open", "Go to Assets"), onClick: (close) => { close(); S.ctx.navigate(hrefOf("assets")); } }, { label: act("cancel", "Close"), kind: "ghost" }] });
 }
@@ -559,7 +383,7 @@ function buildPrompt(job, P) {
   P.area.addEventListener("input", () => {
     if (P.area.value !== P.area.defaultValue) hold(P.boxKey, P.area.value);
     else letGo(P.boxKey);
-    renderBar();
+    paintBar();
   });
   P.area.addEventListener("keydown", (e) => { if (e.key === "s" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (typed(P)) savePrompt(); } });
   P.changes = h("div", { hidden: true });
@@ -605,7 +429,7 @@ async function paintPrompt(job) {
   P.boxKey = key;
   P.area.value = held(key) || text;
   if (P.area.value === text) letGo(key);
-  renderBar();
+  paintBar();
   const mine = `${S.project}\n${job.id}`; // as awaitRewrite keeps it: whatever model it is for
   const asked = AWAITED.get(mine);
   if (p && asked !== undefined && asked !== p.v) {
@@ -655,7 +479,7 @@ async function savePrompt() {
   P.area.defaultValue = text;
   P.saved = true;
   afterSave(S.ctx, res, "Saved. The next take uses it.");
-  renderBar();
+  paintBar();
   await promptMoved();
 }
 
@@ -669,7 +493,7 @@ async function clearPrompt(job) {
   S.pane.area.defaultValue = "";
   S.pane.saved = true;
   afterSave(S.ctx, res, "The prompt is cleared.");
-  renderBar();
+  paintBar();
   await promptMoved();
 }
 
@@ -721,7 +545,7 @@ function paintTips() {
 
 /** After another version of the prompt came into use. */
 async function promptMoved() {
-  if (!S) return; // the director left Runs while the answer was on its way
+  if (!S) return; // the director left the page while the answer was on its way
   if (S.tk) { S.tk.refused = null; S.tk.facts = null; }
   await afterWrite(S.project);
 }
@@ -757,42 +581,62 @@ function behindOf(job) {
 
 /** What it would send now and its newest take was not made with, as the model says it: "New since Take 7: the prompt. " */
 const sinceWords = (job) => { const x = whyOf(thread(job)); return x ? `${x}. ` : ""; };
-/** The take that just came is the next thing to look at: until the director decides on it, or the run changes. */
-const toWatch = (job, n) => { return !job.takes.some((x) => x.n === n) || (isIn(`take:${job.id}/${n}`, "waits") && !whyOf(thread(job))); };
-
 const busyElsewhere = (rs) => (rs.elsewhere && rs.other ? `Another run is going: ${rs.other.project && rs.other.project !== S.project ? "in another world" : inWords(`job:${rs.other.job}`)}.` : "");
 
-const watchTake = (job, n) => ({ label: act("watch", `Watch Take ${n}`), href: jobHref(S.ctx, "pick", job, n) });
 /** "Start take 8, $0.65": what the press makes, and what it costs. */
 const startWords = (job, cost) => `Start take ${Math.max(0, ...job.takes.map((t) => t.n || 0)) + 1}, ${cost}`;
 
-/** {state, main, others} for where the run stands. */
-function barOf(job) {
+/** The newest take, when it is here and is not the one shown beside the run. */
+const watchOf = (job) => {
+  const last = job.takes[job.takes.length - 1];
+  const shown = S.sel && S.sel.take;
+  return last && shown && last.n !== shown.n && isIn(`take:${job.id}/${last.n}`, "waits") ? { label: act("watch", `Watch Take ${last.n}`), href: jobHref(S.ctx, job, last.n), of: "take" } : null;
+};
+
+/**
+ * Where the run stands, for the page's one bar (barFor in shoot.js): {state, main, mends (what puts something right first),
+ * own (the director's own video), extra (the rest, in More), others (what a run that is being made can do), watch, going,
+ * only (nothing else is offered now), sig}. null until the run is on the page.
+ */
+export function runBar(job) {
   const P = S.pane;
-  if (P.kind === "own") {
-    const last = job.takes.filter((t) => t.made_with && t.made_with.own).pop();
-    const put = { label: act("upload", "Add your video"), onClick: () => P.own.choose() };
-    return last ? { state: `${titleOf(`take:${job.id}/${last.n}`)} is here.`, main: watchTake(job, last.n), others: [{ ...put, label: act("upload", "Add another") }] }
-      : { state: "It waits for your video.", main: put };
-  }
-  if (typed(P)) return { sig: `typed ${!P.area.value.trim()}`, state: P.area.value.trim() ? "You changed the prompt." : "You emptied the prompt. Claude can write a new one once it is cleared.", main: { label: P.area.value.trim() ? act("save", "Save the prompt") : act("clear", "Clear the prompt"), onClick: savePrompt }, others: [{ label: act("cancel", "Drop my changes"), onClick: () => { P.area.value = P.area.defaultValue; letGo(typedKey(job)); renderBar(); paintTips(); } }] };
-  if (S.ctx.writesPrompt(job)) return { sig: "writing", state: `Claude is ${job.prompt && job.prompt.v ? "rewriting" : "writing"} its prompt. It can start when that is done.`, main: { label: act("start"), disabled: true }, others: [ownOther(job)] };
-  if (!job.prompt || !job.prompt.v) return { state: "A run needs a prompt.", main: { label: act("write_ai", "Have Claude write the prompt"), onClick: () => rewrite(job) }, others: [ownOther(job)] };
+  if (!P || S.jobKey !== job.id) return null;
+  return { ...stands(job, P), watch: watchOf(job) };
+}
+
+function stands(job, P) {
+  if (P.kind === "own") return { state: job.takes.length ? "" : "It waits for your video.", main: { label: act("upload", job.takes.length ? "Add another video" : "Add your video"), onClick: () => P.own.choose() } };
+  if (typed(P)) return { only: true, sig: `typed ${!P.area.value.trim()}`, state: P.area.value.trim() ? "You changed the prompt." : "You emptied the prompt. Claude can write a new one once it is cleared.", main: { label: P.area.value.trim() ? act("save", "Save the prompt") : act("clear", "Clear the prompt"), onClick: savePrompt }, others: [{ label: act("cancel", "Drop my changes"), onClick: () => { P.area.value = P.area.defaultValue; letGo(typedKey(job)); paintBar(); paintTips(); } }] };
+  const own = ownOther(job);
+  if (S.ctx.writesPrompt(job)) return { sig: "writing", state: `Claude is ${job.prompt && job.prompt.v ? "rewriting" : "writing"} its prompt. It can start when that is done.`, main: { label: act("start"), disabled: true }, own };
+  if (!job.prompt || !job.prompt.v) return { state: "A run needs a prompt.", main: { label: act("write_ai", "Have Claude write the prompt"), onClick: () => rewrite(job) }, own };
   const why = runOf(job).why_not;
-  if (!P.kind) return { state: why ? say(String(why).replace(/\.?$/, "."), job.scene) : "This run cannot start; the desk gave no reason.", main: null, others: [ownOther(job)] };
-  return withOwn(job, P.kind === "local" ? withHand(job, localBar(job, P.local.now())) : paidBar(job));
+  if (!P.kind) return { state: why ? say(String(why).replace(/\.?$/, "."), job.scene) : "This run cannot start; the desk gave no reason.", main: null, own };
+  const b = P.kind === "local" ? withHand(job, localBar(job, P.local.now())) : paidBar(job);
+  if (b.going) return { ...b, others: arr(b.others).filter((x) => x.key === "stop"), extra: arr(b.others).filter((x) => x.key !== "stop"), own };
+  const mends = arr(b.others).filter((x) => !["queue", "by-hand", "again"].includes(x.key));
+  return { ...b, others: null, mends, extra: arr(b.others).filter((x) => !mends.includes(x)), own };
+}
+
+/** The rest that can be done with a run, for More. */
+export function runMore(job) {
+  const key = thread(job);
+  const said = titleOf(key);
+  const has = job.prompt && job.prompt.v;
+  return [
+    has ? [act("write_ai", "Have Claude rewrite the prompt"), () => rewrite(job)] : null,
+    has ? [act("clear", "Clear the prompt"), () => clearPrompt(job)] : null,
+    [act("settings", "Every setting of this run"), () => openJobForm(S.ctx, job.id)],
+    [act("new", "New run"), () => openJobAdd(S.ctx, job.scene, (jid) => S && S.ctx.navigate(jobHref(S.ctx, { id: jid })))],
+    S.pane && S.pane.kind === "paid" ? [act("budget"), () => setCap(job)] : null,
+    [act("remind"), () => openFlagAdd(S.ctx, key)],
+    undoItem(S.ctx, key, said),
+    activityItem(S.ctx, key, said),
+    copyItem(S.ctx, { op: "job.copy", scene: job.scene, id: job.id }, (id) => jobHref(S.ctx, { id })),
+    removeItem(S.ctx, "run", key, { op: "job.remove", scene: job.scene, id: job.id }, hrefOf("shoot", `scene:${job.scene}`), spentStays(job.takes))];
 }
 
 const ownOther = (job) => ({ label: act("upload", "Use my own video"), key: "own", title: "A video made anywhere becomes this run's next take", onClick: () => openOwnVideo(S.ctx, job, () => finishRun()) });
-
-/** The director's own video goes into any run that is not being made now, beside Start and at most the one press that mends
-    something first; everything else is in More. */
-function withOwn(job, b) {
-  if (b.going) return b;
-  const all = arr(b.others);
-  const mends = all.filter((x) => !["queue", "by-hand", "again"].includes(x.key));
-  return { ...b, others: [...mends.slice(0, 1), ownOther(job)], over: [...mends.slice(1), ...all.filter((x) => !mends.includes(x))] };
-}
 
 const queueOther = (job) => {
   const at = arr(S.queueRows).findIndex((r) => r.world === S.project && r.job === job.id);
@@ -814,23 +658,22 @@ function startBar(job, state, go, mend, rs) {
   if (mend && mend.first) { main = mend; others.push({ ...go, label: act("start", `${wordsOf(go.label)} as it is`) }); }
   else if (mend) others.push(mend);
   else if (behind) others.push({ label: behind.seconds ? act("update") : act("write_ai", "Have Claude rewrite the prompt"), title: behind.seconds ? `Makes it ${behind.seconds} s long, and has Claude rewrite the prompt for that` : undefined, onClick: () => { awaitRewrite(S.project, job); catchUp(S.ctx, [{ key: thread(job), seconds: behind.seconds, target: job.target }]); } });
-  if (others.length < 2) others.push(queueOther(job));
+  others.push(queueOther(job));
   return { state: rs || (behind ? behind.words : h("span", {}, sinceWords(job), typeof state === "string" ? cap(state).replace(/([^.!?])$/, "$1.") : state)), main, others };
 }
 
 function localBar(job, L) {
-  const last = job.takes[job.takes.length - 1];
+  const last = job.takes.length;
   const goes = (label, more = {}) => ({ label: act("start", label), ...more });
   if (L.phase === "running") return { going: true, state: L.stopping ? "Stopping it..." : "Being made on this PC. You can leave this page.", others: [{ label: act("stop", L.stopping ? "Stopping..." : "Stop"), key: "stop", disabled: L.stopping, title: "Ends this render and takes it out of ComfyUI; anything else there goes on", onClick: () => S.pane.local.halt() }] };
   if (L.phase === "ended" && !L.earlier && L.run && L.run.state === "stopped") return { state: /may still/.test(L.run.said || "") ? h("span", { class: "red" }, "You stopped it, but ComfyUI may still be working on it: look at its queue.") : "You stopped it. No take was made.", main: { label: act("start", startWords(job, "free")), onClick: () => S.pane.local.prepare() } };
   if (L.phase === "ended" && !L.earlier) {
     const done = L.run && L.run.state === "done";
-    if (done && last && !toWatch(job, last.n)) return { state: sinceWords(job) || "On this PC, free.", sig: `new ${sinceWords(job)}`, main: { label: act("start", startWords(job, "free")), title: "Reads what it would send first", onClick: () => S.pane.local.prepare() }, others: [queueOther(job)] };
-    return done && last ? { state: `${titleOf(`take:${job.id}/${last.n}`)} is here.`, main: watchTake(job, last.n), others: [{ label: act("start", startWords(job, "free")), onClick: () => S.pane.local.prepare() }] }
-      : { state: h("span", { class: "red" }, "Nothing was made: the reason is above."), main: { label: act("start", "Try again"), onClick: () => S.pane.local.prepare() } };
+    return done && last ? { state: sinceWords(job) || "On this PC, free.", sig: `new ${sinceWords(job)}`, main: { label: act("start", startWords(job, "free")), title: "Reads what it would send first", onClick: () => S.pane.local.prepare() }, others: [queueOther(job)] }
+      : { state: h("span", { class: "red" }, "Nothing was made: the reason is beside the run."), main: { label: act("start", "Try again"), onClick: () => S.pane.local.prepare() } };
   }
   if (L.other) return { state: "Another run is using this PC now.", main: { ...goes(startWords(job, "free")), disabled: true }, others: [queueOther(job)] };
-  if (L.phase === "refused") return { state: h("span", { class: "red" }, "It cannot start as it is: the reason is above."), sig: `refused ${errorText(L.error)}`, main: { label: act("refresh", "Check again"), onClick: () => S.pane.local.prepare() } };
+  if (L.phase === "refused") return { state: h("span", { class: "red" }, "It cannot start as it is: the reason is beside the run."), sig: `refused ${errorText(L.error)}`, main: { label: act("refresh", "Check again"), onClick: () => S.pane.local.prepare() } };
   if (L.phase !== "ready") return { state: L.phase === "starting" ? "Starting..." : "Reading what it would send...", main: { ...goes(startWords(job, "free")), disabled: true }, others: [queueOther(job)] };
   const q = L.quote;
   const moved = arr(q.changed);
@@ -842,10 +685,10 @@ function localBar(job, L) {
 function paidBar(job) {
   const tk = S.tk;
   const st = S.runStatus;
-  const rs = runState(job.id);
+  const rs = goingOf(job.id);
   const phase = phaseOf(tk, rs);
   const f = tk.facts && tk.facts.data;
-  const again = { label: act("refresh", "Check again"), key: "again", onClick: () => { tk.refused = null; tk.facts = null; renderTake(); } };
+  const again = { label: act("refresh", "Check again"), key: "again", onClick: () => { tk.refused = null; tk.facts = null; paintGoing(); } };
   const setIt = { label: act("budget"), onClick: () => setCap(job) };
   const start = (usd, onClick, off = false) => ({ label: act("start", startWords(job, money(usd))), disabled: off, onClick });
   const over = (b) => (b && b.over ? [budgetOver(b)] : []);
@@ -862,17 +705,16 @@ function paidBar(job) {
   }
   if (phase === "ready") {
     const q = tk.quote;
-    tk.countEl = h("span", { class: "mono" }, "");
+    tk.countEl = tk.countEl || h("span", { class: "mono" }, "");
     const lines = noticesOf(job, [...arr(q.notices), ...arr(q.lock_notices)]);
     return { state: h("span", {}, noticeState(lines, "It is charged when it starts.", over(q.budget), mendOf(job)), " This price holds for ", tk.countEl, "."), sig: q.id, main: start(q.usd, () => startTake(), tk.starting), others: [again] };
   }
   // idle: what stands before a start, read without a charge
-  const run = st && st.run && st.run.job === job.id && !S.dismissed.has(st.run.id) ? st.run : null;
   if (tk.facts && tk.facts.error) return { state: h("span", { class: "red" }, say(errorText(tk.facts.error).replace(/\.?$/, "."), job.scene)), sig: errorText(tk.facts.error), main: again };
   if (!f) return { state: "Reading what it would send...", main: { label: act("start"), disabled: true } };
   if (f.gate && !f.gate.ok) return { state: h("span", { class: "red" }, say(f.gate.line, job.scene)), sig: f.gate.line, main: again };
   if (!job.cap) return { state: "A run that costs money starts once you set what it may cost.", main: setIt, others: [queueOther(job)] };
-  if (open.length) return { state: "An earlier request has no answer yet. Say above what became of it." };
+  if (open.length) return { state: "An earlier request has no answer yet. Say beside the run what became of it." };
   const lines = noticesOf(job, [...arr(f.notices), ...arr(f.lock_notices)]);
   const guide = arr(f.notices).some((x) => /^prompt \S+, /.test(x));
   const p = f.sends && f.sends.prompt;
@@ -880,9 +722,6 @@ function paidBar(job) {
   const n = f.upload_count || 0;
   const go = f.usd === null ? { label: act("price", "Ask for the price"), title: n ? `Uploads ${n} ${n === 1 ? "file" : "files"} to ${routeWords(f.route)}. Nothing is charged.` : "Nothing is charged.", disabled: rs.elsewhere, onClick: () => doPrepare() }
     : start(f.usd, () => doPrepare(f.usd), rs.elsewhere);
-  if (run && run.state === "done" && typeof run.take === "number" && toWatch(job, run.take)) {
-    return { state: `${titleOf(`take:${job.id}/${run.take}`)} is here${typeof run.usd === "number" ? `, ${money(run.usd)}` : ""}.`, main: watchTake(job, run.take), others: [go] };
-  }
   return { ...startBar(job, noticeState(lines, f.usd === null ? "No price is on file. Asking charges nothing." : `On ${routeWords(f.route)}. It starts at ${money(f.usd)} or less.`, over(f.budget), mend), go, mend, busyElsewhere(rs)), sig: JSON.stringify([lines, over(f.budget), f.mark, sinceWords(job)]) };
 }
 
@@ -896,39 +735,15 @@ async function saveFile(job) {
 
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
-function renderBar() {
-  const job = currentJob();
-  if (!job || !S.pane) return;
-  const b = barOf(job);
-  const others = arr(b.others);
-  const sig = JSON.stringify([job.id, b.sig, typeof b.state === "string" ? b.state : "", b.main && [b.main.label, b.main.href, !!b.main.disabled], others.map((x) => [x.label, x.href, !!x.disabled]), arr(b.over).map((x) => [x.label, x.href]), job.takes.length, job.prompt && job.prompt.v]);
-  if (sig === S.barSig) return;
-  S.barSig = sig;
-  const key = thread(job);
-  const said = titleOf(key);
-  setBar({ state: b.state, main: b.main, others, what: said, more: [
-    job.prompt && job.prompt.v ? [act("write_ai", "Have Claude rewrite the prompt"), () => rewrite(job)] : null,
-    job.prompt && job.prompt.v ? [act("clear", "Clear the prompt"), () => clearPrompt(job)] : null,
-    [act("settings", "Every setting of this run"), () => openJobForm(S.ctx, job.id)],
-    [act("new", "New run"), () => openJobAdd(S.ctx, job.scene, (jid) => S && S.ctx.navigate(jobHref(S.ctx, "shots", { id: jid })))],
-    ...arr(b.over).map((x) => [x.label, x.onClick || (() => S.ctx.navigate(x.href))]),
-    S.pane.kind === "paid" ? [act("budget"), () => setCap(job)] : null,
-    [act("remind"), () => openFlagAdd(S.ctx, key)],
-    undoItem(S.ctx, key, said),
-    activityItem(S.ctx, key, said),
-    copyItem(S.ctx, { op: "job.copy", scene: job.scene, id: job.id }, (id) => jobHref(S.ctx, "shots", { id })),
-    removeItem(S.ctx, "run", key, { op: "job.remove", scene: job.scene, id: job.id }, stepHref(S.project, S.ctx.film, "shots", `scene:${job.scene}`), spentStays(job.takes))] });
-  tickClock();
-}
-
-async function loadQueue() {
+/** The list of runs to start next: whether this one is in it. */
+export async function loadQueue() {
   const mine = S;
   let d = null;
   try { d = await api.queue(); } catch { /* the queue's own page says why */ }
   if (S !== mine || !d) return;
   const rows = arr(d.rows).filter((r) => r.state !== "going");
   S.queueRows = rows;
-  renderBar();
+  paintBar();
 }
 
 /** The paid take: what is going, came or was refused stands over the prompt; what it sends, its cap and the sums are in a fold. */
@@ -1019,7 +834,7 @@ function paidSection(job, P) {
     h("div", { class: "rev-price-in" },
       field("Seconds", seconds),
       field("Resolution", res),
-      field("Guide seconds", guideSecs, "0 when the job sends no guide.")),
+      field("Guide seconds", guideSecs, "0 when the run sends no guide.")),
     P.priceOut,
     h("div", { class: "row wrap" }, checkBtn),
     P.checkOut];
@@ -1110,7 +925,7 @@ async function setCap(job) {
   toast("Budget set.", "ok");
   if (S && S.tk && S.tk.jobId === jobId) S.tk.refused = null; // a refusal at the cap was about the old one
   await afterWrite(project);
-  renderTake();
+  paintGoing();
 }
 
 function asText(x) {
@@ -1127,7 +942,7 @@ const STAGE_WORDS = {
   dry: "This take cannot be sent as it is.",
   price: "No price could be found for this take.",
 };
-const PRICE_SOURCE_WORDS = { runner: "asked just now", job: "worked out when the job was written", rates: "from the rates on file" };
+const PRICE_SOURCE_WORDS = { runner: "asked just now", job: "worked out when the run was written", rates: "from the rates on file" };
 const FETCH_LABEL = "Fetch it (no new charge)";
 const REGISTER_LABEL = "Add the take (no new charge)"; // the file is already on disk; the ledger does not hold it
 
@@ -1194,7 +1009,7 @@ function currentJob() {
 }
 
 /** Where a run stands for this job: going here, going somewhere else, or not going. */
-function runState(jobId) {
+function goingOf(jobId) {
   const st = S.runStatus;
   const run = st && st.run;
   const busy = st && st.busy;
@@ -1219,7 +1034,7 @@ function phaseOf(tk, rs) {
 }
 
 // ---- the run's state, read from the desk
-async function loadRun() {
+export async function loadRun() {
   const mine = S;
   if (!mine) return;
   clearTimeout(mine.runTimer);
@@ -1230,7 +1045,7 @@ async function loadRun() {
   } catch (e) {
     if (S !== mine || seq !== mine.runSeq) return;
     mine.runError = errorText(e);
-    renderTake();
+    paintGoing();
     schedulePoll(); // a read only: keeps asking while a run was going
     return;
   }
@@ -1246,7 +1061,7 @@ async function loadRun() {
       if (run.state === "done") justDone = run;
     }
   }
-  renderTake();
+  paintGoing();
   schedulePoll();
   if (justDone) finishRun();
 }
@@ -1260,7 +1075,7 @@ function schedulePoll() {
   if (going) mine.runTimer = setTimeout(loadRun, RUN_POLL_MS);
 }
 
-/** The run finished while this page watched: reload the takes; the result line links the new take on Pick. */
+/** The run finished while this page watched: reload the takes, and the new one is beside the run. */
 async function finishRun() {
   const mine = S;
   if (!mine) return;
@@ -1272,7 +1087,7 @@ async function finishRun() {
 }
 
 // ---- the section
-function renderTake() {
+function paintGoing() {
   const mine = S;
   const tk = mine && mine.tk;
   if (mine && !tk && mine.pane && mine.pane.earlier) renderEarlier();
@@ -1280,7 +1095,7 @@ function renderTake() {
   const job = currentJob();
   if (!job || job.id !== tk.jobId) return;
   const st = mine.runStatus;
-  const rs = runState(job.id);
+  const rs = goingOf(job.id);
   if (tk.quote && (rs.running || rs.elsewhere)) tk.quote = null; // someone else's run began: the quote no longer holds
   const phase = phaseOf(tk, rs);
   const runner = st ? st.runner : "";
@@ -1310,7 +1125,7 @@ function renderTake() {
   const facts = phase === "ready" ? tk.quote : phase === "idle" && tk.facts && tk.facts.data;
   patch(tk.detailBox, JSON.stringify([phase, tk.quote && tk.quote.id, factsSig, rs.elsewhere]), () => (facts && facts.sends ? detailRows(facts, job, rs) : null));
 
-  renderBar();
+  paintBar();
   ensureClock(tk, phase === "ready" || phase === "running");
   tickClock();
 }
@@ -1402,7 +1217,7 @@ function renderEarlier() {
   const job = currentJob();
   const st = S.runStatus;
   if (!job) return;
-  const rs = runState(job.id);
+  const rs = goingOf(job.id);
   const [unfinished, open] = rs.running ? [[], []] : requestsOf(st, job.id);
   const fetching = rs.running && !!st.run && st.run.job === job.id && st.run.phase === "resume";
   patch(S.pane.earlier, JSON.stringify([fetching, rs.elsewhere, unfinished, open, S.clearing, S.resuming, st && st.fetch_time]), () => (fetching
@@ -1420,7 +1235,7 @@ async function notMade(jobId, u, again) {
   const mine = S;
   if (!mine || mine.clearing) return;
   mine.clearing = true;
-  renderTake();
+  paintGoing();
   let done = false;
   try {
     await api.runNotMade(mine.project, { job: jobId, take: u.take });
@@ -1432,7 +1247,7 @@ async function notMade(jobId, u, again) {
   }
   mine.clearing = false;
   if (S !== mine) return;
-  renderTake();
+  paintGoing();
   mine.ctx.refreshProjects().catch(() => {}); // the count in the top bar
   if (done && again && mine.tk && mine.tk.jobId === jobId) await doPrepare(again.usd);
   loadRun();
@@ -1475,7 +1290,7 @@ function resultsView(run, unfinished, open, again, rs) {
 function dismissRun(id) {
   if (!S) return;
   S.dismissed.add(id);
-  renderTake();
+  paintGoing();
 }
 
 function fetchButton(jobId, requestId, rs, onDisk = false) {
@@ -1498,7 +1313,7 @@ async function fetchResult(jobId, requestId, btn, take) {
   if (btn) btn.disabled = true;
   const tk = mine.tk;
   if (tk) tk.note = null;
-  renderTake();
+  paintGoing();
   try {
     const r = await api.runResume(mine.project, { job: jobId, request_id: requestId, ...(take === undefined ? {} : { take }) });
     if (S !== mine) return;
@@ -1514,7 +1329,7 @@ async function fetchResult(jobId, requestId, btn, take) {
     if (S === mine) mine.resuming = null;
   }
   if (S !== mine) return;
-  renderTake();
+  paintGoing();
   loadRun();
 }
 
@@ -1541,8 +1356,8 @@ function sendFactsView(job) {
       return f;
     };
     read().then(
-      (f) => { if (S === mine && S.tk === tk) { tk.facts = { data: f }; renderTake(); } },
-      (e) => { if (S === mine && S.tk === tk) { tk.facts = { error: e }; renderTake(); } });
+      (f) => { if (S === mine && S.tk === tk) { tk.facts = { data: f }; paintGoing(); } },
+      (e) => { if (S === mine && S.tk === tk) { tk.facts = { error: e }; paintGoing(); } });
   }
   if (tk.facts.loading) return add(box, h("p", { class: "muted small" }, spinner(), " Reading what this take would send."));
   if (tk.facts.error) return null; // the bar says it
@@ -1582,7 +1397,7 @@ function tickClock() {
     if (left <= 0) {
       tk.quote = null;
       tk.note = { line: "The price ran out: ask for it again." };
-      renderTake();
+      paintGoing();
       return;
     }
     if (tk.countEl) tk.countEl.textContent = clock(left);
@@ -1601,13 +1416,13 @@ async function doPrepare(upTo = null) {
   const tk = mine && mine.tk;
   const seen = tk && tk.facts && tk.facts.data;
   if (!seen || tk.preparing || tk.starting || tk.quote) return;
-  const rs = runState(tk.jobId);
+  const rs = goingOf(tk.jobId);
   if (rs.running || rs.elsewhere) return;
   tk.preparing = true;
   tk.upTo = upTo;
   tk.note = null;
   tk.refused = null;
-  renderTake();
+  paintGoing();
   let result = null;
   let failed = null;
   try {
@@ -1639,7 +1454,7 @@ async function doPrepare(upTo = null) {
     if (upTo !== null && tk.quote.usd <= upTo) tk.note = { line: "Nothing was started: the check found something that was not in the list yet. It is there now." };
     else if (upTo !== null) tk.note = { line: `Nothing was started: the exact price is ${money(tk.quote.usd)}, not ${money(upTo)}.` };
   } else tk.note = { line: "The desk gave an answer this page could not read. Check again." };
-  renderTake();
+  paintGoing();
 }
 
 async function startTake() {
@@ -1651,7 +1466,7 @@ async function startTake() {
   tk.starting = true;
   tk.quote = null; // the quote is spent from the page's point of view: it can be sent once
   mine.startedTake = { job: q.job, take: q.take };
-  renderTake();
+  paintGoing();
   try {
     const r = await api.runStart(mine.project, { quote: q.id, confirm_usd: q.usd });
     if (S !== mine) return;
@@ -1673,6 +1488,6 @@ async function startTake() {
     tk.starting = false;
   }
   if (S !== mine) return;
-  renderTake();
+  paintGoing();
   loadRun();
 }

@@ -90,12 +90,12 @@ def test_the_place_is_kept_from_step_to_step():
       const at = (step, params, was) => P.placeOf(step, params, rows, was || none);
       const chosen = { scene: 's01', shot: 's01_sh020', job: 'j1' };
       out({
-        job: at('shots', ['j1']), kept: at('pick', ['j1', '2'], chosen), other: at('pick', ['j1'], { ...chosen, shot: 's02_sh010' }),
-        shot: at('shots', ['shot:s01_sh010']), uncovered: at('pick', ['shot:s01_b_sh010']), scene: at('shots', ['scene:s02'], chosen),
+        job: at('shoot', ['j1']), kept: at('shoot', ['j1', '2'], chosen), other: at('shoot', ['j1'], { ...chosen, shot: 's02_sh010' }),
+        shot: at('shoot', ['shot:s01_sh010']), uncovered: at('shoot', ['shot:s01_b_sh010']), scene: at('shoot', ['scene:s02'], chosen),
         board: at('storyboard', ['s01'], chosen), dialog: at('storyboard', ['s01', 's01_sh010'], chosen), away: at('cut', ['s02'], chosen),
-        unknown: [at('shots', []), at('shots', ['nope']), at('pick', ['test:x', '1']), at('script', ['v2'])],
-        compare: at('pick', ['compare:j1']),
-        items: [chosen, { scene: 's01', shot: 's01_sh090', job: null }, { scene: 's02', shot: null, job: null }, none].map((x) => ['storyboard', 'shots', 'pick', 'cut', 'script'].map((s) => P.itemAt(s, x))),
+        unknown: [at('shoot', []), at('shoot', ['nope']), at('shoot', ['test:x', '1']), at('script', ['v2'])],
+        compare: at('shoot', ['compare:j1']),
+        items: [chosen, { scene: 's01', shot: 's01_sh090', job: null }, { scene: 's02', shot: null, job: null }, none].map((x) => ['storyboard', 'shoot', 'cut', 'script'].map((s) => P.itemAt(s, x))),
       });""", rows=ROWS)
     assert got["job"] == got["other"] == got["compare"] == {"scene": "s01", "shot": None, "job": "j1"}
     assert got["kept"] == {"scene": "s01", "shot": "s01_sh020", "job": "j1"}
@@ -103,10 +103,10 @@ def test_the_place_is_kept_from_step_to_step():
     assert got["shot"] == {"scene": "s01", "shot": "s01_sh010", "job": "j1"} and got["dialog"]["shot"] == "s01_sh010"
     assert got["uncovered"] == {"scene": "s01_b", "shot": "s01_b_sh010", "job": None}
     assert got["scene"] == got["away"] == {"scene": "s02", "shot": None, "job": None} and got["unknown"] == [None] * 4
-    assert got["items"] == [["s01", "j1", "j1", "s01", None], ["s01", "shot:s01_sh090", "shot:s01_sh090", "s01", None],
-                            ["s02", "scene:s02", "scene:s02", "s02", None], [None] * 5]
+    assert got["items"] == [["s01", "j1", "s01", None], ["s01", "shot:s01_sh090", "s01", None],
+                            ["s02", "scene:s02", "s02", None], [None] * 4]
 
 
 def test_a_place_is_of_one_film():
-    assert js("P.stand('w', 'f01', { scene: 's01' }); out([P.placeIn('w', 'f01'), P.placeIn('w', 'f02'), P.placeHref('w', 'f01', 'shots')]);") == [
-        {"scene": "s01", "shot": None, "job": None}, {"scene": None, "shot": None, "job": None}, "#/p/w/f/f01/shots/scene%3As01"]
+    assert js("P.stand('w', 'f01', { scene: 's01' }); out([P.placeIn('w', 'f01'), P.placeIn('w', 'f02'), P.placeHref('w', 'f01', 'shoot')]);") == [
+        {"scene": "s01", "shot": None, "job": None}, {"scene": None, "shot": None, "job": None}, "#/p/w/f/f01/shoot/scene%3As01"]

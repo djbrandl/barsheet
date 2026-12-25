@@ -17,7 +17,7 @@ const secs = (x) => `${Math.round(Math.abs(x) * 10) / 10} s`;
 /** "starts 0.4 s late, runs 0.2 s short", "as planned", or what stands in the way of saying. */
 export function offWords(s) {
   if (!s.plan) return "no time in the plan";
-  if (!arr(s.takes).length) return "no picked take";
+  if (!arr(s.takes).length) return "no take in the cut";
   if (s.watched === "not seen") return "not found in the cut";
   if (s.watched !== "seen") return "";
   if (typeof s.starts_s !== "number") return "the plan's time changed since";

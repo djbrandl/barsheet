@@ -237,8 +237,8 @@ export function refList(keys, to, words = placed) {
   return [chipList([kindIcon(keys[0]), `${keys.length} ${all.plural.toLowerCase()}`], keys.map((k) => [[kindIcon(k), h("span", { class: "ref-words" }, words(k)), mark(k)], to(k)]))];
 }
 
-/** What it belongs to and what belongs to it, as sentences: links(["Shows", chips...], ["Made by", ...]). A line with nothing in it
-    is left out, but one that says what is missing: ["Shows", [], "no beat yet"]. */
+/** What it belongs to and what belongs to it, in the words of the model (LINKS, schema.js): links([LINKS.take.shot, chips...], [LINKS.take.job, ...]). A line with nothing in it
+    is left out, but one that says what is missing: [LINKS.shot.beat, [], "no beat yet"]. */
 export function links(...rows) {
   return h("dl", { class: "th-links" }, rows.filter(Boolean).map(([verb, all, none]) => {
     const there = arr(all).flatMap((x) => (Array.isArray(x) && typeof x[0] !== "string" && !(x[0] && x[0].words) ? x : [x])).filter(Boolean); // one chip, or a list of them

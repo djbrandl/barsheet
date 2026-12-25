@@ -1,4 +1,4 @@
-# Runs, HappyWan route: a paid take over Replicate
+# Shoot, HappyWan route: a paid take over Replicate
 
 Fill one job's fields and write its prompt so that the director can start a HappyWan take. It is paid: the director starts it, I never do.
 

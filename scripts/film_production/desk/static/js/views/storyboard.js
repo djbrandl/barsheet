@@ -3,6 +3,7 @@
 // scene itself (its beats and which shot shows each, its properties, its texts). Nothing is read in one place and
 // changed in another.
 
+import { LINKS } from "../schema.js";
 import { held, hold, letGo } from "../kept.js";
 import { act, sign, wordsOf } from "../icons.js";
 import { api } from "../api.js";
@@ -95,7 +96,7 @@ function pictureOf(L, sc, shot) {
   const files = all.map(([, f]) => f);
   if (!all.length) {
     const f = filmed(L, sc, shot);
-    if (f) return [h("video", { class: "pic-big", src: `${f.file.url}#t=${num(f.at)}`, preload: "metadata", muted: true, title: "Watch this take", on: { click: () => L.ctx.navigate(`${go(L, "pick", f.job)}/${f.n}`) } }),
+    if (f) return [h("video", { class: "pic-big", src: `${f.file.url}#t=${num(f.at)}`, preload: "metadata", muted: true, title: "Watch this take", on: { click: () => L.ctx.navigate(`${go(L, "shoot", f.job)}/${f.n}`) } }),
       h("p", { class: "pic-say" }, `As it came in ${inWords(`take:${f.job}/${f.n}`)}. This shot has no picture of its own.`)];
     return h("div", { class: "pic-none" }, h("div", {}, "No picture yet"), h("div", { class: "small faint" }, "Drop one here, or make it with the buttons below."));
   }
@@ -175,17 +176,17 @@ function paintShot(L, sc, shot) {
     dropsPicture(L, left, shot);
     return columns(left, h("div", {},
       nameHead(L.ctx, key, (name) => ({ op: "shot.set", scene: sc.id, id: shot.id, name })),
-      links(["Shows", [arr(shot.beats).map((n) => ref(`beat:${sc.id}/${n}`, at(L, sc.id))),
+      links([LINKS.shot.beat, [arr(shot.beats).map((n) => ref(`beat:${sc.id}/${n}`, at(L, sc.id))),
         arr(shot.cast).map((n) => ref(`cast:${n}`, go(L, "assets", `cast:${n}`))), shot.location ? ref(`location:${shot.location}`, go(L, "assets", `place:${shot.location}`)) : null], "nobody and no beat yet"],
-      old ? null : ["Filmed by", shot.job ? [ref(`job:${shot.job.id}`, go(L, "shots", shot.job.id))] : [], "no run yet"],
-      ["Seen in", refList(takes.map((t) => `take:${shot.job.id}/${t.n}`), (k) => `${go(L, "pick", shot.job.id)}/${k.split("/").pop()}`)]),
+      old ? null : [LINKS.shot.job, shot.job ? [ref(`job:${shot.job.id}`, go(L, "shoot", shot.job.id))] : [], "no run yet"],
+      [LINKS.shot.take, refList(takes.map((t) => `take:${shot.job.id}/${t.n}`), (k) => `${go(L, "shoot", shot.job.id)}/${k.split("/").pop()}`)]),
       old ? h("p", { class: "muted" }, "An earlier shot: the plan in use does not have it any more.") : shotProps(L, sc, shot)));
   });
   L.reports.reload();
   const has = filesOf(shot).some(([k]) => k === "board");
   const own = { label: act("upload", "Use my own picture"), onClick: () => chooseFile(PICTURES, (f) => ownPicture(L.ctx, shot, f)) };
   const make = { label: act("start", has ? "Make another picture" : "Make its picture"), title: "On this PC, from what this shot says. You can stop it while it runs.", onClick: () => makePicture(L.ctx, sc, shot) };
-  const run = shot.job ? { label: act("open", "Open its run"), href: go(L, "shots", shot.job.id) } : { label: act("new", "New run for it"), onClick: () => openJobAdd(L.ctx, sc.id, (jid) => L.ctx.navigate(go(L, "shots", jid)), [shot.id]) };
+  const run = shot.job ? { label: act("open", "Open its run"), href: go(L, "shoot", shot.job.id) } : { label: act("new", "New run for it"), onClick: () => openJobAdd(L.ctx, sc.id, (jid) => L.ctx.navigate(go(L, "shoot", jid)), [shot.id]) };
   const step = (way) => () => write(L, { op: "shot.set", scene: sc.id, id: shot.id, step: way }, `Moved ${way}.`);
   setBar({
     state: [sc.name || sc.id, shot.range_s ? `, ${num(shot.range_s[0])} to ${num(shot.range_s[1])} s` : ""],
@@ -284,10 +285,10 @@ function paintScene(L, sc) {
       sc.history.length ? fold(L, `old:${sc.id}`, `${sc.history.length} earlier ${sc.history.length === 1 ? "shot" : "shots"}`, h("div", { class: "row wrap" }, sc.history.map((s) => h("a", { class: "chip", href: at(L, sc.id, s.id) }, s.name || numberOf(`shot:${s.id}`) || "A shot", s.action ? `: ${s.action.slice(0, 50)}` : "")))) : null),
     h("div", {},
       nameHead(L.ctx, key, (name) => ({ op: "scene.set", sid: sc.id, name })),
-      links(["Written from", [f.has_script ? [sign("script", "The script"), go(L, "script")] : f.has_story ? [sign("idea", "The idea"), go(L, "idea")] : null]],
-        ["Made of", [refList(sc.shots.map((s) => `shot:${s.id}`), (k) => at(L, sc.id, k.slice(5)))], "no shots yet"],
-        ["Filmed by", refList(jobs.map((j) => `job:${j.id}`), (k) => go(L, "shots", k.slice(4))), sc.shots.length ? "no run yet" : ""],
-        ["Plays in", [sc.shots.length ? [sign("cut", "The cut"), go(L, "cut", sc.id)] : null]]),
+      links([LINKS.scene.script, [f.has_script ? [sign("script", "The script"), go(L, "script")] : f.has_story ? [sign("idea", "The idea"), go(L, "idea")] : null]],
+        [LINKS.scene.shot, [refList(sc.shots.map((s) => `shot:${s.id}`), (k) => at(L, sc.id, k.slice(5)))], "no shots yet"],
+        [LINKS.scene.job, refList(jobs.map((j) => `job:${j.id}`), (k) => go(L, "shoot", k.slice(4))), sc.shots.length ? "no run yet" : ""],
+        [LINKS.scene.cut, [sc.shots.length ? [sign("cut", "The cut"), go(L, "cut", sc.id)] : null]]),
       props(L.ctx, key, sc.facts.map((x) => ({ key: x.key, label: x.label, kind: "area", value: x.value, by: x.by, body: (v) => ({ op: "scene.set", sid: sc.id, [x.key]: v }) }))),
       whoKey(sc.facts.some((x) => x.value && x.by === "ai")),
       continuityBlock(L.ctx, sc, { open: L.open, film: L.film, hasText: !!f.has_script }),
@@ -303,8 +304,8 @@ function paintScene(L, sc) {
   } else if (!sc.shots.length) main = draft("Have Claude plan the shots", "plan-from-beats");
   else if (bare.length === sc.shots.length) {
     main = draft("Have Claude draft the run", "scenes-to-prompt");
-    others = [add, { label: act("new", "New run"), onClick: () => openJobAdd(L.ctx, sc.id, (jid) => L.ctx.navigate(go(L, "shots", jid)), bare.map((s) => s.id)) }];
-  } else main = { label: act("open", "Next: Runs"), href: go(L, "shots", `scene:${sc.id}`) };
+    others = [add, { label: act("new", "New run"), onClick: () => openJobAdd(L.ctx, sc.id, (jid) => L.ctx.navigate(go(L, "shoot", jid)), bare.map((s) => s.id)) }];
+  } else main = { label: act("open", "Next: Shoot"), href: go(L, "shoot", `scene:${sc.id}`) };
   const all = main.label.icon === "claude" && !sc.shots.length ? boardPress(L.ctx, "Have Claude finish the storyboard") : null;
   const only = all && [act("write_ai", wordsOf(main.label).replace("Have Claude", "Have Claude only")), main.onClick];
   if (all) main = all;

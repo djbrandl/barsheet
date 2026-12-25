@@ -3,6 +3,7 @@
 // belongs to it (the film's song beside the idea, the spoken lines beside the script) at the right. Edit opens it where it
 // stands and the bar holds the saves; what is typed and not saved is kept while they look elsewhere.
 
+import { LINKS } from "../schema.js";
 import { act, sign, wordsOf } from "../icons.js";
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, errorText, refusalWords, toast, attempt, spinner, versionSelect } from "../ui.js";
@@ -95,9 +96,9 @@ const editKey = (L, kind) => `${L.project}|${scopeOf(L, kind)}|${kind}`;
 function chainOf(L, kind) {
   const at = (step, item) => stepHref(L.project, L.film, step, item);
   const scenes = arr(L.ctx.data && L.ctx.data.scenes); // the open film's
-  if (kind === "story") return links(["Written from", [hasBasis(L) ? [sign("film", "The film's background"), at("")] : null]], ["Became", [blockOf(L, "script").current ? [sign("script", "The script"), at("script")] : null]]);
-  if (kind === "script") return links(["Written from", [blockOf(L, "story").current ? [sign("idea", "The idea"), at("idea")] : null]], ["Became", refList(scenes.map((s) => `scene:${s.id}`), (k) => at("storyboard", k.slice(6)))]);
-  return links(["Heard in", [[sign("world", "Every film of this world"), stepHref(L.project, null)]]]);
+  if (kind === "story") return links([LINKS.story.film, [hasBasis(L) ? [sign("film", "The film's background"), at("")] : null]], [LINKS.story.script, [blockOf(L, "script").current ? [sign("script", "The script"), at("script")] : null]]);
+  if (kind === "script") return links([LINKS.script.story, [blockOf(L, "story").current ? [sign("idea", "The idea"), at("idea")] : null]], [LINKS.script.scene, refList(scenes.map((s) => `scene:${s.id}`), (k) => at("storyboard", k.slice(6)))]);
+  return links([LINKS.song.film, [[sign("world", "Every film of this world"), stepHref(L.project, null)]]]);
 }
 
 /** What Claude added to the version in use, for assumed.js. */
@@ -108,7 +109,7 @@ function facts(L, kind, version) {
   const block = blockOf(L, kind);
   const versions = arr(block.versions);
   const row = (label, node) => ({ key: label, label, node: h("div", { class: "props-say" }, node) });
-  return h("div", {}, plainHead(cap(words)), chainOf(L, kind),
+  return h("div", {}, plainHead(cap(words), `${kind}:`), chainOf(L, kind),
     version ? props(L.ctx, threadOf(L, kind), [
       row("Version", versions.length > 1 ? versionSelect([...versions].reverse(), version.v, block.current, `Versions of ${words}`, (picked) => { L.chosen[kind] = picked; draw(L); }) : "The first one"),
       version.date ? row("Written", fmt.datetime(version.date)) : null,

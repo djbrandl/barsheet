@@ -45,7 +45,7 @@ function othersFold(others) {
   if (!others || !others.length) return null;
   const n = others.length;
   const fold = h("details", { class: "lib-fold", open: !!live.othersOpen, on: { toggle: (e) => { if (live) live.othersOpen = e.currentTarget.open; } } },
-    h("summary", {}, `${n} other ${n === 1 ? "folder" : "folders"} without a film ledger`),
+    h("summary", {}, `${n} other ${n === 1 ? "folder" : "folders"} that ${n === 1 ? "holds" : "hold"} no world`),
     h("ul", { class: "lib-plain" }, others.map((o) =>
       h("li", {},
         h("span", { class: "mono" }, o.name),

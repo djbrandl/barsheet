@@ -812,18 +812,23 @@ def test_a_step_gets_a_default_model_and_loses_it(desk):
 def test_fp_sets_and_reverts_a_steps_model_and_refuses_an_odd_one(tmp_path, capsys):
     p = str(tmp_path / "w")
     assert fp.main(["init", p, "--title", "W"]) in (0, None)
-    assert fp.main(["project", p, "set", "--model", "idea=opus", "--model", "pick=gemini"]) in (0, None)
+    assert fp.main(["project", p, "set", "--model", "idea=opus", "--model", "shoot=gemini"]) in (0, None)
     data = lambda: json.loads((tmp_path / "w/production.json").read_text(encoding="utf-8"))  # noqa: E731
-    assert data()["models"] == {"idea": "opus", "pick": "gemini"}
+    assert data()["models"] == {"idea": "opus", "shoot": "gemini"}
     for bad in ("idea", "idea=gpt", "x=opus", "x=", "=opus"):
         assert fp.main(["project", p, "set", "--model", bad]) not in (0, None), bad
-    assert data()["models"] == {"idea": "opus", "pick": "gemini"}
-    assert fp.main(["project", p, "set", "--model", "idea="]) in (0, None) and data()["models"] == {"pick": "gemini"}
+    assert data()["models"] == {"idea": "opus", "shoot": "gemini"}
+    assert fp.main(["project", p, "set", "--model", "idea="]) in (0, None) and data()["models"] == {"shoot": "gemini"}
 
 
-@pytest.mark.parametrize("models", [None, [], "opus", {"idea": "gpt", "script": "opus", "x": "opus", "pick": ["opus"], "cut": None}])
+@pytest.mark.parametrize("models", [None, [], "opus", {"idea": "gpt", "script": "opus", "x": "opus", "shoot": ["opus"], "cut": None}])
 def test_a_hand_edited_models_field_shows_only_what_is_real(models):
     assert fp.step_models({"models": models}) == ({"script": "opus"} if isinstance(models, dict) else {})
+
+
+def test_who_answers_is_kept_from_before_runs_and_pick_were_one_step():
+    assert fp.step_models({"models": {"pick": "gemini"}}) == {"shoot": "gemini"}
+    assert fp.step_models({"models": {"shots": "opus", "shoot": "haiku"}}) == {"shoot": "haiku"}
 
 
 def test_a_turn_may_not_choose_who_answers(desk, monkeypatch, capsys):
@@ -856,7 +861,7 @@ def test_a_steps_model_can_be_taken_back_in_the_history(tmp_path, capsys):
 def js(expr: str):
     src = (Path(server.__file__).parent / "static/js/models.js").read_text(encoding="utf-8")
     out = subprocess.run(["node", "--input-type=module", "-e", src.replace("export ", "") + f"\nconsole.log(JSON.stringify({expr}));"],
-                         capture_output=True, text=True, encoding="utf-8", timeout=60)
+                         capture_output=True, text=True, encoding="utf-8", timeout=60, cwd=Path(server.__file__).parent / "static/js")
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 
@@ -875,22 +880,22 @@ def test_every_kind_of_conversation_belongs_to_a_step():
     steps = js(f"{json.dumps(keys)}.map((k) => stepOf(k, null))")
     assert all(s in fp.STEP_NAMES for s in steps), dict(zip(keys, steps))
     parts = {"rung:s01/beats": "storyboard", "rung:s01/previs": "assets", "rung:s01/plan": "storyboard", "film:f01/script": "script",
-             "film:f01/story": "idea", "take:j_a/1": "pick", "shot:s01_sh010": "storyboard"}
+             "film:f01/story": "idea", "take:j_a/1": "shoot", "shot:s01_sh010": "storyboard"}
     assert js(f"{json.dumps(list(parts))}.map((k) => stepOf(k, 'cut'))") == list(parts.values())
-    assert js("[stepOf('project', 'pick'), stepOf('film:f01', 'pick'), stepOf('project', null), stepOf('', undefined)]") == [
-        "pick", "pick", None, None]
+    assert js("[stepOf('project', 'shoot'), stepOf('film:f01', 'shoot'), stepOf('project', null), stepOf('', undefined)]") == [
+        "shoot", "shoot", None, None]
 
 
 @needs_node
 def test_who_answers_is_never_gemini_where_something_can_change():
     def who(**k):
-        return js(f"answering({json.dumps({'choice': None, 'models': {'script': 'gemini', 'pick': 'opus'}, 'gemini': True, **k})})")
+        return js(f"answering({json.dumps({'choice': None, 'models': {'script': 'gemini', 'shoot': 'opus'}, 'gemini': True, **k})})")
     assert who(step="script", mode="ask") == "gemini" and who(step="script", mode="do") == ""
-    assert who(step="pick", mode="do") == "opus" and who(step=None, mode="ask") == ""
-    assert who(step="script", mode="ask", choice="") == "" and who(step="pick", mode="review", choice="gemini") == "gemini"
+    assert who(step="shoot", mode="do") == "opus" and who(step=None, mode="ask") == ""
+    assert who(step="script", mode="ask", choice="") == "" and who(step="shoot", mode="review", choice="gemini") == "gemini"
     assert who(step="script", mode="ask", gemini=False) == ""
     for mode in ("revise", "do", "apply", "ramify", "polish"):
-        assert who(step="pick", mode=mode, choice="gemini") == ""
+        assert who(step="shoot", mode=mode, choice="gemini") == ""
 
 
 @needs_node

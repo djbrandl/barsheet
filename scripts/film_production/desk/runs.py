@@ -113,7 +113,7 @@ FILE_ARG_MAX = 300
 LOCAL_IN_PANEL = "a local render cannot be started from the Claude panel: the director starts it on the desk"
 REVIEW_IN_PANEL = "a review is started by the director, from the item's Review with Gemini button"
 LOCAL_END = {  # h3_run.py's exit meanings, one sentence each
-    "done": "The render finished. The take waits on Pick.",
+    "done": "The render finished. The take waits on Shoot.",
     "refused": "Not started: something stands in its way.",
     "failed": "The render ended without a video. No take was made.",
     "unregistered": "The video was made but did not become a take. It is in the run's folder: Use my own video brings it in.",
@@ -1257,7 +1257,7 @@ class RunManager:
         try:
             spec = json.loads(jf.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            raise RunError(409, f"the files job {job} runs on are not written yet: open it on Runs")
+            raise RunError(409, f"the files job {job} runs on are not written yet: open it on Shoot")
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             raise RunError(409, f"job {job} has no job.json that reads")
         if not isinstance(spec, dict):

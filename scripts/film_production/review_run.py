@@ -589,7 +589,7 @@ def plan_cut(L, item: Item, cap: int, ffprobe, ffmpeg) -> tuple[list[dict], list
         return [], ["ffprobe is not on this PC (or give --ffprobe): the lengths of the takes cannot be read"], []
     cut = item.ctx["cut"] = cut_reel.layout(L, item.ctx["film"], lambda f: probe(ffprobe, f))
     if not cut["laid"]:
-        raise fp.UserError("no approved take of this film is on its cut, so there is nothing to watch: approve takes at Pick first")
+        raise fp.UserError("no approved take of this film is on its cut, so there is nothing to watch: put takes in the cut on Shoot first")
     if cut_reel.too_long(cut["length_s"], cap):
         return [], [f"the cut runs {clock(cut['length_s'])}, and one review takes at most {clock(cut_reel.longest_s(cap))}"], []
     parts = [{"src": x["file"], "bytes": x["file"].stat().st_size, "sha1": fp.facts(x["file"])[0],

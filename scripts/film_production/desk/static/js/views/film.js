@@ -19,7 +19,7 @@ import { lastSeen } from "../place.js";
 import { setBar, undoButton } from "../bar.js";
 import { redraw, control, props, chip, columns } from "../thing.js";
 import { titleOf, numberOf, nameOf, inWords, known, say, told } from "../names.js";
-import { fieldOf, kindIcon, ref, isIn, stateWords, whyOf } from "../kinds.js";
+import { fieldOf, kindIcon, ref, isIn, stateSays, stateWords, whyOf } from "../kinds.js";
 import { KINDS } from "../schema.js";
 import { openFilmSettings } from "./world.js";
 import { variantOf } from "../forks.js";
@@ -345,8 +345,8 @@ function sceneTable(L) {
     const cut = arr(here.shots).filter((x) => isIn(`shot:${x.id}`, "in_cut")).length;
     return h("tr", {}, h("td", {}, ref(`scene:${s.id}`, at("storyboard", s.id), { title: whyOf(`scene:${s.id}`) })),
       cell(arr(here.beats).length || "", at("storyboard", s.id)), cell(s.shots || "", at("storyboard", s.id)),
-      cell(jobs.length || "", jobs[0] && at("shots", jobs[0].id)),
-      cell(takes.length || "", last && `${at("pick", last.slice(5).split("/")[0])}/${last.split("/").pop()}`),
+      cell(jobs.length || "", jobs[0] && at("shoot", jobs[0].id)),
+      cell(takes.length || "", last && `${at("shoot", last.slice(5).split("/")[0])}/${last.split("/").pop()}`),
       cell(s.shots ? `${cut} of ${plural(s.shots, "shot")}` : "", at("cut", s.id)));
   });
   return h("table", { class: "fl-table" }, h("thead", {}, h("tr", {}, [KINDS.scene.word, KINDS.beat.plural, KINDS.shot.plural, KINDS.job.plural, KINDS.take.plural, "In the cut"].map((x) => h("th", { attrs: { scope: "col" } }, x)))), h("tbody", {}, rows));
@@ -411,7 +411,7 @@ function draw(L) {
     const flags = L.film.aff && L.film.model ? arr(L.film.aff.flags).filter((x) => itemFilm(x.item, d, L.film.model) === L.fid) : [];
     const name = control(L.ctx, { key: "title", item: `film:${L.fid}`, label: "Title", kind: "text", value: f.title || "", said: "Named.", body: (v) => ({ op: "film.set", fid: L.fid, title: v }) });
     return columns(
-      h("div", {}, h("h1", { class: "th-name" }, kindIcon(`film:${L.fid}`), name), f.forked_from ? h("p", { class: "muted" }, variantOf(L.project, f)) : null, story(L, next),
+      h("div", {}, h("h1", { class: "th-name" }, kindIcon(`film:${L.fid}`), name), stateSays(`film:${L.fid}`) ? h("p", { class: "th-state" }, stateSays(`film:${L.fid}`)) : null, f.forked_from ? h("p", { class: "muted" }, variantOf(L.project, f)) : null, story(L, next),
         arr(d.scenes).length ? [h("h2", {}, "The film, by scene"), sceneTable(L)] : h("p", { class: "muted" }, "It has no scene yet. Scenes come from the script, or add one by hand."),
         arr(d.notices).length ? h("ul", { class: "muted fl-notices" }, arr(d.notices).map((n) => h("li", {}, say(n)))) : null),
       h("div", {}, h("h2", { class: "fl-first" }, "What it is made of"), madeOf(L), filmProps(L), claudeSec(L), L.stale,

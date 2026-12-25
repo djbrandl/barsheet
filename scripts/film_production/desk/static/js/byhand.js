@@ -5,7 +5,7 @@ import { act } from "./icons.js";
 import { h, add, clear, fmt, button, modal, spinner, attempt, refusalWords } from "./ui.js";
 import { api } from "./api.js";
 import { afterSave } from "./bar.js";
-import { jobHref } from "./views/shots.js";
+import { jobHref } from "./place.js";
 import { dropBox } from "./views/assets.js";
 import { titleOf } from "./names.js";
 
@@ -54,7 +54,7 @@ export function openByHand(ctx, job, came) {
     const r = await api.comfyBring(p, { job: job.id, ...body });
     if (came) came();
     add(clear(back),
-      h("div", { class: "bh-row" }, h("b", {}, `It is Take ${r.take} of this run.`), h("a", { class: "btn small primary", href: jobHref(ctx, "pick", job, r.take), on: { click: () => box.close() } }, `Watch Take ${r.take}`)),
+      h("div", { class: "bh-row" }, h("b", {}, `It is Take ${r.take} of this run.`), h("a", { class: "btn small primary", href: jobHref(ctx, job, r.take), on: { click: () => box.close() } }, `Watch Take ${r.take}`)),
       r.prompt ? [h("div", { class: "bh-row" }, h("span", {}, "You changed its prompt in ComfyUI. The run still has its own."), button(act("accept", "Use the changed prompt"), { small: true, onClick: (e) => useWords(r.prompt, e.currentTarget) })),
         h("details", {}, h("summary", { class: "small" }, "Read the changed prompt"), h("pre", { class: "as-prompt" }, r.prompt))] : null,
       r.known ? null : h("p", { class: "small muted" }, "The file does not say which prompt and settings made it, so the take cannot either."));
@@ -77,7 +77,7 @@ export function openByHand(ctx, job, came) {
         h("p", { class: "muted" }, "ComfyUI gets a workflow that is set up exactly as this run is. Change what you like and press Run there."),
         h("div", {}, button(act("by_hand", "Put it in ComfyUI"), { kind: "primary", onClick: exportIt })), put),
       h("section", {}, h("h3", {}, "2. Bring the video back"),
-        h("p", { class: "muted" }, "It becomes the run's next take, to watch and pick like any other."), list,
+        h("p", { class: "muted" }, "It becomes the run's next take, to watch and use like any other."), list,
         dropBox("video", (f) => { if (f) bring({ file: f }); }), back)),
     onClose: () => { looking = -1e9; window.removeEventListener("focus", look); },
   });

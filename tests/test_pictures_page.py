@@ -73,7 +73,7 @@ def test_what_is_not_made_yet_stands_apart_and_a_person_without_a_picture_says_s
       const [first] = el.querySelectorAll('.as-cells');
       out({ list: el.querySelectorAll('.as-row').map(text), said: text(el.querySelector('.col-p h2') || el), cells: first.children.map(text) });
     """, answers(d))
-    assert got["cells"] == [f"not made yetpicture {i}" for i in (1, 2, 3)]
+    assert got["cells"] == [f"not made yetPicture {i}" for i in (1, 2, 3)]
     assert "Marano picture yet" in got["list"] and "Millno picture yet" in got["list"] and "All pictures (3)" in got["list"]
 
 
@@ -119,7 +119,7 @@ def test_a_going_render_leads_to_where_it_is_seen(page):
       out([runningHref('beta', 'f02', films, true), runningHref('beta', null, films, true), runningHref('beta', 'f02', films, false),
            runningHref('beta', null, films, false), runningHref('beta', null, [], true), runningHref('beta', null, null, true)]);
     """)
-    assert got == ["#/p/beta/f/f02/assets/pictures", "#/p/beta/f/f01/assets/pictures", "#/p/beta/f/f02/shots", "#/p/beta", "#/p/beta", "#/p/beta"]
+    assert got == ["#/p/beta/f/f02/assets/pictures", "#/p/beta/f/f01/assets/pictures", "#/p/beta/f/f02/shoot", "#/p/beta", "#/p/beta", "#/p/beta"]
 
 
 @pytest.mark.parametrize("busy, said", [
@@ -418,7 +418,7 @@ def test_same_look_asks_for_the_subject_first_and_goes_to_the_new_picture(pdesk,
     """, answers(d))
     assert got["label"] == "What the new picture shows" and got["rows"][0]["words"].startswith("What the new picture shows")
     assert [x["folded"] for x in got["rows"]][:2] == [False, False] and all(x["folded"] for x in got["rows"][2:])
-    assert got["fold"].startswith("More: tags, characters, places, scenes")
+    assert got["fold"].startswith("More: name, tags, characters, places, scenes")
     assert got["sent"] == [{"op": "ref.samelook", "id": "r001", "about": "the cellar"}]
     assert got["went"] == ["library:r002"] and got["left"] == 0
 

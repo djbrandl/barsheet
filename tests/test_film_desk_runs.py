@@ -2087,7 +2087,7 @@ def test_the_writes_line_is_whole_sentences_on_every_prepare(vw, lw, rw):
     assert "--" not in v["writes"] and str(vw.p) not in v["writes"] + v["writes_detail"]
     assert v["writes_detail"].endswith("[--at SEC]") and "registers each with fp audio" in v["writes_detail"]
     loc = lw.mgr.local_prepare("alpha", "j1")
-    assert loc["writes"] == loc["writes_detail"] and loc["writes"].endswith("which waits on Pick, and the run's log beside it")
+    assert loc["writes"] == loc["writes_detail"] and loc["writes"].endswith("which waits on Shoot, and the run's log beside it")
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
     assert r["writes"].endswith("and registers it in the project as a report") and "fp" not in r["writes"].split()
     assert "registers it with" in r["writes_detail"] and not r["writes_detail"].endswith("with")

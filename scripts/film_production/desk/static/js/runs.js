@@ -11,7 +11,7 @@ import { h, add, clear, button, spinner, errorText, modal, fmt } from "./ui.js";
 import { itemHref } from "./form.js";
 import { goesOn } from "./arrivals.js";
 import { reviewPanel } from "./reviewpanel.js";
-import { told, titleOf, inWords, numberOf } from "./names.js";
+import { told, titleOf, nameOf, inWords, numberOf } from "./names.js";
 import { PAYS } from "./words.js";
 
 const POLL_MS = 2000;
@@ -90,7 +90,7 @@ export function sendsRows(sends, { plain = false } = {}) {
     const mark = plain ? "" : f.changed_since === true ? `added or changed since ${(sends.since && sends.since.what) || "the last take"}`
       : f.changed === true ? (f.exists === false ? "missing on disk" : "differs from the file as registered") : "";
     return [
-      `${f.role}${f.ref ? ` ${f.ref}` : ""}: ${f.path || "no file"}${f.bytes !== null && f.bytes !== undefined ? `, ${fmt.bytes(f.bytes)}` : ""}`,
+      `${f.ref ? nameOf(`library:${f.ref}`) : `${f.role}: ${f.path ? f.path.split("/").pop() : "no file"}`}${f.bytes !== null && f.bytes !== undefined ? `, ${fmt.bytes(f.bytes)}` : ""}`,
       mark ? h("span", { class: "rn-mark" }, ` (${mark})`) : null,
     ];
   };
@@ -108,7 +108,7 @@ export function missingView(notices) {
   return arr(notices).length ? h("div", { class: "rn-missing small" }, h("b", {}, "Missing or changed (the run starts all the same)"), listOr(arr(notices).map((x) => told(String(x))), "")) : null;
 }
 
-/** The facts of a quote, as rows [label, value]; a null row is left out. Shared with the paid take on Runs. */
+/** The facts of a quote, as rows [label, value]; a null row is left out. Shared with the paid take on Shoot. */
 export const quoteFacts = (rows) => h("dl", { class: "kv rn-facts" }, rows.filter(Boolean).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
 export { listOr };
 
@@ -224,7 +224,7 @@ function quoteView(kind, q) {
  * makes it, so it starts when the server says one press is enough (one_press in desk/runs.py). `against()` (a local take): what
  * the job itself has against a run, listed beside Start with the rest; `fix()`: the press that mends one of them, or null. `done(run)`: called in place
  * of the last lines when the run that goes here made all it was asked for. `page` ({facts, changed}): the panel stands on a page with a
- * bar (Runs): what it would send goes into `facts`, and its presses are the bar's, from `now()` after each `changed()`.
+ * bar (Shoot): what it would send goes into `facts`, and its presses are the bar's, from `now()` after each `changed()`.
  */
 export function runPanel(ctx, it) {
   const K = KIND[it.kind];
@@ -497,7 +497,7 @@ export const endLook = (state) => (["done", "stopped"].includes(state) ? "" : "r
 /** The same, as a row of the item's More. file: one picture of several. */
 export const reviewItem = (ctx, key, label, file) => [act("check_gemini"), () => openRun(ctx, { kind: "review", item: key, label, file })];
 
-/** A READY entry from a turn: the button that opens that item's run panel (paid: the job on Runs). */
+/** A READY entry from a turn: the button that opens that item's run panel (paid: the job on Shoot). */
 export function readyButton(ctx, r) {
   const words = { review: "Check with Gemini", local: "Check this render", paid: "Check this take", voice: "Speak these lines" }[r.kind];
   if (!words || typeof r.key !== "string") return null;

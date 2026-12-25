@@ -1357,7 +1357,7 @@ export function mountPanel(el, shell) {
       endBuild(p);
       if (stuck) ends.set(p, { t, bad: true, words: `Claude did not write ${d.next.what}, so it stopped there.`, read: "See why" });
       else if (d && !d.next) ends.set(p, d.cannot ? { bad: true, words: d.cannot } : b.to === "storyboard" ? { words: "The storyboard is written. Change what you like, then go on to the pictures.", href: stepHref(p, b.film, "storyboard"), go: "Open the storyboard" }
-        : { words: `${b.title} is written up to its prompts. Nothing is started.`, href: stepHref(p, b.film, "shots"), go: "Open the runs" });
+        : { words: `${b.title} is written up to its prompts. Nothing is started.`, href: stepHref(p, b.film, "shoot"), go: "Open the runs" });
       if (d && ends.has(p)) notice(stuck || d.cannot ? "Claude stopped" : "Claude is done", ends.get(p).words, ends.get(p).href || location.hash);
       updateControls();
       return;

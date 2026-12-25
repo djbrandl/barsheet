@@ -114,11 +114,11 @@ def test_a_word_finds_the_thing_and_its_address_opens_its_page(desk, tmp_path): 
     """, worlds)
     at = "#/p/alpha/f/f01/"
     assert out["cast"] == [["Character", "Zoë/Ann #1", at + "assets/cast%3AZo%C3%AB%2FAnn%20%231", False]]
-    assert out["take"] == ["Take", "Take 2 of Run 1. No action yet", at + "pick/j_a/2", False]
+    assert out["take"] == ["Take", "Take 2 of Run 1. No action yet", at + "shoot/j_a/2", False]
     assert out["script"] == ["Version", "Script v1", at + "script/script%3Av1", False]
     assert out["plan"] == ["Version", "Plan v1 of Scene 1 (One)", at + "storyboard/s01", True]
     assert out["refs"] == ["Version", "Reference set v1 of Scene 1 (One)", at + "assets/rung%3As01%2Frefs%40v1", False]
-    assert out["board"][2] == at + "storyboard/s01/sh010" and out["prompt"][2] == at + "shots/j_a"
+    assert out["board"][2] == at + "storyboard/s01/sh010" and out["prompt"][2] == at + "shoot/j_a"
     assert out["hall"][0] == "Hall" and "The Hall, Later" in out["hall"]
     assert out["one"] == [at + "storyboard/s01", "#/p/beta/f/f01/storyboard/s01"]    # the same name: the open world first
     assert out["castFromF2"].startswith("#/p/alpha/f/f02/assets/") and out["castFromHome"].startswith(at)
@@ -293,7 +293,7 @@ def test_the_over_budget_line_stands_beside_the_paid_button(tmp_path):
     """)
     assert out["over"] == ["This take goes $1.50 over the budget of The Hall.", "Start"]
     assert out["under"] == out["none"] == ["Start"] and "over the budget" not in out["folded"]
-    shots = (REPO / "scripts/film_production/desk/static/js/views/shots.js").read_text(encoding="utf-8")
+    shots = (REPO / "scripts/film_production/desk/static/js/views/run.js").read_text(encoding="utf-8")
     assert re.search(r"paidRow\([^;]*\.budget, notMadeButton\(", shots)
     assert "over(q.budget)" in shots and "over(f.budget)" in shots  # said in the bar beside Start, before and after the price is asked
     assert re.search(r"if \(over\.length\) return h\([^;]*over\[0\]", shots)  # and never folded behind a press

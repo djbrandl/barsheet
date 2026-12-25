@@ -1,8 +1,8 @@
 # The stage ladder: per stage, what goes in, the work, the files that come out, the audit, the fp commands
 
 Order: **setup -> beats -> plan -> inspiration images (stills) -> pre-vis (full track only) -> blockout -> look refs ->
-prompt -> take -> final**. These are the tools under the director's seven steps (`pipelines/film/overview.md`): storyboard = stages 1-3,
-assets = 4-6, shots = 7-8, pick = 9; idea and script come before the ladder and the cut after it. The numbers here
+prompt -> take -> final**. These are the tools under the director's six steps (`pipelines/film/overview.md`): storyboard = stages 1-3,
+assets = 4-6, shoot = 7-9; idea and script come before the ladder and the cut after it. The numbers here
 are ladder positions; `fp status` prints the director's step numbers.
 Every stage ends with an `fp` command: what it registers is the version in use, and the next stage follows from it.
 `fp next` says where the project stands. Any stage may be worked at any time; what is missing is said, not refused. Nothing below spends money or GPU time

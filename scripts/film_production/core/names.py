@@ -108,9 +108,14 @@ def book(data: dict) -> dict:
         who = [x for k in ("cast", "locations") for x in (e.get(k) if isinstance(e.get(k), list) else []) if isinstance(x, str)]
         change = (e.get("parent") or {}).get("change") if isinstance(e.get("parent"), dict) else None
         of = next((shots[t] for t in e.get("tags") or [] if t in shots), None)  # made for one shot: called after it
-        name = short(change) or (f"Picture of {of}" if of else "") or (", ".join(who) + "'s picture" if who and isinstance(e.get("cast"), list) and e["cast"] else ", ".join(who)) or short(e.get("about")) or "Picture"
-        used[name] = n = used.get(name, 0) + 1
-        out[f"library:{e['id']}"] = {"n": None, "name": name if n == 1 else f"{name}, {n}", "own": False, "scene": None}
+        own = str(e.get("name") or "").strip()
+        name = own or short(change) or (f"Picture of {of}" if of else "") or (", ".join(who) + "'s picture" if who and isinstance(e.get("cast"), list) and e["cast"] else ", ".join(who)) or short(e.get("about")) or "Picture"
+        if not own:
+            used.setdefault(name, []).append(f"library:{e['id']}")
+        out[f"library:{e['id']}"] = {"n": None, "name": name, "own": bool(own), "scene": None}
+    for name, keys in used.items():  # several of one name are numbered, the first too
+        for n, key in enumerate(keys, 1):
+            out[key]["name"] = name if len(keys) == 1 else f"{name} {n}"
     for k in data.get("locks") or []:
         out[f"lock:{k['id']}"] = {"n": None, "name": str(k.get("title") or f"{k.get('owner') or ''} {k.get('kind') or 'words'}".strip()), "own": True, "scene": None}
     return out

@@ -335,9 +335,9 @@ def run(argv=None) -> int:
     if chain:
         print(f"writes: the runner's take and its QC report under output/video/longtake/, its chain folder under "
               f"output/h3_chains/; then the finished take copied to {fp.posix(take)} (its 24 fps take and QC report "
-              f"beside it, and the run's log), which waits on Pick")
+              f"beside it, and the run's log), which waits on Shoot")
     else:
-        print(f"writes: {fp.posix(take)}, which waits on Pick, and the run's log beside it")
+        print(f"writes: {fp.posix(take)}, which waits on Shoot, and the run's log beside it")
     for b in blockers:
         print(f"  blocked: {b}")
     if not a.go:

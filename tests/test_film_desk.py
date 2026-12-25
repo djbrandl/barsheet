@@ -363,7 +363,7 @@ def test_project_list_shows_film_projects_and_the_other_folders(desk):
     assert (a["title"], a["scenes"], a["waiting"], a["spend_usd"]) == ("Alpha Film", 1, 1, 1.5)
     assert a["takes"] == {"total": 2, "pending": 1, "approved": 0, "rejected": 1}
     assert a["thumb"] == "/media/alpha/stills/s01/v001/s01_sh010_door.png"      # the stills in use, asked of nobody
-    assert (a["next"]["act"], a["next"]["key"], a["next"]["step"]) == ("watch", "take:j_a/1", "pick")
+    assert (a["next"]["act"], a["next"]["key"], a["next"]["step"]) == ("watch", "take:j_a/1", "shoot")
     assert a["next"]["words"].endswith("waits for you") and "j_a" not in a["next"]["words"]
     assert {o["name"]: o["ledger"] for o in body["others"]} == {"plain": "none", "foreign": "other"}
 
@@ -387,7 +387,7 @@ def test_waiting_lists_the_takes_to_pick_and_the_runs_that_failed_and_no_text(de
     assert [w["name"] for w in worlds] == ["alpha", "broken"]                      # by title; a text waits for nobody
     by = {w["name"]: w for w in worlds}
     assert by["broken"]["error"] and by["broken"]["items"] == [] and by["alpha"]["error"] is None
-    assert [(w["kind"], w["film"], w["scene"], w["step"]) for w in by["alpha"]["items"]] == [("take", "f01", "s01", "step 6/7 pick")]
+    assert [(w["kind"], w["film"], w["scene"], w["step"]) for w in by["alpha"]["items"]] == [("take", "f01", "s01", "step 5/6 shoot")]
     assert [f["id"] for f in by["alpha"]["films"]] == ["f01"]
     counts = {p["name"]: p["waiting"] for p in desk.get("/api/projects")[1]["projects"]}
     own = desk.get("/api/projects/alpha")[1]["waiting"]                              # the rows its own page has, no others
@@ -463,7 +463,7 @@ def test_each_place_a_rejection_points_at_has_an_address_in_the_takes_film_from_
         "cast:Bronson": "assets/cast:Bronson", "location:Hall": "assets/place:Hall",
         "K001": "assets/lock:K001", "K002": "assets/lock:K002", "K003": "assets/lock:K003", "K004": "assets/lock:K004",
         "rung:s01/blockout": "assets/rung:s01/blockout", "rung:s01/plan": "storyboard/s01", "rung:s01/beats": "storyboard/s01",
-        "job:j_a": "shots/j_a", "timeline:s01": "cut/s01", "step shots": "shots"}
+        "job:j_a": "shoot/j_a", "timeline:s01": "cut/s01", "step shoot": "shoot"}
 
 
 def test_project_detail_has_ladders_jobs_waiting_items_and_files(desk):
@@ -4001,7 +4001,7 @@ def test_films_split_every_scene_read_and_an_unknown_film_is_a_plain_refusal(pde
     p = d.get("/api/projects/beta")[1]
     assert [f["id"] for f in p["films"]] == ["f01", "f02"] and p["film"] is None
     assert [s["id"] for s in p["scenes"]] == ["s01", "s02"] and {s["film"] for s in p["scenes"]} == {"f01", "f02"}
-    assert [s["n"] for s in p["steps"]] == list(range(1, 8)) and all(set(s["films"]) == {"f01", "f02"} for s in p["steps"])
+    assert [s["n"] for s in p["steps"]] == list(range(1, 7)) and all(set(s["films"]) == {"f01", "f02"} for s in p["steps"])
     assert all(set(f) == {"state", "waiting"} for s in p["steps"] for f in s["films"].values())
     assert set(p["assets"]) == {"cast", "places", "locks", "library"} and isinstance(p["notices"], list)
     for sub in ("", "/storyboard", "/model", "/refs"):
@@ -4280,13 +4280,13 @@ def test_a_step_passed_without_a_story_or_script_is_skipped_and_done_once_it_has
         return {s["key"]: s["films"][fid]["state"] for s in d.get("/api/projects/beta")[1]["steps"]}
 
     assert states() == {"idea": "skipped", "script": "skipped", "storyboard": "done", "assets": "done",
-                        "shots": "open", "pick": "current", "cut": "ahead"}               # takes to pick, no story or script
+                        "shoot": "current", "cut": "ahead"}               # takes to pick, no story or script
     touch(beta / "story_v001.md", "A door.\n")
     assert fp.main(["art", str(beta), "project", "story", "add", str(beta / "story_v001.md")]) in (0, None)
-    assert (states()["idea"], states()["script"], states()["pick"]) == ("done", "skipped", "current")
+    assert (states()["idea"], states()["script"], states()["shoot"]) == ("done", "skipped", "current")
     touch(beta / "script_v001.md", "One scene.\n")
     assert fp.main(["art", str(beta), "project", "script", "add", str(beta / "script_v001.md")]) in (0, None)
-    assert (states()["idea"], states()["script"], states()["pick"]) == ("done", "done", "current")
+    assert (states()["idea"], states()["script"], states()["shoot"]) == ("done", "done", "current")
     ok(d, {"op": "film.add", "title": "Empty"})                                          # no scenes: idea is current
     assert states("f02") == {"idea": "current", **{k: "ahead" for k in fp.STEP_NAMES[1:]}}
 
@@ -4302,18 +4302,18 @@ def test_the_desk_shows_one_step_and_marks_no_unfinished_one_done(pdesk):
         return {s["key"]: s["films"]["f01"]["state"] for s in p["steps"]}
 
     s = one_step()                                                                       # two takes to pick: they come first
-    assert (s["storyboard"], s["assets"], s["shots"], s["pick"]) == ("done", "done", "open", "current")  # made without the pictures: the film is past them
+    assert (s["storyboard"], s["assets"], s["shoot"]) == ("done", "done", "current")  # made without the pictures: the film is past them
     for n in ("1", "4"):
         assert fp.main(["take", str(beta), "j_b", n, "reject", "--note", "no"]) in (0, None)
     s = one_step()                                                                       # another take comes next
-    assert (s["storyboard"], s["assets"], s["shots"], s["pick"]) == ("done", "done", "current", "ahead")
+    assert (s["storyboard"], s["assets"], s["shoot"]) == ("done", "done", "current")
     touch(beta / "song_v001.md", "A waltz.\n")
     assert fp.main(["art", str(beta), "project", "song", "add", str(beta / "song_v001.md")]) in (0, None)
     for kind in ("story", "script"):                                                     # written is done, asked of nobody
         touch(beta / f"{kind}_v001.md", "A door.\n")
         assert fp.main(["art", str(beta), "project", kind, "add", str(beta / f"{kind}_v001.md")]) in (0, None)
     s = one_step()
-    assert (s["idea"], s["script"], s["shots"]) == ("done", "done", "current")
+    assert (s["idea"], s["script"], s["shoot"]) == ("done", "done", "current")
     assert d.get("/api/projects/beta")[1]["waiting"] == []
 
 
@@ -4847,7 +4847,7 @@ def test_the_cut_as_an_edit_list_is_the_cut_the_page_shows(desk, beta, monkeypat
     out = desk.get("/api/projects/beta/edit-list?film=f01")[1]
     assert out["takes"] == 1 and out["sounds"] == 0 and len(out["left_out"]) == 2
     status, out, _ = desk.get("/api/projects/alpha/edit-list?film=f01")
-    assert status == 400 and "No take of this film is approved yet" in out["error"]
+    assert status == 400 and "No take of this film is in the cut yet" in out["error"]
     assert desk.get("/api/projects/beta/edit-list?film=f09")[0] == 404
 
 

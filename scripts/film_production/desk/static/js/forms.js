@@ -342,6 +342,7 @@ const routeOptions = (data) => [["", "(none)"], ...vocab(data, "lib_routes").map
 
 function libFields(data, { made = true, id = null } = {}) {
   return [
+    { key: "name", kind: "text" },
     { key: "tags", kind: "list", hint: "Lowercase words, comma separated (character, location, look, prop, voice...)." },
     { key: "about", kind: "area", rows: 3 },
     { key: "cast", kind: "checks", options: () => castNames(data), empty: "No cast yet." },

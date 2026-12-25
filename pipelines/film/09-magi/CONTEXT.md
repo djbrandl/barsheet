@@ -1,4 +1,4 @@
-# Runs, MAGI-2 route: a paid take over fal
+# Shoot, MAGI-2 route: a paid take over fal
 
 Fill one job's fields and write its prompt so that the director can start a MAGI-2 take. It is paid: the director starts it, I never do.
 

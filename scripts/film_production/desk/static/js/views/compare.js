@@ -1,9 +1,9 @@
-// barsheet desk: takes of a shot side by side (Pick, #/p/<world>/f/<film>/pick/compare:<job>). The takes of the job and of
+// barsheet desk: takes of a shot side by side (Shoot, #/p/<world>/f/<film>/shoot/compare:<job>). The takes of the job and of
 // the other jobs that cover one of its shots, up to four at once, on one clock: play, pause, a frame, the speed and the bar
 // move all of them. Under each: what Gemini lists and the director's verdict, given here as on
 // the take's own page. Takes stand in the jobs' and takes' order: nothing here ranks them.
 
-import { h, add, clear, fmt, button } from "../ui.js";
+import { h, add, clear, fmt, button, patch } from "../ui.js";
 import { act, relabel } from "../icons.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
@@ -12,7 +12,7 @@ import { titleOf, numberOf, known, inWords } from "../names.js";
 import { ruleItem } from "../keys.js";
 import { verdictPresses } from "../verdicts.js";
 import { isIn, mark, stateSays, stateWords } from "../kinds.js";
-import { patch, jobHref } from "./shots.js";
+import { jobHref } from "../place.js";
 
 const SPEEDS = [0.25, 0.5, 1];
 const DRIFT_S = 0.2; // while playing, a take is put back in place only past this
@@ -32,7 +32,7 @@ function everyTake(jobs, job) {
 /** Those of them that have a video here. */
 export const takesOfShots = (jobs, job) => everyTake(jobs, job).filter((x) => playable(x.take));
 
-export const compareHref = (ctx, job) => stepHref(ctx.project, ctx.film || job.film || null, "pick", `compare:${job.id}`);
+export const compareHref = (ctx, job) => stepHref(ctx.project, ctx.film || job.film || null, "shoot", `compare:${job.id}`);
 
 /** The ids shown now that the list has changed: those still in it, then the newest of the others until there are two. */
 export function stillShown(list, ids) {
@@ -50,7 +50,7 @@ export function sharedStart(takes) {
 }
 
 /**
- * -> {el, player, update(jobs, job), step(dir), destroy()}. `player` answers Pick's keys as the single take's player does.
+ * -> {el, player, update(jobs, job), step(dir), destroy()}. `player` answers Shoot's keys as the single take's player does.
  * chosen: the ids shown last time (kept by the caller), or null; onChoose(ids); rule(verdict, job, take, note).
  */
 export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule }) {
@@ -279,7 +279,7 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
       const { job: j, take } = c.x;
       c.presses.firstElementChild.hidden = isIn(`take:${idOf(c.x)}`, "in_cut"); // it is the one in use
       patch(c.head, JSON.stringify([known(`take:${idOf(c.x)}`), take.date, take.usd]), () => h("div", { class: "tc-head" },
-        h("a", { href: jobHref(ctx, "pick", j, take.n), title: `${nameOf(c.x)}, on its own with its guide, notes and log` }, h("b", {}, several ? nameOf(c.x) : numberOf(`take:${idOf(c.x)}`))),
+        h("a", { href: jobHref(ctx, j, take.n), title: `${nameOf(c.x)}, on its own with its guide, notes and log` }, h("b", {}, several ? nameOf(c.x) : numberOf(`take:${idOf(c.x)}`))),
         stateSays(`take:${idOf(c.x)}`),
         c.size));
     }

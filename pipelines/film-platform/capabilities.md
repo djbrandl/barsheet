@@ -9,7 +9,7 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | One ledger per world: its films (each an idea, a script, scenes, shots, jobs, takes) and what they share (cast, places, library, locks, sound, lines, learnings, flags, reports, money) | built, unproven | Schema v5, 2026-12-21. An older ledger reads as one film and is rewritten only on its first write. Dragon Waltz (a v3 ledger) reads unchanged; no world has been written in v5 yet. |
 | A film made again as a variant that names its parent; neither changes the other, and takes and spend are counted once; removed whole again while none of its jobs was run | built, unproven | 2026-12-22. Clicked through on the scratch desk. |
 | Wardrobe, props, injuries and time of day per scene, a clash between two scenes flagged with both named, all of it beside the job's prompt | built, unproven | 2026-12-22. Clicked through on the scratch desk. Compares words, not meaning: "grey coat" and "gray jacket" read as a clash. Drafting it from a script has not been tried with the real Claude. |
-| A film's place among the seven steps; readiness by shot (what each shot needs, what exists, the earliest missing thing) | built, unproven | 2026-12-21. `fp ready`. Asks nothing new of a draft. |
+| A film's place among the six steps; readiness by shot (what each shot needs, what exists, the earliest missing thing) | built, unproven | 2026-12-21. `fp ready`. Asks nothing new of a draft. |
 | Asset state (draft, tested, locked) and verbatim locks (lens, light, voice, behaviour) | built, unproven | 2026-12-21. Locking and unlocking are the director's. A lock missing from a final's prompt is a notice. |
 | A cast member or place in words alone, listed as wanting its picture and counted missing until it has one | built, unproven | 2026-12-22. Clicked through on the scratch desk. |
 | A design marked as from a real game or world, with its source pictures; a conversation turn that would replace its description, picture, LoRA, prompt or mark, write or remove a lock of it, or dress it in a scene without a source picture, is refused with the reason; a shot or job that uses one with no source picture says so | built, unproven | 2026-12-22. Clicked through on the scratch desk; the refusal is tested on the turn's own tool, no real turn has met it. The pictures are not sent with a job by themselves: they are attached as references as before. |
@@ -77,7 +77,7 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 
 | Capability | Grade | Note |
 |---|---|---|
-| World page, the scene's rows, and a page per step (idea, script, storyboard, assets, runs, pick, cut); platform; a discussion on every item | built, unproven | 2026-12-21: clicked through on the scratch desk with stand-in tools. No real film has been taken through it. |
+| World page, the scene's rows, and a page per step (idea, script, storyboard, assets, shoot, cut); platform; a discussion on every item | built, unproven | 2026-12-21: clicked through on the scratch desk with stand-in tools. No real film has been taken through it. |
 | A form for every field; flags, learnings, lines, the package, the platform inbox | built, unproven | 2026-12-21. |
 | The conversation leading: change cards, the screen following, routines by name, a button handed over for each run | built, unproven | 2026-12-21. Routine files: `pipelines/film/routines/CONTEXT.md`. |
 | What a save touches, checked by Claude | built, unproven | 2026-12-21. |

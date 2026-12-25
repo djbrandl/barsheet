@@ -105,7 +105,7 @@ def test_what_cannot_be_queued_is_refused_with_the_reason(q):
     (q.beta / "jobs/j_a/job.json").unlink()
     with pytest.raises(server.HttpError) as e:
         q.add("beta", "j_a")
-    assert e.value.code == 409 and "are not written yet: open it on Runs" in e.value.message
+    assert e.value.code == 409 and "are not written yet: open it on Shoot" in e.value.message
     assert refused(409, lambda: q.app.queue_remove({"id": "0" * 16})).message == run_queue.GONE
     for past in ({}, {"before": None}, {"after": 7}, {"before": "../x"}):
         with pytest.raises(server.HttpError):

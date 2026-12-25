@@ -17,7 +17,7 @@ const GOING = { paid: "A paid take", local: "A local render", still: "A picture 
 const SOURCE = { job: "worked out when the run was written", rates: "the rates on file" };
 let live = null; // {ctx, el, d, canvas, seq, timer, looks}
 
-const jobHref = (r) => (r.film ? stepHref(r.world, r.film, "shots", r.job) : stepHref(r.world, null));
+const jobHref = (r) => (r.film ? stepHref(r.world, r.film, "shoot", r.job) : stepHref(r.world, null));
 
 function goingRow(L, g) {
   return h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" },
@@ -63,7 +63,7 @@ function row(L, rows, r, i, shared) {
   return h("div", { class: "fl-row rq-row" },
     h("span", { class: "rq-n", attrs: { "aria-hidden": "true" } }, String(i + 1)),
     h("div", { class: "fl-row-text" },
-      keyed(h("a", { href: jobHref(r), title: "Open it on Runs" }, h("b", {}, r.name)), "open"),
+      keyed(h("a", { href: jobHref(r), title: "Open it on Shoot" }, h("b", {}, r.name)), "open"),
       h("span", { class: "small muted" }, [...new Set([r.scene, r.film_title, r.title].filter(Boolean))].join(", ")),
       r.kind ? h("span", {}, r.kind === "paid" ? `Paid take on ${routeWords(r.route)}` : "Local render on this PC", r.grade ? `, ${r.grade}` : "",
         r.kind === "paid" ? [": ", h("b", {}, r.usd === null ? "no price on file" : fmt.money(r.usd)), r.usd === null ? "; its check asks for it" : `, ${SOURCE[r.usd_source] || "on file"}; its check gives the exact price`] : ": no charge") : null,
@@ -96,7 +96,7 @@ function draw(L) {
     sec("Queued", rows.length, null,
       lines.length ? h("div", { class: "banner warn", attrs: { role: "status" } }, lines.map((x) => h("p", {}, x))) : null,
       shared ? h("p", { class: "warn" }, shared) : null,
-      rows.length ? rows.map((r, i) => row(L, rows, r, i, shared)) : emptyState("No run is queued. Queue one from its page on Runs."),
+      rows.length ? rows.map((r, i) => row(L, rows, r, i, shared)) : emptyState("No run is queued. Queue one from its page on Shoot."),
       totals(total)));
   if (held) {
     const [id, what] = held.split(" ");
@@ -150,7 +150,7 @@ export default {
     live = L;
     L.list = h("div", {}, spinner());
     add(el, h("div", { class: "fl-work rq" },
-      h("h1", { class: "section-title" }, "Runs waiting to start"),
+      h("h1", {}, "Runs waiting to start"),
       h("p", { class: "muted" }, "The takes and renders you mean to make next, from every world, in your order. Nothing here starts by itself: each keeps its own check, its price and your press. One runs at a time."),
       L.list));
     ctx.refreshProjects().catch(() => {});

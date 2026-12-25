@@ -1,6 +1,6 @@
 # Film craft
 
-A practitioner's method, made generic: how to design, light, direct, voice and budget what the seven steps make. It is method, not rulings: `pipelines/film/rules.md` wins wherever a file here departs from it, and each file names its departures. Load the row for the step in hand.
+A practitioner's method, made generic: how to design, light, direct, voice and budget what the six steps make. It is method, not rulings: `pipelines/film/rules.md` wins wherever a file here departs from it, and each file names its departures. Load the row for the step in hand.
 
 All files are in `pipelines/film/references/craft/`.
 
@@ -14,11 +14,11 @@ All files are in `pipelines/film/references/craft/`.
 | Assets | Stills made by hand with Nano Banana 3 | `stills-nano-banana.md` |
 | Assets | Stills sent to Seedream 5.5 (paid) | `stills-seedream.md` |
 | Storyboard, Assets | Lens and lighting plates, their text locks | `look-plates.md` |
-| Shots, Pick | Performance lines; notes after a take | `performance-direction.md` |
+| Shoot | Performance lines; notes after a take | `performance-direction.md` |
 | Assets, Shots | A voice that holds | `voice-lock.md` |
 | Shots | Scoped reference lines, leaks, locks | `reference-scoping.md` |
-| Shots, Pick | Plan, price, review and log generations | `generation-method.md`, `takes-tool.md` |
-| Pick | Where a rejected take goes back to | `take-symptoms.md` |
+| Shoot | Plan, price, review and log generations | `generation-method.md`, `takes-tool.md` |
+| Shoot | Where a rejected take goes back to | `take-symptoms.md` |
 | Assets | Castless guide, added shots (not in use) | `castless-guide.md` |
 | Shots | Guide-free prompt grammar (waits; a Seedance job with no guide clip follows the last section of `pipelines/film/06-seedance/prompt.md`) | `shot-block-grammar.md` |
 

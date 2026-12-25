@@ -1,4 +1,6 @@
-// Who can answer a conversation, and who answers this one. No DOM and no import here: claude.js and views/models.js draw it.
+// Who can answer a conversation, and who answers this one. No DOM here: claude.js and views/models.js draw it.
+
+import { KIND_STEP, RUNG_STEP } from "./schema.js";
 
 export const GEMINI = "gemini";
 /** The modes Gemini takes: the ones that change nothing (the server refuses it in any other). */
@@ -6,24 +8,11 @@ export const READS = ["ask", "review"];
 /** The models by name, as the ledger holds them; "" is Claude with the account's default. */
 export const MODELS = ["", "fable", "opus", "sonnet", "haiku", GEMINI];
 
-// the step a conversation belongs to, by the kind its key starts with
-const KIND_STEP = {
-  story: "idea", song: "idea", script: "script", line: "script",
-  scene: "storyboard", shot: "storyboard",
-  cast: "assets", location: "assets", library: "assets", ref: "assets", look: "assets", style: "assets",
-  job: "shots", take: "pick", timeline: "cut", audio: "cut",
-};
-// a part of a scene, a shot, a job or a film: rung:s01/beats, film:f01/script
-const PART_STEP = {
-  story: "idea", script: "script", beats: "storyboard", plan: "storyboard", stills: "storyboard", board: "storyboard",
-  previs: "assets", blockout: "assets", refs: "assets", paint: "assets", prompt: "shots",
-};
-
 /** The step whose default answers the conversation `key`; `page`: the step on screen, for a conversation about no one step. */
 export function stepOf(key, page) {
   const [kind, id = ""] = String(key || "").split(/:(.*)/s);
   const part = id.includes("/") ? id.slice(id.lastIndexOf("/") + 1) : "";
-  if (kind === "rung" || kind === "film") return PART_STEP[part] || (kind === "rung" ? "storyboard" : page || null);
+  if (kind === "rung" || kind === "film") return RUNG_STEP[part] || (kind === "rung" ? "storyboard" : page || null);
   return KIND_STEP[kind] || page || null;
 }
 

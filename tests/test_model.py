@@ -9,6 +9,7 @@ from test_one_press import ROOT, fp, job, load, p, run, save, touch  # noqa: F40
 
 sys.path.insert(0, str(ROOT / "scripts/film_production/desk"))
 import genesis  # noqa: E402
+from film_production.core import standing  # noqa: E402
 
 model = fp.model
 NOTES = PLAN.replace("## Runtime", """## Shot notes
@@ -137,7 +138,7 @@ def test_a_prompt_knows_by_name_what_changed_since(made):
 
 def left(p):
     L = fp.Ledger(str(p)).load()
-    return [(s["routine"], s["id"]) for s in genesis.steps(L, L.data["films"][0])]
+    return [(s["routine"], s["id"]) for s in genesis.steps(standing.Things(fp, L), L.data["films"][0])]
 
 
 def test_a_film_is_built_from_its_idea_in_order_and_never_over_what_is_there(p):
@@ -151,18 +152,18 @@ def test_a_film_is_built_from_its_idea_in_order_and_never_over_what_is_there(p):
     film.pop("about", None)
     L.data.pop("background", None)
     film.pop("background", None)
-    assert genesis.view(L, film)["cannot"] == genesis.NO_IDEA
+    assert genesis.view(standing.Things(fp, L), film)["cannot"] == genesis.NO_IDEA
     film["about"] = "A tailor and a client."
-    seen = genesis.view(L, film)
+    seen = genesis.view(standing.Things(fp, L), film)
     assert seen["next"]["message"] == f"Draft the routine story-from-idea for {fid}." and seen["more"]
-    assert [s["routine"] for s in genesis.steps(L, film)][:3] == ["story-from-idea", "script-from-story", "script-to-scenes"]
+    assert [s["routine"] for s in genesis.steps(standing.Things(fp, L), film)][:3] == ["story-from-idea", "script-from-story", "script-to-scenes"]
 
 
 def test_a_scene_with_shots_needs_no_beats_and_one_with_a_prompt_needs_nothing(made):
     mine = [r for r, i in left(made) if i == "s09"]
     assert mine == ["scenes-to-prompt"]
     L = fp.Ledger(str(made)).load()
-    whole, board = (genesis.view(L, L.data["films"][0], to) for to in (None, "storyboard"))
+    whole, board = (genesis.view(standing.Things(fp, L), L.data["films"][0], to) for to in (None, "storyboard"))
     assert any(x.startswith("the prompt of") for x in whole["left"]) and not any(x.startswith("the prompt of") for x in board["left"])
     prompt(made, "Shot 1")
     assert not [r for r, i in left(made) if i == "s09"]

@@ -1,5 +1,5 @@
-// barsheet: where the director stands in a film: a scene, and in it a shot or a job. Storyboard, Runs, Pick and Cut are
-// four ways to look at that place, so going from one to another keeps it. The address says it (a scene, scene:<id>,
+// barsheet: where the director stands in a film: a scene, and in it a shot or a job. Storyboard, Shoot and Cut are
+// three ways to look at that place, so going from one to another keeps it. The address says it (a scene, scene:<id>,
 // shot:<id>, or a job); what an address leaves out is what was chosen before, as long as it still fits.
 
 import { stepHref } from "./nav.js";
@@ -48,7 +48,7 @@ export function placeOf(step, params, scenes, was = NOWHERE) {
     }
     return { scene: item, shot: (step === "storyboard" && second) || null, job: was.scene === item ? was.job : null }; // the scene alone: no shot of it is chosen
   }
-  if (step !== "shots" && step !== "pick") return null;
+  if (step !== "shoot") return null;
   if (item.startsWith("test:")) return null;
   if (item.startsWith("scene:")) return { scene: item.slice(6), shot: null, job: null };
   if (item.startsWith("shot:")) {
@@ -67,11 +67,47 @@ export function placeOf(step, params, scenes, was = NOWHERE) {
 /** A step's item for a place: what stands in the address when the director goes there from another step. */
 export function itemAt(step, at) {
   if (step === "storyboard" || step === "cut") return at.scene;
-  if (step !== "shots" && step !== "pick") return null;
+  if (step !== "shoot") return null;
   return at.job || (at.shot ? `shot:${at.shot}` : at.scene ? `scene:${at.scene}` : null);
 }
 
 export function placeHref(project, film, step) {
   const at = placeIn(project, film);
   return stepHref(project, film, step, itemAt(step, at)) + (step === "storyboard" && at.scene && at.shot ? `/${encodeURIComponent(at.shot)}` : "");
+}
+
+// ----------------------------------------------------------------------------- the addresses of Shoot
+/** What the address names: a job (and take), [jid] or [jid, n], also job:<jid> or take:<jid>/<n>; or scene:<id>, shot:<id>. */
+export function parseItem(ctx) {
+  const raw = ctx.item || (Array.isArray(ctx.params) ? ctx.params.join("/") : "") || "";
+  const it = String(raw).replace(/^(job|take):/, "");
+  if (!it) return {};
+  const place = /^(scene|shot):(.+)$/.exec(it);
+  if (place) return { [place[1]]: place[2] };
+  const [job, n] = it.split("/");
+  return { job: job || undefined, n: n !== undefined && n !== "" && Number.isFinite(Number(n)) ? Number(n) : undefined };
+}
+
+/** The address of a run (and a take of it), in the film on screen, else the run's own film. */
+export function jobHref(ctx, job, n) {
+  const base = stepHref(ctx.project, ctx.film || (job && job.film) || null, "shoot", job ? job.id : null);
+  return n !== undefined && n !== null ? `${base}/${encodeURIComponent(n)}` : base;
+}
+
+/** The jobs of the film scene by scene: those that carry its shots and the open replacements, and `on` (the one on
+ * screen) even when a newer one took over from it: what N and P go through. */
+export function listedJobs(jobs, on) {
+  const order = [...new Set(jobs.map((j) => j.scene))];
+  return order.flatMap((sid) => jobs.filter((j) => j.scene === sid && (j.on_ladder || j.id === on)));
+}
+
+/** The job an address stands for: the one it names, the one that carries its shot, or its scene's first (`first`: which
+ * of them comes before the rest). null when that shot or scene has none; undefined when the address names no place. */
+export function jobAt(jobs, want, first = () => true) {
+  if (want.shot) return carrierOf(jobs, want.shot);
+  if (want.scene) {
+    const mine = jobs.filter((j) => j.scene === want.scene && j.on_ladder);
+    return mine.find((j) => !j.replaces && first(j)) || mine.find(first) || mine[0] || null;
+  }
+  return want.job ? jobs.find((j) => j.id === want.job) : undefined;
 }

@@ -101,7 +101,7 @@ export function newTake(ctx, jobs, chosen) {
   const open = (j) => {
     note(j.target === "own" ? "A new take of this run is a video of yours: choose it at the bottom right." : "Set up the new take here: it sends the prompt and the pictures you see now. Start it at the bottom right when they are right. Nothing has started.");
     carryNote();
-    ctx.navigate(stepHref(ctx.project, ctx.film, "shots", j.id));
+    ctx.navigate(stepHref(ctx.project, ctx.film, "shoot", j.id));
   };
   const live = jobs.filter((j) => j.on_ladder);
   const one = jobs.find((j) => j.id === chosen) || (live.length === 1 ? live[0] : null);

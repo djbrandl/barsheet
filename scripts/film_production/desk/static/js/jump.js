@@ -28,7 +28,7 @@ function hrefOf(world, x, film) {
     case "shot":
       return x.film ? `${at("storyboard", x.scene)}/${enc(x.id)}` : at("");
     case "job":
-      return at("shots", x.id);
+      return at("shoot", x.id);
     case "cast":
     case "place":
       return stepHref(world.name, film, "assets", `${x.kind}:${x.name}`);

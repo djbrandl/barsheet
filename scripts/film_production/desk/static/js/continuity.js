@@ -1,6 +1,6 @@
 // barsheet: a scene's continuity on the Storyboard: its time of day, the props nobody carries and, for each cast member in
 // it, wardrobe, props and injuries, held against the film's earlier scenes by the ledger. A clash names both scenes;
-// the director corrects a value or says why it changes there. The same, to read beside a job's prompt, on Runs.
+// the director corrects a value or says why it changes there. The same, to read beside a job's prompt, on Shoot.
 
 import { act } from "./icons.js";
 import { h, button, modal } from "./ui.js";
@@ -49,7 +49,7 @@ const editPerson = (ctx, sc, e) => edit(ctx, `${e.name} in ${sc.name || sc.id}`,
   fixed: { sid: sc.id, cast: e.name }, values: { picture: "", ...e },
   fields: [...FIELDS.flatMap(([k, label]) => pair(k, label, e[k], e[`${k}_why`], e.before[k])),
     ...((e.pictures || []).length ? [{ key: "picture", kind: "select", options: [["", "The one in use everywhere"], ...e.pictures.map((p) => [p.id, titleOf(`library:${p.id}`) || p.about || p.id])],
-      hint: "Another look of theirs for this scene alone: another dress, age or state. The scene's runs send it in place of the one in use; a run with a picked take stays as it is." }] : [])],
+      hint: "Another look of theirs for this scene alone: another dress, age or state. The scene's runs send it in place of the one in use; a run with a take in the cut stays as it is." }] : [])],
 });
 
 /** Who else is in the scene: one of the cast that no shot or line of it names. Their fields open next. */

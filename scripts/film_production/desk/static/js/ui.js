@@ -127,14 +127,17 @@ export function versionSelect(versions, chosen, current, label, onPick) {
  * or null for one that does not apply now; with none there is no More. `what` names the item for a screen reader.
  */
 export function moreMenu(what, items) {
-  const rows = items.filter(Boolean).sort((a, b) => orderOf(a[0]) - orderOf(b[0])); // the same order in every menu, Remove last
-  if (!rows.length) return null;
+  const parts = [{ rows: [] }]; // {head} begins the rows of another thing: a run's under its take's
+  for (const x of items.filter(Boolean)) if (x.head) parts.push({ head: x.head, rows: [] }); else parts[parts.length - 1].rows.push(x);
+  const filled = parts.filter((p) => p.rows.length);
+  if (!filled.length) return null;
+  for (const p of filled) p.rows.sort((a, b) => orderOf(a[0]) - orderOf(b[0])); // the same order in every menu, Remove last
   const summary = h("summary", { class: "btn small ghost", attrs: { "aria-label": `More for ${what}` } }, face(sign("more", "More")));
   const list = h("div", { class: "more-list", attrs: { role: "group", "aria-label": `More for ${what}` } });
   const more = h("details", { class: "more" }, summary, list);
   const shut = () => { more.open = false; };
   const outside = (e) => { if (!more.contains(e.target)) shut(); };
-  add(list, rows.map(([words, onClick]) => button(words, { kind: `ghost${words && words.act === "remove" ? " last" : ""}`, small: true, onClick: () => { shut(); summary.focus(); onClick(); } })));
+  add(list, filled.map((p) => [p.head && filled.length > 1 ? h("div", { class: "more-head" }, p.head) : null, p.rows.map(([words, onClick]) => button(words, { kind: `ghost${words && words.act === "remove" ? " last" : ""}`, small: true, onClick: () => { shut(); summary.focus(); onClick(); } }))]));
   more.addEventListener("toggle", () => {
     document[more.open ? "addEventListener" : "removeEventListener"]("mousedown", outside);
     list.classList.remove("end");
@@ -148,6 +151,15 @@ export function moreMenu(what, items) {
     summary.focus();
   });
   return more;
+}
+
+/** Rebuild `box` only when `sig` differs from the last build, so a refresh does not disturb focus. */
+export function patch(box, sig, build) {
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  clear(box);
+  const content = build();
+  if (content) add(box, content);
 }
 
 /** A job's grade. No stored grade reads as the model reads it: final, made before drafts existed. */

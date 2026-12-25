@@ -1,8 +1,8 @@
 // barsheet: one scene, on one clock: its beats, the shots that show them, the runs that make the shots, and the takes
-// that came. It stands on top of Storyboard, Runs and Pick, the same on each; the page under it is what is worked on.
+// that came. It stands on top of Storyboard and Shoot, the same on each; the page under it is what is worked on.
 // Cut has its scenes alone.
 // What is chosen (a shot, or a job with its shots) is lit through every row. What is missing is a hole in its row, and
-// pressing the hole is the way to fill it. Runs and Takes come in when the scene has some.
+// pressing the hole is the way to fill it. Runs and takes come in when the scene has some.
 
 import { h, add } from "./ui.js";
 import { titleOf, shortTitle, nameOf, numberOf } from "./names.js";
@@ -133,7 +133,7 @@ function oneStop(lane) {
     const to = dir && all[all.indexOf(document.activeElement) + dir];
     if (!dir) return;
     e.preventDefault();
-    e.stopPropagation(); // on Pick these keys step the player
+    e.stopPropagation(); // on Shoot these keys step the player
     if (!to) return;
     hold(to);
     to.focus();
@@ -142,7 +142,7 @@ function oneStop(lane) {
 }
 
 // The rows a step works on stand at their full height; the others are a line, to read and to press.
-const OPEN = { storyboard: ["beat", "shot"], shots: ["job"], pick: ["job", "take"] };
+const OPEN = { storyboard: ["beat", "shot"], shoot: ["job", "take"] };
 
 /**
  * opts: {scenes: [{id, name}], scene (of the storyboard), jobs, at ({scene, shot, job}), take (the one shown),
@@ -159,7 +159,7 @@ export function sceneView(o) {
   const lit = litBy(at, scene, jobs);
   const pos = (x) => ({ left: `${(x.a / V.length) * 100}%`, width: `${((x.b - x.a) / V.length) * 100}%` });
   /** One thing on the clock. */
-  const chosen = { storyboard: at.shot ? "shot" : "", shots: "job", pick: "take" }[o.step] || "";
+  const chosen = { storyboard: at.shot ? "shot" : "", shoot: "job" }[o.step] || ""; // the take beside the run is `shown`
   const cell = (x, { key, cls = "", title, on = false, open = false, press }, ...inside) => h("button", {
     type: "button", class: `sv-cell ${cls}${on ? " lit" : ""}${open ? " chosen" : ""}`, style: pos(x), title, dataset: { key },
     attrs: { "aria-label": title, ...(cls.includes("hole") ? {} : { "aria-pressed": on ? "true" : "false" }) }, on: { click: press },
@@ -173,7 +173,7 @@ export function sceneView(o) {
   };
   const count = { beat: arr(scene.beats).length, shot: arr(scene.shots).length, job: jobs.filter((j) => j.on_ladder).length, take: jobs.reduce((n, j) => n + arr(j.takes).length, 0) };
   const row = (kind, cls, inside) => h("div", { class: `sv-row ${cls}${arr(OPEN[o.step]).includes(kind) ? "" : " thin"}`, attrs: { role: "group", "aria-label": KINDS[kind].plural } },
-    h("div", { class: `sv-label${kind === chosen ? " now" : ""}` }, icon(KINDS[kind].icon), KINDS[kind].plural, count[kind] ? h("span", { class: "sv-count" }, String(count[kind])) : null), oneStop(h("div", { class: "sv-lane" }, inside)), oneMore(kind));
+    h("div", { class: `sv-label${kind === chosen || (chosen === "job" && kind === "take" && o.take) ? " now" : ""}` }, icon(KINDS[kind].icon), KINDS[kind].plural, count[kind] ? h("span", { class: "sv-count" }, String(count[kind])) : null), oneStop(h("div", { class: "sv-lane" }, inside)), oneMore(kind));
 
   const shotCell = (x) => {
     const s = x.shot;

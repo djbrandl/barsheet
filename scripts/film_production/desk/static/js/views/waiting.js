@@ -18,10 +18,10 @@ let live = null; // {el, ctx, worlds, behind: Map, seq, list, head, less}
 export function pageOf(world, w) {
   if (w.scene && !w.film) return stepHref(world.name);
   const at = (step, ...items) => stepHref(world.name, w.film, step, items[0]) + items.slice(1).map((x) => `/${encodeURIComponent(x)}`).join("");
-  if (["failed", "unfetched", "unanswered"].includes(w.kind)) return at("shots", w.job);
-  if (w.take) return at("pick", w.take.job, w.take.n);
+  if (["failed", "unfetched", "unanswered"].includes(w.kind)) return at("shoot", w.job);
+  if (w.take) return at("shoot", w.take.job, w.take.n);
   if (!w.scene) return textRowHref(world.name, w, arr(world.films)[0] && world.films[0].id);
-  if (w.review.kind === "prompt") return at("shots", w.review.scope);
+  if (w.review.kind === "prompt") return at("shoot", w.review.scope);
   if (w.review.kind === "refs") return at("assets");
   return w.review.scope === w.scene ? at("storyboard", w.scene) : at("storyboard", w.scene, w.review.scope);
 }

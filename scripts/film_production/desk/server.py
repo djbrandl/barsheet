@@ -45,7 +45,7 @@ GET  /api/projects/<p>/cut-times?film=  {film, length_s, takes, shots: [{id, sce
                                     changed, verified}|null}: each shot's planned time against the time Gemini's newest watch
                                     of the whole cut saw it (cut_reel.table), all on the film's clock
 GET  /api/projects/<p>              the project: next step, waiting items, scenes with ladders and jobs, cast, log, its
-                                    films (fp.film_facts), the seven steps per film, asset counts by state
+                                    films (fp.film_facts), the six steps per film, asset counts by state
 GET  /api/projects/<p>/rev          {rev, run, still}: rev changes whenever production.json or takes/log.jsonl changes; run is
                                     true while a paid or resume run is going for this project
 GET  /api/projects/<p>/text?path=   a md/txt/json file in the project (400 KB cap)
@@ -1533,7 +1533,7 @@ REAL_FIELDS = (_text("real", "--real", fp.real_designs.NAME_MAX), Arg("real_refs
 LINE_FIELDS = (Arg("who", "name", "--who"), _text("text", "--text", fp.LINE_TEXT_MAX),
                _text("voice_id", "--voice-id", 64), Arg("at", "num", "--at", clear=True), _text("note", "--note"),
                Arg("pos", "int", "--pos", lo=1, hi=10000))
-REF_FIELDS = (Arg("tags", "tags", "--tags"), _text("about", "--about"), Arg("cast", "names", "--cast"),
+REF_FIELDS = (_text("name", "--name", 80), Arg("tags", "tags", "--tags"), _text("about", "--about"), Arg("cast", "names", "--cast"),
               Arg("locations", "names", "--location"), Arg("scenes", "ids", "--scene"),
               Arg("route", "choice", "--route", choices=fp.LIB_ROUTES, clear=True),
               _text("prompt", "--prompt", fp.PROMPT_MAX), Arg("fields", "words_by_name", "--fields", limit=20000),
@@ -2512,7 +2512,7 @@ class App:
 
     @staticmethod
     def steps_view(all_: standing.Things, waiting: list[dict]) -> list[dict]:
-        """The seven steps, each with every film's state there (Things.steps) and how much of `waiting` (waiting_view's rows)
+        """The six steps, each with every film's state there (Things.steps) and how much of `waiting` (waiting_view's rows)
         is at that step."""
         films = {f["id"]: all_.steps(f) for f in fp.films_in_order(all_.data)}
         waits = Counter((w["film"], fp.step_key(w["step"])) for w in waiting)
@@ -2577,8 +2577,8 @@ class App:
                           "total_usd": spent["total"], "unpriced": spent["unpriced"]},
                 "next": self.next_of(all_, film), "next_new": self.next_of(all_, film, picks=False),  # beside what waits for the director
                 "needs": [all_.said(n) for n in all_.needs(film)] if film else [],
-                "build": genesis.view(L, film) if film else None,
-                "board": genesis.view(L, film, "storyboard") if film else None,  # the same, up to the storyboard
+                "build": genesis.view(all_, film) if film else None,
+                "board": genesis.view(all_, film, "storyboard") if film else None,  # the same, up to the storyboard
                 "gates": [{"name": k, "state": g.get("state"), "date": g.get("date"), "evidence": g.get("evidence")}
                           for k, g in data["gates"].items() if isinstance(g, dict)],
                 "film": film["id"] if film else None, "films": self.films_view(L, name, base, every, all_),
@@ -3422,7 +3422,7 @@ class App:
         if not any(s["takes"] for s in scenes):
             if off:
                 raise HttpError(400, "None of this film's approved takes is on its cut, so there is no cut to export.", off)
-            raise bad("No take of this film is approved yet, so there is no cut to export. Approve takes at Pick first.")
+            raise bad("No take of this film is in the cut yet, so there is nothing to export. Put takes in the cut on Shoot first.")
         rows = [x for s in scenes for x in (*s["takes"], *s["sounds"])]
         files = list(dict.fromkeys(x["file"] for x in rows if x["file"]))
         found = os.environ.get("FILM_FFPROBE") or shutil.which("ffprobe")
@@ -4341,7 +4341,7 @@ class App:
         data = L.data
         f = self.file_obj(name, base, x.get("path"))
         return {"id": x.get("id"), "path": x.get("path"), "url": f["url"] if f else None, "file": f,
-                "kind": x.get("kind"), "tags": x.get("tags") or [], "about": x.get("about") or "",
+                "kind": x.get("kind"), "name": x.get("name") or "", "tags": x.get("tags") or [], "about": x.get("about") or "",
                 "cast": x.get("cast") or [], "locations": x.get("locations") or [],
                 "scenes": x.get("scenes") or [], "used_by": used.get(x.get("id"), []),
                 "wanted": bool(x.get("wanted")), "route": x.get("route"), "surface": x.get("surface"),
@@ -4816,11 +4816,11 @@ class App:
         return first(n) if n else ("", [])
 
     def genesis_view(self, name: str, fid: str | None = None, to: str | None = None) -> dict:
-        L, _ = self.load(name)
+        L, base = self.load(name)
         film = self.film_of(L, name, fid)
         if film is None:
             raise bad("Name the film.")
-        return genesis.view(L, film, to)
+        return genesis.view(self.things(name, L, base), film, to)
 
     def out_of_date(self, name: str, fid: str | None = None) -> dict:
         L, base = self.load(name)

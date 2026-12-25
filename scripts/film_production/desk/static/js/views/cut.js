@@ -9,6 +9,7 @@
 // DRIFT_S, the other loads and parks on the next segment so the cut is a swap. Each sound entry is an <audio> element
 // routed through its own GainNode in one AudioContext, made on the first Play (a user gesture).
 
+import { LINKS } from "../schema.js";
 import { api } from "../api.js";
 import { stepHref } from "../nav.js";
 import { refusalView } from "../form.js";
@@ -40,7 +41,7 @@ const AT_MAX = 36000;
 const AUDIO_EXT = [".wav", ".mp3", ".flac", ".ogg", ".m4a"];
 const KIND_ORDER = { song: 0, voice: 1, sfx: 2 };
 const KINDS = [["song", "Song"], ["voice", "Voice line"], ["sfx", "Sound effect"]];
-const SOURCES = [["cut", "The picked takes"], ["newest", "The newest takes"], ["guide", "The guide"], ["animatic", "The animatic"]];
+const SOURCES = [["cut", "The takes in the cut"], ["newest", "The newest takes"], ["guide", "The guide"], ["animatic", "The animatic"]];
 const NOT_PLAYED = "this file could not be played";
 const NOTHING = "Nothing here yet";
 const SHORT_S = 0.1; // a file that ends this much before its place does leaves a gap that is shown
@@ -245,7 +246,7 @@ function buildSegments(D, mode, lens) {
       if (e - s <= 1e-3) continue;
       fill(c, s);
       const over = e - p.last > SHORT_S ? clamp(p.last, s, e) : e;
-      push({ start: s, end: over, kind: "video", url: p.take.file.url, mediaAt: p.in + (s - p.start), label: `${titleOf(`take:${p.job}/${p.take.n}`)}${p.waits ? ", not picked yet" : ""}` });
+      push({ start: s, end: over, kind: "video", url: p.take.file.url, mediaAt: p.in + (s - p.start), label: `${titleOf(`take:${p.job}/${p.take.n}`)}${p.waits ? ", not in the cut yet" : ""}` });
       if (over < e) push({ start: over, end: e, kind: "none", url: null, mediaAt: 0, label: `${titleOf(`take:${p.job}/${p.take.n}`)} is over: it is ${round(e - over, 1)} s shorter than its shots` });
       c = e;
     }
@@ -1078,13 +1079,13 @@ function renderFacts(mine) {
 /** The scene: the takes that make its picture, the sounds under it, what is noted on it, and the film's cut. */
 function sceneFacts(mine) {
   const D = mine.D;
-  const takes = D.cut.filter((p) => p.take).map((p) => [`take:${p.job}/${p.take.n}`, `${hashTo(mine.project, "pick", p.job)}/${enc(p.take.n)}`]);
+  const takes = D.cut.filter((p) => p.take).map((p) => [`take:${p.job}/${p.take.n}`, `${hashTo(mine.project, "shoot", p.job)}/${enc(p.take.n)}`]);
   const without = D.jobs.filter((j) => !j.take);
   const sounds = D.audio.map((a) => ref(`audio:${D.scene.id}/${a.id}`, () => select(mine, `audio:${a.id}`), a.ofFilm ? { words: "The film's song" } : {}));
   return [
-    links(["Plays", takes.map(([key, to]) => ref(key, to)), "no take yet"], ["Sounds", sounds, "none yet"]),
+    links([LINKS.scene.take, takes.map(([key, to]) => ref(key, to)), "no take yet"], [LINKS.scene.audio, sounds, "none yet"]),
     D.shots.length ? null : h("p", { class: "muted" }, "This scene has no shots yet. The cut starts from them."),
-    without.length ? h("p", {}, `${without.length === 1 ? `${titleOf(`job:${without[0].id}`)} has` : `${without.length} runs have`} no take in the cut yet. `, without.some((j) => j.counts.pending) ? h("a", { class: "chip", href: hashTo(mine.project, "pick", without.find((j) => j.counts.pending).id) }, "Pick one") : null) : null,
+    without.length ? h("p", {}, `${without.length === 1 ? `${titleOf(`job:${without[0].id}`)} has` : `${without.length} runs have`} no take in the cut yet. `, without.some((j) => j.counts.pending) ? h("a", { class: "chip", href: hashTo(mine.project, "shoot", without.find((j) => j.counts.pending).id) }, "Choose one") : null) : null,
     gapsOf(D, mine.source, mine.lens).map((g) => h("p", {}, `${titleOf(`take:${g.job}/${g.n}`)} ends ${round(g.end - g.start, 1)} s before its shots do. The picture is empty from ${fmt.tc(g.start)}.`)),
     D.said.map((x) => h("p", { class: "muted" }, say(x))),
     !D.byHand.moved ? null : h("p", {}, "You changed which shots play here, or their order. ", button(act("put_back", "Put back as planned"), { small: true, onClick: () => arrange(mine, { step: "planned" }, "It plays as planned.") })),
@@ -1098,11 +1099,11 @@ function takeFacts(mine, j) {
   const D = mine.D;
   const p = D.cut.find((x) => x.job === j.id && x.take);
   const c = j.counts;
-  const to = (t) => `${hashTo(mine.project, "pick", j.id)}/${enc(t.n)}`;
+  const to = (t) => `${hashTo(mine.project, "shoot", j.id)}/${enc(t.n)}`;
   return [
-    links(["Shows", D.shots.filter((s) => s.start < j.end && s.end > j.start).map((s) => ref(`shot:${s.id}`, () => select(mine, `shot:${s.id}`)))], ["Made by", [ref(`job:${j.id}`, hashTo(mine.project, "shots", j.id))]]),
+    links([LINKS.take.shot, D.shots.filter((s) => s.start < j.end && s.end > j.start).map((s) => ref(`shot:${s.id}`, () => select(mine, `shot:${s.id}`)))], [LINKS.take.job, [ref(`job:${j.id}`, hashTo(mine.project, "shoot", j.id))]]),
     props(mine.ctx, `job:${j.id}`, [
-      sayRow("In the cut", p ? span(p) : "Not yet: no take of this run is picked."),
+      sayRow("In the cut", p ? span(p) : "Not yet."),
       p && p.in ? sayRow(fieldOf("audio", "in").label, `${round(p.in, 2)} s`) : null,
       sayRow("Takes", [`${c.total}${c.pending ? `, ${c.pending} ${c.pending === 1 ? "waits" : "wait"} for you` : ""} `, j.newest && !(j.take && j.take.n === j.newest.n) ? ref(`take:${j.id}/${j.newest.n}`, to(j.newest)) : null]),
     ])];
@@ -1110,7 +1111,7 @@ function takeFacts(mine, j) {
 
 function shotFacts(mine, s) {
   const on = mine.D.jobs.filter((j) => s.start < j.end && s.end > j.start);
-  return [links(["Belongs to", [ref(`scene:${mine.D.scene.id}`, hashTo(mine.project, "storyboard", mine.D.scene.id))]], ["Filmed by", refList(on.map((j) => `job:${j.id}`), (k) => hashTo(mine.project, "shots", k.slice(4))), "no run yet"]),
+  return [links([LINKS.shot.scene, [ref(`scene:${mine.D.scene.id}`, hashTo(mine.project, "storyboard", mine.D.scene.id))]], [LINKS.shot.job, refList(on.map((j) => `job:${j.id}`), (k) => hashTo(mine.project, "shoot", k.slice(4))), "no run yet"]),
     props(mine.ctx, `shot:${s.id}`, [sayRow(fieldOf("shot", "range_s").label, span(s)), s.size ? sayRow(fieldOf("shot", "size").label, sizeWords(s.size)) : null, s.lens ? sayRow("Lens", lensWords(s.lens)) : null, s.move ? sayRow(fieldOf("shot", "move").label, s.move === "HOLD" ? "Holds still" : s.move) : null])];
 }
 
@@ -1118,7 +1119,7 @@ function shotFacts(mine, s) {
 function soundFacts(mine, a) {
   const scene = mine.D.scene.id;
   if (a.ofFilm) {
-    return [links(["Comes from", [[sign("song", "The film's song"), hashTo(mine.project, "idea")]]]),
+    return [links([LINKS.audio.song, [[sign("song", "The film's song"), hashTo(mine.project, "idea")]]]),
       props(mine.ctx, `film:${mine.film}`, [{ key: "gain", of: "audio", kind: "num", value: round(a.gainDb, 2), placeholder: "dB; minus is quieter", said: "Saved. It holds for every scene.",
         parse: (v) => { const n = Number(v); if (!String(v).trim() || !Number.isFinite(n) || n < -60 || n > 12) throw new Error("A number from -60 to 12."); return round(n, 2); },
         body: (v) => ({ op: "film.set", fid: mine.film, song_gain: v }) }]),
@@ -1131,7 +1132,7 @@ function soundFacts(mine, a) {
     return round(n, 3);
   }, send: (v) => saveSound(mine, a.id, { [key]: v }) });
   const line = a.fromLine && known(`line:${scene}/${a.fromLine}`) ? titleOf(`line:${scene}/${a.fromLine}`) : a.fromLine ? "A spoken line" : null;
-  return [links(["Comes from", [line ? ref(`line:${scene}/${a.fromLine}`, hashTo(mine.project, "script"), { words: line }) : null, a.file && a.file.url ? [sign("speaker", a.file.name || "Its file"), a.file.url] : null]]),
+  return [links([LINKS.audio.line, [line ? ref(`line:${scene}/${a.fromLine}`, hashTo(mine.project, "script"), { words: line }) : null, a.file && a.file.url ? [sign("speaker", a.file.name || "Its file"), a.file.url] : null]]),
     a.fromLine && !a.fromCurrent ? h("p", {}, "The line's words or its voice changed since this sound was made.") : null,
     a.file && a.file.exists === false ? h("p", { class: "red" }, "Its file is not on this PC.") : null,
     props(mine.ctx, `audio:${scene}/${a.id}`, [
@@ -1208,9 +1209,9 @@ function renderBar(mine) {
   }
   if (now) {
     const t = now.x.take || now.x.newest;
-    const run = { label: act("open", "Open the run"), href: hashTo(mine.project, "shots", now.id) };
+    const run = { label: act("open", "Open the run"), href: hashTo(mine.project, "shoot", now.id) };
     return setBar({ state: t ? stateSays(`take:${now.id}/${t.n}`) : "No take yet.", what: "this take",
-      main: t ? { label: act("open", "Open it in Pick"), href: `${hashTo(mine.project, "pick", now.id)}/${enc(t.n)}` } : run, others: t ? [run] : [], more: [moment] });
+      main: t ? { label: act("open", "Open the take"), href: `${hashTo(mine.project, "shoot", now.id)}/${enc(t.n)}` } : run, others: t ? [run] : [], more: [moment] });
   }
   const f = objs((mine.ctx.data || {}).films).find((x) => x.id === mine.film) || {};
   const done = !!f.finish && f.finish.state === "passed";
@@ -1282,12 +1283,12 @@ async function saveEditList(mine) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
   const list = (title, rows) => (rows.length ? [h("p", {}, title), h("ul", { class: "muted" }, rows.map((x) => h("li", {}, say(x))))] : null);
   add(clear(out),
-    h("p", {}, h("b", {}, `${r.name} is saved. `), `${r.takes} picked ${r.takes === 1 ? "take" : "takes"} and ${r.sounds} ${r.sounds === 1 ? "sound" : "sounds"} over ${fmt.tc(r.length_s)}.`),
-    list("Empty in the picture, no picked take:", texts(r.gaps)), list("Left out:", texts(r.left_out)));
+    h("p", {}, h("b", {}, `${r.name} is saved. `), `${r.takes} ${r.takes === 1 ? "take" : "takes"} and ${r.sounds} ${r.sounds === 1 ? "sound" : "sounds"} over ${fmt.tc(r.length_s)}.`),
+    list("Empty in the picture, no take in the cut:", texts(r.gaps)), list("Left out:", texts(r.left_out)));
   out.scrollIntoView({ block: "nearest" });
 }
 
-const FILM_WORDS = "Save the film makes one video of every scene in order, with its picked takes and its sound. To go on in an editing program, save an edit list instead: it is under More.";
+const FILM_WORDS = "Save the film makes one video of every scene in order, with its takes and its sound. To go on in an editing program, save an edit list instead: it is under More.";
 const texts = (x) => (Array.isArray(x) ? x.map(String) : []);
 
 function renderHead(mine) {

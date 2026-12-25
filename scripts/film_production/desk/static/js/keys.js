@@ -2,7 +2,7 @@
 // previous, J opens the jump box. A and R press the item's own button (verdicts.js): Approve is
 // one press with its Undo, Reject opens its dialog. A page marks what the keys act on: ruleItem on each take to pick or run that failed, ruleKey on its
 // buttons, ruleThere on the way to a thing that is ruled where it opens. A view with step(dir) moves itself instead (the
-// take on Pick, the job on Runs) and answers a sentence when there is nowhere to go; one with `byClick` is ruled another
+// run and its take on Shoot) and answers a sentence when there is nowhere to go; one with `byClick` is ruled another
 // way, and says how. pageDialog marks a dialog that has its own address (a shot's): J opens over it as over a page.
 //
 // No key acts while a field has the cursor, with Ctrl, Alt or the Windows key, or under a dialog that offers no verdict.
@@ -70,7 +70,7 @@ function say(text) {
   said = document.getElementById("toasts").lastElementChild;
 }
 
-const NOTHING = "No take on this page waits for your pick. For you lists those that do.";
+const NOTHING = "No take on this page waits for you. For you lists those that do.";
 
 /** root: the page; dock: the conversation; view(): the page's module; jump(): opens the jump box. */
 export function bindKeys({ root, dock, view, jump }) {

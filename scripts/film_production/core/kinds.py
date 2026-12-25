@@ -42,8 +42,8 @@ STATES = {  # {kind: {state: (words, mark)}}
     "scene": {"going": ("being made", "going"), "failed": ("a run failed", "failed"), "waits": ("waits for you", "you"), "no_beats": ("no beats yet", "none"), "no_shots": ("no shots yet", "none"), "open": ("in progress", "ready"), "in_cut": ("in the cut", "done")},
     "beat": {"no_shot": ("no shot yet", "none"), "has_shot": ("has a shot", "ready")},
     "shot": {"waits": ("a take waits for you", "you"), "in_cut": ("in the cut", "done"), "left_out": ("left out of the cut", "off"), "has_run": ("has a run", "ready"), "no_run": ("no run yet", "none")},
-    "job": {"going": ("being made", "going"), "no_answer": ("sent, no answer yet", "you"), "unfetched": ("paid, not here yet", "you"), "failed": ("failed", "failed"), "queued": ("lined up", "going"), "waits": ("a take waits for you", "you"), "replaced": ("replaced", "off"), "in_cut": ("in the cut", "done"), "part": ("partly in the cut", "ready"), "none_picked": ("no take picked", "ready"), "ready": ("ready to start", "ready"), "no_prompt": ("no prompt yet", "none"), "no_video": ("no video yet", "none")},
-    "take": {"failed": ("failed", "failed"), "in_cut": ("in the cut", "done"), "not_shown": ("picked, not in the cut", "off"), "was_in_cut": ("was in the cut", "off"), "aside": ("set aside", "off"), "waits": ("waits for you", "you"), "not_picked": ("not picked", "off")},
+    "job": {"going": ("being made", "going"), "no_answer": ("sent, no answer yet", "you"), "unfetched": ("paid, not here yet", "you"), "failed": ("failed", "failed"), "queued": ("lined up", "going"), "waits": ("a take waits for you", "you"), "replaced": ("replaced", "off"), "in_cut": ("in the cut", "done"), "part": ("partly in the cut", "ready"), "none_picked": ("no take in the cut", "ready"), "ready": ("ready to start", "ready"), "no_prompt": ("no prompt yet", "none"), "no_video": ("no video yet", "none")},
+    "take": {"failed": ("failed", "failed"), "in_cut": ("in the cut", "done"), "not_shown": ("used, but another shows", "off"), "was_in_cut": ("was in the cut", "off"), "aside": ("set aside", "off"), "waits": ("waits for you", "you"), "not_picked": ("not used", "off")},
     "line": {"recorded": ("recorded", "done"), "changed": ("changed since it was recorded", "ready"), "in_take": ("said in the take", "done"), "not_recorded": ("not recorded yet", "none")},
     "cast": {"has_picture": ("has a picture", "done"), "no_picture": ("no picture yet", "none")},
     "location": {"has_picture": ("has a picture", "done"), "no_picture": ("no picture yet", "none")},
@@ -52,6 +52,21 @@ STATES = {  # {kind: {state: (words, mark)}}
     "look": {"in_use": ("in use", "done"), "not_in_use": ("not in use", "off")},
     "audio": {"in_cut": ("in the cut", "done"), "muted": ("muted", "off")},
     "lock": {"in_use": ("in use", "done"), "not_in_use": ("not in use", "off")},
+}
+
+# ----------------------------------------------------------------------------- links: how a thing stands to another, on its page
+LINKS = {  # {a thing: {what it has to do with: the words before it}}
+    "story": {"film": "Written from", "script": "Became"},
+    "script": {"story": "Written from", "scene": "Became"},
+    "song": {"film": "Heard in"},
+    "scene": {"script": "Written from", "shot": "Made of", "job": "Filmed by", "take": "Plays", "audio": "Sounds", "cut": "Plays in"},
+    "shot": {"scene": "Belongs to", "beat": "Shows", "job": "Filmed by", "take": "Seen in"},
+    "job": {"scene": "Belongs to", "shot": "Films", "cast": "Shows"},
+    "take": {"job": "Made by", "shot": "Shows", "library": "Was sent", "cut": "Plays in"},
+    "cast": {"shot": "Seen in", "job": "Sent by", "take": "Made into", "style": "Drawn in", "world": "Belongs to"},
+    "library": {"cast": "Shows", "job": "Sent by"},
+    "voice": {"cast": "Voice of", "line": "Speaks"},
+    "audio": {"line": "Comes from", "song": "Comes from"},
 }
 
 # how a step of a film stands, on its tab
@@ -63,7 +78,7 @@ ACTS = {  # key: (words, icon). A menu has its rows in this order; "remove" is t
     "open": ("Open", "read"),
     "watch": ("Watch", "take"),
     "start": ("Start", "start"),
-    "use": ("Use this", "pick"),
+    "use": ("Use this", "use"),
     "aside": ("Set aside", "aside"),
     "finish": ("Finish film", "finish"),
     "reopen": ("Reopen film", "film"),
@@ -123,7 +138,16 @@ ACTS = {  # key: (words, icon). A menu has its rows in this order; "remove" is t
 }
 
 # ----------------------------------------------------------------------------- the steps of a film, and which need belongs to which
-PAGES = (("film", "Film"), ("idea", "Idea"), ("script", "Script"), ("storyboard", "Storyboard"), ("assets", "Assets"), ("shots", "Runs"), ("pick", "Pick"), ("cut", "Cut"))
+PAGES = (("film", "Film"), ("idea", "Idea"), ("script", "Script"), ("storyboard", "Storyboard"), ("assets", "Assets"), ("shoot", "Shoot"), ("cut", "Cut"))
+STEP_NAMES = tuple(k for k, _ in PAGES if k != "film")
+WAS_STEP = {"shots": "shoot", "pick": "shoot"}  # what a ledger or an address of before 2026-12-25 calls a step
+RUNG_STEP = {  # what is made on the way (a rung, or a part of a film), and the step it is made on
+    "story": "idea", "song": "idea", "script": "script", "beats": "storyboard", "plan": "storyboard", "stills": "storyboard", "board": "storyboard",
+    "previs": "assets", "blockout": "assets", "refs": "assets", "paint": "assets", "prompt": "shoot", "draft": "shoot", "final": "shoot", "take": "shoot", "finish": "cut"}
+KIND_STEP = {  # the step whose page shows a kind of thing
+    "story": "idea", "song": "idea", "script": "script", "line": "script", "scene": "storyboard", "beat": "storyboard", "shot": "storyboard",
+    "cast": "assets", "location": "assets", "voice": "assets", "library": "assets", "ref": "assets", "look": "assets", "style": "assets", "lock": "assets",
+    "job": "shoot", "take": "shoot", "timeline": "cut", "audio": "cut"}
 
 # ----------------------------------------------------------------------------- fields
 FIELDS = {  # {kind: {field: (label, the one line under it or None)}}
@@ -292,6 +316,7 @@ FIELDS = {  # {kind: {field: (label, the one line under it or None)}}
         "locks": ("Fixed words", "Go into every prompt exactly as written"),
     },
     "library": {
+        "name": ("Name", None),
         "about": ("About", "What it shows"),
         "tags": ("Tags", None),
         "kind": ("Type", None),
@@ -357,7 +382,11 @@ def schema() -> dict:
     return {
         "KINDS": {k: {"word": w, "plural": p, "icon": i, "of": of} for k, (w, p, i, of) in KINDS.items()},
         "STATES": {k: {s: {"words": w, "mark": m} for s, (w, m) in v.items()} for k, v in STATES.items()},
+        "LINKS": LINKS,
         "PAGES": dict(PAGES),
+        "WAS_STEP": WAS_STEP,
+        "RUNG_STEP": RUNG_STEP,
+        "KIND_STEP": KIND_STEP,
         "STEP_STATES": {s: {"words": w, "icon": i} for s, (w, i) in STEP_STATES.items()},
         "ACTS": {k: {"words": w, "icon": i} for k, (w, i) in ACTS.items()},
         "FIELDS": {k: {f: {"label": a, **({"help": b} if b else {})} for f, (a, b) in v.items()} for k, v in FIELDS.items()},

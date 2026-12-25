@@ -178,7 +178,7 @@ fp verify <p>                     # every registered file, folder and job clip e
 fp status <p> [--film F] [--json]   # one screen: asset states, per film its line, per scene step + status + track,
                                     #   each kind, History, shots, jobs, same-failure notices, spend; --json: the
                                     #   ledger, with --film only that film and its scenes
-fp next <p> [--film F]            # the single next step on the recommended path, prefixed with its step N/7;
+fp next <p> [--film F]            # the single next step on the recommended path, prefixed with its step N/6;
                                   #   same-failure notices follow as notice: lines
 fp board <p> [--film F]           # writes production.md (production_<fid>.md with --film) next to the ledger
 fp handoff <p> [--note "..."] [--film F]   # writes HANDOFF_<YYYY-MM-DD>.md (status, takes to pick, log tail, next step)
@@ -193,7 +193,7 @@ ledger-sound.md); `film list` prints `fp.film_facts`; `ready` prints `fp.readine
 
 **For the desk** (functions the server calls): `fp.film_facts(data, fid)` -> `{id, title, about, order, background_characters,
 target_length_s (its own, else the format's), budget_usd (or null), over (dollars past it, or null), review_arrivals (since when, or null), scenes [sid in order], planned_s (each scene's planned length: its shot ranges, else its current jobs' lengths, else its plan's runtime), spend {takes, costs
-(entries naming its jobs), outside (its jobs' takes the ledger does not hold: `fp.off_ledger`), total, unpriced (no figure, or one that cannot be read)}, waiting (takes to pick), step ("step N/7 name"), step_key, finish, forked_from {film, title, gone} or null}`;
+(entries naming its jobs), outside (its jobs' takes the ledger does not hold: `fp.off_ledger`), total, unpriced (no figure, or one that cannot be read)}, waiting (takes to pick), step ("step N/6 name"), step_key, finish, forked_from {film, title, gone} or null}`;
 `fp.film_step(L, film)` (the step of `fp.next_work(L, film)`); `fp.readiness(L, film=None, scene=None, job=None)` -> `{"films": [{id, title, counts,
 scenes: [{id, name, track, counts, needs, shots: [{shot, range_s, job, needs [{key, kind, label, exists, state,
 own_job, note, optional[, notices]}], run {ready, unmet [sentence], notices [sentence]},

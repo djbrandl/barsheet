@@ -93,25 +93,24 @@ The ladder is the recommended path, not a wall. Work may be done in any order, a
   and are shown in `fp status`; nothing asks for them now. A `rejected` version that is still the newest is in use, and
   a final's notices say so.
 
-## The seven steps
-Idea, Script, Storyboard, Assets, Shots, Pick, Cut: the recommended path, never a wall (any step may be worked at any
+## The six steps
+Idea, Script, Storyboard, Assets, Shoot, Cut: the recommended path, never a wall (any step may be worked at any
 time). `fp status` (each film and scene line), `fp next` (the
-line's prefix), `production.md` (the `step` column in Scenes) and `fp handoff` name it `step N/7 <name>` (`fp.STEPS`):
+line's prefix), `production.md` (the `step` column in Scenes) and `fp handoff` name it `step N/6 <name>` (`fp.STEPS`, from the one table in `core/kinds.py`):
 
 | Kind(s) or rung(s) | Step |
 |---|---|
-| a film's `story` (and the world's song) | `step 1/7 idea` |
-| a film's `script` | `step 2/7 script` |
-| beats, plan, stills | `step 3/7 storyboard` |
-| previs, blockout, refs | `step 4/7 assets` |
-| prompt, draft | `step 5/7 shots` |
-| final (a take to pick) | `step 6/7 pick` |
-| finish | `step 7/7 cut` |
+| a film's `story` (and the world's song) | `step 1/6 idea` |
+| a film's `script` | `step 2/6 script` |
+| beats, plan, stills | `step 3/6 storyboard` |
+| previs, blockout, refs | `step 4/6 assets` |
+| prompt, draft, final (a take to pick) | `step 5/6 shoot` |
+| finish | `step 6/6 cut` |
 
-Idea and script are not rungs and never hold a scene. A scene's step is that of its first unmet rung (`step 7/7 cut`
+Idea and script are not rungs and never hold a scene. A scene's step is that of its first unmet rung (`step 6/6 cut`
 once all are met). A film's step (`fp.film_step`) is the step of its next work, the one `fp next --film` names
-(`fp.next_work`; `step 7/7 cut` once it is done): the film line and the next line have one source. The `next` line reads
-`NEXT: step N/7 <name> | <where> <rung>: ...`, the finish line `NEXT: step 7/7 cut | (all scenes) finish: ...`;
+(`fp.next_work`; `step 6/6 cut` once it is done): the film line and the next line have one source. The `next` line reads
+`NEXT: step N/6 <name> | <where> <rung>: ...`, the finish line `NEXT: step 6/6 cut | (all scenes) finish: ...`;
 `NEXT: done: ...` carries no step. Takes to pick come first, so `next` can name a later step than the scene's
 own.
 

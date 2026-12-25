@@ -244,6 +244,8 @@ details.section:not([open]) > summary { margin-bottom: 0; border-bottom: 0; bord
 .more-list { position: absolute; left: 0; top: calc(100% + 4px); z-index: 20; display: flex; flex-direction: column; align-items: stretch; gap: 2px; width: max-content; min-width: 200px; max-width: 80vw; padding: 6px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-s); }
 .more-list.end { left: auto; right: 0; }
 .more-list .btn { justify-content: flex-start; }
+.more-head { padding: 6px 10px 2px; font-size: 13px; color: var(--muted); }
+.more-head:not(:first-child) { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
 .more-list .last { margin-top: 5px; border-top: 1px solid var(--line); border-radius: 0 0 var(--radius-s) var(--radius-s); }
 .select.ver-select { width: auto; max-width: 100%; padding: 3px 8px; font-size: 13px; }
 

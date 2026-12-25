@@ -1,5 +1,5 @@
 // barsheet: "Who writes each step", a section of the world page (#/p/<world>/models): the model that answers a conversation about each
-// of the seven steps first. A choice is saved as it is made.
+// of the steps first. A choice is saved as it is made.
 
 import { api } from "../api.js";
 import { h, errorText, toast } from "../ui.js";

@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import base, clock, cut, files as files_, model, names as names_, paid, requests_store, sources, spoken, standing, stills  # noqa: E402
+from film_production.core import base, clock, cut, files as files_, kinds, model, names as names_, paid, requests_store, sources, spoken, standing, stills  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LOCAL_CONFIG = "barsheet.local.json"  # at the root, never in the repository: this machine's own settings
@@ -79,14 +79,11 @@ REF_ROLES = ("character", "location", "look", "prop", "first", "last", "anchor",
 H3_MODES = ("t2v", "i2v", "fl2v", "ref2v")
 FILE_KINDS = ("beats", "plan", "blockout", "story", "script", "song")  # one file per version (story, script: markdown)
 DIR_KINDS = ("stills",)  # one folder per version: the shot stills, stills/<sid>/vNNN
-# The seven steps (2026-12-21) over the ladder's rungs: a recommended path, never a wall. Idea and script are the
-# film's story and script (not rungs); a shot board is storyboard work, a shot paint asset work, a take a pick.
-STEP_NAMES = ("idea", "script", "storyboard", "assets", "shots", "pick", "cut")
+# The six steps (core/kinds.py) over the ladder's rungs: a recommended path, never a wall. Idea and script are the
+# film's story and script (not rungs); a shot board is storyboard work, a shot paint asset work, a run and its takes the shoot.
+STEP_NAMES = kinds.STEP_NAMES
 TURN_MODELS = ("fable", "opus", "sonnet", "haiku", "gemini")  # who can answer a conversation turn; none named: Claude
-STEPS = {"story": "1/7 idea", "song": "1/7 idea", "script": "2/7 script",
-         "beats": "3/7 storyboard", "plan": "3/7 storyboard", "stills": "3/7 storyboard", "board": "3/7 storyboard",
-         "previs": "4/7 assets", "blockout": "4/7 assets", "refs": "4/7 assets", "paint": "4/7 assets",
-         "prompt": "5/7 shots", "draft": "5/7 shots", "final": "5/7 shots", "take": "6/7 pick", "finish": "7/7 cut"}
+STEPS = {rung: f"{STEP_NAMES.index(s) + 1}/{len(STEP_NAMES)} {s}" for rung, s in kinds.RUNG_STEP.items()}
 ASSET_STATES = ("draft", "tested", "locked")  # a cast member's, a place's, a library entry's and a lock's; absent: draft
 LOCK_KINDS = ("lens", "light", "voice", "behaviour", "other")  # craft/reference-scoping.md, Locks
 LOCK_OWNER = {"lens": None, "light": "place", "voice": "cast", "behaviour": "cast", "other": "any"}
@@ -105,7 +102,7 @@ SYMPTOMS = {  # agrees with the Fix ladder in pipelines/film/rules.md
     "voice": {"label": "The voice changes, the accent slips or speech is rushed", "step": "assets",
               "first": "The voice lock, then the line against the shot's seconds"},
     "acting": {"label": "Acting reads false: cartoon emotion, a frozen listener, a repeated tic, a figure that slides "
-                        "or floats", "step": "shots", "first": "The performance lines of the prompt"},
+                        "or floats", "step": "shoot", "first": "The performance lines of the prompt"},
     "staging": {"label": "A figure is in the wrong spot, at the wrong size or facing the wrong way, or two swap places",
                 "step": "assets", "first": "The blockout: position, scale and facing are keyed there. With no guide, "
                                            "the measured positions in the prompt"},
@@ -117,11 +114,11 @@ SYMPTOMS = {  # agrees with the Fix ladder in pipelines/film/rules.md
     "pacing": {"label": "Shot order, a hold too long, a beat that lands wrong", "step": "storyboard",
                "first": "The plan or the beats, then the pre-vis"},
     "artefact": {"label": "A sound setup that rendered badly: a glitch, burned-in text, extra limbs or people",
-                 "step": "shots", "first": "A new take with the same inputs, once; then name it in the prompt's "
+                 "step": "shoot", "first": "A new take with the same inputs, once; then name it in the prompt's "
                                            "exclusions"},
     "sound": {"label": "Music or sound is wrong", "step": "cut",
               "first": "The sound laid under the cut, or the sound reference"},
-    "other": {"label": "Something else", "step": "shots", "first": "Say what in the note"},
+    "other": {"label": "Something else", "step": "shoot", "first": "Say what in the note"},
 }
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 BIBLE_KEYS = {"story": "story", "canon": "canon", "style": "style_recipe", "lessons": "lessons"}
@@ -1226,17 +1223,17 @@ def derive_status(data) -> None:
 
 
 def step(rung: str) -> str:
-    """The director's name for a rung: 'step 3/7 storyboard'."""
+    """The director's name for a rung: 'step 3/6 storyboard'."""
     return f"step {STEPS[rung]}"
 
 
 def step_key(text: str) -> str:
-    """'step 3/7 storyboard' -> 'storyboard'."""
+    """'step 3/6 storyboard' -> 'storyboard'."""
     return text.rsplit(" ", 1)[-1]
 
 
 def scene_step(L: Ledger, sc: dict, live: dict | None = None) -> str:
-    """The step the scene is on: that of its first need (step 7/7 cut once it has none)."""
+    """The step the scene is on: that of its first need (step 6/6 cut once it has none)."""
     return step(next((n.rung for n in standing.Things(sys.modules[__name__], L, live).needs_of(sc) if not n.passed), "finish"))
 
 
@@ -1289,7 +1286,7 @@ def open_items(L: Ledger | None, sc: dict):
 
 
 def next_step(L: Ledger, film: dict | None = None, picks: bool = True, live: dict | None = None) -> str:
-    """next_work as a line: 'NEXT: step N/7 <the step> | <scene> <rung>: <what to do>'."""
+    """next_work as a line: 'NEXT: step N/6 <the step> | <scene> <rung>: <what to do>'."""
     rung, what = next_work(L, film, picks, live)
     return f"NEXT: {step(rung)} | {what}" if rung else f"NEXT: {what}"
 
@@ -1315,7 +1312,7 @@ def next_work(L: Ledger, film: dict | None = None, picks: bool = True, live: dic
         return n.rung, how_to(L, n)
     if coming := all_.coming([sc for f in films for sc in film_scenes(L.data, f)] + strays):
         return "draft", f"{', '.join(coming)} is being made: nothing to do until it is here"
-    return None, "done: every scene has its picked takes and the film is finished"
+    return None, "done: every scene has its takes in the cut and the film is finished"
 
 
 def how_to(L: Ledger, need: standing.Need) -> str:
@@ -1329,7 +1326,7 @@ def how_to(L: Ledger, need: standing.Need) -> str:
         return f"{scope} {rung}: write {what} (markdown), then fp art {p} {scope} {rung} add {words_hint(rung + '.md')}"
     if rung == "finish":
         where = "(all scenes)" if not flag else f"(film {film['id']}, all scenes)"
-        return (f"{where} finish: every take is picked; when the film is done the director presses \"This film is finished\" on Cut "
+        return (f"{where} finish: every shot is in the cut; when the film is done the director presses \"This film is finished\" on Cut "
                 f"(fp gate {p} finish pass{flag})")
     if kind == "film":
         return (f'(no scenes) beats: add the first scene: fp scene {p} add s01 --name "..."{flag} then '
@@ -1385,12 +1382,12 @@ def how_to(L: Ledger, need: standing.Need) -> str:
                    f"fp art {p} {ident} prompt add {words_hint('prompt.txt')}")
     if rung == "draft":
         if target == OWN:
-            return say(f": {ident} takes the director's own video, which they add to it on the desk's Runs page")
+            return say(f": {ident} takes the director's own video, which they add to it on the desk's Shoot page")
         return say(f": dry-run {ident} for the price line, run it on the user's go-word; the runner "
                    f"registers the take (by hand: fp take {p} {ident} add <take.mp4> --usd X --request-id ID)")
     if need.why:
         return say(f": {ident} needs a new take ({need.why.rstrip('.')}): run it again on the user's go-word (the runner registers the take)")
-    return say(f": no take of {ident} is picked; apply the fix-ladder rung from the last "
+    return say(f": no take of {ident} is in the cut; apply the fix-ladder rung from the last "
                f"rejection, then run it again on the user's go-word (the runner registers the take)")
 
 
@@ -1473,7 +1470,7 @@ def project_line(data) -> str:
 
 
 def film_line(L: Ledger, film: dict) -> str:
-    """'film f01 "Title"  [step 3/7 storyboard | 2 scene(s), 12 s planned of 36 s | story v1 | script - |
+    """'film f01 "Title"  [step 3/6 storyboard | 2 scene(s), 12 s planned of 36 s | story v1 | script - |
     finish -]'."""
     f = film_facts(L, film["id"])
     target = f" of {num(f['target_length_s'])} s" if f["target_length_s"] else ""
@@ -2033,17 +2030,18 @@ def parse_time(cell: str):
     return rng, (beat.strip() or None) if beat else None
 
 
+@functools.lru_cache(maxsize=None)
 def sibling(name: str):
-    """A module beside this file (beats_check), by path: works as a script, a package import and a runner import."""
+    """A module beside this file (beats_check), by path: works as a script, a package import and a runner import. Loaded once:
+    a page asks for the same ones for every shot."""
     spec = importlib.util.spec_from_file_location(f"fp_{name}", Path(__file__).with_name(f"{name}.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-@functools.lru_cache(maxsize=1)
 def beats_check():
-    """The checker of beats and plans, loaded once."""
+    """The checker of beats and plans."""
     return sibling("beats_check")
 
 
@@ -2274,7 +2272,8 @@ def step_models(data: dict) -> dict[str, str]:
     """Who answers a conversation about each step first, {step: model}: the entries the command would take. A step that
     is not named has Claude's account default."""
     m = data.get("models")
-    return {s: m[s] for s in STEP_NAMES if m.get(s) in TURN_MODELS} if isinstance(m, dict) else {}
+    m = {**{now: m[was] for was, now in kinds.WAS_STEP.items() if was in m}, **m} if isinstance(m, dict) else {}
+    return {s: m[s] for s in STEP_NAMES if m.get(s) in TURN_MODELS}
 
 
 def project_view(data: dict) -> dict:
@@ -6219,10 +6218,15 @@ def check_named(data, what: str, names: list[str]) -> None:
 
 
 def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
-    """Apply --tags, --about, --cast, --location, --scene, --route, --surface, --prompt|--prompt-file, --uses to a
+    """Apply --name, --tags, --about, --cast, --location, --scene, --route, --surface, --prompt|--prompt-file, --uses to a
     library entry (each replaces; "" clears), and --real, --real-refs; returns the names of the fields changed. Cast,
     locations and scenes must exist in the ledger."""
     was, changed = dict(entry), []
+    if a.name is not None:
+        entry.pop("name", None)
+        if a.name.strip():
+            entry["name"] = a.name.strip()[:80]
+        changed.append("name")
     if a.tags is not None:
         tags = []
         for t in name_list(a.tags.lower()):
@@ -7961,7 +7965,7 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
 
     def one_picked(who: str, names: list) -> None:
         if len(names) > 1:  # cut.decide() never leaves two
-            out[("approved", who, *names)] = f"{who} has two picked, {' and '.join(str(x) for x in names)}"
+            out[("approved", who, *names)] = f"{who} has two in use, {' and '.join(str(x) for x in names)}"
 
     named = Counter(x["id"] for sc in data["scenes"] for x in (sc, *sc["shots"], *sc["jobs"]))
     for sc in data["scenes"]:
@@ -8865,7 +8869,7 @@ def build_parser() -> Parser:
     s.add_argument("--fields-of", metavar="MARK", help="with --fields: the mark of the prompt they were split from; "
                                                        "refused when it is another one now")
     s.add_argument("value", nargs="?", help=f"state: {' | '.join(ASSET_STATES)} | fill: the file")
-    for flag in ("--tags", "--about", "--cast", "--location", "--scene", "--surface", "--prompt", "--prompt-file",
+    for flag in ("--name", "--tags", "--about", "--cast", "--location", "--scene", "--surface", "--prompt", "--prompt-file",
                  "--evidence", "--note"):
         s.add_argument(flag)
     s.add_argument("--kind", choices=list(REF_KINDS), help="want: the kind of file wanted")

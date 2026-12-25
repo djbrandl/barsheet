@@ -21,12 +21,11 @@ import { sourceLine } from "../sources.js";
 import { makeMissing, makeWanted, newLooks, missingWords, ownWords, handOwn, madeWith, madeFor, choices, openNewLook } from "../making.js";
 import { linesPart } from "./lines.js";
 import { queueButton } from "./queue.js";
-import { pictureName } from "./shots.js";
 import { setBar, note, undoButton } from "../bar.js";
 import { removeItem, copyItem, lockItem } from "../things.js";
-import { redraw, props, whoKey, plainHead, links, chip, refList, columns } from "../thing.js";
+import { redraw, props, whoKey, nameHead, plainHead, links, chip, refList, columns } from "../thing.js";
 import { ref, isIn, stateWords, stateSays } from "../kinds.js";
-import { KINDS } from "../schema.js";
+import { KINDS, LINKS } from "../schema.js";
 import { ofShot } from "../newshot.js";
 import { titleOf, nameOf, numberOf, known, setNames, say, placed } from "../names.js";
 
@@ -189,7 +188,7 @@ function needState(n) {
   return { cls: "ok", word: n.state === "locked" ? "locked" : "there" };
 }
 
-/** Where a need is worked on: an asset on this page, the shot's job on Runs, the storyboard or the script. */
+/** Where a need is worked on: an asset on this page, the shot's job on Shoot, the storyboard or the script. */
 function needHref(n, shot) {
   const k = String(n.key);
   const kind = k.slice(0, k.indexOf(":"));
@@ -213,9 +212,9 @@ function needHref(n, shot) {
     case "wanted":
       return href("assets", `library:${id}`);
     case "motion":
-      return href("shots", id);
+      return href("shoot", id);
     case "prompt":
-      return shot && shot.job ? href("shots", shot.job) : href("storyboard");
+      return shot && shot.job ? href("shoot", shot.job) : href("storyboard");
     default:
       return null;
   }
@@ -249,7 +248,7 @@ function shotRow(shot) {
     h("div", { class: "as-ready-shot", attrs: { role: "cell" } },
       h("a", { href: `${href("storyboard", (known(`shot:${shot.shot}`) || {}).scene)}/${encodeURIComponent(shot.shot)}` }, titleOf(`shot:${shot.shot}`)),
       range ? h("span", { class: "small faint" }, range) : null,
-      shot.job ? h("a", { class: "small", href: href("shots", shot.job) }, titleOf(`job:${shot.job}`)) : h("span", { class: "small faint" }, "no run yet")),
+      shot.job ? h("a", { class: "small", href: href("shoot", shot.job) }, titleOf(`job:${shot.job}`)) : h("span", { class: "small faint" }, "no run yet")),
     h("div", { attrs: { role: "cell" } },
       e ? h("a", { href: needHref(e, shot) || undefined }, e.label) : h("span", { class: "faint" }, "nothing missing")),
     h("div", { class: "small", attrs: { role: "cell" } }, readyWord(shot.run || {})),
@@ -978,8 +977,8 @@ function personView(kind, x) {
     out,
     entry ? choices(formCtx(), entry, { model: live.data.model }) : null,
     others.length ? [h("h2", {}, there ? "Other pictures" : "Pictures of it"), h("div", { class: "sent" }, others.map((e) => h("figure", {},
-      h("img", { src: e.file.url, alt: pictureName(e), title: e.about || "", on: { click: () => live.ctx.navigate(href("assets", `library:${e.id}`)) } }),
-      h("figcaption", {}, e.about || fmt.date(e.date) || ""),
+      h("img", { src: e.file.url, alt: nameOf(`library:${e.id}`), title: e.about || "", on: { click: () => live.ctx.navigate(href("assets", `library:${e.id}`)) } }),
+      h("figcaption", {}, nameOf(`library:${e.id}`)),
       x.state === "locked" ? null : button(act("use"), { small: true, kind: "ghost", onClick: () => putPicture(kind, x, e.path) }))))] : null,
     toMake.length ? [h("h2", {}, "Not made yet"), toMake.map((e) => h("p", {}, h("a", { class: "chip", href: href("assets", `library:${e.id}`) }, (e.parent && e.parent.change) || e.about || "A picture")))] : null);
   if (x.state !== "locked") takesDrop(left, (f) => ownPicture(kind, x, f, out));
@@ -993,11 +992,11 @@ function personView(kind, x) {
   const fixed = [...arr(x.locks).map((id) => { const k = arr(a.locks).find((y) => y.id === id); return [k ? k.title || LOCK_WORDS[k.kind] || k.kind : id, () => openLockForm(formCtx(), id), k ? k.text : ""]; }),
     [act("add"), () => openLockForm(formCtx(), null, { kind: kind === "cast" ? "behaviour" : "light", owner: x.name }), "Exact words that every prompt it is in should carry"]];
   return [left, h("div", {}, plainHead(x.name, `${kind}:${x.name}`),
-    links(["Seen in", refList(u.shots.map((s) => `shot:${s.id}`), (k) => `${href("storyboard", (known(k) || {}).scene)}/${encodeURIComponent(k.slice(5))}`), "no shot yet"],
-      ["Sent by", refList(u.jobs.map((j) => `job:${j.id}`), (k) => href("shots", k.slice(4)))],
-      ["Made into", refList(u.takes.map((t) => `take:${t.job}/${t.n}`), (k) => href("pick", k.slice(5).split("/")[0]) + `/${k.split("/").pop()}`)],
-      ["Drawn in", [style ? [sign("style", style), href("assets", "style")] : null]],
-      ["Belongs to", [x.real ? [sign("world", x.real), () => live.ctx.navigate(`${stepHref(live.project)}/sources`)] : null]]),
+    links([LINKS.cast.shot, refList(u.shots.map((s) => `shot:${s.id}`), (k) => `${href("storyboard", (known(k) || {}).scene)}/${encodeURIComponent(k.slice(5))}`), "no shot yet"],
+      [LINKS.cast.job, refList(u.jobs.map((j) => `job:${j.id}`), (k) => href("shoot", k.slice(4)))],
+      [LINKS.cast.take, refList(u.takes.map((t) => `take:${t.job}/${t.n}`), (k) => href("shoot", k.slice(5).split("/")[0]) + `/${k.split("/").pop()}`)],
+      [LINKS.cast.style, [style ? [sign("style", style), href("assets", "style")] : null]],
+      [LINKS.cast.world, [x.real ? [sign("world", x.real), () => live.ctx.navigate(`${stepHref(live.project)}/sources`)] : null]]),
     props(live.ctx, keyOf(kind, x), [...props_, { key: "locks", label: "Fixed words", node: h("div", { class: "row wrap props-say" }, fixed.map(chip)) },
       kind === "cast" ? { key: "voice", label: "Voice", node: h("div", { class: "row wrap props-say" }, chip([voiceWords(x), href("assets", `voice:${x.name}`)])) } : null]),
     whoKey(props_.some((r) => r.by === "ai")),
@@ -1027,7 +1026,7 @@ async function pictureSaved(kind, x, res) {
   const u = usedBy(kind, x);
   const n = u.old.length;
   note([h("b", {}, `${x.name}'s new picture is in use. `), n ? `${n === 1 ? "One run sends it now, and its" : `${n} runs send it now, and their`} takes show the earlier one.` : ""],
-    [...u.old.slice(0, 3).map((j) => h("a", { class: "btn small", href: href("shots", j.id), title: "Opens the run. You start it there." }, face(act("new", n === 1 ? "New take" : `New take of ${sceneOf(`job:${j.id}`)}`)))),
+    [...u.old.slice(0, 3).map((j) => h("a", { class: "btn small", href: href("shoot", j.id), title: "Opens the run. You start it there." }, face(act("new", n === 1 ? "New take" : `New take of ${sceneOf(`job:${j.id}`)}`)))),
       res.change ? undoButton(L.ctx, res.change.n, () => refresh(true)) : null]);
   L.ctx.refreshProject().catch(() => {});
 }
@@ -1039,7 +1038,7 @@ function openRedo(x, jobs) {
     h("p", { class: "muted" }, `These takes show ${x.name} as before. A run you queue sends the new picture; nothing starts until you start it.`),
     jobs.map((j) => {
       const row = h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, placed(`job:${j.id}`)), h("span", { class: "muted" }, `${arr(j.takes).length} ${arr(j.takes).length === 1 ? "take" : "takes"}`)),
-        h("div", { class: "fl-row-acts" }, h("a", { class: "btn small ghost", href: href("shots", j.id), on: { click: () => m.close() } }, "Open the run"),
+        h("div", { class: "fl-row-acts" }, h("a", { class: "btn small ghost", href: href("shoot", j.id), on: { click: () => m.close() } }, "Open the run"),
           queueButton(L.ctx, L.project, j.id, (d) => { if (d) row.lastChild.replaceChildren(h("span", { class: "muted" }, "In the queue")); }, "Queue it")));
       return row;
     })], actions: [{ label: act("accept", "Done"), kind: "primary" }] });
@@ -1055,7 +1054,7 @@ function personBar(kind, x) {
   const main = there ? { label: act("new", "New picture"), disabled: locked || file.kind !== "image", title: "Say what is different. The one in use stays until you choose another.", onClick: () => openNewLook(formCtx(), `cast:${x.name}`, `${x.name}'s picture`, file, { href }) }
     : make ? { label: act("start", make.label), title: make.title, onClick: make.press({}) } : null;
   const { old } = usedBy(kind, x);
-  const redo = !there || !old.length ? null : old.length === 1 ? { label: act("new", "New take"), title: `Opens ${placed(`job:${old[0].id}`)}. You start it there.`, href: href("shots", old[0].id) }
+  const redo = !there || !old.length ? null : old.length === 1 ? { label: act("new", "New take"), title: `Opens ${placed(`job:${old[0].id}`)}. You start it there.`, href: href("shoot", old[0].id) }
     : { label: act("new", "New takes"), title: "Lists the runs. You start each one yourself.", onClick: () => openRedo(x, old) };
   const place = there && kind === "location"; // a place's picture is changed through its library entry
   const entry = place ? arr(live.data.assets.library).find((e) => e.path === file.path && !e.wanted) : null;
@@ -1088,8 +1087,8 @@ function voiceView(name) {
   const out = h("div", { class: "fm-out" });
   live.out = out;
   const set = (key) => (value) => ({ op: "cast.set", name, [key]: value });
-  const right = h("div", {}, plainHead(`${name}'s voice`),
-    links(["Voice of", [v ? ref(`cast:${name}`, href("assets", `cast:${name}`)) : null]], ["Speaks", parts.length ? [[sign("lines", `${(speakers(d).find((x) => x.name === name) || {}).lines} lines`), () => live.main.querySelector(".ln").scrollIntoView()]] : [], "no line yet"]),
+  const right = h("div", {}, plainHead(`${name}'s voice`, `voice:${name}`),
+    links([LINKS.voice.cast, [v ? ref(`cast:${name}`, href("assets", `cast:${name}`)) : null]], [LINKS.voice.line, parts.length ? [[sign("lines", `${(speakers(d).find((x) => x.name === name) || {}).lines} lines`), () => live.main.querySelector(".ln").scrollIntoView()]] : [], "no line yet"]),
     v ? props(live.ctx, `cast:${name}`, [
       { key: "voice_name", kind: "text", value: v.voice_name, placeholder: "The name of its voice there", body: set("voice_name") },
       { key: "voice", node: h("div", { class: "props-say" }, clip ? h("audio", { src: clip.url, controls: true, preload: "none", attrs: { "aria-label": `${name}'s voice clip` } }) : h("span", { class: "muted" }, "None. A short recording that shows how the voice sounds.")) },
@@ -1117,7 +1116,7 @@ function libraryView(e) {
   L.out = out;
   const there = !e.wanted && file.exists;
   const left = h("div", {},
-    there && file.kind === "image" ? h("img", { class: "pic-big", src: file.url, alt: pictureName(e), on: { click: () => openFile(file, L.project) } })
+    there && file.kind === "image" ? h("img", { class: "pic-big", src: file.url, alt: nameOf(`library:${e.id}`), on: { click: () => openFile(file, L.project) } })
       : there && file.kind === "video" ? h("video", { class: "pic-big", src: file.url, controls: true, preload: "metadata" })
         : there && file.kind === "audio" ? h("audio", { src: file.url, controls: true })
           : there ? button(act("open", "Open the file"), { onClick: () => openFile(file, L.project) })
@@ -1127,9 +1126,9 @@ function libraryView(e) {
   const chips = [...arr(e.cast).map((n) => ref(`cast:${n}`, href("assets", `cast:${n}`))), ...arr(e.locations).map((n) => ref(`location:${n}`, href("assets", `place:${n}`)))];
   const reports = reportsBlock(L.ctx, `library:${e.id}`);
   L.parts.push(() => reports.reload());
-  const runs = refList(arr(e.used_by).filter((id) => known(`job:${id}`)).map((id) => `job:${id}`), (k) => href("shots", k.slice(4)));
-  const head = plainHead(e.wanted ? nameOf(`library:${e.id}`, "A picture to make") : pictureName(e), `library:${e.id}`);
-  return [left, h("div", {}, head, links(["Shows", chips], ["Sent by", runs, "no run yet"]),
+  const runs = refList(arr(e.used_by).filter((id) => known(`job:${id}`)).map((id) => `job:${id}`), (k) => href("shoot", k.slice(4)));
+  const head = nameHead(L.ctx, `library:${e.id}`, (name) => ({ op: "ref.set", id: e.id, name }));
+  return [left, h("div", {}, head, links([LINKS.library.cast, chips], [LINKS.library.job, runs, "no run yet"]),
     props(L.ctx, `library:${e.id}`, [
       { key: "about", kind: "area", value: e.about, by: (e.made_by || {}).about, body: (v) => ({ op: "ref.set", id: e.id, about: v }) },
       { key: "tags", kind: "text", value: arr(e.tags).filter((t) => !ofShot(t)).join(", "), body: (v) => ({ op: "ref.set", id: e.id, tags: [...v.split(",").map((s) => s.trim()).filter(Boolean), ...arr(e.tags).filter(ofShot)] }) }]),
@@ -1144,7 +1143,7 @@ function libraryBar(e) {
   const out = L.out;
   const { model } = L.data;
   const file = e.file;
-  const more = [[act("settings", "All its details"), () => openLibraryForm(formCtx(), e.id)], e.wanted ? null : lockItem(L.ctx, e, `library:${e.id}`, { op: "ref.state", id: e.id }), activityItem(L.ctx, `library:${e.id}`, pictureName(e)),
+  const more = [[act("settings", "All its details"), () => openLibraryForm(formCtx(), e.id)], e.wanted ? null : lockItem(L.ctx, e, `library:${e.id}`, { op: "ref.state", id: e.id }), activityItem(L.ctx, `library:${e.id}`, nameOf(`library:${e.id}`)),
     removeItem(L.ctx, e.kind === "image" ? "picture" : "file", `library:${e.id}`, { op: "ref.remove", id: e.id }, href("assets"), e.wanted ? "" : " Its file stays on disk.")];
   if (e.wanted) {
     const own = { label: act("upload", e.kind === "audio" ? "Use my own sound" : e.kind === "video" ? "Use my own video" : "Use my own picture"), onClick: () => pickFile(e.kind, (f) => ownFill(e, f, out)) };
@@ -1158,11 +1157,11 @@ function libraryBar(e) {
   const is = (kind) => { const names = kind === "cast" ? arr(e.cast) : arr(e.locations); const x = names.length === 1 ? arr(kind === "cast" ? a.cast : a.places).find((y) => y.name === names[0]) : null; return x && e.kind === "image" && x.state !== "locked" && (pictureOf(kind, x) || {}).path !== e.path ? { kind, x } : null; };
   const to = is("cast") || is("location");
   const there = !!file && file.exists;
-  const next = e.made && there && e.kind === "image" ? { label: act("new", "Make a new version"), title: "Say what is different. This one stays.", onClick: () => openNewLook(formCtx(), `library:${e.id}`, pictureName(e), file, { href }) } : null;
+  const next = e.made && there && e.kind === "image" ? { label: act("new", "Make a new version"), title: "Say what is different. This one stays.", onClick: () => openNewLook(formCtx(), `library:${e.id}`, nameOf(`library:${e.id}`), file, { href }) } : null;
   setBar({ state: arr(e.used_by).length ? "The runs above send it." : "No run sends it yet.", what: "this picture",
     main: to ? { label: act("use", `Use as ${to.x.name}'s picture`), onClick: () => putPicture(to.kind, to.x, e.path) } : next, others: to ? [next] : [],
     more: [lookToSave(formCtx(), e, { href, model, out }),
-      there && (e.kind === "image" || e.kind === "video") ? reviewItem(L.ctx, `library:${e.id}`, pictureName(e)) : null,
+      there && (e.kind === "image" || e.kind === "video") ? reviewItem(L.ctx, `library:${e.id}`, nameOf(`library:${e.id}`)) : null,
       there && e.kind === "image" ? describeItem(L.ctx, "library", e.id) : null,
       there && e.kind === "video" && L.film ? clipItem(L.ctx, "Start an idea from this clip", e.id) : null, ...more] });
 }
@@ -1174,11 +1173,11 @@ function picturesView(d) {
   const lib = arr(a.library).filter((e) => e.kind !== "audio" || e.wanted);
   const cell = (e) => h("a", { class: "as-cell", href: href("assets", `library:${e.id}`), title: e.about || "" },
     !e.wanted && e.file && e.file.exists && e.file.kind === "image" ? h("img", { src: e.file.url, alt: "", loading: "lazy" }) : h("span", { class: "as-cell-none" }, e.wanted ? "not made yet" : e.kind),
-    h("span", {}, e.wanted ? (e.parent && e.parent.change) || pictureName(e) : pictureName(e)));
+    h("span", {}, nameOf(`library:${e.id}`)));
   const grid = (list) => h("div", { class: "as-cells" }, list.map(cell));
   const wanted = lib.filter((e) => e.wanted);
   const there = lib.filter((e) => !e.wanted);
-  return h("div", {}, plainHead("All pictures"), wanted.length ? [h("h2", {}, "Not made yet"), grid(wanted)] : null,
+  return h("div", {}, plainHead("All pictures", "library:"), wanted.length ? [h("h2", {}, "Not made yet"), grid(wanted)] : null,
     there.length ? [wanted.length ? h("h2", {}, "In the library") : null, grid(there)] : h("p", { class: "muted" }, "None yet."),
     h("details", { class: "fold-p", open: L_open("looks") || String(live.ctx.item).startsWith("look:") || live.ctx.item === "section:looks", on: { toggle: (e) => { if (e.target === e.currentTarget && live) live.folds[e.currentTarget.open ? "add" : "delete"]("looks"); } } },
       h("summary", {}, "Recipes for pictures made on this PC"), looksSection(formCtx(), arr(a.looks), a.look_use || {}, { href, model: d.model })));
@@ -1192,10 +1191,10 @@ function noneView(d) {
 const WIDE = {
   pictures: picturesView,
   ready: (d) => h("div", {}, plainHead("What each shot has"), readinessSection(d)),
-  locks: (d) => h("div", {}, plainHead(KINDS.lock.word), locksSection(d)),
+  locks: (d) => h("div", {}, plainHead(KINDS.lock.word, "lock:"), locksSection(d)),
   guides: (d) => h("div", {}, plainHead("Guides"), guidesSection(d)),
   files: (d) => h("div", {}, plainHead("Files dropped in"), inboxSection(d.refs), arr(d.refs.loose).length ? h("details", { class: "fold-p" }, h("summary", {}, `Files nothing uses (${d.refs.loose.length})`), fileGrid(d.refs.loose, { project: live.project })) : null),
-  style: (d) => h("div", {}, plainHead("Style"), stylesSection(formCtx(), d.assets, { href, model: d.model })),
+  style: (d) => h("div", {}, plainHead(KINDS.style.plural, "style:"), stylesSection(formCtx(), d.assets, { href, model: d.model })),
   none: noneView,
 };
 const WIDE_NAME = { ...Object.fromEntries(PAGES), style: "Style", none: "Assets" };
@@ -1222,7 +1221,7 @@ function render(force) {
   L.now = now;
   L.seen = (L.seen || 0) + (force ? 1 : 0);
   const key = now.x ? keyOf(now.kind, now.x) : now.kind === "library" ? `library:${now.e.id}` : now.kind === "voice" ? `voice:${now.name}` : now.kind;
-  const words = now.x ? now.x.name : now.kind === "library" ? pictureName(now.e) : now.kind === "voice" ? `${now.name}'s voice` : WIDE_NAME[now.kind];
+  const words = now.x ? now.x.name : now.kind === "library" ? nameOf(`library:${now.e.id}`) : now.kind === "voice" ? `${now.name}'s voice` : WIDE_NAME[now.kind];
   L.ctx.setFocus({ view: "assets", label: words, thread: now.x || now.kind === "library" ? key : now.kind === "voice" && arr(d.assets.voices).some((v) => v.name === now.name) ? `cast:${now.name}` : null });
   const moved = L.key !== key;
   L.key = key;

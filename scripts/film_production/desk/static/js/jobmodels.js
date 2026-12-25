@@ -5,12 +5,13 @@
 
 import { act } from "./icons.js";
 import { h, fmt, pill, button } from "./ui.js";
+import { told } from "./names.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 export const shortName = (m) => m.label.replace(/ \(.*$/, "");
 /** How H3 will use the job's pictures, when the job does not say it itself. */
 export const h3Works = (m) => `H3 works ${m.uses}, going by the pictures of the run. More, Every setting changes that.`;
-const list = (rows, cls) => h("ul", { class: "pk-problems" }, rows.map((x) => h("li", { class: cls }, x)));
+const list = (rows, cls) => h("ul", { class: "pk-problems" }, rows.map((x) => h("li", { class: cls }, told(x))));
 
 function cost(m) {
   if (m.kind === "local") return "On this PC: no charge.";
@@ -34,15 +35,15 @@ function card(m, open, aim) {
   return h("div", { class: "md-card", dataset: { model: m.target } },
     h("div", { class: "row wrap" }, h("b", {}, m.label), m.now ? pill("current", "in use") : null),
     h("div", { class: "small muted" }, cost(m)),
-    m.note ? h("div", { class: "small" }, m.note) : null,
-    h("div", { class: arr(m.problems).length ? "small warn" : "small" }, m.said),
+    m.note ? h("div", { class: "small" }, told(m.note)) : null,
+    h("div", { class: arr(m.problems).length ? "small warn" : "small" }, told(m.said)),
     cannot.length ? list(cannot, "small warn") : null,
     leaves.length ? [h("div", { class: "small" }, "Left behind:"), list(leaves, "small")] : null,
     promptLine(m.prompt),
     m.set ? aimPart(m, aim) : null,
     h("details", { open: !!open[m.target], on: { toggle: (e) => { open[m.target] = e.currentTarget.open; } } },
       h("summary", { class: "small" }, "What it takes"),
-      h("dl", { class: "kv md-can" }, arr(m.can).map((c) => [h("dt", { class: "small" }, c.what), h("dd", { class: "small", title: `From ${c.from}` }, c.says)]))));
+      h("dl", { class: "kv md-can" }, arr(m.can).map((c) => [h("dt", { class: "small" }, c.what), h("dd", { class: "small", title: `From ${c.from}` }, told(c.says))]))));
 }
 
 /** models: null when they could not be compared. open: {all, [target]: bool}, kept by the caller. aim(m): the press. */
@@ -56,7 +57,7 @@ export function modelCards(models, open, aim) {
     h("summary", {},
       h("span", { class: "fm-sub" }, "Models"),
       h("span", { class: "small" }, ` ${now ? `${shortName(now)} is in use` : "none is set"}. ${all.map((m) => `${shortName(m)}: ${count(m)}`).join(" · ")}`),
-      all.flatMap((m) => arr(m.money)).map((x) => h("div", { class: "small warn" }, x))),
+      all.flatMap((m) => arr(m.money)).map((x) => h("div", { class: "small warn" }, told(x)))),
     shared.length ? [h("div", { class: "small" }, all.length === 2 ? "On both models:" : "On every model:"), list(shared, "small warn")] : null,
     h("div", { class: "md-cards" }, all.map((m) => card(m, open, aim))));
 }

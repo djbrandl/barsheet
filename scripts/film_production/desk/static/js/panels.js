@@ -147,7 +147,7 @@ export function reportsBlock(ctx, key, { title = "Reports", seek = null, none = 
         factRows(here, { lead: (f) => {
           const m = /^take:([^/]+)\/(\d+)$/.exec(f.of || "");
           if (/^film:/.test(f.of || "")) return h("a", { class: "small", href: stepHref(ctx.project, f.of.slice(5), "cut") }, "the whole cut");
-          return m ? h("a", { class: "small", href: `${stepHref(ctx.project, ctx.film, "pick", m[1])}/${m[2]}` }, inWords(f.of)) : h("span", { class: "small muted" }, inWords(String(f.of || "")));
+          return m ? h("a", { class: "small", href: `${stepHref(ctx.project, ctx.film, "shoot", m[1])}/${m[2]}` }, inWords(f.of)) : h("span", { class: "small muted" }, inWords(String(f.of || "")));
         } }));
     }
     if (!reports.length) {

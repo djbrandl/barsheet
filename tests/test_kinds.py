@@ -216,3 +216,16 @@ def test_a_film_that_is_open_in_a_player_is_said_and_stays(p, filmed, monkeypatc
     said = filmed.view(L, L.data["films"][0])
     assert said["state"] == "failed" and "is open somewhere" in said["said"]
     assert [f.name for f in (p / "cut").iterdir()] == ["f01.mp4"] and (p / "cut/f01.mp4").read_bytes() == b"before"
+
+
+def test_every_step_is_said_once_and_everything_made_on_the_way_has_one():
+    steps = set(kinds.STEP_NAMES)
+    assert set(kinds.RUNG_STEP.values()) | set(kinds.KIND_STEP.values()) <= steps and set(kinds.WAS_STEP.values()) <= steps
+    assert not set(kinds.WAS_STEP) & steps and set(kinds.KIND_STEP) - {"timeline", "ref"} <= set(kinds.KINDS)
+
+
+def test_how_things_stand_to_each_other_is_worded_by_the_model_alone():
+    rows = [m for f in PAGES for m in re.findall(r"links\(\[(?!LINKS\.|_)([^\n]{0,40})", f.read_text(encoding="utf-8")) if f.name != "thing.js"]
+    assert rows == []
+    for of in kinds.LINKS.values():
+        assert set(of) <= set(kinds.KINDS) | {"cut"}

@@ -1,42 +1,33 @@
-// barsheet: Pick (#/p/<world>/f/<film>/pick[/<job>[/<take n>] | scene:<id> | shot:<id>], or /pick/compare:<job>: compare.js).
-// The scene's rows above choose a take; the page is that take: the player, what it was made from, and the director's
-// notes. Use this, Set aside and Note are in the bar. Say what is wrong stands beside the player, and "Have
-// Claude fix the prompt" carries it into the run's next prompt. The player is never built again while the take is the same.
+// barsheet: the take, the right half of Shoot (shoot.js): the player, what it was made from, the director's notes and Gemini's
+// facts; also the takes side by side (compare.js) and a logged test. Say what is wrong stands under the player, and "Have
+// Claude fix the prompt" carries it into the prompt beside it. The player is never built again while the take is the same.
 
-import { readFilm } from "../filmdata.js";
+import { LINKS } from "../schema.js";
 import { held, hold, letGo } from "../kept.js";
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, field, spinner, toast, attempt, modal, errorText, isTyping, lightbox, openFile } from "../ui.js";
+import { h, add, clear, fmt, button, field, toast, attempt, modal, isTyping, lightbox, openFile } from "../ui.js";
 import { act, sign, relabel } from "../icons.js";
 import { activityItem } from "../activity.js";
 import { reportsBlock } from "../panels.js";
 import { openRun } from "../runs.js";
 import { GOES_ON } from "../arrivals.js";
-import { stepHref } from "../nav.js";
+import { jobHref } from "../place.js";
+import { S, afterWrite, redrawPage, hrefOf, modelJob, entryOf } from "../shootstate.js";
 import { approveTake, setTakeAside, routeHref, routeWords } from "../verdicts.js";
 import { setBar, note, undoButton } from "../bar.js";
 import { redraw, props, nameHead, links, refList, plainHead, columns } from "../thing.js";
-import { isIn, stateOf, stateSays } from "../kinds.js";
-import { titleOf, numberOf, inWords, known, say } from "../names.js";
+import { isIn, stateOf } from "../kinds.js";
+import { titleOf, nameOf, inWords, known, say } from "../names.js";
 import { MODELS } from "../words.js";
 import { removeItem, spentStays } from "../things.js";
-import { openOwnVideo } from "../ownvideo.js";
 import { compareView, compareHref, takesOfShots } from "./compare.js";
-import { parseItem, jobAt, jobHref, listedJobs, awaitRewrite, pictureName } from "./shots.js";
+import { awaitRewrite } from "./run.js";
 
 const SPEEDS = [0.25, 0.5, 1];
 const DRIFT_S = 0.25; // while playing, the guide is re-seeked only past this; play, pause, seek and rate change resync exactly
-const DEFAULT_FPS = 24;
-
-let S = null; // the state of the mounted view; null while unmounted
 
 const enc = encodeURIComponent;
 const arr = (x) => (Array.isArray(x) ? x : []);
-
-function fpsOf(ctx) {
-  const f = Number(ctx.data && ctx.data.format && ctx.data.format.fps);
-  return f > 0 && f <= 240 ? f : DEFAULT_FPS;
-}
 
 function asText(x) {
   return typeof x === "string" ? x : JSON.stringify(x);
@@ -50,200 +41,45 @@ function bullets(items) {
   return h("ul", { class: "rev-bullets" }, items.map((i) => h("li", {}, asText(i))));
 }
 
-/** A take's address on Pick. */
-function takeHash(job, n) {
-  return jobHref(S.ctx, "pick", job, n);
+// ----------------------------------------------------------------------------- the take's part of the page's state
+export const takeState = () => ({
+  symptoms: [],
+  noting: null, // {t}: a note being written, at that moment
+  turning: null, // {key, why, text}: the take being turned down, and what for
+  openLog: false,
+  compare: null, // {key, view}: the takes side by side, while they are what is shown
+  compared: new Map(), // job id -> the takes last chosen there
+  cameFrom: null, // the take last looked at: the one the comparison begins with
+  reviewKey: null,
+  rev: null,
+  player: null,
+});
+
+/** Another take, or none, is shown. */
+export function closeTakePart() {
+  destroyPlayer();
+  S.compare = null;
+  S.reviewKey = null;
+  S.rev = null;
 }
 
-// ----------------------------------------------------------------------------- mount / update / unmount
-export default {
-  async mount(el, ctx) {
-    const mine = {
-      root: el,
-      ctx,
-      project: ctx.project,
-      film: ctx.film || null,
-      data: null,
-      symptoms: [],
-      seq: 0,
-      fps: fpsOf(ctx),
-      sel: null,
-      pin: null, // the take being shown for a job whose address names no take
-      itemKey: null,
-      model: null, // the world's model: the library, for the pictures a take was given
-      noting: null, // {t}: a note being written, at that moment
-      turning: null, // {key, why, text}: the take being turned down, and what for
-      openLog: false,
-      barSig: null,
-      compare: null, // {key, view}: the takes side by side, while they are what is shown
-      compared: new Map(), // job id -> the takes last chosen there
-      reviewKey: null,
-      rev: null,
-      player: null,
-      focusKey: null,
-      detail: null,
-    };
-    S = mine;
-    add(el, spinner());
-    let data;
-    try {
-      const reads = readFilm(ctx.project, ctx.data, { film: mine.film });
-      [data, mine.model] = await Promise.all([reads.takes, reads.model.catch(() => null)]);
-    } catch (e) {
-      if (S !== mine) return;
-      add(clear(el), h("div", { class: "banner red" }, errorText(e)));
-      return;
-    }
-    if (S !== mine) return;
-    mine.data = data;
-    mine.symptoms = Array.isArray(data.symptoms) ? data.symptoms : [];
-    if (!mine.symptoms.length) {
-      try {
-        const s = await api.symptoms();
-        mine.symptoms = Array.isArray(s.symptoms) ? s.symptoms : [];
-      } catch {
-        mine.symptoms = [];
-      }
-      if (S !== mine) return;
-    }
-    add(clear(el),
-      (mine.detail = h("div", { class: "stage" })));
-    document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("keyup", onKeyUp);
-    render();
-  },
-
-  async update(ctx) {
-    if (!S) return;
-    const moved = ctx.item !== S.ctx.item;
-    S.ctx = ctx;
-    S.fps = fpsOf(ctx);
-    if (!S.data) return;
-    if (moved) render(); // from what is held; the refetch brings it up to date
-    await refetch();
-    if (S && S.rev) S.rev.reports.reload(); // a review that came in; the comparison reads its own
-  },
-
-  /** A and R: the take on the page is used, or turned down. false: the takes side by side have their own. */
-  rule(verdict) {
-    if (!S || !S.sel || S.sel.kind === "compare") return false;
-    const { job, take } = S.sel;
-    if (S.sel.kind !== "job" || !take || take.failed) return "There is no take to pick here.";
-    if (verdict === "approve") approve(job, take);
-    else if (!isTurned(takeKey(job, take))) turnDown(job, take);
-    return null;
-  },
-
-  /** The next or previous take, on into the next run. */
-  step(dir) {
-    if (!S || !S.data) return null;
-    if (S.compare) return S.compare.view.step(dir);
-    const sel = resolveSelection();
-    const takes = listedJobs(S.data.jobs, sel.job && sel.job.id).flatMap((job) => job.takes.map((t) => ({ job, n: t.n })));
-    if (!takes.length) return "No takes in this film yet.";
-    const at = sel.kind === "test" ? takes.length // the tests are listed after the takes, and hold no verdict
-      : takes.findIndex((t) => sel.take && t.job.id === sel.job.id && t.n === sel.take.n);
-    const to = takes[at + dir];
-    if (!to) return `That is the ${dir > 0 ? "last" : "first"} take.`;
-    S.ctx.navigate(takeHash(to.job, to.n));
-    return null;
-  },
-
-  unmount() {
-    document.removeEventListener("keydown", onKeyDown);
-    document.removeEventListener("keyup", onKeyUp);
-    if (S) destroyPlayer();
-    S = null;
-  },
-};
-
-async function refetch() {
-  const mine = S;
-  if (!mine) return;
-  const seq = ++mine.seq;
-  const reads = readFilm(mine.project, mine.ctx.data, { film: mine.film });
-  const [data, model] = await Promise.all([reads.takes, reads.model.catch(() => mine.model)]);
-  if (S !== mine || seq !== mine.seq) return;
-  mine.data = data;
-  mine.model = model;
-  if (Array.isArray(data.symptoms) && data.symptoms.length) mine.symptoms = data.symptoms;
-  render();
+/** Words begun on this take and left there are open again. */
+export function takeUp(job, take) {
+  if (S.noting || S.turning) return;
+  const left = held(typedKey("note", job, take));
+  if (left) S.noting = { t: left.t };
+  const wrong = held(typedKey("wrong", job, take));
+  if (wrong) S.turning = { key: takeKey(job, take), why: new Set(arr(wrong.why)), text: wrong.text || "" };
 }
 
-/** After a write: redraw the shell around the view, then refetch the takes and patch. */
-async function afterWrite(project) {
-  const mine = S;
-  if (!mine || mine.project !== project) return;
-  try {
-    mine.ctx.data = (await mine.ctx.refreshProject()) || mine.ctx.data;
-  } catch (e) {
-    toast(errorText(e), "error");
-  }
-  try {
-    await refetch();
-  } catch (e) {
-    toast(errorText(e), "error");
-  }
-}
-
-// ----------------------------------------------------------------------------- selection
-function resolveSelection() {
-  const { jobs, tests } = S.data;
-  const raw = S.ctx.item || (S.ctx.params || []).join("/") || "";
-  if (raw !== S.itemKey) S.pin = S.noting = S.turning = null; // a fresh address: show its take, or the latest
-  S.itemKey = raw;
-  if (raw.startsWith("test:")) {
-    const [name, n] = raw.slice(5).split("/");
-    const log = tests.find((t) => t.job === name && (n === undefined || Number(t.take) === Number(n)));
-    if (log) return { kind: "test", log };
-  }
-  const compare = raw.startsWith("compare:") ? jobs.find((j) => j.id === raw.slice(8)) : null;
-  if (compare && takesOfShots(jobs, compare).length > 1) return { kind: "compare", job: compare };
-  const want = compare ? { job: compare.id } : parseItem(S.ctx); // fewer than two takes with a video: the job itself
-  const withTakes = jobs.filter((j) => j.takes.length);
-  let job = jobAt(jobs, want, (j) => j.takes.length > 0);
-  if (job === null) return { kind: "none", place: true, scene: want.scene || null };
-  if (!job) job = withTakes.find((j) => isIn(`job:${j.id}`, "waits")) || withTakes.find((j) => isIn(`job:${j.id}`, "in_cut", "part")) || withTakes.find((j) => j.on_ladder) || withTakes[0] || null;
-  if (!job) return tests.length ? { kind: "test", log: tests[0] } : { kind: "none" };
-  let take = null;
-  if (job.takes.length) {
-    if (want.n !== undefined) take = job.takes.find((t) => t.n === want.n) || null;
-    else if (S.pin && S.pin.job === job.id) take = job.takes.find((t) => t.n === S.pin.n) || null;
-    if (!take) take = job.takes.findLast((t) => isIn(takeKey(job, t), "waits")) || job.takes.find((t) => isIn(takeKey(job, t), "in_cut")) || job.takes[job.takes.length - 1];
-  }
-  S.pin = take ? { job: job.id, n: take.n } : null;
-  S.cameFrom = S.pin;
-  if (take && !S.noting && !S.turning) { // words begun on this take and left there
-    const left = held(typedKey("note", job, take));
-    if (left) S.noting = { t: left.t };
-    const wrong = held(typedKey("wrong", job, take));
-    if (wrong) S.turning = { key: takeKey(job, take), why: new Set(arr(wrong.why)), text: wrong.text || "" };
-  }
-  return { kind: "job", job, take };
-}
-
-function announceFocus() {
-  const { sel } = S;
-  let focus = null;
-  if (sel.kind === "job") {
-    focus = sel.take
-      ? { view: "pick", job: sel.job.id, take: sel.take.n, label: `take ${sel.take.n} of ${sel.job.id}`, thread: takeKey(sel.job, sel.take) }
-      : { view: "pick", job: sel.job.id, label: `${sel.job.id}, no takes yet`, thread: `job:${sel.job.id}` };
-  } else if (sel.kind === "compare") {
-    focus = { view: "pick", job: sel.job.id, label: `the takes of ${sel.job.id}, side by side` };
-  } else if (sel.kind === "test") {
-    focus = { view: "pick", job: sel.log.job, take: sel.log.take, label: `test take ${sel.log.take} of ${sel.log.job}` };
-  }
-  const key = focus ? JSON.stringify(focus) : "";
-  if (key === S.focusKey) return;
-  S.focusKey = key;
-  if (focus) S.ctx.setFocus(focus);
-}
-
-function render() {
-  S.sel = resolveSelection();
-  announceFocus();
-  renderDetail();
+/** A and R: the take on the page is used, or set aside. false: the takes side by side have their own. */
+export function rule(verdict) {
+  if (!S || !S.sel || S.sel.kind === "compare") return false;
+  const { job, take } = S.sel;
+  if (S.sel.kind !== "job" || !take || take.failed) return "There is no take to choose here.";
+  if (verdict === "approve") approve(job, take);
+  else if (!isTurned(takeKey(job, take))) asideNow(job, take);
+  return null;
 }
 
 // ----------------------------------------------------------------------------- what is selected
@@ -251,45 +87,26 @@ const WRONG = { identity: "Face or costume", place: "Place", look: "Light or col
 const wrongWords = (key) => WRONG[key] || (S.symptoms.find((x) => x.key === key) || {}).label || key;
 const takeKey = (job, take) => `take:${job.id}/${take.n}`;
 const typedKey = (what, job, take) => `${S.project}|${what}:${job.id}/${take.n}`;
-const hrefOf = (step, item) => stepHref(S.project, S.film, step, item);
-const modelJob = (job) => arr(S.model && S.model.scenes).flatMap((x) => arr(x.jobs)).find((x) => x.id === job.id) || null;
-const entryOf = (id) => arr(S.model && S.model.library).find((x) => x.id === id) || null;
 const isTurned = (take) => S.turning && S.turning.key === take;
 
-function renderDetail() {
-  const { sel } = S;
-  S.root.classList.toggle("framed", sel.kind !== "compare");
-  if (sel.kind === "none") {
-    resetPane();
-    const scene = sel.scene || null;
-    redraw(S.detail, ["none", sel.place, scene], () => columns(h("div", {}, plainHead(sel.place ? "No takes of this yet" : "No takes yet"),
-      h("p", { class: "muted" }, "A take is what a run gives back. Start a run, and it is watched and picked here."), testsFold())));
-    setBar({ main: { label: act("open", "Go to its run"), href: hrefOf("shots", scene ? `scene:${scene}` : null) } });
-    return undefined;
-  }
-  if (sel.kind === "test") {
-    resetPane();
-    redraw(S.detail, ["test", sel.log, S.data.tests.length], () => columns(h("div", {}, plainHead(`Test ${sel.log.job}, take ${sel.log.take}`),
-      h("p", { class: "muted" }, "It was logged outside the film's runs, so there is no video here and nothing to pick."), loggedView(sel.log), recordedView(sel.log), testsFold())));
-    setBar(null);
-    return undefined;
-  }
-  if (sel.kind === "compare") return renderCompare(sel.job);
-  const { job, take } = sel;
-  if (!take) {
-    resetPane();
-    redraw(S.detail, ["empty", job.id], () => columns(h("div", {}, plainHead("No takes yet"), h("p", { class: "muted" }, `${titleOf(`job:${job.id}`)} has not given one back.`), testsFold())));
-    setBar({ main: { label: act("open", "Go to its run"), href: jobHref(S.ctx, "shots", job) }, others: [ownOther(job)] });
-    return undefined;
-  }
-  return renderReview(job, take);
+/** A take of the log that belongs to no run of the film. */
+export function showTest(log, tests) {
+  redraw(S.detail, ["test", log, S.data.tests.length], () => columns(h("div", {}, plainHead(`Test ${log.job}, take ${log.take}`),
+    h("p", { class: "muted" }, "It was logged outside the film's runs, so there is no video here and nothing to choose."), loggedView(log), recordedView(log), tests)));
+  setBar(null);
 }
 
-function renderCompare(job) {
-  setBar({ state: "Space plays them together.", main: { label: act("open", "One take at a time"), href: jobHref(S.ctx, "pick", job) } });
+/** The run has given nothing back yet. */
+export function showNoTake(job) {
+  if (S.reviewKey !== null) closeTakePart();
+  redraw(S.takeHost, ["none", job.id, job.target], () => h("div", { class: "pic-none" }, h("p", {}, "No take yet"), h("p", { class: "muted small" }, job.target === "own" ? "Your video is watched here." : "What the run makes is watched here.")));
+}
+
+/** The takes of these shots side by side, over the whole page. */
+export function showCompare(job) {
+  setBar({ state: "Space plays them together.", main: { label: act("open", "One take at a time"), href: jobHref(S.ctx, job) } });
   if (S.compare && S.compare.key === job.id) return S.compare.view.update(S.data.jobs, job);
-  resetPane();
-  delete S.detail.dataset.sig;
+  closeTakePart();
   const view = compareView({
     ctx: S.ctx, jobs: S.data.jobs, job, fps: S.fps,
     chosen: S.compared.get(job.id) || (S.cameFrom && S.cameFrom.job === job.id ? [`${job.id}/${S.cameFrom.n}`] : null),
@@ -301,40 +118,25 @@ function renderCompare(job) {
   return add(clear(S.detail), view.el);
 }
 
-function resetPane() {
-  destroyPlayer();
-  S.compare = null;
-  S.reviewKey = null;
-  S.rev = null;
-  S.barSig = null;
-}
-
-/** The takes of the log that belong to no run of the film, folded. */
-function testsFold() {
-  const { tests } = S.data;
-  return tests.length ? h("details", { class: "fold-p" }, h("summary", {}, `Tests outside the film's runs (${tests.length})`),
-    tests.map((t) => h("p", {}, h("a", { class: "chip", href: `${hrefOf("pick", `test:${t.job}`)}/${enc(t.take)}` }, `${t.job}, take ${t.take}`), h("span", { class: "small muted" }, ` ${[t.passed ? "passed" : "", fmt.date(t.date)].filter(Boolean).join(", ")}`)))) : null;
-}
-
 // ----------------------------------------------------------------------------- one take
 /** What the page shows of the take is patched around the player, which is never built again while the take is the same. */
-function renderReview(job, take) {
+export function showTake(job, take) {
   const key = [job.id, take.n, take.file && take.file.url, job.guide && job.guide.url, S.fps, take.failed ? `failed:${take.error}` : ""].join("|");
   if (S.reviewKey !== key) {
-    resetPane();
+    closeTakePart();
     S.reviewKey = key;
     buildReview(job, take);
   }
   const m = modelJob(job);
   const turned = isTurned(takeKey(job, take));
-  redraw(S.rev.right, [known(takeKey(job, take)), known(`job:${job.id}`), take, turned, turned && [...S.turning.why], S.noting, m && m.refs, job.prompt && job.prompt.v, arr(job.shots).map((id) => known(`shot:${id}`))], () => rightView(job, take, m));
+  redraw(S.rev.right, [known(takeKey(job, take)), known(`job:${job.id}`), take, turned, turned && [...S.turning.why], S.noting, m && m.refs, job.prompt && job.prompt.v, arr(job.shots).map((id) => known(`shot:${id}`))], () => factsView(job, take, m));
+  redraw(S.rev.name, [known(takeKey(job, take))], () => h("div", {}, nameHead(S.ctx, takeKey(job, take), (name) => ({ op: "take.name", id: job.id, n: take.n, name }))));
   S.rev.gemini.hidden = turned;
-  renderBar(job, take);
 }
 
 function buildReview(job, take) {
-  delete S.detail.dataset.sig;
-  const R = { right: h("div", {}), gemini: h("div", {}), t: 0 };
+  delete S.takeHost.dataset.sig;
+  const R = { name: h("div", {}), right: h("div", {}), gemini: h("div", {}), t: 0 };
   S.rev = R;
   // the times go to that place in the player, when there is one
   const playable = !take.failed && playableVideo(take.file);
@@ -342,8 +144,8 @@ function buildReview(job, take) {
   const goes = film && film.review_arrivals && isIn(takeKey(job, take), "waits");
   R.reports = reportsBlock(S.ctx, takeKey(job, take), { title: "What Gemini sees", seek: playable ? (t) => S && S.player && S.player.seek(t) : null, none: goes ? `${GOES_ON}: a take you add or run is uploaded to Google for Gemini's facts by itself.` : "" });
   add(R.gemini, R.reports.el);
-  let left;
-  if (take.failed) left = h("div", { class: "pic-none" }, h("p", { class: "red" }, take.error || "This take failed.")); // the desk's one sentence, nothing of the provider's reply
+  let watch;
+  if (take.failed) watch = h("div", { class: "pic-none" }, h("p", { class: "red" }, take.error || "This take failed.")); // the desk's one sentence, nothing of the provider's reply
   else if (playable) {
     const guide = playableVideo(job.guide) ? job.guide : null;
     S.player = buildPlayer({ takeUrl: take.file.url, guideUrl: guide ? guide.url : null, fps: S.fps, onTick: (t) => {
@@ -351,29 +153,29 @@ function buildReview(job, take) {
       R.t = t;
       if (R.noteBtn) relabel(R.noteBtn, act("note", `Note at ${mmss(t)}`));
     } });
-    left = S.player.el;
-  } else left = h("div", { class: "pic-none" }, h("p", {}, "This take has no video on disk."), take.file && take.file.name ? h("p", { class: "faint small" }, take.file.name) : null);
-  add(clear(S.detail), columns(left, h("div", {}, R.right, R.gemini, testsFold())));
+    watch = S.player.el;
+  } else watch = h("div", { class: "pic-none" }, h("p", {}, "This take has no video on disk."), take.file && take.file.name ? h("p", { class: "faint small" }, take.file.name) : null);
+  add(clear(S.takeHost), R.name, watch, R.right, R.gemini);
 }
 
 const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 
-function rightView(job, take, m) {
+/** What the take was made from, and what was said about it. */
+function factsView(job, take, m) {
   const key = takeKey(job, take);
   const w = take.made_with;
   const now = new Set(arr(m && m.refs).map((r) => r.ref));
   const pictures = arr(w && w.refs).map((r) => {
     const e = entryOf(r.id);
     const f = e && e.file;
-    return f && f.exists ? [sign("picture", `${pictureName(e)}${now.has(r.id) ? "" : ", an earlier picture"}`), () => (f.kind === "image" ? lightbox([f], 0) : openFile(f, S.project)), "As this take was given it"] : null;
+    return f && f.exists ? [sign("picture", `${nameOf(`library:${r.id}`)}${now.has(r.id) ? "" : ", an earlier picture"}`), () => (f.kind === "image" ? lightbox([f], 0) : openFile(f, S.project)), "As this take was given it"] : null;
   });
   const prompt = w && w.prompt && arr(job.prompt ? job.prompt.versions : job.earlier).find((x) => x.v === w.prompt);
   const head = [
-    nameHead(S.ctx, key, (name) => ({ op: "take.name", id: job.id, n: take.n, name }), h("a", { href: jobHref(S.ctx, "shots", job), title: titleOf(`job:${job.id}`) }, numberOf(`job:${job.id}`))),
-    links(["Shows", refList(arr(w ? w.shots : job.shots).map((id) => `shot:${id}`), (k) => `${hrefOf("storyboard", job.scene)}/${enc(k.slice(5))}`)],
-      ["Was sent", [pictures, prompt && prompt.file ? [sign("prompt", w.prompt === (job.prompt || {}).v ? "The run's prompt" : "An earlier prompt"), () => openFile(prompt.file, S.project), !job.prompt ? "The run has none in use now" : w.prompt === job.prompt.v ? "The prompt the run has now" : `The run has ${job.prompt.v} now`]
+    links([LINKS.take.shot, refList(arr(w ? w.shots : job.shots).map((id) => `shot:${id}`), (k) => `${hrefOf("storyboard", job.scene)}/${enc(k.slice(5))}`)],
+      [LINKS.take.library, [pictures, prompt && prompt.file ? [sign("prompt", w.prompt === (job.prompt || {}).v ? "The run's prompt" : "An earlier prompt"), () => openFile(prompt.file, S.project), !job.prompt ? "The run has none in use now" : w.prompt === job.prompt.v ? "The prompt the run has now" : `The run has ${job.prompt.v} now`]
         : take.own_prompt ? [sign("prompt", "Its own prompt"), () => openFile(take.own_prompt, S.project), "As it was changed in ComfyUI"] : null]],
-      ["Plays in", isIn(key, "in_cut") ? [[sign("cut", "The cut"), hrefOf("cut", job.scene)]] : []]),
+      [LINKS.take.cut, isIn(key, "in_cut") ? [[sign("cut", "The cut"), hrefOf("cut", job.scene)]] : []]),
     takesOfShots(S.data.jobs, job).length > 1 ? h("p", {}, h("a", { class: "btn small", href: compareHref(S.ctx, job) }, "Compare it with the other takes")) : null];
   if (isTurned(key)) return h("div", {}, head, wrongView(job, take));
   const mine = arr(take.notes).filter((n) => n.by !== "claude");
@@ -418,7 +220,7 @@ function noteBox(job, take) {
   const typed = typedKey("note", job, take);
   area.value = (held(typed) || {}).text || "";
   area.addEventListener("input", () => hold(typed, area.value.trim() ? { text: area.value, t: at } : null));
-  const drop = () => { letGo(typed); S.noting = null; render(); };
+  const drop = () => { letGo(typed); S.noting = null; redrawPage(); };
   const send = async () => {
     const text = area.value.trim();
     if (!text) return area.focus();
@@ -442,7 +244,7 @@ function startNote(job, take) {
   if (p) p.pause();
   S.noting = { t: p ? Math.round(p.time() * 100) / 100 : null };
   S.turning = null;
-  render();
+  redrawPage();
   const area = S.rev && S.rev.right.querySelector(".note-new textarea");
   if (area) area.focus();
 }
@@ -465,7 +267,7 @@ function turnDown(job, take) {
   S.noting = null;
   const mine = arr(take.notes).filter((n) => n.by !== "claude").map((n) => `${typeof n.t === "number" ? `${mmss(n.t)} ` : ""}${n.text}`);
   S.turning = { key: takeKey(job, take), why: new Set(arr(take.symptoms)), text: mine.join("\n") };
-  render();
+  redrawPage();
 }
 
 /** One press sets it aside; what is wrong with it can be said after. */
@@ -482,56 +284,49 @@ async function setAside(job, take, again) {
   if (!done || !S) return undefined;
   letGo(typedKey("wrong", job, take));
   S.turning = null;
-  if (!again) return render();
+  if (!again) return redrawPage();
   const ctx = S.ctx;
   awaitRewrite(S.project, job);
   ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: [
     `Write a new version of the prompt of job ${job.id} for its next take. I set take ${take.n} aside${why.length ? `: ${why.map(wrongWords).join(", ").toLowerCase()}` : ""}.`,
     text ? `In my words: "${text}"` : "",
     "Change only what mends that and keep the rest word for word. When the cause is a picture, a shot or a length and not the words, say which one and what to do about it. Start nothing."].filter(Boolean).join("\n") });
-  ctx.navigate(jobHref(ctx, "shots", job));
-  return undefined;
+  return redrawPage(); // the prompt is beside it, and says that Claude is writing
 }
 
-/** The director's own video as the next take of the run that is open here. */
-const ownOther = (job) => ({ label: "Use my own video", key: "own", title: "A video made anywhere becomes this run's next take", onClick: () => openOwnVideo(S.ctx, job, () => S && S.ctx.refreshAll()) });
-
-function renderBar(job, take) {
+/**
+ * What the page's one bar (barFor in shoot.js) offers for the take: {is (its state), use, aside, pin, next (another that waits),
+ * cut}, or {only, state, main, others} while it is being turned down; sig: what of it changes the bar.
+ */
+export function takeBar(job, take) {
   const key = takeKey(job, take);
   const is = stateOf(key);
-  const turned = isTurned(key);
-  const rest = S.data.jobs.filter((j) => j.on_ladder || j.id === job.id).flatMap((j) => j.takes.map((t) => ({ job: j, take: t }))).filter((x) => isIn(takeKey(x.job, x.take), "waits") && takeKey(x.job, x.take) !== key);
-  const sig = JSON.stringify([known(key), turned, rest.map((x) => takeKey(x.job, x.take)), takesOfShots(S.data.jobs, job).length]);
-  if (sig === S.barSig) return;
-  S.barSig = sig;
-  const run = { label: act("new", "New take"), title: "Opens its run, with the prompt and pictures it has now. You start it there.", href: jobHref(S.ctx, "shots", job) };
-  if (turned) {
-    setBar({ state: is === "aside" ? "Set aside already." : "", main: { label: act("write_ai", "Have Claude fix the prompt"), title: "Claude rewrites the prompt with what you say here. You start the run.", onClick: () => setAside(job, take, true) },
-      others: [{ label: act("cancel", "Back"), kind: "ghost", onClick: () => { letGo(typedKey("wrong", job, take)); S.turning = null; render(); } }, { label: act("save", "Save what is wrong"), onClick: () => setAside(job, take, false) }] });
-    return;
+  if (isTurned(key)) {
+    return { only: true, is, sig: "turned", state: is === "aside" ? "Set aside already." : "", main: { label: act("write_ai", "Have Claude fix the prompt"), title: "Claude rewrites the prompt with what you say here. You start the run.", onClick: () => setAside(job, take, true) },
+      others: [{ label: act("cancel", "Back"), kind: "ghost", onClick: () => { letGo(typedKey("wrong", job, take)); S.turning = null; redrawPage(); } }, { label: act("save", "Save what is wrong"), onClick: () => setAside(job, take, false) }] };
   }
-  const pin = { label: act("note", S.player ? `Note at ${mmss(S.rev.t)}` : "Write a note"), key: "note", onClick: () => startNote(job, take) };
-  const no = { label: act("aside"), title: "Key: R", onClick: () => asideNow(job, take) };
-  const use = { label: act("use"), title: "Key: A", onClick: () => approve(job, take) };
-  const next = rest[0] ? { label: act("watch", "Next one that waits"), href: takeHash(rest[0].job, rest[0].take.n), title: inWords(takeKey(rest[0].job, rest[0].take)) } : null;
-  const state = stateSays(key);
-  const spec = is === "failed" ? { state, main: run }
-    : is === "in_cut" ? { state, main: next || { label: act("open", "Open the cut"), href: hrefOf("cut", job.scene) }, others: [pin, no] }
-      : is === "waits" ? { state, main: use, others: [pin, no] }
-        : is === "aside" ? { state, main: next || run, others: [next ? run : pin, use] }
-          : { state, main: next || use, others: next ? [use, no] : [pin, no] };
+  const rest = S.data.jobs.filter((j) => j.on_ladder || j.id === job.id).flatMap((j) => j.takes.map((t) => ({ job: j, take: t })))
+    .filter((x) => isIn(takeKey(x.job, x.take), "waits") && takeKey(x.job, x.take) !== key);
+  const of = "take";
+  return { is, sig: JSON.stringify(known(key)),
+    use: { of, label: act("use"), title: "Key: A", onClick: () => approve(job, take) },
+    aside: { of, label: act("aside"), title: "Key: R", onClick: () => asideNow(job, take) },
+    pin: { of, label: act("note", S.player ? `Note at ${mmss(S.rev.t)}` : "Write a note"), key: "note", onClick: () => startNote(job, take) },
+    next: rest[0] ? { of, label: act("watch", "Next one that waits"), href: jobHref(S.ctx, rest[0].job, rest[0].take.n), title: inWords(takeKey(rest[0].job, rest[0].take)) } : null,
+    cut: { of, label: act("open", "Open the cut"), href: hrefOf("cut", job.scene) } };
+}
+
+/** The rest that can be done with a take, for More. */
+export function takeMore(job, take) {
+  const key = takeKey(job, take);
   const f = take.file;
-  setBar({ ...spec, what: titleOf(key), more: [
-    spec.main === run ? null : [run.label, () => S.ctx.navigate(run.href)],
-    arr(spec.others).includes(pin) ? null : [act("note", "Write a note"), pin.onClick],
+  return [
     f && f.exists ? [act("check_gemini"), () => openRun(S.ctx, { kind: "review", item: key, label: titleOf(key) })] : null,
-    [act("upload", "Use my own video"), ownOther(job).onClick],
-    is === "aside" ? [act("write_ai", "Have Claude fix the prompt"), () => turnDown(job, take)] : null,
+    take.failed ? null : [act("write_ai", "Say what is wrong"), () => turnDown(job, take)],
     f && f.exists && f.url ? [act("export", "Save the file"), () => { const a = h("a", { href: f.url, download: f.name }); document.body.appendChild(a); a.click(); a.remove(); }] : null,
     [act("note", "Write what worked in the take log"), () => openCall(job, take)],
     activityItem(S.ctx, key, titleOf(key)),
-    removeItem(S.ctx, "take", key, { op: "take.remove", id: job.id, n: take.n }, jobHref(S.ctx, "pick", job), spentStays([take]))] });
-  S.rev.noteBtn = [...document.querySelectorAll("#bar [data-key]")].find((x) => x.dataset.key === "bar:note") || null;
+    removeItem(S.ctx, "take", key, { op: "take.remove", id: job.id, n: take.n }, jobHref(S.ctx, job), spentStays([take]))];
 }
 
 function loggedView(log) {
@@ -633,7 +428,7 @@ function playerKey(e) {
   return true;
 }
 
-function onKeyDown(e) {
+export function onKeyDown(e) {
   if (!playerKey(e)) return;
   const p = S.player;
   switch (e.key) {
@@ -661,7 +456,7 @@ function onKeyDown(e) {
 }
 
 /** A focused player button would click on the space key's release; the key already played or paused. */
-function onKeyUp(e) {
+export function onKeyUp(e) {
   if (e.key !== " " || !playerKey(e)) return;
   if (e.target instanceof HTMLButtonElement && S.player.el.contains(e.target)) e.preventDefault();
 }

@@ -30,9 +30,9 @@ GONE = "that is no longer in the run queue"
 ID_RE = re.compile(r"[0-9a-f]{16}")
 QUEUED = ("paid", "local")  # the runs that share the one render slot
 NOT_SEEN = "The run ended and no desk saw how. The job's takes say what came of it."
-NO_TAKE = "The run ended without its take. The job's Run section on Runs has its lines."
-NO_ANSWER = "The request got no answer: it may have been charged. The job's Run section on Runs says where to look."
-TO_FETCH = "The take did not arrive. Its request was sent: fetch it on Runs, no new charge."
+NO_TAKE = "The run ended without its take. Its page on Shoot has its lines."
+NO_ANSWER = "The request got no answer: it may have been charged. Its page on Shoot says where to look."
+TO_FETCH = "The take did not arrive. Its request was sent: fetch it on Shoot, no new charge."
 
 
 def valid(x) -> bool:
