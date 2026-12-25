@@ -63,13 +63,14 @@ fp scene <p> remove <sid>                                   # with all it holds 
     #   no file is deleted, what the takes cost stays in the film's spend, fp revert brings it back whole; refused while a run of it is going
 fp scene <p> track <sid> quick|full|direct                  # the director's track
 fp scene <p> cut <sid> earlier|later|off|on --shot S | planned   # the order on the cut alone
+fp scene <p> cut <sid> trim --shot S [--from S] [--to S] [--lead S] [--tail S] | whole --shot S   # where the shot starts and ends in its take; its own sound earlier or longer than its picture
 fp plan <p> <sid> add <plan.md> [--note "..."]   # reads Track:, sets the track and the shots (the director's own values stay); each beats_check problem is a notice
 fp brief <p> <sid|shot|jid|cast:NAME|location:NAME> [--json]    # all that is known of it and of what it points to; of a job, also what its prompt must hold
 fp made <p> <scene:|shot:|job:|cast:|location:ID> [<property,...> hand|ai] [--json]   # who made each property; hand is kept as it is, ai may be reworked
 fp shots <p> <sid> import <plan.md | cutlist_vNNN.json | legacy shotlist.md> [--boards-dir D]
     # plan.md shot table (must pass beats_check): shots <sid>_<id>, range_s summed from dur; cutlist json: range_s
     #   and lens from the build; else the legacy table. --boards-dir registers D/<id>_*.png as each shot's board.
-fp shot <p> <sid> add|set <shot_id> [--name "..."] [--range a b] [--beats ...] [--beat ...] [--size ...] [--lens MM] [--height ...] [--angle ...] [--move ...] [--intent ...] [--location ...] [--cast a,b] [--action ...] [--why ...] [--staging ...] [--asked] [--cut-out ...] [--keyframe [on|off]]
+fp shot <p> <sid> add|set <shot_id> [--name "..."] [--range a b] [--beats ...] [--beat ...] [--size ...] [--lens MM] [--height ...] [--angle ...] [--move ...] [--intent ...] [--location ...] [--cast a,b] [--action ...] [--want ...] [--turn ...] [--reaction ...] [--pause ...] [--why ...] [--staging ...] [--asked] [--cut-out ...] [--keyframe [on|off]]
     # add needs --range, or --after <shot> --length S (the shots behind it move along); set --length S or --step earlier|later moves them too.
     #   --name: what the page calls it, a few words; on set "" clears a field. --asked (also scene, job, cast, location): the director asked for it in words,
     #   so a model may change what they set by hand
@@ -113,6 +114,7 @@ fp job <p> <sid> set <jid> [--shots a,b] [--duration S] [--target T] [--route R]
 fp job <p> <sid> ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | remove <rNNN> [--role R] | clear | fill   # --at: anchors only; fill: the pictures of its shots' cast, places and style it does not send yet
 fp job <p> <sid> ref <jid> set <rNNN> [--role R] [--new-role R2] [--at SEC|""] [--pos k]   # one entry; --role when it has several
 fp job <p> <sid> copy <jid> | remove <jid>                  # a copy is a draft with its settings, references and prompt, and no takes
+fp job <p> <sid> rehearse <jid>                       # the small free H3 run that shows a paid run's shots first, made or brought up to it; its prompt is written after
 fp job <p> <sid> grade <jid> draft|final              # a label: what its takes are meant for
 fp job <p> <sid> segment <jid> add --panel rNNN [--seed N] [--pos k] | set <k> [--panel rNNN] [--seed N] | remove <k> | clear
     # a chained H3 job's panels (2 to 6, pictures from the library); the first sets frames_per_segment 209, steps 20

@@ -47,7 +47,7 @@ export function awaitRewrite(project, job) {
 
 function rewrite(job) {
   awaitRewrite(S.project, job);
-  S.ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: job.rehearses ? rehearseMessage(job.id, job.rehearses) : (job.prompt && job.prompt.v ? briefMessage : fillMessage)(job.id, job.target) });
+  S.ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: job.rehearses ? rehearseMessage(job.id, job.rehearses, !(job.prompt && job.prompt.v)) : (job.prompt && job.prompt.v ? briefMessage : fillMessage)(job.id, job.target) });
 }
 
 /** The press that ties a run to its brief: {label, first, onClick}, when it does not send some of its shots' pictures, or its

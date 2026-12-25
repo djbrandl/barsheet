@@ -27,6 +27,8 @@ Fill one job's fields so the platform can render it on MiniMax H3 here. The dire
 4. Write the prompt as a new version and register it: it is then the one in use. `fp package <p> <jid>` names each prompt law it breaks, with its line: fix those lines.
 5. `fp package <p> <jid> --write`; report the package and any problem left.
 
+A job that `rehearses` another (`fp job <p> <sid> rehearse <jid>`) is a look at how that job's words come out as action, acting and timing before it is paid for. Keep its settings; keep what happens, when, and how it is played in the paid prompt's own words as closely as H3's form allows. Do not mend that prompt here in silence: a mend goes into the shot or into both.
+
 ## Outputs
 
 `jobs/<jid>/prompt.txt` (a new version), `jobs/<jid>/package.json`.

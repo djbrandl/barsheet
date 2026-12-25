@@ -89,8 +89,9 @@ export function askedFor(message, mode = "do") {
   if (m.length) {
     const runs = m.map((x) => inWords(`job:${x[1]}`));
     const first = /has no prompt in use/.test(text);
+    const settings = /Then choose the .* settings/.test(text);
     const own = /In my words: "([\s\S]*?)"\n/.exec(text);
-    return [`${first ? "Write" : "Rewrite"} the prompt of ${runs.join(" and ")}${first ? ", and choose its settings" : ""}.${own ? ` ${own[1]}` : ""}`.replace(/\.$/, own ? "." : ""), `${first ? "writing" : "rewriting"} the prompt of ${runs.join(" and ")}`];
+    return [`${first ? "Write" : "Rewrite"} the prompt of ${runs.join(" and ")}${settings ? ", and choose its settings" : ""}.${own ? ` ${own[1]}` : ""}`.replace(/\.$/, own ? "." : ""), `${first ? "writing" : "rewriting"} the prompt of ${runs.join(" and ")}`];
   }
   if (/^Redraft what is out of date in /.test(text)) return ["Bring what is out of date up to date", "bringing what is out of date up to date"];
   return null;

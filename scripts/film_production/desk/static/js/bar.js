@@ -78,7 +78,7 @@ export const briefMessage = (id, target) => `Write a new version of the prompt o
 export const fillMessage = (id, target) => `${briefMessage(id, target)}\nIt has no prompt in use: write it from the brief alone, not from an earlier version. Then choose the ${MODELS[target] || "model"} settings that suit these shots with fp job set (${target === "h3" ? "--h3-size, --h3-final, --steps, --h3-loras" : "--quality, --aspect, --sound"}): leave what I set by hand and what is right already, keep it a draft, and say in one line each what you chose and why.`;
 
 /** For a rehearsal: the run's own words and timing, told to H3, so that what is seen here says how they are read. */
-export const rehearseMessage = (id, of) => `${briefMessage(id, "h3")}\nJob ${id} is a rehearsal of job ${of}: a quick look, on this PC, at how the action, the acting and the timing come out before ${of} is paid for. Where ${of} has a prompt in use, say what happens, when, and how it is played in its words as closely as H3's form allows, so that what is seen here says how those words are read. Leave the settings and job ${of} as they are.`;
+export const rehearseMessage = (id, of, bare = false) => `${briefMessage(id, "h3")}${bare ? "\nIt has no prompt in use yet." : ""}\nJob ${id} is a rehearsal of job ${of}: a quick look, on this PC, at how the action, the acting and the timing come out before ${of} is paid for. Where ${of} has a prompt in use, say what happens, when, and how it is played in its words as closely as H3's form allows, so that what is seen here says how those words are read. Leave the settings and job ${of} as they are.`;
 
 /** Take back one change by its number. -> whether it went back. */
 async function undo(ctx, n) {

@@ -120,6 +120,6 @@ export async function rehearseRun(ctx, job) {
   const made = arr(all && all.jobs).filter((j) => j.rehearses === job.id);
   const bare = made.filter((j) => !j.prompt || !j.prompt.v);
   if (!made.length) return;
-  if (bare.length) ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: bare.map((j) => rehearseMessage(j.id, job.id)).join("\n\n") });
+  if (bare.length) ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: bare.map((j) => rehearseMessage(j.id, job.id, true)).join("\n\n") });
   ctx.navigate(jobHref(ctx, bare[0] || made[0]));
 }

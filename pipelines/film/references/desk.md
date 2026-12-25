@@ -31,10 +31,10 @@ Every page is made the same way:
 | Film | where the director was last, what happened since, what runs now, what is next; then the scenes as a table (its shots, runs, takes, cut, each a link); what the film is made of; its properties; what Claude changed, each with Undo; what is behind a change | the next step, one press for what is next, the film's properties, one press to rewrite the texts that are behind |
 | Idea | the film's idea, the film's finished song, the song brief; one text open at a time | drop, replace or take off the song, an edit in place, a new version, going back to one, removals |
 | Script | the script, and the spoken lines scene by scene: those of the scene, then what the script has somebody say (`Dialogue:`, or `NAME: words` in the text) that is not among them yet. A line voiced outside the desk: "Copy the words", then drop the file on the line; it lies on the scene's cut from then on, and the sound the line had before goes silent | an edit in place, a new version, lines, a line's sound file |
-| Storyboard | the chosen scene, or the chosen shot with its picture | a shot added, moved, removed, its length (the shots behind it move along), its name and every property; the scene's own; a beat's words where they stand; its picture; plan, continuity |
+| Storyboard | the chosen scene, or the chosen shot with its picture | a shot added, moved, removed, its length (the shots behind it move along), its name and every property; the scene's own; a beat's words where they stand; its picture; how it is played; plan, continuity; "Rehearse it" |
 | Assets | a list at the left (cast, places, voices, style; under "Also": all pictures, what each shot has, fixed words, guides, files dropped in), the chosen one beside it | a picture (made here, by hand, or your own file), descriptions, voices, state, fixed words, looks |
 | Shoot | at the left the chosen run: its prompt to edit in place, the pictures it sends, its model and every setting of that model, length, its shots. At the right the chosen take: its video, the guide or another take beside it, what Gemini lists, the notes. Or the takes of a shot side by side. What stands against the next take is said beside Start | start, the director's own video, and under More the queue and ComfyUI by hand; the prompt (typed, reviewed, cleared, written by Claude), the settings, pictures added or taken off, a budget, a name. Of the take: "Use this", "Set aside" (then, if they want, "Say what is wrong", and "Have Claude fix the prompt" with the note in the next prompt), notes at a moment |
-| Cut | one scene's picture and sound on a time axis; beside the picture the scene, or the take, shot or sound pressed on the lanes | sounds (added, moved, changed, muted, taken off), the volume of the film's song, a note at this moment, "Save the film", the edit list, "Finish the film" |
+| Cut | one scene's picture and sound on a time axis; beside the picture the scene, or the take, shot or sound pressed on the lanes | sounds (added, moved, changed, muted, taken off), the volume of the film's song, where a shot starts and ends in its take, a note at this moment, "Save the film", the edit list, "Finish the film" |
 | For you | what only the director can settle, of every world and film, one line each with one press: takes to pick, failed runs, paid takes to fetch, a paid request without an answer | the press itself |
 | Runs waiting to start | what is running on this PC, then the runs lined up from every world, in the director's order: cost, time, the film's budget, what ComfyUI's canvas would lose | the order, a removal; a check opens the run's own |
 | Platform (`#/platform`, in no menu: the developer's) | the platform inbox, the capability list, the rules | a ruling on each learning |
@@ -177,6 +177,12 @@ Both pages stand under the same picture of the scene chosen: its beats, shots, r
 
 Above the shots one line says how many beats of the scene have no shot yet, and opens to those beats, each with "Add a shot for it"; it is gone when every beat has one, and open from the start while the scene has no shot. A shot added by hand beside a plan stands among the plan's shots and covers its beats until another version of the plan is in use; then it is one of the earlier shots, as is any shot the plan in use does not name.
 
+## Storyboard: the scene rehearsed
+
+"Rehearse it" on the scene's bar plays the scene before anything is paid for (`.../storyboard/<scene>/rehearse`): each shot's picture, or its words where it has none, for as long as the shot lasts, with the lines at their time: the recorded voice, or a voice of this PC. What the clock says stands beside it: words that need more time than their shot has, two lines at once, a pause or a reaction without its seconds, an end that comes right after the last word, shots that all last as long. A shot's end is dragged on the clock (the shots behind it move along, and their lines with them), a line is dragged to its moment, the arrow keys do the same. "Tell Claude what you see" sends the shot, the moment and what the director writes; "Have Claude mend the timing" and "Have Claude work out the acting" are under More. Once a run of the scene has been rehearsed in H3, "Pictures" and "H3 rehearsal" choose which of the two plays.
+
+**How it is played** stands on every shot: what they want, what changes and when, who takes it in, and a pause that is meant, with its seconds. The prompt's brief holds all four, and a pause that is asked for is not counted as dead time. One home: `core/pace.py`, `rehearse.js`.
+
 ## Storyboard: continuity
 
 Under a scene's head, "Continuity" holds its time of day, the props nobody carries and, for each cast member in its shots or lines, wardrobe, props and injuries. "Add someone" takes in a cast member that no shot or line of the scene names. A run's side of Shoot shows the same beside the prompt, a line each, to read only. The folded line says how many clashes there are. Each is named with both scenes and both values, and is listed with what is out of date on the film's page.
@@ -234,6 +240,15 @@ A job's Package has one line, "Models": what the job is aimed at, and how many p
 - The price is the one in the hand-written file, else the rate on file, with a guide video counted as long as the take; the check prices the real one.
 - **A new paid model, or a new provider.** A paid model is one file by the contract `scripts/film_production/core/paid_model.py` (what it takes, what it costs, over which provider, its request, its guide), a row in `core/paid.py`, a stage folder with its prompt guide, and a skill. A provider is one entry of `sends.PROVIDERS` (its address, its key, how it is sent to and asked). A model's `ways` join the two, so one model can go through several providers. The compile, the prices, the runner, the prompt check, the health page and the pages of the desk read those and name none.
 - One home: `scripts/film_production/targets.py`. H3 is a row of `TARGETS`, an adapter in `ADAPTERS` and its name in `fp.TARGETS`. A turn reads the same with `fp package <p> <jid> --models`.
+
+## Shoot: a paid run rehearsed in H3
+
+"Rehearse in H3 first", on a run that costs money, makes a run beside it that films the same shots with the same pictures, small (832x480 in 16:9) and free on this PC, and Claude writes its prompt in H3's form from the paid run's words. The director starts it; 13 seconds took about 3 minutes on this PC. A run longer than H3's 15 seconds gets one rehearsal per stretch of whole shots. It is there to see how the words are read as action before the paid model reads them.
+
+- Its take is watched, never picked: it is not on the cut, waits for nobody and counts as nobody's progress.
+- **Say what to change** has Claude decide whether the scene or the wording is at fault, change that, and write the next rehearsal prompt. **Take it to Run 1** has Claude bring the paid run's prompt up to what the rehearsal settled. "Use this" takes the take into the film after all; the rehearsal is then a run like any other.
+- "Rehearse in H3 again" brings the same run up to the shots, length and pictures of now.
+- `fp job <p> <sid> rehearse <jid>`; the run it is of is its `rehearses`. One home: `core/rehearsals.py`.
 
 ## Shoot: the pictures a run sends
 
@@ -309,6 +324,10 @@ Both are in `backups/<world>/` beside `projects/`, on the same disk and not in t
 ## The order on the cut
 
 A shot pressed on Cut's lane has "Move earlier", "Move later" and "Leave out". This is the cut alone (`cut_order`, `cut_off` on the scene): the take's file is played in pieces, and the storyboard, the runs and their prompts keep their order. Laid sounds stay where they are on the scene's clock. The scene then says that it was changed, with "Put it back" for each shot left out and "Play it as planned". The edit list, the saved film and the watched cut follow. A shot plays as long as it is planned, and never longer than it was filmed. `fp scene <p> cut <sid> earlier|later|off|on --shot S`, `... planned`.
+
+## A shot trimmed by eye
+
+A shot pressed on Cut's lane has its two edges to drag, on the picture and on its own sound apart from it: the sound may start before the picture or go on after it. I and O set the start and the end where the play head is. It is kept on the take (`trim`), so another pick starts from the plan again; the storyboard and the run stay as they are, and "Put back as planned" undoes it. What was laid under a shot (sounds, lines) stays with the moment it was laid at. The played cut, the saved film and the edit list follow. `fp scene <p> cut <sid> trim --shot S [--from S] [--to S] [--lead S] [--tail S]`, `... whole --shot S`.
 
 ## Notices
 

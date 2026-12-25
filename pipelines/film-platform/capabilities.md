@@ -37,6 +37,9 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | Six designs of one cast member to choose from, then merged | built, unproven | 2026-12-24. The six prompts were written by a real turn; no picture has been made of them. |
 | A Seedance job with no guide clip has a prompt form of its own, and the check holds it to that | built, unproven | 2026-12-24. From one published example (P0001); no take of ours. |
 | Shots of a take played in another order, or left out, on the cut alone | built, unproven | 2026-12-24. Clicked through on a test copy. Sounds do not move along. |
+| A shot trimmed by eye on the cut, its own sound apart from its picture | built, unproven | 2026-12-25. Clicked through on a test copy. |
+| A scene's timing rehearsed from its pictures and lines, with what the clock says of it | built, unproven | 2026-12-25. Clicked through on a test copy. The reading voice is this PC's, so a line's length is an estimate until it is recorded. |
+| A paid run rehearsed first in H3: same shots and pictures, small, free, on this PC | built, unproven | 2026-12-25. One 13 s rehearsal rendered from the desk on a test copy, in about 3 minutes. Not known: how closely a paid model reads the same words. |
 | Another picture of a cast member for one scene | built, unproven | 2026-12-24 |
 | A notice from this PC when Claude asks or is done, or a run ends | built, unproven | 2026-12-24. For the open world, while the desk's page stays open. |
 | A Seedance job with no guide clip | built, unproven | 2026-12-21: a draft or a final, on any track; a guided track says that the clip is missing. No real run yet. |

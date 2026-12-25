@@ -35,7 +35,7 @@ The v3 core below, plus the v4 fields, plus the v5 fields after them.
      "shots": [
         {"id": "s01_sh010", "range_s": [0, 4], "beats": "1-2", "size": "wide", "lens": 35, "height": "eye 1.5m",
          "move": "HOLD", "intent": "neutral", "cut_out": "as he plants a boot: hard cut", "beat": null, "angle": null,
-         "location": null, "cast": [], "made_by": {"cast": "hand|ai"}, "why": null, "staging": null, "action": null, "keyframe_candidate": false,
+         "location": null, "cast": [], "made_by": {"cast": "hand|ai"}, "why": null, "staging": null, "action": null, "want": null, "turn": null, "reaction": null, "pause": null, "keyframe_candidate": false,
          "artifacts": {"board": {"current": null, "versions": []}, "paint": {"current": null, "versions": []}},
          "status": "new"}],
      "jobs": [
@@ -158,6 +158,12 @@ A scene may also hold `audio` (optional, added 2026-12-20 with no schema bump): 
 entry per file, `{"id": "a01", "kind": "song|voice|sfx", "path", "label", "at_s", "in_s", "gain_db", "mute", "sha1",
 "bytes", "date"}`. `at_s` is where the file starts on the scene's clock, `in_s` the seconds skipped at its head.
 Written by `fp audio`, checked by `fp verify`, placed on the desk's timeline.
+
+A take may hold `trim`, by a shot's short id: `{"sh020": {"in_s", "out_s", "lead_s", "tail_s"}}`, where the shot's picture starts and ends in
+the take's file, and how long its own sound is heard before and after it (`core/cut.py`). A laid sound may hold `under`: the shot it was laid
+under, once that shot is gone from the cut, so that it finds its moment when the shot is back. A shot's `want`, `turn`, `reaction` and
+`pause` are how it is played. A job may hold `rehearses`: the id of the job it rehearses; such a job never carries a shot
+(`core/rehearsals.py`). All added 2026-12-25 with no schema bump.
 
 A slot's `current` names the version in use: the newest as it is registered, or the one the director went back to.
 A text's or picture's `verdict` is a mark: `approved` means kept (several may be), anything else no mark. `rejected` and
