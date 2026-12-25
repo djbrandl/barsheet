@@ -5,9 +5,10 @@ from __future__ import annotations
 import functools
 import re
 
-from film_production.core import cut, model, names
+from film_production.core import cut, h3, model, names
 from film_production.core.paid import PAID
 
+HEARS = {**PAID, "h3": h3.MODEL}  # the models that can be sent a sound
 SAID = {"she": "she", "her": "she", "hers": "she", "herself": "she", "he": "he", "him": "he", "his": "he", "himself": "he",
         "they": "they", "them": "they", "their": "they", "themselves": "they"}
 KEYS = ("cast", "location")
@@ -166,8 +167,29 @@ def swap(fp, L, sc: dict, name: str, was: dict | None) -> list[str]:
 # ----------------------------------------------------------------------------- the recordings of its lines
 def takes_sound(job: dict) -> bool:
     """Whether the job's model takes a sound with it, and the job makes one: the only runs a line's recording is of use to."""
-    m = PAID.get(job.get("target"))
+    m = HEARS.get(job.get("target"))
     return bool(m and m.most.get("audio")) and job.get("sound") is not False
+
+
+def beside(target: str, refs: list[dict]) -> bool:
+    """H3 takes a sound only beside a reference picture."""
+    return target != "h3" or any(r.get("role") in PICTURES for r in refs)
+
+
+def pinned(fp, L, sc: dict, job: dict) -> dict[str, list[float]]:
+    """{library id: the seconds of the job's file at which it is heard}: the recordings an H3 job holds at their line's own moment. H3
+    then says them in that voice at that time; one that is only a reference beside the pictures it hardly follows (tried 2026-12-25).
+    A line that no shot's time places is sent as a reference."""
+    sent = {r.get("ref") for r in job.get("refs") or [] if r.get("role") == "voice"}
+    if job.get("target") != "h3" or not sent or not takes_pictures(sc, job):
+        return {}
+    starts, out = fp._to_film(L, sc, job).timed(), {}
+    for ln in sc.get("lines") or []:
+        shot = fp.line_shot(sc, ln)
+        if ln.get("clip") in sent and shot in starts and shot in (job.get("shots") or []):
+            begins = cut.range_of(next(s for s in sc["shots"] if s["id"] == shot))[0]
+            out.setdefault(ln["clip"], []).append(round(starts[shot] + float(ln["at_s"]) - begins, 3))
+    return out
 
 
 def recorded(fp, L, sc: dict, shots: list[str]) -> list[dict]:
@@ -193,10 +215,20 @@ def clip_of(fp, L, name: str) -> dict:
     return fp.recordings.of(L.data, fp.find_line(fp.find_scene(L.data, sid), lid)) or {}
 
 
+def placed(fp, L, name: str) -> bool:
+    """Whether a line has its moment in one of its scene's shots. name: <scene>/<line>."""
+    sc = fp.find_scene(L.data, name.partition("/")[0])
+    return fp.line_shot(sc, fp.find_line(sc, name.partition("/")[2])) is not None
+
+
 def no_room(fp, L, target: str, refs: list[dict], name: str) -> str | None:
     """Why a job's model takes no such recording beside the sounds the job sends already; None when it does."""
-    m, lib = PAID[target], {e["id"]: e for e in fp.library_of(L.data)}
+    m, lib = HEARS[target], {e["id"]: e for e in fp.library_of(L.data)}
     sent, new = [lib.get(r.get("ref")) or {} for r in refs if r.get("role") in SOUNDS], fp.recordings.sent_s(clip_of(fp, L, name))
+    if not beside(target, refs):
+        return f"{m.name} takes one only beside a reference picture"
+    if target == "h3" and placed(fp, L, name):  # held at its moment, which is no reference
+        return None
     if new > m.limits.sound_s[1]:
         return f"it lasts {new:g} s, and {m.name} takes sounds of up to {m.limits.sound_s[1]:g} s"
     if len(sent) >= m.most["audio"]:
@@ -214,7 +246,7 @@ def hear(fp, L, sc: dict, job: dict, lines: list[dict] | None = None) -> list[st
 
 def aimed(fp, L, sc: dict, job: dict) -> list[str]:
     """After another model was chosen: it gets the recordings when it takes sounds, and does not keep them when it takes none."""
-    if takes_sound(job):
+    if takes_sound(job) and takes_pictures(sc, job) and beside(job["target"], job.get("refs") or []):
         return hear(fp, L, sc, job)
     clips = {ln.get("clip") for ln in sc.get("lines") or []} - {None}
     if any(r.get("ref") in clips and r.get("role") == "voice" for r in job.get("refs") or []):
@@ -262,19 +294,19 @@ def words(fp, L, what: str, name: str) -> str:
 
 
 def unnamed(fp, L, sc: dict, job: dict) -> list[str]:
-    """The pictures an H3 job sends that its prompt never names, as '<Picture 2> (Client)'. A picture that is not named has no
+    """The pictures and sounds an H3 job sends that its prompt never names, as '<Picture 2> (Client)'. One that is not named has no
     use there. Seedance's prompt check has its own rule for this."""
     text = fp.prompt_text(L, job)[0]
     if job.get("target") != "h3" or text is None or not takes_pictures(sc, job):
         return []
-    lib = {e["id"]: e for e in fp.library_of(L.data)}
-    sent = [r for r in job.get("refs") or [] if r.get("role") in PICTURES]
+    lib, held = {e["id"]: e for e in fp.library_of(L.data)}, pinned(fp, L, sc, job)
     out = []
-    for i, r in enumerate(sent, 1):
-        if not re.search(rf"\bpicture\s*{i}\b", text, re.I):
-            e = lib.get(r.get("ref")) or {}
-            of = ", ".join([*fp.links(e, "cast"), *fp.links(e, "locations")]) or r.get("ref")
-            out.append(f"<Picture {i}> ({of})")
+    for word, roles in (("Picture", PICTURES), ("Audio", SOUNDS)):
+        for i, r in enumerate([r for r in job.get("refs") or [] if r.get("role") in roles and r.get("ref") not in held], 1):
+            if not re.search(rf"\b{word}\s*{i}\b", text, re.I):
+                e = lib.get(r.get("ref")) or {}
+                of = ", ".join([*fp.links(e, "cast"), *fp.links(e, "locations")]) or r.get("ref")
+                out.append(f"<{word} {i}> ({of})")
     return out
 
 

@@ -128,7 +128,7 @@ class Things:
 
     def owns(self, rid: str) -> list[tuple[str, str]]:
         """Who and where a picture of the library is of."""
-        e = next((x for x in self.data.get("library") or [] if x.get("id") == rid), {})
+        e = next((x for x in self.data.get("library") or [] if x.get("id") == rid and x.get("kind") != "audio"), {})
         return [*(("cast", n) for n in self.fp.links(e, "cast")), *(("location", n) for n in self.fp.links(e, "locations"))]
 
     def dated(self, sc: dict, jb: dict) -> list[str]:

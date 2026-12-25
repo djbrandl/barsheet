@@ -4396,7 +4396,7 @@ class App:
             for jb in sc["jobs"]:
                 jobs.append({"id": jb["id"], "target": jb.get("target"), "rehearses": jb.get("rehearses"), "grade": fp.job_grade(jb),
                              "duration": jb.get("duration_s"), "shots": jb.get("shots") or [],
-                             "route": jb.get("route"), "refs": jb.get("refs") or [], "h3": jb.get("h3"),
+                             "route": jb.get("route"), "refs": jb.get("refs") or [], "held": fp.casting.pinned(fp, L, sc, jb), "h3": jb.get("h3"),
                              "inputs": jb.get("inputs") or {}, "by_hand": self.by_hand(reg, L, jb),
                              "takes": [{"n": t.get("n"), "refs": [r.get("id") for r in (t.get("made_with") or {}).get("refs") or []]} for t in jb["takes"]]})
             shots = [{"id": sh["id"], **{k: sh.get(k) for k in ("range_s", "beats", "beat", "size", "lens", "height",
@@ -6121,7 +6121,7 @@ class App:
                  if voice else "no voice",
                  f"at {q(ln['at_s'])} s" if ln.get("at_s") is not None else "no time on the scene's clock",
                  f"note {q(ln['note'])}" if ln.get("note") else "",
-                 f"its own recording is library {q(clip['id'])}, {q(clip.get('path'))}: the paid runs that film it send it" if clip else "",
+                 f"its own recording is library {q(clip['id'])}, {q(clip.get('path'))}: the runs that film it send it" if clip else "",
                  ("sounds made from it " + ", ".join(
                      q(x.get("id")) + (" current" if fp.sound_is_current(L.data, ln, x) else " out of date")
                      for x in sounds)) if sounds else "no sound made from it"]

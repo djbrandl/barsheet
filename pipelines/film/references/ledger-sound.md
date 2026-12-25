@@ -32,7 +32,10 @@ reference for the video model and on no cut.
 - The recording is a library sound tagged `recording`; the piece one tagged `line`, with `seconds` and `cut_from: {"ref", "in_s", "out_s"}`,
   its file in `audio/lines/`. The recording's file never changes. A piece that no line, run or take uses leaves the library.
 - The runs that film the line (its `at_s` lies in one of their shots) send the piece, when their model takes sounds and has room for it. A run
-  with a picked take is left as it is, and said. A model without sounds (H3) sends none.
+  with a picked take is left as it is, and said. A run from a first or last picture, or a chain, sends none.
+- H3 holds the piece at the line's own moment in the run (`casting.pinned`, `h3_sounds.py --pin-audio`), beside its reference pictures: it is
+  said there, in that voice. A line with no time in the run's shots goes as a loose reference (`<Audio N>`; up to 3, 2 to 15 s each, 15 s
+  together), which H3 hardly follows: give the line a time.
 - A line with a recording wants no voice and counts as recorded.
 
 ## A voice sound and what it was made from

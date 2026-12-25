@@ -43,7 +43,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from film_production import fp, targets  # noqa: E402
+from film_production import fp, h3_sounds, targets  # noqa: E402
 from film_production.core import base, comfy as comfy_, cut, files, requests_store  # noqa: E402
 
 ROUTE = "h3-local"
@@ -323,7 +323,7 @@ def run(argv=None) -> int:
               f"{h3.get('width')}x{h3.get('height')}, {h3.get('steps')} steps -> {cont.get('delivered_frames')} frames, "
               f"{cont.get('length_s')} s; joins at {', '.join(str(j) for j in cont.get('joins_s') or [])} s")
     else:
-        cmd = [sys.executable, a.h3_studio, "video", *h3.get("args", []), "--out", str(take)]
+        cmd = [*h3_sounds.command(a.h3_studio, h3.get("args", [])), "--out", str(take)]
         print(f"job {pkg.get('job')} ({pkg.get('project')} {pkg.get('scene')}), target h3, grade {pkg.get('grade')}, "
               f"mode {h3.get('mode')}, {h3.get('width')}x{h3.get('height')}, {h3.get('frames')} frames, "
               f"{h3.get('steps')} steps{' (final)' if h3.get('final') else ''}")
@@ -369,7 +369,8 @@ def run(argv=None) -> int:
         return EXIT_REFUSED
 
     if not chain:
-        cmd = [*cmd[:3], *targets.args_in_words(L, job, cmd[3:])]
+        at = cmd.index("video") + 1
+        cmd = [*cmd[:at], *targets.args_in_words(L, job, cmd[at:])]
     log = files.RunLog(job_dir, f"h3_run_{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}_{os.getpid()}")
     run_id = f"{ROUTE}-{log.path.stem[len('h3_run_'):]}"
     log.add(f"{fp.now()} {run_id} start: {subprocess.list2cmdline(cmd)}")

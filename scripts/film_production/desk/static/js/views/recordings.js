@@ -1,6 +1,6 @@
 // barsheet: Recordings, on Assets: a sound file of somebody speaking, and the lines cut from it. A stretch is chosen on the wave (a
 // press takes what is said between two pauses, a drag takes any stretch, the two ends move), then it is said whose line it
-// is. The line keeps the piece as its own recording, which the paid runs that film it send. Nothing here is on the cut, and
+// is. The line keeps the piece as its own recording, which the runs that film it send. Nothing here is on the cut, and
 // the recording itself never changes.
 
 import { h, add, clear, button, field, attempt } from "../ui.js";

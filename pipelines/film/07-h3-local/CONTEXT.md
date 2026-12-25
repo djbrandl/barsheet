@@ -27,6 +27,11 @@ Fill one job's fields so the platform can render it on MiniMax H3 here. The dire
 4. Write the prompt as a new version and register it: it is then the one in use. `fp package <p> <jid>` names each prompt law it breaks, with its line: fix those lines.
 5. `fp package <p> <jid> --write`; report the package and any problem left.
 
+A line with its own recording is held at its moment (the brief says "held at 1.5 s"): H3 speaks it there, in that voice. The prompt names no
+file for it. It says at that time who speaks, gives the line word for word as it was recorded inside `<d>` (when the two differ, H3 says the prompt's words in a voice of its own), says that the lips move on these words only and
+close after them, and gives the shot no other speech in those seconds. A recording the brief calls `<Audio N>` is a loose reference: define
+it as that speaker's voice, and expect little of it.
+
 A job that `rehearses` another (`fp job <p> <sid> rehearse <jid>`) is a look at how that job's words come out as action, acting and timing before it is paid for. Keep its settings; keep what happens, when, and how it is played in the paid prompt's own words as closely as H3's form allows. Do not mend that prompt here in silence: a mend goes into the shot or into both.
 
 ## Outputs

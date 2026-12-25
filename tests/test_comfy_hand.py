@@ -17,11 +17,16 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
-from film_production import comfy_hand, fp, targets  # noqa: E402
+from film_production import comfy_hand, fp, h3_sounds, targets  # noqa: E402
 from test_targets import add_chain, add_job, build, load, touch, wp  # noqa: E402
 
 STUDIO = '''import os, sys
 from pathlib import Path
+class ComfyUI:
+    def upload(self, f, name):
+        return name
+def _upload_name(f, prefix):
+    return f"{prefix}__{Path(f).name}"
 def run_graph(c, nodes, save_id, out, label, timeout):
     raise SystemExit("this would have queued it")
 def main():
@@ -31,7 +36,7 @@ def main():
     def n(kind, title, **inputs):
         return {"class_type": kind, "inputs": inputs, "_meta": {"title": title}}
     words = Path(a[a.index("--prompt-file") + 1]).read_text(encoding="utf-8").strip()
-    run_graph(None, {
+    run_graph(ComfyUI(), {
         "1": n("UNETLoader", "Load H3", unet_name="h3.safetensors"),
         "2": n("LoadImage", "Picture 1", image="one.png"),
         "3": n("MiniMaxH3ReferenceToVideo", "Prompt", clip=["1", 0], prompt=words, width=1344, height=768, length=124,
@@ -47,9 +52,12 @@ OFFERS = {
         "input": {"required": {"clip": ["MODEL", {}], "prompt": ["STRING", {"multiline": True}], "width": ["INT", {}],
                                "height": ["INT", {}], "length": ["INT", {}], "size": ["COMBO", {"default": "match"}]},
                   "optional": {"vae": ["VAE", {}], "ref_images": ["COMFY_AUTOGROW_V3", {"template": {
-                      "input": {"required": {"ref_image": ["IMAGE", {}]}}, "prefix": "ref_image_", "min": 0, "max": 9}}]}},
-        "input_order": {"required": ["clip", "prompt", "width", "height", "length", "size"], "optional": ["vae", "ref_images"]},
+                      "input": {"required": {"ref_image": ["IMAGE", {}]}}, "prefix": "ref_image_", "min": 0, "max": 9}}],
+                      "ref_audios": ["COMFY_AUTOGROW_V3", {"template": {
+                          "input": {"required": {"ref_audio": ["AUDIO", {}]}}, "prefix": "ref_audio_", "min": 0, "max": 3}}]}},
+        "input_order": {"required": ["clip", "prompt", "width", "height", "length", "size"], "optional": ["vae", "ref_images", "ref_audios"]},
         "output": ["IMAGE"], "output_name": ["video"]},
+    "LoadAudio": {"input": {"required": {"audio": [["a.wav"], {"audio_upload": True}]}}, "output": ["AUDIO"]},
     "RandomNoise": {"input": {"required": {"noise_seed": ["INT", {"control_after_generate": True}]}}, "output": ["NOISE"]},
     "VHS_VideoCombine": {"input": {"required": {"images": ["IMAGE"], "noise": ["NOISE"], "filename_prefix": ["STRING", {}]}},
                          "output": ["VHS_FILENAMES"]},
@@ -145,11 +153,40 @@ def test_the_workflow_is_the_graph_the_desk_would_run_and_nothing_is_queued(env)
         assert ident in by[src]["outputs"][out]["links"] and by[dst]["inputs"][at]["link"] == ident
         assert by[src]["outputs"][out]["type"] == kind == by[dst]["inputs"][at]["type"]
     assert by[3]["widgets_values"] == [run_words(env), 1344, 768, 124, "match"]
-    assert [x["name"] for x in by[3]["inputs"]] == ["clip", "vae", "ref_images.ref_image_0", "ref_images.ref_image_1"]
+    assert [x["name"] for x in by[3]["inputs"]] == ["clip", "vae", "ref_images.ref_image_0", "ref_images.ref_image_1", "ref_audios.ref_audio_0"]
     assert by[2]["widgets_values"] == ["one.png", "image"] and by[4]["widgets_values"] == [7, "fixed"]
     assert by[5]["widgets_values"] == {"filename_prefix": f"barsheet/{env.p.name}/j1/clip", "crf": 17}
     assert len({tuple(n["pos"]) for n in wf["nodes"]}) == len(wf["nodes"])
     assert env.takes() == []
+
+
+def test_the_sounds_a_run_sends_are_wired_into_its_graph(env):
+    add_job(env.p, "j2", h3="ref2v", refs=[("r002", "character"), ("r009", "voice"), ("r008", "sound")])
+    assert wp(env.p, "j2")[1] == []
+    r = env.go("export", job="j2")
+    assert r.code == 0, r.said
+    (_, wf), = env.comfy.saved.items()
+    by = {n["id"]: n for n in wf["nodes"]}
+    into = {by[x[3]]["inputs"][x[4]]["name"]: by[x[1]] for x in wf["links"] if x[3] == 3}
+    assert [(into[f"ref_audios.ref_audio_{i}"]["title"], into[f"ref_audios.ref_audio_{i}"]["widgets_values"][0]) for i in (0, 1)] == \
+        [("Audio 1", "h3s_v1__voice.mp3"), ("Audio 2", "h3s_v2__sfx.wav")]
+
+
+def test_a_line_held_at_its_moment_stands_between_the_pictures_and_all_that_read_them():
+    c = SimpleNamespace(upload=lambda f, name: name)
+    m = SimpleNamespace(_upload_name=lambda f, prefix: prefix)
+    nodes = {"7": {"class_type": "VAELoader", "inputs": {}}, "9": {"class_type": h3_sounds.NODE, "inputs": {"audio_vae": ["7", 0]}},
+             "10": {"class_type": "BasicGuider", "inputs": {"conditioning": ["9", 0]}}, "11": {"class_type": "Sampler", "inputs": {"latent_image": ["9", 1]}}}
+    own, refs, pins = h3_sounds.split(["video", "--ref", "a.png", "--pin-audio", "C:/x/a@b.wav@36+1.5", "--ref-audio", "v.wav", "--pin-audio", "d.wav@60+2"])
+    assert (own, refs) == (["video", "--ref", "a.png"], ["v.wav"])
+    h3_sounds.join(m, c, nodes, refs, pins)
+    second = nodes[nodes["10"]["inputs"]["conditioning"][0]]
+    first = nodes[second["inputs"]["positive"][0]]
+    assert (first["inputs"]["frame_idx"], second["inputs"]["frame_idx"], first["inputs"]["positive"], first["inputs"]["latent"]) == (36, 60, ["9", 0], ["9", 1])
+    assert nodes[first["inputs"]["audio"][0]]["inputs"]["duration"] == 1.5 and nodes["11"]["inputs"]["latent_image"] == ["9", 1]
+    assert nodes["9"]["inputs"]["ref_audios.ref_audio_0"] == ["12", 0]
+    with pytest.raises(SystemExit):
+        h3_sounds.join(m, c, {"1": {"class_type": "MiniMaxH3ImageToVideo", "inputs": {}}}, [], pins)
 
 
 def test_a_second_export_stands_beside_the_first(env):

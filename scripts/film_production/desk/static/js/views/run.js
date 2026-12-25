@@ -164,7 +164,7 @@ export function showRun(job) {
   }
   const m = modelJob(job);
   redraw(P.right, [known(thread(job)), job.shots.map((id) => known(`shot:${id}`)), job.made, job.target, job.settings, job.duration_s, job.grade, job.history, job.replaces, job.carries_on,
-    job.guide && [job.guide.name, job.guide.exists], m && m.refs, arr(m && m.refs).map((r) => [entryOf(r.ref), pictureName(r.ref)])], () => factsView(job, m));
+    job.guide && [job.guide.name, job.guide.exists], m && m.refs, m && m.held, arr(m && m.refs).map((r) => [entryOf(r.ref), pictureName(r.ref)])], () => factsView(job, m));
   redraw(P.name, [known(thread(job)), job.rehearses, rehearsalsOf(job).map((j) => [j.id, j.takes.length]), job.replaces, job.history, job.shots.map((id) => known(`shot:${id}`)), known(`scene:${job.scene}`)], () => nameView(job));
   if (P.kind === "own") {
     return void paintOwn(job);
@@ -288,7 +288,7 @@ function factsView(job, m) {
   const people = [...new Set(refs.flatMap((r) => { const e = entryOf(r.ref); return [...arr(e && e.cast).map((n) => `cast:${n}`), ...arr(e && e.locations).map((n) => `place:${n}`)]; }))];
   const all = arr((arr(S.model && S.model.scenes).find((x) => x.sid === job.scene) || {}).shots).map((x) => x.id).sort((a, b) => (known(`shot:${a}`) || {}).n - (known(`shot:${b}`) || {}).n);
   return h("div", {},
-    job.target === "own" ? null : [h("h2", {}, fieldOf("job", "refs").label), picturesView(job, refs)],
+    job.target === "own" ? null : [h("h2", {}, fieldOf("job", "refs").label), picturesView(job, refs, (m && m.held) || {})],
     people.length ? links([LINKS.job.cast, people.map((k) => ref(k.replace(/^place:/, "location:"), hrefOf("assets", k)))]) : null,
     h("h2", {}, "Settings"),
     props(ctx, key, [
@@ -307,8 +307,8 @@ function factsView(job, m) {
 const ROLE_WORDS = { look: "for the look", prop: "a prop", first: "first picture", last: "last picture", anchor: "at a moment", panel: "a panel", guide: "guide video", voice: "voice", music: "music", sound: "sound" };
 
 /** What the run sends, in its order, each with the number its prompt calls it by, the press that puts another in its place, the
-    one that leaves it out, and one that adds one more. */
-function picturesView(job, refs) {
+    one that leaves it out, and one that adds one more. heldAt: the seconds at which H3 is given a line's recording to say. */
+function picturesView(job, refs, heldAt) {
   const drop = (r) => async (e) => {
     e.currentTarget.disabled = true;
     const res = await attempt(() => api.set(S.project, { op: "job.ref.remove", scene: job.scene, id: job.id, ref: r.ref, role: r.role }));
@@ -320,9 +320,10 @@ function picturesView(job, refs) {
     const e = entryOf(r.ref);
     const f = e && e.file;
     const name = pictureName(r.ref);
-    const sort = f && KIND_WORDS[f.kind] ? f.kind : null;
+    const held = arr(heldAt[r.ref]);
+    const sort = f && KIND_WORDS[f.kind] && !held.length ? f.kind : null;
     count[sort] = (count[sort] || 0) + 1;
-    const called = sort ? `${sort === "image" && job.target === "h3" ? "Picture" : KIND_WORDS[sort]} ${count[sort]}` : "";
+    const called = held.length ? `Heard at ${held.map((x) => seconds(x)).join(" and ")}:` : sort ? `${sort === "image" && job.target === "h3" ? "Picture" : KIND_WORDS[sort]} ${count[sort]}` : "";
     return h("figure", {},
       f && f.exists && f.kind === "image" ? h("button", { type: "button", class: "sent-open", title: `${name}: look at it, or send another in its place`, on: { click: () => openSent(job, r, called) } }, h("img", { src: f.url, alt: name, loading: "lazy" }))
         : h("div", { class: "sent-file" }, f && f.exists ? f.kind === "audio" ? h("audio", { src: f.url, controls: true, preload: "none", attrs: { "aria-label": name } }) : h("button", { type: "button", class: "linkish", on: { click: () => openFile(f, S.project) } }, f.kind) : "not on disk"),

@@ -47,6 +47,7 @@ def parts(lengths: list[tuple[str, float]], whole_s: float, most: float) -> list
 
 
 def sent(refs: list[dict]) -> list[dict]:
-    """What a rehearsal sends of the run's files: its reference pictures, or its first and last when it has only those."""
+    """What a rehearsal sends of the run's pictures: its reference pictures, or its first and last when it has only those. The
+    recordings of its own lines are put beside them after (casting.hear)."""
     of_role = lambda roles: [dict(r) for r in refs if r.get("role") in roles]  # noqa: E731
     return of_role(PICTURES) or of_role(ENDS)

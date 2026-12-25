@@ -1,5 +1,5 @@
 """A spoken line's own recording: a sound of the library that holds this line and nothing else, cut from a longer recording or a file
-of its own. The line names it (`clip`), and the paid runs that film the line send it as reference audio (casting). It is material
+of its own. The line names it (`clip`), and the runs that film the line send it as reference audio (casting). It is material
 for a run, as a picture is: it is on no cut unless the director lays it there (fp audio add --line). `fp` is the ledger module,
 handed in by the caller."""
 from __future__ import annotations

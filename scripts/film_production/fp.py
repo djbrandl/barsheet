@@ -4499,10 +4499,11 @@ def _rehearse_job(L: Ledger, sc: dict, job: dict) -> int:
                 left.remove(jb)
     for i, (shots, secs) in enumerate(pieces):
         new = {"shots": shots, "duration_s": num(round(secs, 3)), "refs": rehearsals.sent(job.get("refs") or [])}
+        casting.hear(sys.modules[__name__], L, sc, {**new, "target": "h3", "without": job.get("without")})
         if jb := found.get(i):
             if moved := [k for k, v in new.items() if jb.get(k) != v]:
                 jb.update(copy.deepcopy(new))
-                said.append(f"job {jb['id']} set: {', '.join({'duration_s': 'duration', 'refs': 'pictures'}.get(k, k) for k in moved)} as job {job['id']}")
+                said.append(f"job {jb['id']} set: {', '.join({'duration_s': 'duration', 'refs': 'pictures and sounds'}.get(k, k) for k in moved)} as job {job['id']}")
             continue
         jid = free_id(L, ids, "j1", _taken_ids(L))
         ids.append(jid)

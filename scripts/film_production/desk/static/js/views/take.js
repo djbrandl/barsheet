@@ -168,7 +168,7 @@ function factsView(job, take, m) {
   const pictures = arr(w && w.refs).map((r) => {
     const e = entryOf(r.id);
     const f = e && e.file;
-    return f && f.exists ? [sign("picture", `${nameOf(`library:${r.id}`)}${now.has(r.id) ? "" : ", an earlier picture"}`), () => (f.kind === "image" ? lightbox([f], 0) : openFile(f, S.project)), "As this take was given it"] : null;
+    return f && f.exists ? [sign(f.kind === "audio" ? "wave" : "picture", `${nameOf(`library:${r.id}`)}${now.has(r.id) ? "" : f.kind === "audio" ? ", an earlier recording" : ", an earlier picture"}`), () => (f.kind === "image" ? lightbox([f], 0) : openFile(f, S.project)), "As this take was given it"] : null;
   });
   const prompt = w && w.prompt && arr(job.prompt ? job.prompt.versions : job.earlier).find((x) => x.v === w.prompt);
   const head = [

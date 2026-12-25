@@ -518,16 +518,20 @@ class Job(Thing):
     def picture(self, n: int) -> str:
         """What the prompt of the job's model calls its nth picture."""
         t = self.row.get("target")
-        return PAID[t].file_name("image", n) if t in PAID else f"<Picture {n}>" if t == "h3" else f"picture {n}"
+        return self.fp.casting.HEARS[t].file_name("image", n) if t in self.fp.casting.HEARS else f"picture {n}"
 
     def pictures(self) -> Part:
         lib = {e["id"]: e for e in self.fp.library_of(self.L.data)}
-        n, heard, out = 0, 0, []
+        n, heard, out, held = 0, 0, [], self.fp.casting.pinned(self.fp, self.L, self.scene.row, self.row)
         for r in self.row.get("refs") or []:
             e = lib.get(r.get("ref")) or {}
-            if r.get("role") in self.fp.casting.SOUNDS and self.row.get("target") in PAID:
+            if at := held.get(r.get("ref")):
+                out.append(Fact(str(r.get("ref")), f"held at {' and '.join(f'{x:g} s' for x in at)}", self.sound_words(r, e, held=True)
+                                + ". It is no <Audio N> and the prompt names no file for it: say at that time who speaks, and the line word for word"))
+                continue
+            if r.get("role") in self.fp.casting.SOUNDS and self.row.get("target") in self.fp.casting.HEARS:
                 heard += 1
-                out.append(Fact(str(r.get("ref")), PAID[self.row["target"]].file_name("audio", heard), self.sound_words(r, e)))
+                out.append(Fact(str(r.get("ref")), self.fp.casting.HEARS[self.row["target"]].file_name("audio", heard), self.sound_words(r, e)))
                 continue
             of = ", ".join([*self.fp.links(e, "cast"), *self.fp.links(e, "locations")])
             if r.get("role") in self.fp.casting.PICTURES:
@@ -537,10 +541,11 @@ class Job(Thing):
         return Part("pictures", "The pictures it sends, in this order", tuple(out), () if out else ("which pictures it sends",),
                     f"fp job {self.L.cli} {self.scene.id} ref {self.id} fill")
 
-    def sound_words(self, r: dict, e: dict) -> str:
-        """What a sound it sends is, for its brief: a line's own recording with whose it is and its words."""
+    def sound_words(self, r: dict, e: dict, held: bool = False) -> str:
+        """What a sound it sends is, for its brief: a line's own recording with whose it is and its words. held: without the
+        silence a short piece has behind it."""
         ln = next((x for x in self.scene.row.get("lines") or [] if x.get("clip") and x["clip"] == r.get("ref")), None)
-        long = f", {self.fp.recordings.sent_s(e):g} s" if e.get("seconds") else ""
+        long = f", {e['seconds'] if held else self.fp.recordings.sent_s(e):g} s" if e.get("seconds") else ""
         if ln is None:
             return " | ".join(x for x in (", ".join(self.fp.links(e, "cast")), f"{r.get('role')}{long}", str(e.get("about") or "")) if x)
         return f"{ln['who']} | the recording of the line \"{ln['text']}\"{long}: this very voice, these words, this timing, once"

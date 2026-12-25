@@ -42,19 +42,15 @@ LINKS = {"MODEL", "CLIP", "VAE", "CONDITIONING", "LATENT", "IMAGE", "MASK", "AUD
 
 # h3_studio.py's own code builds the graph and uploads the files; what would queue it is replaced by what prints it
 BUILD = r"""
-import importlib.util, json, sys
-from pathlib import Path
-studio = Path(sys.argv[1])
-sys.path.insert(0, str(studio.parent))
-spec = importlib.util.spec_from_file_location("h3_studio", studio)
-m = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m)
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from film_production import h3_sounds
+m = h3_sounds.load(sys.argv[2])
 def keep(c, nodes, save_id, *a, **k):
     print("graph: " + json.dumps({"nodes": nodes, "save": str(save_id)}))
     sys.exit(0)
 m.run_graph = keep
-sys.argv = [str(studio), "video", *sys.argv[2:]]
-m.main()
+h3_sounds.run(m, ["video", *sys.argv[3:]], sys.argv[2])
 """
 
 
@@ -160,8 +156,8 @@ def plain(words: str) -> str:
 def build(studio: str, args: list[str], comfy: str, spare: Path) -> tuple[dict, str]:
     """(the graph, the id of the node that saves the clip) as h3_studio.py makes it for this job."""
     try:
-        r = subprocess.run([sys.executable, "-X", "utf8", "-c", BUILD, studio, *args, "--out", str(spare)], capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", cwd=str(fp.ROOT), timeout=300,
+        r = subprocess.run([sys.executable, "-X", "utf8", "-c", BUILD, str(Path(__file__).resolve().parents[1]), studio, *args,
+                            "--out", str(spare)], capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(fp.ROOT), timeout=300,
                            env=dict(os.environ, COMFY_URL=comfy), creationflags=NO_WINDOW)
     except (OSError, subprocess.TimeoutExpired):
         raise fp.UserError("the renderer's own graph could not be read")

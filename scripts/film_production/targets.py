@@ -27,8 +27,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from film_production import fp, guide_lint, prompt_lint  # noqa: E402
-from film_production.core import cut, files as files_, pace, paid  # noqa: E402
+from film_production import fp, guide_lint, h3_sounds, prompt_lint  # noqa: E402
+from film_production.core import cut, files as files_, h3 as h3_, pace, paid  # noqa: E402
 from film_production.core.paid import PAID  # noqa: E402
 from film_production.core.paid_model import KINDS, ROLES  # noqa: E402
 from film_production.core.sends import PROVIDERS  # noqa: E402
@@ -94,7 +94,7 @@ TARGETS = {
            "roles": list(ROLES), "can": capability(m.can(), f"scripts/film_production/core/{t}.py")} for t, m in PAID.items()},
     "h3": {"label": "MiniMax H3 (local ComfyUI)", "kind": "local", "stage": "pipelines/film/07-h3-local/CONTEXT.md",
            "needs_guide": False, "runner": "scripts/film_production/h3_run.py",
-           "roles": ["character", "location", "look", "prop", "first", "last", "anchor", "music", "sound"],
+           "roles": ["character", "location", "look", "prop", "first", "last", "anchor", "voice", "music", "sound"],
            "max_single_s": H3_MAX_SINGLE_S,
            "can": capability({
                "Length": f"up to {H3_MAX_SINGLE_S} s",
@@ -102,7 +102,9 @@ TARGETS = {
                "Pictures": "in mode ref2v, 1 or more as references; the runner states no most",
                "First and last picture": "a first, a first and a last, or pictures held at set times; not in mode ref2v",
                "Guide video": "no",
-               "Sound sent with it": "none, or one soundtrack, not in mode ref2v; no voice",
+               "Sound sent with it": (f"in mode ref2v up to {h3_.MODEL.most['audio']} files, voice, music or sound, "
+                                       f"{h3_.MODEL.limits.sounds_s} s together, and each recorded line held at its moment; "
+                                       "else none, or one soundtrack"),
                "Picture size": f"{H3_SIZE[0]}x{H3_SIZE[1]} unless the job sets one, in steps of {H3_SNAP}",
                "Cost": "no charge: this PC's own graphics card",
            }, H3_STUDIO)},
@@ -555,6 +557,19 @@ def mode_from(refs: list[dict]) -> str:
     return "ref2v" if roles & set(PICTURE_ROLES) else "t2v"
 
 
+def h3_sounds_refused(L, heard: list[dict]) -> list[str]:
+    """What H3 does not take of the sounds a run sends beside its reference pictures."""
+    m, lib, out = h3_.MODEL, {e.get("id"): e for e in L.data.get("library") or []}, []
+    long = {e["id"]: fp.recordings.sent_s(lib.get(e["id"]) or {}) or fp.recordings.seconds(e["file"]) or 0 for e in heard if e["file"].is_file()}
+    low, high = m.limits.sound_s
+    if len(heard) > m.most["audio"]:
+        out.append(f"H3 takes at most {m.most['audio']} sounds: this job sends {len(heard)}")
+    out += [f"{k} lasts {num_text(round(s, 2))} s: H3 takes sounds of {low} to {high} s" for k, s in long.items() if s and not low <= s <= high]
+    if sum(long.values()) > m.limits.sounds_s:
+        out.append(f"H3 takes {m.limits.sounds_s} s of sound together: this job sends {num_text(round(sum(long.values()), 2))} s")
+    return out
+
+
 def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: list[str]) -> None:
     jid, sid = job["id"], sc["id"]
     setp = f"fp job {L.cli} {sid} set {jid}"
@@ -580,9 +595,6 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
     for e in refs:
         if e["role"] == "guide":
             problems.append(f"H3 takes no guide video: {e['id']} would not be sent (a guided local run is {GEIRU})")
-        elif e["role"] == "voice":
-            problems.append(f"H3 takes no voice reference: {e['id']} would not be sent. It takes one soundtrack, as music "
-                            f"or sound")
         elif e["role"] == "panel":
             problems.append(f"{e['id']} is a panel, which only a chained take uses, one for each segment "
                             f"(fp job {L.cli} {sid} segment {jid} add --panel {e['id']}): change what it is used as, or "
@@ -623,7 +635,8 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
     firsts, lasts = by_role.get("first", []), by_role.get("last", [])
     pictures = [e for e in refs if e["role"] in PICTURE_ROLES]
     anchors = by_role.get("anchor", [])
-    sound = [e for e in refs if e["role"] in ("music", "sound")]
+    voices, sound = [e for e in refs if e["role"] == "voice"], [e for e in refs if e["role"] in ("music", "sound")]
+    heard = [e for e in refs if e["role"] in AUDIO_ROLES]
     works = f"H3 is set to work {H3_MODES[mode]}"
     if len(firsts) > 1 or len(lasts) > 1:
         problems.append("H3 takes one first and one last picture at most")
@@ -637,13 +650,17 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
     if mode == "ref2v":
         if not pictures:
             problems.append(f"{works}: it needs at least one, of a character, a location, a look or a prop")
-        if firsts or lasts or anchors or sound:
-            problems.append(f"{works}: it then takes no first or last picture, none held at a set time, and no soundtrack "
-                            f"({H3_STUDIO})")
+        if firsts or lasts or anchors:
+            problems.append(f"{works}: it then takes no first or last picture and none held at a set time ({H3_STUDIO})")
+        held = fp.casting.pinned(fp, L, sc, job)
+        problems += h3_sounds_refused(L, [e for e in heard if e["id"] not in held])
     elif pictures:
         problems.append(f"{works}, so its reference pictures would not be sent ({', '.join(e['id'] for e in pictures)}): "
                         f"set H3 to work from reference pictures, or remove them")
-    if len(sound) > 1:
+    if mode != "ref2v" and voices:
+        problems.append(f"{works}, and it takes a voice only beside reference pictures: {' and '.join(e['id'] for e in voices)} "
+                        f"would not be sent. Set H3 to work from reference pictures, or remove it")
+    if mode != "ref2v" and len(sound) > 1:
         problems.append(f"H3 takes one soundtrack: {' and '.join(e['id'] for e in sound)} are all sound, keep one")
 
     args = ["--prompt-file", str(fp.abs_path(L, pkg["prompt"]["path"])) if pkg.get("prompt") else "",
@@ -652,6 +669,18 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
         for i, e in enumerate(pictures, 1):
             e["label"] = f"Picture {i}"  # scripts/h3_studio.py: <Picture N> = Nth --ref
             args += ["--ref", str(e["file"])]
+        for i, e in enumerate([e for e in heard if e["id"] not in held], 1):
+            e["label"] = f"Audio {i}"  # h3_sounds.py: <Audio N> = Nth --ref-audio
+            args += [h3_sounds.FLAG, str(e["file"])]
+        lib = {x.get("id"): x for x in L.data.get("library") or []}
+        for e in heard:
+            for at in held.get(e["id"], ()):
+                frame = round(at * H3_FPS)
+                e["label"] = f"held at {num_text(at)} s"
+                if frames is not None and frame >= frames:
+                    problems.append(f"{e['id']} is said at {num_text(at)} s, past the end of the take: make the job longer, or move the line")
+                long = lib[e["id"]].get("seconds") or fp.recordings.seconds(e["file"]) or H3_MAX_SINGLE_S
+                args += [h3_sounds.PIN, f"{e['file']}@{frame}+{num_text(round(float(long), 3))}"]
     else:
         if firsts and mode in ("i2v", "fl2v"):
             firsts[0]["label"] = "first"
@@ -690,7 +719,7 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
             problems.append(f"the LoRA {file.stem} is not on this PC any more: take it off the run ({setp} --h3-loras JSON)")
         args += ["--lora", f"{x['lora'].replace('/', os.sep)}:{num_text(x['strength'])}"]
     info["args"] = args
-    pkg["audio"] = [public(e) for e in sound]
+    pkg["audio"] = [public(e) for e in heard]
 
 
 # --------------------------------------------------------------------------- the adapters

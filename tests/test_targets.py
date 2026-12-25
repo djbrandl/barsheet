@@ -225,7 +225,7 @@ def test_an_h3_job_without_settings_runs_in_the_mode_its_pictures_need(proj, ref
     (dict(h3="i2v"), "H3 is set to work from a first picture: it needs one first picture"),
     (dict(h3="t2v", refs=[("r001", "first")]), "H3 is set to work from the prompt alone, so the first and last pictures would not be sent"),
     (dict(h3="ref2v"), "H3 is set to work from reference pictures: it needs at least one"),
-    (dict(h3="ref2v", refs=[("r002", "character"), ("r001", "anchor", 1)]), "it then takes no first or last picture, none held at a set time"),
+    (dict(h3="ref2v", refs=[("r002", "character"), ("r001", "anchor", 1)]), "it then takes no first or last picture and none held at a set time"),
     (dict(refs=[("r001", "first"), ("r002", "character")]), "so its reference pictures would not be sent (r002)"),
     (dict(h3={"mode": "warp"}), "warp is none of them"),
     (dict(h3={"mode": "t2v", "width": 16, "height": 16}), "the H3 size 16x16 is too small: at least 32 px a side"),
@@ -235,7 +235,7 @@ def test_an_h3_job_without_settings_runs_in_the_mode_its_pictures_need(proj, ref
     (dict(refs=[("r001", "first"), ("r002", "anchor", 9)]), "r002 is held at 9 s, past the end of the take (frame 216 of 0..123"),
     (dict(refs=[("r001", "first"), ("r004", "music"), ("r008", "sound")]), "H3 takes one soundtrack: r004 and r008 are all sound"),
     (dict(refs=[("r001", "first"), ("r005", "guide")]), "H3 takes no guide video: r005 would not be sent"),
-    (dict(refs=[("r001", "first"), ("r009", "voice")]), "takes no voice reference"),
+    (dict(refs=[("r001", "first"), ("r009", "voice")]), "it takes a voice only beside reference pictures: r009 would not be sent"),
     (dict(refs=[("r001", "first"), ("r002", "panel")]), "r002 is a panel, which only a chained take uses"),
     (dict(refs=[("r004", "first")]), "role first needs an image"),
     (dict(refs=[("r001", "first"), ("r006", "prop")]), "role prop needs an image"),
@@ -249,6 +249,25 @@ def test_h3_problem_sentences(proj, kw, text):
     pkg, problems = comp(proj, "j1")
     assert has(problems, text), problems
     assert pkg["problems"] == problems
+
+
+def test_h3_is_sent_sounds_beside_its_reference_pictures_in_their_order(proj):
+    add_job(proj, "j1", h3="ref2v", refs=[("r009", "voice"), ("r002", "character"), ("r004", "music")])
+    pkg, problems = comp(proj, "j1")
+    args = pkg["h3"]["args"]
+    assert problems == [] and [(e["id"], e["label"]) for e in pkg["audio"]] == [("r009", "Audio 1"), ("r004", "Audio 2")]
+    assert [Path(b).name for a, b in zip(args, args[1:]) if a == "--ref-audio"] == ["voice.mp3", "song.wav"] and "--audio" not in args
+
+
+def test_h3_refuses_more_sound_than_it_takes(proj):
+    add_job(proj, "j1", h3="ref2v", refs=[("r002", "character"), *((r, "voice") for r in ("r004", "r008", "r009", "r009"))])
+    led = load(proj)
+    for e in led["library"]:
+        e["seconds"] = {"r004": 16, "r008": 1}.get(e["id"], 3)
+    save(proj, led)
+    got = comp(proj, "j1")[1]
+    for text in ("H3 takes at most 3 sounds: this job sends 4", "r004 lasts 16 s: H3 takes sounds of 2 to 15 s", "r008 lasts 1 s", "H3 takes 15 s of sound together"):
+        assert has(got, text), got
 
 
 def test_a_prompt_changed_on_disk_is_sent_as_it_is_now(proj):
@@ -686,7 +705,7 @@ def test_the_limits_and_what_is_left_behind_are_sentences_without_commands_or_fi
             for x in m["problems"] + m["leaves"] + [m["note"] or "-"]:
                 assert x and not any(w in x for w in ("fp ", ".py", ".md", str(p.name), " @ ", "ref2v", "runner", "None")), x
     got = held(p, "sd")["h3"]
-    assert any("voice" in x for x in got["cannot"]) and any("22 s is too long for one H3 take" in x for x in got["cannot"])
+    assert not any("voice" in x for x in got["cannot"]) and any("22 s is too long for one H3 take" in x for x in got["cannot"])
     assert got["leaves"] == ["the guide video jobs/sd/clip.mp4"]
     assert "3 segments" in held(p, "ch")["seedance"]["leaves"][0]
     assert not any("library" in x for m in held(p, "bare").values() for x in m["cannot"] if "r099" in x)  # every model's

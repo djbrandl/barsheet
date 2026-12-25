@@ -171,7 +171,7 @@ def test_what_was_left_out_by_hand_stays_out_and_a_new_run_starts_with_it(world)
     assert voices(p, "a3") == [rid]
 
 
-def test_a_run_aimed_at_a_model_that_takes_no_sound_sends_none_and_gets_it_back(world):
+def test_a_run_without_pictures_sends_h3_no_sound_and_gets_it_back(world):
     p = world
     cut(p, "l01", 2, 5)
     rid = line(p)["clip"]
@@ -179,6 +179,60 @@ def test_a_run_aimed_at_a_model_that_takes_no_sound_sends_none_and_gets_it_back(
     assert voices(p, "a1") == []
     run(p, "job", "s09", "set", "a1", "--target", "seedance")
     assert voices(p, "a1") == [rid]
+
+
+def standing(p):
+    return fp.standing.Things(fp, fp.Ledger(str(p)).load())
+
+
+def test_an_h3_run_and_a_rehearsal_send_the_recordings_of_their_lines(world):
+    p = world
+    touch(p / "refs/tailor.png", b"\x89PNG tailor")
+    run(p, "ref", "add", str(p / "refs/tailor.png"), "--cast", "Tailor")
+    pic = load(p)["library"][-1]["id"]
+    for jid in ("a1", "h1"):
+        if not any(r["ref"] == pic for r in job(p, jid)["refs"]):
+            run(p, "job", "s09", "ref", jid, "add", pic, "--role", "character")
+    cut(p, "l01", 2, 5)
+    rid = line(p)["clip"]
+    assert voices(p, "h1") == [rid] == voices(p, "a1")
+    text = fp.model.World(fp, fp.Ledger(str(p)).load()).job("h1").to_prompt()
+    assert "held at 1 s" in text and 'the recording of the line "Hold still, please.", 3 s' in text and "<Audio 1>" not in text
+    assert standing(p).owns(rid) == [] and standing(p).owns(pic) == [("cast", "Tailor")]  # a recording is nobody's picture
+    run(p, "job", "s09", "rehearse", "a1")
+    trial = next(j for j in scene(p)["jobs"] if j.get("rehearses") == "a1")
+    assert [(r["ref"], r["role"]) for r in trial["refs"]] == [(pic, "character"), (rid, "voice")]
+    run(p, "art", "h1", "prompt", "add", str(touch(p / "words.txt", b"<Picture 1> speaks.")))
+    assert (names := lambda: fp.casting.unnamed(fp, L := fp.Ledger(str(p)).load(), sc := fp.find_scene(L.data, "s09"),
+                                               next(j for j in sc["jobs"] if j["id"] == "h1")))() == []
+    args = lambda: fp.load_targets().compile(L := fp.Ledger(str(p)).load(), sc := fp.find_scene(L.data, "s09"),  # noqa: E731
+                                             next(j for j in sc["jobs"] if j["id"] == "h1"))[0]["h3"]["args"]
+    assert args()[args().index("--pin-audio") + 1].endswith("@24+3") and "--ref-audio" not in args()
+    run(p, "line", "s09", "set", "l01", "--at", "")                                  # said at no known moment: a reference, which the prompt names
+    run(p, "job", "s09", "set", "h1", "--shots", ",".join(s["id"] for s in scene(p)["shots"]))
+    assert names() == ["<Audio 1> (Tailor)"] and "--ref-audio" in args() and "--pin-audio" not in args()
+    run(p, "job", "s09", "set", "a1", "--target", "h3")
+    assert voices(p, "a1") == [rid]
+
+
+def test_a_line_of_a_later_shot_is_held_at_its_moment_in_the_run(world):
+    p = world
+    touch(p / "refs/client.png", b"\x89PNG client")
+    run(p, "ref", "add", str(p / "refs/client.png"), "--cast", "Client")
+    pic = load(p)["library"][-1]["id"]
+    cut(p, "l02", 2, 3)                                                              # one second, with silence behind it in its file
+    run(p, "job", "s09", "add", "h2", "--shots", scene(p)["shots"][1]["id"], "--target", "h3", "--duration", "4")
+    if not any(r["ref"] == pic for r in job(p, "h2")["refs"]):
+        run(p, "job", "s09", "ref", "h2", "add", pic, "--role", "character")
+        run(p, "job", "s09", "ref", "h2", "fill")
+    L = fp.Ledger(str(p)).load()
+    sc = fp.find_scene(L.data, "s09")
+    jb = next(j for j in sc["jobs"] if j["id"] == "h2")
+    assert fp.casting.pinned(fp, L, sc, jb) == {line(p, "l02")["clip"]: [1]}         # said at 5 s, in a shot that starts at 4
+    text = fp.model.World(fp, L).job("h2").to_prompt()
+    assert "held at 1 s" in text and ", 1 s: this very voice" in text                # its own second, not the silence behind it
+    got = fp.load_targets().compile(L, sc, jb)[0]
+    assert got["h3"]["args"][got["h3"]["args"].index("--pin-audio") + 1].endswith("@24+1") and got["audio"][0]["label"] == "held at 1 s"
 
 
 def test_a_model_is_sent_no_more_sound_than_it_takes(world):
