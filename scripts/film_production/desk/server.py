@@ -1069,7 +1069,7 @@ def made_with_view(t: dict) -> dict | None:
     m = t.get("made_with")
     if not m:
         return None
-    return {"prompt": (m.get("prompt") or {}).get("v"), "duration_s": m.get("duration_s"), "target": t.get("target"), "grade": t.get("grade"),
+    return {"then": bool(m.get("names")), "prompt": (m.get("prompt") or {}).get("v"), "duration_s": m.get("duration_s"), "target": t.get("target"), "grade": t.get("grade"),
             "by_hand": bool(m.get("by_hand")), "own": bool(m.get("own")),
             "refs": [{"id": r.get("id"), "role": r.get("role"), "sha1": r.get("sha1")} for r in m.get("refs") or []],
             "shots": [x.get("id") for x in m.get("shots") or []]}
@@ -1698,6 +1698,11 @@ FIELD_OPS = {
     "cast.set": Op(("cast", P, "{verb}", "{name}"), (Arg("name", "name", required=True), *CAST_FIELDS, *REAL_FIELDS),
                    lambda v, b, a: f"cast:{v['name']}",
                    pick=lambda v, L: {"verb": "set" if v["name"] in (L.data["bible"].get("cast") or {}) else "add"}),
+    **{f"{kind}.rename": Op((kind, P, "rename", "{name}", "{to}"), (Arg("name", "name", required=True), Arg("to", "name", required=True)),
+                            lambda v, b, a, kind=kind: f"{kind}:{v['to' if a is not None else 'name']}") for kind in ("cast", "location")},
+    # one word of an earlier name that is this one (naming.settle); at: its mark in the assets' `mentions`
+    **{f"{kind}.settle": Op((kind, P, "settle", "{name}", "{at}"), (Arg("name", "name", required=True), Arg("at", "id", required=True)),
+                            lambda v, b, a, kind=kind: f"{kind}:{v['name']}") for kind in ("cast", "location")},
     "cast.copy": Op(("cast", P, "copy", "{name}"), (Arg("name", "name", required=True),), _added_named("cast", "cast")),
     "cast.remove": Op(("cast", P, "remove", "{name}"), (Arg("name", "name", required=True),),
                       lambda v, b, a: f"cast:{v['name']}"),
@@ -2253,6 +2258,18 @@ class App:
         rows += [r.rstrip() for r in err.splitlines() if r.startswith(("note:", "warning:"))]
         return [self.scrub(r, name) for r in rows]
 
+    def hold_names(self) -> None:
+        """At the desk's start: a world from before its names were held by id is converted, once (fp names --convert keeps a copy of
+        all it rewrites). One that cannot be goes on as it is."""
+        for name in self.world_names()[0]:
+            try:
+                head = (self.root / name / fp.LEDGER).read_text(encoding="utf-8")[:200]
+                if f'"{fp.PLAIN}"' in head:
+                    self.run_checked(name, "fp.py", ["names", str(self.root / name), "--convert"])
+                    print(f"  {name}: its characters and places are held by id now")
+            except (HttpError, OSError, UnicodeDecodeError):
+                log.exception("%s keeps its names as plain words", name)
+
     # ---- the board
     def world_names(self) -> tuple[list[str], list[dict]]:
         """The folders that hold a film ledger, and the others with why they are none."""
@@ -2598,7 +2615,8 @@ class App:
                 "colour": e.get("colour"), "lora": e.get("lora")}
 
     # ---- text and files
-    def text(self, name: str, rel: str) -> dict:
+    def text(self, name: str, rel: str, take: str = "") -> dict:
+        """take: "<run>/<n>", whose prompt it is: told in the names it was made with."""
         base = self.proj_dir(name).resolve()
         res = resolve_inside(base, rel) if rel else None
         if res is None or res == base or not res.is_file() or res.suffix.lower() not in TEXT_EXT:
@@ -2612,7 +2630,8 @@ class App:
         except OSError:
             log.exception("could not read %s", res)
             raise HttpError(500, GENERIC)
-        return {"path": "/".join(rel_parts), "text": data[:MAX_TEXT].decode("utf-8", "replace"),
+        told = fp.idents.as_sent(cut.note_of(self.load(name)[0].data, take) if take else None, data[:MAX_TEXT], base)
+        return {"path": "/".join(rel_parts), "text": told.decode("utf-8", "replace"),
                 "truncated": len(data) > MAX_TEXT}
 
     stays_inside = staticmethod(files_.stays_inside)
@@ -2738,7 +2757,7 @@ class App:
                 return None, "the file is missing"
             if res.stat().st_size > MAX_PLAN_BYTES:
                 return None, "the file is too large to read"
-            return res.read_bytes().decode("utf-8-sig", "replace"), None
+            return fp.idents.spelled(res.read_bytes(), base).decode("utf-8-sig", "replace"), None
         except OSError:
             log.exception("could not read %s", res)
             return None, "the file could not be read"
@@ -3711,8 +3730,9 @@ class App:
                 affected = self.affected_list(name, fresh=True)
             except HttpError:  # the save stands; the list is read again on the next request
                 affected = None
-        seen = {self.affected_sig(x) for x in was_affected or ()}
-        caused = None if affected is None or was_affected is None else [x for x in affected if self.affected_sig(x) not in seen]
+        first, first_now = fp.idents.in_first(before_l.data), fp.idents.in_first(after_l.data)
+        seen = {self.affected_sig(x, first) for x in was_affected or ()}
+        caused = None if affected is None or was_affected is None else [x for x in affected if self.affected_sig(x, first_now) not in seen]
         fields = [{"field": k, "before": before.get(k, ""), "after": after.get(k, "")}
                   for k in dict.fromkeys([*before, *after]) if before.get(k, "") != after.get(k, "")]
         change = {"id": "c" + uuid.uuid4().hex[:12], "item": key, "fields": fields}
@@ -4076,7 +4096,7 @@ class App:
         return {**out, "refused": None, "seen": len(L.data["log"]),
                 "notices": [self.scrub(x, name) for x in notices],
                 "fields": self.change_rows(name, L.data, fp.changes.diff(L.data, data)),
-                "texts": [{"path": p, "rows": compare_rows(*(x.decode("utf-8", "replace") for x in (f.read_bytes(), raw)))}
+                "texts": [{"path": p, "rows": compare_rows(*(fp.idents.spelled(x, data).decode("utf-8", "replace") for x in (f.read_bytes(), raw)))}
                           for p, f, raw in over if f.is_file()]}
 
     @staticmethod
@@ -4403,18 +4423,25 @@ class App:
         def state(e):
             return {"state": fp.state_of(e or {}), "state_log": (e or {}).get("state_log") or []}
 
+        ids = {(i[0], x["name"]): (i, x.get("was") or []) for i, x in fp.idents.names_of(data).items()}
+
+        def called(kind, n):
+            """Its id, its earlier names, and where the word of one still stands."""
+            i, was = ids.get((fp.naming.LETTER[kind], n), (None, []))
+            return {"id": i, "was": was, "mentions": fp.naming.mentions(fp, L, kind, n) if was else []}
+
         world = fp.model.World(fp, L)
         makers = lambda kind, n: x.makers() if (x := world.named(kind, n)) else {}
-        cast = [{"name": who, "made": makers(fp.model.Character, who), "about": (e or {}).get("about") or "", "height": (e or {}).get("height"),
+        cast = [{"name": who, **called("cast", who), "made": makers(fp.model.Character, who), "about": (e or {}).get("about") or "", "height": (e or {}).get("height"),
                  "colour": (e or {}).get("colour"), "sheet": self.file_obj(name, base, (e or {}).get("sheet")),
                  **fp.real_designs.view(e), **state(e), "locks": owned(who, ("behaviour", "voice", "other")),
                  "make": fp.pictures.make_view(fp, L, "cast", who, e or {})}
                 for who, e in (bible.get("cast") or {}).items()]
-        places = [{"name": where, "made": makers(fp.model.Place, where), "about": (e or {}).get("about") or "",
+        places = [{"name": where, **called("location", where), "made": makers(fp.model.Place, where), "about": (e or {}).get("about") or "",
                    "plate": self.file_obj(name, base, (e or {}).get("plate")), **fp.real_designs.view(e), **state(e),
                    "locks": owned(where, ("light", "other")), "make": fp.pictures.make_view(fp, L, "location", where, e or {})}
                   for where, e in (bible.get("locations") or {}).items()]
-        voices = [{"name": who, "voice_id": (e or {}).get("voice_id"), "voice_name": (e or {}).get("voice_name"),
+        voices = [{"name": who, **dict(zip(("id", "was"), ids.get(("c", who), (None, [])))), "voice_id": (e or {}).get("voice_id"), "voice_name": (e or {}).get("voice_name"),
                    "voice": self.file_obj(name, base, (e or {}).get("voice")), "state": fp.state_of(e or {}),
                    "locks": owned(who, ("voice",))}
                   for who, e in (bible.get("cast") or {}).items()]
@@ -6176,8 +6203,9 @@ class App:
         return self.hash_link(name)
 
     @staticmethod
-    def affected_sig(x: dict) -> tuple:
-        return x.get("item"), x.get("kind"), x.get("text")
+    def affected_sig(x: dict, first=str) -> tuple:
+        """first: idents.in_first of the ledger it was read from: somebody with another name is no news."""
+        return first(str(x.get("item"))), x.get("kind"), first(str(x.get("text")))
 
     def watch_start(self, name: str) -> SimpleNamespace | None:
         """The ledger as a turn found it: rev, every item, the flag ids and fp affected's entries."""
@@ -6245,7 +6273,7 @@ class App:
         """The thread's file. Its folder is made on first use and must be a plain folder inside the project; the file,
         when it exists, must be a plain file inside it too (a link is never followed: 500, nothing read or written)."""
         base = self.thread_base(name)
-        path = self.thread_folder(name, create) / thread_filename(key)
+        path = self.thread_folder(name, create) / thread_filename(self.key_first(name, key))
         try:
             if os.path.lexists(path) and not self.stays_inside(path, base):
                 raise OSError("the thread file is not a plain file of this project")
@@ -6253,6 +6281,10 @@ class App:
             log.exception("discussions of %s", name)
             raise HttpError(500, GENERIC)
         return path
+
+    def key_first(self, name: str, key: str) -> str:
+        """The key a conversation is kept under: a character's or a place's in the name it had first, so another name keeps it."""
+        return fp.idents.in_first(self.load(name)[0].data)(key) if name != PLATFORM and fp.idents.KEYED.fullmatch(key) else key
 
     def thread_folder(self, name: str, create: bool = False) -> Path:
         """projects/<p>/discussions (the platform's: pipelines/film-platform/discussions), made when `create`; 500 when it
@@ -6290,7 +6322,7 @@ class App:
     def append_thread(self, name: str, item: Item, record: dict) -> None:
         """Append one line (and the thread line first, for a new file). One write call per line, under the
         project's discussion lock; nothing is ever rewritten."""
-        path = self.thread_path(name, item.key, create=True)
+        path, first = self.thread_path(name, item.key, create=True), self.key_first(name, item.key)
 
         def line(obj) -> bytes:
             return (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8", "replace")
@@ -6305,7 +6337,7 @@ class App:
                             if rd.read(1) != b"\n":  # a torn last line must not swallow this one
                                 fh.write(b"\n")
                     else:
-                        fh.write(line({"type": "thread", "key": item.key, "kind": item.kind, "id": item.id,
+                        fh.write(line({"type": "thread", "key": first, "kind": item.kind, "id": item.id,
                                        "label": item.label, "created": stamp()}))
                     fh.write(line(record))
             except OSError:
@@ -6355,8 +6387,12 @@ class App:
                 if row is not None:
                     rows.append(dict(row))
         rows.sort(key=lambda r: r["_sort"], reverse=True)
+        data = self.load(name)[0].data if any(r["kind"] in ("cast", "location") for r in rows) else {}
         for r in rows:
             del r["_sort"]
+            if (now_ := fp.idents.key_now(data, r["key"])) != r["key"]:
+                was, new = (k.partition(":")[2] for k in (r["key"], now_))
+                r.update(key=now_, id=new, label=str(r["label"]).replace(was, new))
         return {"threads": rows}
 
     def thread(self, name: str, key) -> dict:
@@ -6415,13 +6451,23 @@ class App:
                                             "text": DECLINE_TEXT, "at": stamp()})
         return {"ok": True}
 
+    def names_line(self, name: str) -> str:
+        """What the marks in a world's files stand for: a turn can read a file as it lies on disk."""
+        data = self.load(name)[0].data
+        names = fp.idents.names_of(data)
+        plain = lambda n: re.sub(r'[\x00-\x1f"]+', " ", n)  # whole, with its apostrophe: it is written back as it stands
+        rows = ", ".join(f'{{{{{i}}}}} "{plain(names[i]["name"])}"' for i in fp.idents.live(data))
+        return (f"In the files of this world a character or a place is written as its id, a mark that every tool and page shows as the name: {rows}. "
+                "In what you write, use the names; the tools turn them into marks. Another name is one call: "
+                "fp cast P rename NAME NEW (fp location ... for a place). Never rewrite a text for it.") if rows else ""
+
     def turn_words(self, name: str, item: Item, mode: str, message: str, focus: dict, reply: dict | None = None):
         """fn(what a redraft is told, or "") -> all a turn's prompt says after the panel's own words and the documents."""
         review = self.review_line(name, item) if mode == "review" and name != PLATFORM else ""
         before = [self.last_run_line(name, item) if name != PLATFORM and item.kind in ("project", "job") else "",
                   self.routine_line(name, message) if mode == "do" else "",
                   BUILD_RULE if mode == "do" and focus.get("build") is True else ""]
-        background = self.background_line(name, item, focus) if name != PLATFORM else ""
+        background = f"{self.background_line(name, item, focus)} {self.names_line(name)}".strip() if name != PLATFORM else ""
         before.append(self.guide_line(name, item, message) if name != PLATFORM else "")
         if reply:  # a second opinion
             return lambda redo: thread_prompt(item, "", f"{OPINION_CLAUDE} {OPINION_LINE}", "", "", background)
@@ -6986,7 +7032,7 @@ def make_handler(app: App):
             if sub == "compare":
                 return self._json(200, app.compare_view(name, *((q.get(k) or [None])[0] for k in ("scope", "kind", "a", "b"))))
             if sub == "text":
-                return self._json(200, app.text(name, (q.get("path") or [""])[0]))
+                return self._json(200, app.text(name, (q.get("path") or [""])[0], (q.get("take") or [""])[0]))
             if sub == "files":
                 return self._json(200, app.files(name, (q.get("path") or [""])[0]))
             if sub == "refs":
@@ -7428,6 +7474,7 @@ def main(argv=None) -> int:
     except OSError as exc:
         print(f"server: cannot listen on 127.0.0.1:{a.port} ({exc.strerror or exc}); pass --port with a free port")
         return 2
+    app.hold_names()
     app.paid.arrivals.watch()  # once this desk has its port: reviews on arrival, for the films the director switched on
     url = f"http://127.0.0.1:{app.port}/"
     print(f"BARSHEET DESK: {url}")

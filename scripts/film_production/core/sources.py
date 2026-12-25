@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from . import base, model
+from . import base, idents, model
 
 ABOVE = {"script": "story", "beats": "script", "plan": "beats", "previs": "plan", "blockout": "plan", "stills": "plan"}
 GUIDES = ("previs", "blockout")
@@ -25,16 +25,17 @@ def slot(owner: dict | None, kind: str) -> dict:
     return sl if isinstance(sl, dict) and isinstance(sl.get("versions"), list) else {}
 
 
-def _hash(x) -> str:
-    return hashlib.sha1(json.dumps(x, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+def _hash(data: dict, x) -> str:
+    """Told in first names: who is called otherwise now is not who has changed."""
+    return hashlib.sha1(idents.in_first(data)(json.dumps(x, ensure_ascii=False, sort_keys=True)).encode("utf-8")).hexdigest()[:12]
 
 
-def of_shot(shot: dict) -> str:
-    return _hash([shot.get(k) or None for k in SHOWN])
+def of_shot(data: dict, shot: dict) -> str:
+    return _hash(data, [shot.get(k) or None for k in SHOWN])
 
 
-def of_words(row: dict) -> str:
-    return _hash(" ".join(str(row.get("about") or "").split()))
+def of_words(data: dict, row: dict) -> str:
+    return _hash(data, " ".join(str(row.get("about") or "").split()))
 
 
 def film_of(data: dict, sc: dict) -> dict | None:
@@ -63,7 +64,7 @@ def rows(data: dict) -> dict:
         for sh in sc.get("shots") or []:
             for kind in ("board", "paint"):
                 if sl := slot(sh, kind):
-                    out[sh["id"], kind] = sl, {"shot": of_shot(sh)}
+                    out[sh["id"], kind] = sl, {"shot": of_shot(data, sh)}
     return out
 
 
@@ -91,7 +92,21 @@ def keep(data: dict, was: dict | None) -> None:
             if not isinstance(o, dict) or seen(o) != seen(x):
                 x.pop("drawn_from", None)
                 if x.get("about"):  # drawn from no words: words that come later say nothing about it
-                    x["drawn_from"] = of_words(x)
+                    x["drawn_from"] = of_words(data, x)
+
+
+def agreed(data: dict) -> set[tuple]:
+    """(whose, kind, what it is made from) of every version in use that was made from the very words in use now."""
+    return {(*key, up) for key, (sl, now_) in rows(data).items() for up, x in now_.items() if isinstance(x, dict) and x.get("sha1")
+            and (((base.current(sl) or {}).get("sources") or {}).get(up) or {}).get("sha1") == x["sha1"]}
+
+
+def still_agree(data: dict, those: set[tuple]) -> None:
+    """The same ones (agreed) after a save that told those words in another way: they are made from what is in use still."""
+    for key, (sl, now_) in rows(data).items():
+        for up, x in now_.items():
+            if (*key, up) in those:
+                base.current(sl)["sources"][up]["sha1"] = x["sha1"]
 
 
 def changed(sl: dict, up: str, up_slot: dict) -> tuple[dict | None, dict] | None:
@@ -122,14 +137,14 @@ def pictures_behind(data: dict) -> list[dict]:
         out.append({"item": item, "kind": "older-picture", "text": text, "cause": cause})
     for book, field in DRAWN.items():
         for name, x in (data["bible"].get(book) or {}).items():
-            if isinstance(x, dict) and x.get(field) and x.get("drawn_from") and x["drawn_from"] != of_words(x):
+            if isinstance(x, dict) and x.get(field) and x.get("drawn_from") and x["drawn_from"] != of_words(data, x):
                 add(f"{'cast' if book == 'cast' else 'location'}:{name}", f"{name}'s picture is from before the description changed", "about")
     for sc in data.get("scenes") or []:
         for sh in sc.get("shots") or []:
             for kind in ("board", "paint"):
                 c = base.current(slot(sh, kind)) or {}
                 then = (c.get("sources") or {}).get("shot")
-                if then and then != of_shot(sh):
+                if then and then != of_shot(data, sh):
                     add(f"shot:{sh['id']}", f"{sh['id']}'s picture {c['v']} is from before the shot changed", "shot")
         if gone := changed(slot(sc, "stills"), "plan", slot(sc, "plan")):
             if gone[0]:
@@ -138,14 +153,16 @@ def pictures_behind(data: dict) -> list[dict]:
 
 
 # ----------------------------------------------------------------------------- what the director changed under the plan
-def apart(fp, L, sc: dict) -> list[dict]:
+def apart(fp, L, sc: dict, plan: bytes | None = None) -> list[dict]:
     """What the director set by hand on a scene and its shots that the plan in use says otherwise:
-    [{"id", "key", "label", "mine", "plan", "mark"}]. What they said to leave so (fp still-right scene:SID) is not in it."""
+    [{"id", "key", "label", "mine", "plan", "mark"}]. What they said to leave so (fp still-right scene:SID) is not in it.
+    plan: what the plan in use is about to hold."""
     cur = base.current(slot(sc, "plan"))
     if not cur:
         return []
     try:
-        text = fp.files_.text(fp.files_.named(L.dir, cur["path"]), "replace")
+        text = fp.files_.text(fp.files_.named(L.dir, cur["path"]), "replace", L.data) if plan is None else \
+            idents.spelled(plan, L.data).decode("utf-8-sig", "replace").replace("\r\n", "\n")
         planned, _ = fp.parse_plan_shots(text)
     except (OSError, fp.files_.Outside, fp.UserError):
         return []
@@ -157,7 +174,7 @@ def apart(fp, L, sc: dict) -> list[dict]:
         for k, v in says.items():
             if k not in labels or row.get(k) == v or (model.maker(row, k) or told.get((*path, k))) != model.HAND:
                 continue
-            mark = _hash([row.get(k), v])
+            mark = _hash(L.data, [row.get(k), v])
             if left.get(f"{ident}.{k}") != mark:
                 out.append({"id": ident, "key": k, "label": labels[k].partition(" (")[0].lower(), "mine": _words(row.get(k)),
                             "plan": _words(v), "mark": mark})
@@ -208,7 +225,7 @@ def still_right(fp, L, item: str) -> str | None:
         x = (data["bible"].get(book) or {}).get(ident)
         if not isinstance(x, dict) or not x.get(DRAWN[book]):
             return None
-        x["drawn_from"] = of_words(x)
+        x["drawn_from"] = of_words(data, x)
         return f"{ident}'s {DRAWN[book]}"
     elif kind == "scene":
         sc = next((s for s in data["scenes"] if s["id"] == ident), None)

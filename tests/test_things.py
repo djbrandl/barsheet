@@ -3,6 +3,7 @@ on disk and Undo brings all of it back. And a beat more or less, with the shots 
 import json
 
 import pytest
+from world_file import read_world  # noqa: E402
 
 from test_film_desk import ok, pdesk, refused  # noqa: E402,F401
 from test_forks import p, run  # noqa: E402,F401
@@ -155,7 +156,7 @@ def test_the_shots_follow_a_beat_added_or_removed_and_go_back_with_the_list(p):
 # --------------------------------------------------------------------------- the same on the desk
 def test_the_desk_adds_copies_and_removes(pdesk):
     d = pdesk
-    led = lambda: json.loads((d.projects / "beta/production.json").read_text(encoding="utf-8"))
+    led = lambda: read_world(d.projects / "beta")
     sc = next(s for s in led()["scenes"] if s["jobs"] and s["shots"])
     job, shot = sc["jobs"][0]["id"], sc["shots"][0]["id"]
     for body, word in (({"op": "job.copy", "scene": sc["id"], "id": job}, "job"), ({"op": "shot.copy", "scene": sc["id"], "id": shot}, "shot"), ({"op": "scene.copy", "sid": sc["id"]}, "scene")):

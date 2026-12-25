@@ -368,6 +368,8 @@ def run(argv=None) -> int:
               f"nothing was queued.")
         return EXIT_REFUSED
 
+    if not chain:
+        cmd = [*cmd[:3], *targets.args_in_words(L, job, cmd[3:])]
     log = files.RunLog(job_dir, f"h3_run_{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}_{os.getpid()}")
     run_id = f"{ROUTE}-{log.path.stem[len('h3_run_'):]}"
     log.add(f"{fp.now()} {run_id} start: {subprocess.list2cmdline(cmd)}")

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 
 import pytest
+from world_file import read_world  # noqa: E402
 
 from test_film_desk import REPO, desk, fp, touch  # noqa: F401  (desk is a fixture)
 
@@ -20,7 +21,7 @@ def run(*argv) -> None:
 
 def edit_ledger(proj, change) -> None:
     path = proj / "production.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = read_world(path)
     change(data)
     path.write_text(json.dumps(data), encoding="utf-8")
 

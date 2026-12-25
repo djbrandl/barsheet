@@ -25,6 +25,7 @@ RUNNER = REPO / "pipelines/film/tools/seedance_http.py"
 sys.path[:0] = [str(REPO / "tests"), str(REPO / "scripts/film_production"), str(REPO / "scripts/film_production/desk")]
 import answers_worlds as worlds  # noqa: E402
 from answers_worlds import touch  # noqa: E402
+from world_file import read_world  # noqa: E402
 
 DESK_PORT = 8869  # the name the desk is called by; nothing listens on it: its handler is called in this process
 WAIT_S = 90
@@ -202,7 +203,7 @@ class Asked:
 
     def __init__(self, world: Path):
         try:
-            d = json.loads((world / "production.json").read_text(encoding="utf-8"))
+            d = read_world(world)
         except (OSError, ValueError):
             d = {}
         scenes = d.get("scenes") if isinstance(d.get("scenes"), list) else []

@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from world_file import read_world  # noqa: E402
 from test_targets import build, fp, touch  # noqa: E402
 from film_production.core import files, sends  # noqa: E402
 from film_production.core.files import OutsidePath, WorldPath  # noqa: E402
@@ -254,7 +255,7 @@ def test_what_is_registered_or_sent_is_always_read(tmp_path, read):
     os.utime(f, ns=(at, at))  # what a look alone cannot see
     assert shown(p, f) == was
     assert fp.main(["ref", str(p), "add", str(f), "--about", "new"]) in (0, None)
-    entry = json.loads((p / "production.json").read_text(encoding="utf-8"))["library"][-1]
+    entry = read_world(p)["library"][-1]
     assert entry["sha1"] == files._read_sha1(f) == fp._sha_now(f)[0] != was
 
 

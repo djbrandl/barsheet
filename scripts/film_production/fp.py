@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import base, clock, cut, files as files_, kinds, model, names as names_, paid, requests_store, sources, spoken, standing, stills  # noqa: E402
+from film_production.core import base, clock, cut, files as files_, idents, kinds, model, names as names_, paid, requests_store, sources, spoken, standing, stills  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LOCAL_CONFIG = "barsheet.local.json"  # at the root, never in the repository: this machine's own settings
@@ -50,9 +50,10 @@ def comfy_home() -> Path:
 
 
 COMFY_HOME = comfy_home()
-SCHEMA = "film_production/v5"
+SCHEMA = idents.SCHEMA
+PLAIN = "film_production/v5"  # the same, with the names themselves where v6 has ids; it stays so until `fp names` converts it
 OLD_SCHEMAS = ("film_production/v1", "film_production/v2", "film_production/v3", "film_production/v4")  # migrated on
-# load, saved as SCHEMA
+# load, saved as PLAIN
 LEDGER = base.LEDGER
 # The rungs `draft` and `final` (a take exists / a picked take exists) keep their names: the desk reads them. They
 # are not the job grade `draft | final` (what its takes are meant for). No rung waits on an approval (2026-12-22).
@@ -323,7 +324,7 @@ class Ledger:
             raise LedgerError(f"no ledger at {posix(self.path)}; run fp init")
         try:
             self.text = _retry(lambda: self.path.read_text(encoding="utf-8"), 3.0)
-            data = json.loads(self.text)
+            data = idents.ledger(self.text)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
             raise LedgerError(f"ledger corrupt: {posix(self.path)}: {e}")
         check_shape(data, self.path)
@@ -343,14 +344,16 @@ class Ledger:
         return copy_ if copy_ is not None and copy_.is_file() else None
 
     def save(self, *events: str, reverts: int | None = None, deletes: list[str] = (),
-             writes: list[tuple[str, bytes]] = (), outside: "sessions.Outside | None" = None) -> None:
+             writes: list[tuple[str, bytes]] = (), outside: "sessions.Outside | None" = None, recorded: bool = True, same_words: bool = False) -> None:
         """Write the ledger with its events. The events of one save share its number n and who made it; the first one
         holds what the save changed (changes.py), which is what fp history shows and fp revert undoes. deletes: the files
         the caller deletes once this is saved; they are copied to the backups first. writes: files of the world written
         with it, (path as the ledger has it, what it holds): one that is there is copied to the backups first too, and
         put back as it was when the ledger cannot be saved. outside: the write of the campaign file, the one file outside the
         world (sessions.Outside): the ledger is saved with the write marked as open, then the file is written, then the
-        mark goes, so a write that is cut short is seen at the next look (sessions.mend)."""
+        mark goes, so a write that is cut short is seen at the next look (sessions.mend). recorded: False for the
+        conversion of a world (naming.convert), which keeps its own copy and is no change to undo. same_words: a text written here is
+        no other text: what it was made from stays as it was noted."""
         if os.path.normcase(str((self.dir / (LEDGER + ".lock")).resolve())) not in HELD:
             # a read runs without the lock (main: READS), so a write that reached here unlocked is a bug in fp itself
             raise UserError(f"internal: a save of {posix(self.path)} without the ledger lock; nothing written")
@@ -366,12 +369,12 @@ class Ledger:
         was = self._as_read() if self.text is not None else None
         keep_numbers(self.data, was)
         cut.keep_filmed(self.data, was, lambda sc, jb: _to_film(self, sc, jb))
-        if reverts is None:
+        if reverts is None and not same_words:
             sources.keep(self.data, was)
         if was is not None and bin_days(was) != bin_days(self.data):
             self.data["bin_since"] = stamp  # what is kept already gets the whole new time from here on (backups.goes)
-        changed = changes.diff(was, self.data) if entries and was is not None else []
-        if changed and reverts is None and model.stamp(self.data, changed, model.HAND if actor() == "director" else model.AI, self.made):
+        changed = changes.diff(was, self.data) if entries and was is not None and recorded else []
+        if changed and reverts is None and not same_words and model.stamp(self.data, changed, model.HAND if actor() == "director" else model.AI, self.made):
             changed = changes.diff(was, self.data)  # with who made what
         if changed:
             entries[0]["changes"] = copy.deepcopy(changed)  # what was there then, never the entries as they live on
@@ -384,7 +387,7 @@ class Ledger:
         written = [(p, abs_path(self, p).resolve(), raw) for p, raw in writes]
         was_there = {f: f.read_bytes() if f.is_file() else None for _, f, _ in written}
         over = [p for p, f, _ in written if was_there[f] is not None] + ([outside.path] if outside else [])
-        kept = self._keep_removed(gone, deletes, over, entries) if gone or deletes or over else None
+        kept = self._keep_removed(gone, deletes, over, entries) if (gone or deletes or over) and recorded else None
         days, emptied, done, marked = bin_days(self.data), [], [], False
         try:
             if outside:
@@ -394,7 +397,7 @@ class Ledger:
             if emptied:
                 log.append({"date": stamp, "event": f"emptied after {days} {'day' if days == 1 else 'days'}: "
                             + _kept_names([r for r, *_ in emptied]), "n": entries[0]["n"], "by": entries[0]["by"]})
-            text = json.dumps(self.data, indent=2, ensure_ascii=False) + "\n"
+            text = self._stored(was)
             for _, f, raw in written:
                 f.parent.mkdir(parents=True, exist_ok=True)
                 if was_there[f] is None:
@@ -431,10 +434,14 @@ class Ledger:
         if outside:
             self.data.pop(sessions.OPEN, None)
             with contextlib.suppress(OSError):  # what the file holds says it was written: the next look takes the mark away
-                self._write(done_text := json.dumps(self.data, indent=2, ensure_ascii=False) + "\n")
+                self._write(done_text := self._stored(was))
                 self.text = done_text
         for _, _, d in emptied:
             backups.drop(d)
+
+    def _stored(self, was: dict | None) -> str:
+        """The ledger as its file has it: the names of characters and places as ids (core/idents.py)."""
+        return json.dumps(idents.stored(self.data, self.text, was), indent=2, ensure_ascii=False) + "\n"
 
     def _write(self, text: str) -> None:
         tmp = self.path.with_name(LEDGER + ".tmp")
@@ -481,8 +488,8 @@ class Ledger:
                           "may be full, or a file may be open in another program.")
 
     def _as_read(self) -> dict:
-        """The ledger as this command read it, in today's schema: a migration is not one of the save's changes."""
-        data = json.loads(self.text)
+        """The ledger as this command read it, in today's shape: a migration is not one of the save's changes."""
+        data = idents.ledger(self.text, idents.names_of(self.data))  # told in the names of now: a new name is one change, in `names`
         check_shape(data, self.path)
         pass_over_rejected(data)
         migrate(data)
@@ -526,7 +533,7 @@ def check_shape(data, path: Path) -> None:
     def bad(msg):
         raise LedgerError(f"ledger corrupt: {posix(path)}: {msg}")
 
-    if not isinstance(data, dict) or data.get("schema") not in (SCHEMA, *OLD_SCHEMAS):
+    if not isinstance(data, dict) or data.get("schema") not in (SCHEMA, PLAIN, *OLD_SCHEMAS):
         bad(f"schema is not {SCHEMA}")
     for key, typ in (("scenes", list), ("costs", list), ("gates", dict), ("log", list), ("bible", dict)):
         data.setdefault(key, typ())
@@ -551,7 +558,7 @@ def check_shape(data, path: Path) -> None:
     for sc in data["scenes"]:
         if not isinstance(sc, dict) or not isinstance(sc.get("id"), str):
             bad("a scene has no id")
-        if data.get("schema") == SCHEMA and sc.get("film") is not None and sc.get("film") not in film_ids:
+        if data.get("schema") in (SCHEMA, PLAIN) and sc.get("film") is not None and sc.get("film") not in film_ids:
             bad(f"scene {sc['id']} names film {sc.get('film')}, which is not one of the films")
         for key in ("shots", "jobs"):
             items = sc.setdefault(key, [])
@@ -571,13 +578,13 @@ def check_shape(data, path: Path) -> None:
 
 
 def migrate(data) -> list[str]:
-    """Older schemas -> SCHEMA in place, one step at a time. v1 -> v2: the retired scene rung `boards` becomes
+    """Older schemas -> PLAIN in place, one step at a time. v1 -> v2: the retired scene rung `boards` becomes
     `legacy_boards` (history, off the ladder). v2 -> v3: an empty `stills` slot per scene (the rung between plan and
     previs). v3 -> v4: project story/script slots, library, learnings, scene motion, job target/grade/waiver/refs/h3,
     take grade/target. v4 -> v5: one film f01 titled as the project holds every scene, the project's story and script
     slots and a world finish gate; its target length is the format's; an empty lock list. Every version, verdict,
     note, take and cost is kept as it was. Returns the log events (none for v5)."""
-    if data["schema"] == SCHEMA:
+    if data["schema"] in (SCHEMA, PLAIN):
         return []
     for sc in data["scenes"]:
         if not isinstance(sc.setdefault("artifacts", {}), dict):
@@ -639,9 +646,9 @@ def migrate(data) -> list[str]:
     for sc in data["scenes"]:
         sc["film"] = "f01"
     data.setdefault("locks", [])
-    events.append(f"migrate film_production/v4 -> {SCHEMA}: one film f01 \"{title}\" holding {len(data['scenes'])} "
+    events.append(f"migrate film_production/v4 -> {PLAIN}: one film f01 \"{title}\" holding {len(data['scenes'])} "
                   f"scene(s), the story and script" + (" and the finish gate" if finish else "") + "; locks")
-    data["schema"] = SCHEMA
+    data["schema"] = PLAIN
     return events
 
 
@@ -902,12 +909,12 @@ current = base.current
 
 
 def words_mark(world: Path, entry: dict) -> str:
-    """What names the words of a version as they are now: the sha1 of its text file (a turn can write over the file
-    itself), of anything else what it was registered with. An edit in place names the words it was made from by it."""
+    """What names the words of a version as they are now: the sha1 of its text as it reads (a turn can write over the file
+    itself, and a name in it can become another), of anything else what it was registered with. An edit in place names the words it was made from by it."""
     f = Path(world) / str(entry.get("path") or "")
     if f.suffix.lower() in (".md", ".txt"):
         try:
-            return file_sha1(f)
+            return hashlib.sha1(idents.spelled(f.read_bytes(), Path(world))).hexdigest()
         except OSError:
             pass  # not there: what was registered
     return entry.get("sha1") or hashlib.sha1(  # a folder has no sha1 of its own
@@ -1145,8 +1152,8 @@ def _to_film(L: Ledger, sc: dict, jb: dict) -> cut.Filmed:
     untimed = lambda s: cut.range_of(shots.get(short_id(sc, s)) or {}) is None
     if plan and any(untimed(s) for s in jb.get("shots") or []):
         try:
-            rows, _ = parse_plan_shots(abs_path(L, plan["path"]).read_text(encoding="utf-8"))
-        except (UserError, OSError, ValueError, KeyError):  # no plan to read: the ledger's own shots
+            rows, _ = parse_plan_shots(files_.text(files_.named(L.dir, plan["path"]), data=L.data))
+        except (UserError, OSError, ValueError, KeyError, files_.Outside):  # no plan to read: the ledger's own shots
             rows = []
         for r in rows:
             if untimed(r["nn"]):
@@ -1728,7 +1735,7 @@ def prompt_text(L: Ledger, job: dict) -> tuple[str | None, str | None]:
     if cur is None:
         return None, None
     try:
-        return files_.text(files_.named(L.dir, cur["path"]), "replace"), cur["v"]
+        return files_.text(files_.named(L.dir, cur["path"]), "replace", L.data), cur["v"]
     except (OSError, files_.Outside):
         return None, cur["v"]
 
@@ -2060,6 +2067,7 @@ continuity = sibling("continuity")
 pictures = sibling("pictures")
 casting = sibling("casting")
 things = sibling("things")
+naming = sibling("naming")
 
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
@@ -2206,7 +2214,7 @@ def cmd_init(a):
     stamp = now()
     film = {"id": "f01", "title": pf["title"], "about": "", "order": 1, "target_length_s": None,  # None: the format's
             "artifacts": {k: empty_slot() for k in FILM_KINDS}, "finish": None, "created": stamp}
-    L.data = {"schema": SCHEMA, "project": L.dir.name, "title": pf["title"], "created": stamp, "updated": stamp,
+    L.data = {"schema": SCHEMA, "names": {}, "project": L.dir.name, "title": pf["title"], "created": stamp, "updated": stamp,
               "format": pf["format"], "route": pf["route"],
               "bible": {"story": None, "canon": None, "style_recipe": None, "lessons": [], "cast": {}, "locations": {}},
               "artifacts": {"song": empty_slot()}, "films": [film], "films_seq": 1, "locks": [], "locks_seq": 0,
@@ -2604,8 +2612,26 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
     entries = L.data["bible"].setdefault(book, {})
     if not a.name:
         raise refusal(f"Name the {what} entry.", f"fp {what} {L.cli} {a.op} NAME ...")
-    if a.op in ("set", "copy", "remove", "state") and a.name not in entries:
+    if a.op in ("set", "copy", "remove", "state", "rename", "mentions", "settle") and a.name not in entries:
         raise UserError(f"no {what} {a.name} (have: {', '.join(entries) or 'none'})")
+    if a.op in ("rename", "mentions", "settle"):
+        if any(getattr(a, k) is not None for k in (*path_keys, *text_keys, "about", *real_designs.FIELDS, "evidence", "note")):
+            raise refusal("Another name is given by itself.", f"fp {what} {L.cli} rename {a.name} NEW")
+        if a.op == "rename":
+            return naming.name_anew(sys.modules[__name__], L, what, a.name, a.value)
+        if a.op == "settle":
+            each = [x for x in (a.value or "").split(",") if x]
+            for i, one in enumerate(each or [""]):  # several are several changes, each with its own Undo
+                try:
+                    naming.settle(sys.modules[__name__], L if i == 0 else Ledger(str(L.dir)).load(), what, a.name, one)
+                except UserError as e:
+                    if i == 0:
+                        raise
+                    print(f"notice: {one} is not settled: {e}")
+            return 0
+        rows = naming.mentions(sys.modules[__name__], L, what, a.name)
+        print("\n".join(f"{x['id']}  {x['item']} {x['what']}: {x['line']}" for x in rows) or "none")
+        return 0
     if a.op == "state":
         if any(getattr(a, k) is not None for k in (*path_keys, *text_keys, "about", *real_designs.FIELDS)):
             raise refusal("A state change takes only the state, the evidence and a note.")
@@ -2694,6 +2720,19 @@ def cmd_location(a):
     if a.op == "list":
         return _list_entries(L.data["bible"].setdefault("locations", {}), "no locations")
     return _bible_entry(L, a, "locations", "location", ("plate",), ())
+
+
+def cmd_names(a):
+    """The characters and places of a world with their ids."""
+    L = Ledger(a.project).load()
+    if a.convert:
+        return naming.convert(sys.modules[__name__], L)
+    if not idents.held(L.data):
+        print(f"held as plain words (fp names {L.cli} --convert holds them by id)")
+    in_use = idents.live(L.data)
+    for i, x in idents.names_of(L.data).items():
+        print(f"{i} {x['name']}" + (f" (was {', '.join(x['was'])})" if x.get("was") else "") + ("" if i in in_use else "  [removed]"))
+    return 0
 
 
 def new_scene(data, sid: str, name: str, purpose: str, film: str, order: int | None = None) -> dict:
@@ -2914,7 +2953,7 @@ def use_plan(L: Ledger, sc: dict, entry: dict, raw: bytes | None = None, who: st
     for x in problems:
         print(f"notice: plan {entry['v']} of {sc['id']}: {x}")
     try:
-        text = raw.decode("utf-8-sig") if raw is not None else files_.text(files_.named(L.dir, entry["path"]), "replace")
+        text = idents.spelled(raw, L.data).decode("utf-8-sig") if raw is not None else files_.text(files_.named(L.dir, entry["path"]), "replace", L.data)
     except (OSError, UnicodeDecodeError, files_.Outside):
         text = ""
     made = shots_from_plan(L, sc, text, who or model.AI) if text else []
@@ -2980,7 +3019,7 @@ def plan_check(L: Ledger, entry: dict, raw: bytes | None = None):
     if raw is None and not f.is_file():
         return None, None, [f"plan file missing: {entry['path']}"]
     bc = sibling("beats_check")
-    plan = bc.load_plan((raw or f.read_bytes()).decode("utf-8-sig", errors="replace").replace("\r\n", "\n"))
+    plan = bc.load_plan(idents.spelled(raw or f.read_bytes(), L.data).decode("utf-8-sig", errors="replace").replace("\r\n", "\n"))
     return bc, plan, bc.check(plan)[0]
 
 
@@ -3036,12 +3075,33 @@ def not_over_kept(L: Ledger, f: Path) -> None:
                               "words into a new file and register that one.")
 
 
+def as_held(L: Ledger, raw: bytes, was: bytes | None = None) -> bytes:
+    """A text as this world stores it: with the ids of the characters and places it names (idents). was: the stored words it comes
+    from, whose lines that stay are kept as they are."""
+    if not idents.held(L.data):
+        return raw
+    try:
+        return idents.book(L.data).rewrite(raw.decode("utf-8"), was.decode("utf-8", "replace") if was else None).encode("utf-8")
+    except UnicodeDecodeError:
+        return raw
+
+
+def _before(L: Ledger, obj: dict, kind: str, entry: dict | None = None) -> bytes | None:
+    """The stored words of the version that a new one (entry) follows; None when there is none to read."""
+    sl = slot("scene" if kind in ("beats", "plan") else "job" if kind == "prompt" else PROJECT if obj is L.data else "film", obj, kind)
+    was = next((x for x in reversed(sl["versions"]) if x is not entry and x.get("path")), None)
+    try:
+        return files_.stored(files_.named(L.dir, was["path"])) if was else None
+    except (OSError, files_.Outside, files_.NotAPath):
+        return None
+
+
 def prompt_brought_in(L: Ledger, obj: dict, kind: str, entry: dict) -> Path | None:
     """A prompt registered from a file outside the world: its copy in the job's folder, which the entry then names (never
     over a file that is there). None: nothing to copy. The file it came from stays as it is."""
     if kind != "prompt" or in_world(L, entry["path"]):
         return None
-    words = abs_path(L, entry["path"]).read_bytes()
+    words = as_held(L, abs_path(L, entry["path"]).read_bytes(), _before(L, obj, kind, entry))
     n = vnum(entry["v"])
     copy = files_.new_named(L.dir / "jobs" / obj["id"], "prompt" if n == 1 else f"prompt_v{n}", ".txt", words, nth=2)
     entry.update(path=store_path(L, copy), sha1=hashlib.sha1(words).hexdigest(), bytes=len(words))
@@ -3063,13 +3123,15 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     if a.path == WORDS_FROM_CALL:
         if kind not in TEXT_KINDS:
             raise refusal(f"Only the words of a text are given with the call ({', '.join(TEXT_KINDS)}); any other version is a file.")
-        raw, n = called_words().encode("utf-8"), next_vnum(sl)
+        raw, n = as_held(L, called_words().encode("utf-8"), _before(L, obj, kind)), next_vnum(sl)
         while (f := L.dir.resolve() / words_path(kind, n, obj["id"] if kind_type != PROJECT else None)).exists():
             n += 1  # a file that is there is never written over, registered or not
     else:
         f = need_version(L, kind, a.path)
         check_turn_file(L, kind, f)
         not_over_kept(L, f)
+        if kind in TEXT_KINDS and f.is_file() and files_.inside(L.dir, f) and (held := as_held(L, was := f.read_bytes(), _before(L, obj, kind))) != was:
+            raw = held
     if kind_type in (PROJECT, "film") and kind in FILM_KINDS + ("song",) and f.suffix.lower() != ".md":
         raise UserError(f"a {kind} version is one markdown file (.md): {f.name}")
     inputs = previs_inputs(L, kind, f)
@@ -3259,7 +3321,7 @@ def _show(L: Ledger, sl: dict, kind: str, v: str, rest: str | None = None):
         raise UserError(f"{kind} {entry['v']} is not a text")
     if isinstance(at, files_.WorldPath) and not at.file.is_file():
         raise UserError(f"the file of {kind} {entry['v']} is missing: {entry['path']}")
-    raw = files_.words(at)
+    raw = files_.words(at, L.data)
     sha, words = hashlib.sha1(raw).hexdigest(), _utf8(raw, f"the file of {kind} {entry['v']}")
     parts, about = [], " ".join(filter(None, (kind, entry["v"], mark_of(entry, entry is current(sl))))) + f": {entry['path']}"
     while PANEL_MARK in os.environ and len(words) > SHOW_PART:
@@ -3455,9 +3517,10 @@ def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         if not files_.inside(L.dir, source):
             raise UserError("the file with the new text must be inside the project")
         new = source.read_bytes()
+    new = as_held(L, new, old)
     old_sha, new_sha = (hashlib.sha1(x).hexdigest() for x in (old, new))
-    if a.base is not None and a.base.strip().lower() != old_sha:  # the file's own, not the one registered: a file can
-        raise refusal(CHANGED_SINCE)                              # be written over without the ledger knowing
+    if a.base is not None and a.base.strip().lower() != hashlib.sha1(idents.spelled(old, L.data)).hexdigest():  # the file's own words, not
+        raise refusal(CHANGED_SINCE)  # what is registered: a file can be written over without the ledger knowing
     words = _utf8(new, "the new text")
     if not words.strip():
         raise UserError("the new text is empty")
@@ -4952,8 +5015,11 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
             problems.append(outside)
         elif not exists:
             problems.append(f"prompt {said} of job {jid} is missing on disk: {path}. Write a new version")
-        elif not files_.words(at_).strip():
+        elif not (sends := files_.words(at_, L.data)).strip():
             problems.append(f"prompt {said} of job {jid} is empty")
+        elif idents.left_open(sends.decode("utf-8", "replace")):
+            problems.append(f"prompt {said} of job {jid} speaks of somebody who is not in this world any more ({idents.left_open(sends.decode('utf-8', 'replace'))}). "
+                            "Write their name in it")
         elif x.get("sha1") and sha != x["sha1"]:
             notices.append(f"the prompt's file was edited after it was saved as {said}: the run sends the edited words")
 
@@ -5138,6 +5204,16 @@ def run_gate(job_dir, strict: bool = False) -> tuple[bool, str]:
         return False, f"ledger: the entry of job {Path(job_dir).name} does not read; --go waits until it does"
 
 
+def named_in(world: Path, f: Path) -> dict[str, str]:
+    """{id: name} of who and what a prompt's file speaks of, as they are called now; {} when its words are as they stand."""
+    try:
+        ids = idents.ids_in(f.read_bytes())
+    except OSError:
+        return {}
+    names = idents.world_names(world) if ids else {}
+    return {i: names[i]["name"] for i in ids if i in names}
+
+
 def digest(x) -> str:
     return hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
 
@@ -5151,7 +5227,9 @@ def run_mark(job_dir: Path, route: str, spec: dict, files: dict[str, tuple[Path,
     lists = {"prompt_file", "reference_images", "reference_videos", "reference_audios"}
     settings = [route, {k: v for k, v in inp.items() if k not in lists}, {k: spec[k] for k in ("model", "version") if k in spec}]
     rel = lambda f: x.stored if isinstance(x := files_.named(proj, f), files_.WorldPath) else f.name  # noqa: E731
+    called = named_in(proj, files["prompt"][0])
     return {"the prompt": str(files["prompt"][1]), "the run's settings": digest(settings),
+            **({"the names in the prompt": digest(called)} if called else {}),
             **{f"{name}, {rel(f)}": str(sha) for name, (f, sha) in files.items() if name != "prompt"}}
 
 
@@ -5190,7 +5268,8 @@ def sent_facts(L: Ledger, job: dict, spec: dict, files: dict[str, tuple[Path, st
         guide = clip if clip in sha else next((f for name, (f, _) in files.items() if name.startswith("video ")), None)
         ids = [(library.get(f) or store_path(L, f), h) for f, h in sent if f != clip]
         refs = [{"id": i, "sha1": h, "role": roles.get(i)} for i, h in ids]
-    return {**base, "prompt": {"v": v, "sha1": prompt[1]}, "refs": refs, "guide_sha1": sha.get(guide),
+    called = named_in(L.dir, prompt[0])
+    return {**base, "prompt": {"v": v, "sha1": prompt[1]}, **({"names": called} if called else {}), "refs": refs, "guide_sha1": sha.get(guide),
             "duration_s": spec["inputs"].get("duration"), "resolution": spec["inputs"].get("resolution"),
             "draft": bool(spec["inputs"].get("draft")), "segments": [], "sent": "hand" if hand else "job",
             "shots": shots_made(L, job)}
@@ -5251,7 +5330,7 @@ def sent_of(rec: dict, L: Ledger | None = None, job: dict | None = None) -> tupl
     if not (isinstance(mw, dict) and isinstance(mw.get("prompt"), dict) and mw.get("sent") in ("hand", "job")
             and all(isinstance(mw.get(k), list) and all(isinstance(x, dict) for x in mw[k]) for k in ("refs", "segments"))):
         return None, None
-    return s.get("grade"), mw
+    return s.get("grade"), naming.sent_then(L, job, mw) if L and job else mw
 
 
 def sends_now(L: Ledger, job: dict, pkg: dict) -> dict | None:
@@ -5560,7 +5639,8 @@ def made_with(L: Ledger, job: dict) -> dict | None:
         pkg = json.loads(f.read_text(encoding="utf-8"))
         if not isinstance(pkg, dict):
             return None
-        return {"package_sha1": file_sha1(f), **package_facts(pkg), "compiled": pkg.get("compiled"),
+        called = named_in(L.dir, abs_path(L, pkg["prompt"]["path"])) if (pkg.get("prompt") or {}).get("path") else {}
+        return {"package_sha1": file_sha1(f), **package_facts(pkg), **({"names": called} if called else {}), "compiled": pkg.get("compiled"),
                 "shots": shots_made(L, job)}
     except (OSError, ValueError, TypeError, AttributeError, KeyError, StopIteration):
         return None
@@ -6201,7 +6281,7 @@ def text_or_file(L: Ledger, text: str | None, file: str | None, what: str, limit
     if file is not None:
         f = need_file(L, file)
         try:
-            text = f.read_text(encoding="utf-8-sig")
+            text = idents.read(f)
         except (OSError, UnicodeDecodeError):
             raise refusal(f"{f.name} is not a text file that can be read.")
     return None if text is None else long_text(text, what, limit)
@@ -7781,16 +7861,17 @@ def history(data, item: str | None = None) -> list[dict]:
 def items_changed(data, c: dict, films: dict) -> dict[str, int]:
     """The items a change shows on: {thread key: how much of the change's path names it}. A scene's move is both films';
     a flag or a report is also of the item it is about, and of what that item is in. films: {scene id: its film}."""
+    names = idents.names_of(data)
     p, whole = c["path"], next((x for x in (c.get("after"), c.get("before")) if isinstance(x, dict)), {})
     if p[0] in ("flags", "reports") and len(p) > 1 and p[1] != changes.ORDER:
         entry = whole if "item" in whole else changes.at(data, p[:2])
         about = item_path(data, entry.get("item") if isinstance(entry, dict) else None)
         inside = changes.items_of(about, films.get(about[1])) if about else []
-        return {**{key: 0 for key, _ in inside}, **dict(changes.items_of(p))}
+        return {**{key: 0 for key, _ in inside}, **dict(changes.items_of(p, names=names))}
     if p[0] == "scenes" and len(p) > 1:
         its = (c.get("before"), c.get("after")) if p[2:] == ["film"] else (films.get(p[1], whole.get("film")),)
         return {key: depth for film in its for key, depth in changes.items_of(p, film)}
-    return dict(changes.items_of(p))
+    return dict(changes.items_of(p, names=names))
 
 
 def item_path(data, key) -> list[str] | None:
@@ -7981,7 +8062,8 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
         if cur and any(x.get("v") == cur and x.get("verdict") == "retired" for x in vs):  # as _retire leaves it
             out[("retired", key, cur)] = f"{who} would stand on {cur}, which is retired"
         sha = {x.get("v"): x.get("sha1") for x in was_slots.get(key, {}).get("versions") or []}
-        for v in [x["v"] for x in vs if x.get("sha1") != sha.get(x["v"], x.get("sha1"))]:  # other words in the same version
+        for v in [x["v"] for x in vs if x.get("sha1") != sha.get(x["v"], x.get("sha1")) and key.split("/")[-1] in KINDS[PROJECT]]:  # other
+            # words in the same version; in any other text only a word that was settled as a name (naming.settle)
             rule(("amend", key, v), who, check_amend, L, key.split("/")[-1], was_slots[key], v)
     for what, book in (("cast", "cast"), ("location", "locations")):
         now_, was = (d["bible"].get(book) or {} for d in (data, L.data))
@@ -8167,6 +8249,12 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
             data.setdefault(c["path"][0], [])
     try:
         changes.put_back(data, found)
+        if data.get("names") != L.data.get("names"):  # a name goes back: everything is told in it again
+            if name := idents.twice(L.data, data["names"]):
+                raise refusal(f"There is another {name} in this world now, so this name cannot go back. Give that one another name first.")
+            for i in idents.live(L.data):
+                idents.make_way(data["names"], i)
+            data = idents.renamed({**data, "names": L.data["names"]}, data["names"], L.text, L._as_read())
     except changes.ChangedSince as e:
         later = next((s for s in history(L.data) if s["n"] and s["n"] > n and any(
             c["path"][:len(e.path)] == e.path or e.path[:len(c["path"])] == c["path"] for c in s["changes"])), None)
@@ -8201,6 +8289,11 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
                 said.append(f"The file {x['path']} is gone or has changed since. All the rest is back.")
             elif not f.exists() or facts(f)[0] != x["sha1"]:
                 raise refusal(f"The file {x['path']} is gone or has changed since, so this cannot be put back.")
+    writes += naming.packages_back(here, L, data, found)
+    for jb in (jb for sc in data["scenes"] for jb in sc["jobs"]):  # a take that is back from before its prompt's names were held by id
+        for t in jb["takes"]:
+            if isinstance((t.get("made_with") or {}).get("prompt"), dict):
+                t["made_with"] = naming.sent_then(L, jb, t["made_with"])
     writes += sessions.files_back(here, L, data, save, {p for p, _ in writes})
     if any(c["path"][0] == "format" for c in save["changes"]):
         data["format"]["bar_s"] = bar_seconds(data["format"].get("bpm"), data["format"].get("meter"))
@@ -8713,9 +8806,10 @@ def build_parser() -> Parser:
     s.add_argument("value")
 
     s = sub("cast", cmd_cast)
-    s.add_argument("op", choices=["add", "set", "copy", "fill", "remove", "list", "state"])
+    s.add_argument("op", choices=["add", "set", "rename", "mentions", "settle", "copy", "fill", "remove", "list", "state"])
     s.add_argument("name", nargs="?")
-    s.add_argument("value", nargs="?", help=f"state: {' | '.join(ASSET_STATES)}; fill: the sheet's file")
+    s.add_argument("value", nargs="?", help=f"state: {' | '.join(ASSET_STATES)}; fill: the sheet's file; rename: the new name; "
+                   "settle: the mark of one of its mentions")
     for flag in ("--sheet", "--voice", "--height", "--colour", "--lora", "--about", "--voice-id", "--voice-name",
                  "--evidence", "--note"):
         s.add_argument(flag)
@@ -8723,15 +8817,19 @@ def build_parser() -> Parser:
     real_flags(s)
 
     s = sub("location", cmd_location)
-    s.add_argument("op", choices=["add", "set", "copy", "fill", "remove", "list", "state"])
+    s.add_argument("op", choices=["add", "set", "rename", "mentions", "settle", "copy", "fill", "remove", "list", "state"])
     s.add_argument("name", nargs="?")
-    s.add_argument("value", nargs="?", help=f"state: {' | '.join(ASSET_STATES)}; fill: the plate's file")
+    s.add_argument("value", nargs="?", help=f"state: {' | '.join(ASSET_STATES)}; fill: the plate's file; rename: the new name; "
+                   "settle: the mark of one of its mentions")
     s.add_argument("--plate")
     s.add_argument("--about")
     asked_flag(s)
     real_flags(s)
     s.add_argument("--evidence", help="state tested: what was run (a take jid/n, or words)")
     s.add_argument("--note")
+
+    s = sub("names", cmd_names)
+    s.add_argument("--convert", action="store_true", help="hold them by id from now on (once, for a world from before that)")
 
     s = sub("session", lambda a: sessions.command(sys.modules[__name__], a))
     s.add_argument("op", choices=["add", "list", "candidates", "settle", "campaign", "propose", "strike", "write", "remove", "mend"])
@@ -9137,7 +9235,8 @@ def is_read(a) -> bool:
     """A command that reads the ledger and writes nothing in the project folder. board and handoff write their
     files; package --write writes the job's package; both stay under the lock with every other write."""
     return (a.cmd in READS or (a.cmd == "package" and not a.write) or (a.cmd == "art" and a.op == "show")
-            or (a.cmd == "made" and a.keys is None) or (a.cmd in LIST_OPS and getattr(a, "op", None) == "list") or (a.cmd == "ref" and a.op == "check"))
+            or (a.cmd == "made" and a.keys is None) or (a.cmd in LIST_OPS and getattr(a, "op", None) == "list") or (a.cmd == "ref" and a.op == "check")
+            or (a.cmd in ("cast", "location") and a.op == "mentions") or (a.cmd == "names" and not a.convert))
 
 
 def panel_refusal(a) -> str | None:

@@ -192,9 +192,9 @@ def removed(a, b, path: tuple = ()) -> list[tuple]:
     return []
 
 
-def items_of(path, film=None) -> list[tuple[str, int]]:
+def items_of(path, film=None, names=None) -> list[tuple[str, int]]:
     """The items a change belongs to, outermost first: (thread key, how much of the path names it). film: the id of the
-    film a scene is in."""
+    film a scene is in; names: the world's (idents.names_of), for a change of a name itself."""
     p = [str(x) for x in path]
     out = [("project", 0)]
     if p[0] == "scenes" and len(p) > 1 and p[1] != ORDER:
@@ -220,6 +220,8 @@ def items_of(path, film=None) -> list[tuple[str, int]]:
         out.append((p[1], 2))
     elif p[0] == "bible" and len(p) > 2 and p[1] in ("cast", "locations"):
         out.append((f"{'cast' if p[1] == 'cast' else 'location'}:{p[2]}", 3))
+    elif p[0] == "names" and len(p) > 1 and p[1] in (names or {}):
+        out.append((f"{'cast' if p[1][0] == 'c' else 'location'}:{names[p[1]]['name']}", 2))
     elif p[0] in ("library", "locks", "looks", "styles", "sessions") and len(p) > 1 and p[1] != ORDER:
         out.append((f"{p[0] if p[0] == 'library' else p[0][:-1]}:{p[1]}", 2))
     return out

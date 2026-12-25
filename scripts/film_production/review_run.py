@@ -64,7 +64,7 @@ from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import arrivals, cut_reel, fp, gemini_tool, review_flags, targets  # noqa: E402
-from film_production.core import cut as cut_, files as files_  # noqa: E402
+from film_production.core import cut as cut_, files as files_, idents  # noqa: E402
 
 EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_SIGNIN, EXIT_QUOTA, EXIT_UNREGISTERED, EXIT_CREDITS, EXIT_TURNED = range(10)
 DEFAULT_MAX_MB = 20.0
@@ -797,7 +797,7 @@ def prompt_text(L, job: dict, take: dict | None, as_kept: bool = False) -> tuple
     at = files_.named(L.dir, v["path"])
     try:  # a world from an archive can name any file of this PC
         why = fp.stays_here(L, at, fp.abs_path(L, v["path"]))
-        text = "" if why else files_.text(at, "replace")
+        text = "" if why else idents.as_sent((take or {}).get("made_with"), files_.stored(at), L.data).decode("utf-8", "replace").replace("\r\n", "\n")
     except OSError:
         return f"prompt {v['v']} (missing on disk: {v['path']})", "", None
     if not why and as_kept and fp.facts(at.file)[0] != v.get("sha1"):

@@ -144,6 +144,7 @@ def readable(L, base: Path, stored, limit: int = FILE_MAX) -> tuple[str, str | N
             return name, None, False
         with open(res, encoding="utf-8", errors="replace") as fh:
             text = fh.read(limit + 1)
+        text = fp.idents.spelled(text.encode("utf-8"), L.data).decode("utf-8")
         return name, None if fp.holds_key(text) else text[:limit], len(text) > limit
     except (OSError, ValueError, files_.NotAPath):
         return path.name, None, False

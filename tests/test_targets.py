@@ -16,6 +16,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
+from world_file import read_world  # noqa: E402
 from film_production import fp, targets  # noqa: E402
 from film_production.core.paid import PAID  # noqa: E402
 
@@ -79,7 +80,7 @@ def build(root: Path, name: str = "alpha") -> Path:
 
 
 def load(p: Path) -> dict:
-    return json.loads((p / "production.json").read_text(encoding="utf-8"))
+    return read_world(p)
 
 
 def save(p: Path, led: dict) -> None:

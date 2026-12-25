@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from world_file import read_world  # noqa: E402
 from test_requests_store import base, fp, jd, lock, put, short_waits, store, touch, world  # noqa: E402, F401
 from film_production.core import money  # noqa: E402
 
@@ -72,7 +73,7 @@ def test_when_nobody_can_say_whose_the_requests_are_they_count_here_and_it_is_sa
 
 def test_a_figure_of_the_ledger_that_cannot_be_read_breaks_nothing_and_is_not_known(world, jd, lock):  # noqa: F811
     put(jd, lock, store.REGISTERED)
-    led = json.loads((world / "production.json").read_text(encoding="utf-8"))
+    led = read_world(world)
     led["scenes"][0]["jobs"][0]["takes"][0]["usd"] = "a lot"
     led["costs"] = [{"usd": 4, "what": "a plugin"}, {"usd": -1, "what": "money back"}, {"what": "no figure"}]
     touch(world / "production.json", json.dumps(led))

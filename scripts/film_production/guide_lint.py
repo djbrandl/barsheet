@@ -14,6 +14,7 @@ from pathlib import Path
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import prompt_lint as pl  # noqa: E402
+from film_production.core import idents  # noqa: E402
 from film_production.core.paid import PAID  # noqa: E402
 from film_production.core.paid_model import KINDS  # noqa: E402
 
@@ -170,7 +171,7 @@ def main():
         ap.add_argument(f"--{kind}s", type=int, default=0, help=f"how many {kind} files the job sends")
     ap.add_argument("--music", action="store_true", help="a score was asked for")
     a = ap.parse_args()
-    text = Path(a.prompt).read_text(encoding="utf-8-sig")
+    text = idents.read(a.prompt)
     found = [*rows(a.target, text, a.images, a.videos, a.audios, a.duration, a.music), *pl.laws(text, a.target, a.duration, a.music)]
     for r in found:
         print(f"  [{ {'ok': 'OK', 'broken': 'FIX'}.get(r['state'], 'READ') }] {r['law']}")

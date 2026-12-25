@@ -24,6 +24,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
+from world_file import read_world  # noqa: E402
 from film_production import fp, review_run, takes  # noqa: E402
 
 sys.path.insert(0, str(REPO / "tests"))
@@ -63,7 +64,7 @@ def build(root: Path, name: str, cap: float | None = 10) -> Path:
         touch(p / f"jobs/{jid}/clip.mp4", bytes(range(200)))
         touch(p / f"jobs/{jid}/prompt.txt", "A door opens.\n")
         job_json(p / "jobs" / jid)
-    ledger = json.loads((p / "production.json").read_text(encoding="utf-8"))
+    ledger = read_world(p)
     sc = ledger["scenes"][0]
     sc["artifacts"]["blockout"] = {"current": "v1", "versions": [
         {"v": "v1", "path": "blockout/s01/guide_v001.mp4", "note": "", "date": "2026-11-01T00:00:00Z",
@@ -85,7 +86,7 @@ def build(root: Path, name: str, cap: float | None = 10) -> Path:
 
 
 def job_takes(p: Path, jid: str = "j_a") -> list[dict]:
-    led = json.loads((p / "production.json").read_text(encoding="utf-8"))
+    led = read_world(p)
     return next(j for j in led["scenes"][0]["jobs"] if j["id"] == jid)["takes"]
 
 
@@ -627,7 +628,7 @@ def test_the_id_in_the_runs_log_fills_the_field(desk, monkeypatch):
     assert wait_done(desk.mgr)["state"] == "done"
     touch(desk.alpha / "jobs/j_a/take_2.json", json.dumps({"asked": {"id": "z"}}))  # the number again: that log is not its own
     os.utime(desk.alpha / "jobs/j_a/take_2.json", (time.time() + 60,) * 2)
-    led = json.loads((desk.alpha / "production.json").read_text(encoding="utf-8"))
+    led = read_world(desk.alpha)
     led["scenes"][0]["jobs"][0]["takes"] = []
     (desk.alpha / "production.json").write_text(json.dumps(led), encoding="utf-8")
     assert [(x["take"], x["request_id"]) for x in desk.mgr.status("alpha")["unanswered"]] == [(2, None)]
@@ -1862,7 +1863,7 @@ def test_a_providers_reply_after_start_never_reaches_the_run(desk, tmp_path):
 
 # --------------------------------------------------------------------------- send facts and the job gate
 def edit_job(p: Path, jid: str, **fields) -> None:
-    led = json.loads((p / "production.json").read_text(encoding="utf-8"))
+    led = read_world(p)
     jb = next(j for s in led["scenes"] for j in s["jobs"] if j["id"] == jid)
     for k, v in fields.items():
         if v is None:
@@ -2037,7 +2038,7 @@ def test_a_local_or_voice_press_names_what_is_not_as_shown(lw, vw):
     assert lw.mgr.local_prepare("alpha", "j1", mark=now["mark"])["changed"] == []
     v = vw.mgr.voice_prepare("proj", "s01")
     assert v["changed"] == [] and vw.mgr.voice_prepare("proj", "s01", None, v["mark"])["changed"] == []
-    led = json.loads((vw.p / "production.json").read_text(encoding="utf-8"))
+    led = read_world(vw.p)
     line = next(ln for ln in led["scenes"][0]["lines"] if ln["id"] == v["lines"][0]["id"])
     assert v["lines"][0]["text"] == line["text"]
     line["text"] = line["text"][::-1]  # as many characters
@@ -2131,7 +2132,7 @@ def add_no_guide_job(p: Path, jid: str, grade: str) -> None:
     """A Seedance job with no clip and no guide ref: job.json sends no video; its prompt v1 is approved."""
     touch(p / f"jobs/{jid}/prompt.txt", "A door opens.\n")
     job_json(p / "jobs" / jid, reference_videos=[])
-    led = json.loads((p / "production.json").read_text(encoding="utf-8"))
+    led = read_world(p)
     led["scenes"][0]["jobs"].append(
         {"id": jid, "shots": [], "route": "fal-seedance", "duration_s": 5, "grade": grade,
          "prompt": {"current": "v1", "versions": [
@@ -2143,7 +2144,7 @@ def add_no_guide_job(p: Path, jid: str, grade: str) -> None:
 
 
 def on_track(p: Path, track: str) -> None:
-    led = json.loads((p / "production.json").read_text(encoding="utf-8"))
+    led = read_world(p)
     led["scenes"][0]["track"] = track
     (p / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
 
@@ -2190,7 +2191,7 @@ def test_how_a_job_runs_is_read_with_the_prepares_own_checks(desk):
     add_no_guide_job(p, "j_g", "draft")                                    # a draft with a guide video
     touch(p / "jobs/j_g/clip.mp4", bytes(range(200)))
     job_json(p / "jobs/j_g")
-    led = json.loads((p / "production.json").read_text(encoding="utf-8"))
+    led = read_world(p)
     led["scenes"][0]["jobs"] += [{"id": "j_h3", "shots": [], "target": "h3", "route": "h3-local", "duration_s": 5,
                                   "grade": "draft", "prompt": {"current": None, "versions": []}, "takes": []},
                                  {"id": "j_h3b", "shots": [], "target": "h3", "route": "h3-local", "duration_s": 5,

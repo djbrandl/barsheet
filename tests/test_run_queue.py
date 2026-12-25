@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from world_file import read_world  # noqa: E402
 import test_film_desk_runs as tfr
 from test_film_desk_runs import FAKE, H3_STUB, SLOW, STUB_LT, Comfy, h3_project, touch, until
 
@@ -147,7 +148,7 @@ def test_a_fetch_that_starts_while_the_job_is_being_queued_is_seen(q, monkeypatc
 def test_one_odd_ledger_value_stays_with_its_row(q):
     q.add("alpha", "j_a")
     q.add("beta", "j_a")
-    led = json.loads((q.alpha / "production.json").read_text(encoding="utf-8"))
+    led = read_world(q.alpha)
     led["films"][0]["budget_usd"] = "ten"
     (q.alpha / "production.json").write_text(json.dumps(led), encoding="utf-8")
     a, b = q.view()["rows"]
@@ -289,7 +290,7 @@ def test_a_conversation_and_an_archive_are_shown_and_hold_the_checks(q):
 def test_a_job_or_a_world_that_is_gone_is_said_on_its_row(q):
     q.add("alpha", "j_a")
     q.add("beta", "j_a")
-    led = json.loads((q.alpha / "production.json").read_text(encoding="utf-8"))
+    led = read_world(q.alpha)
     led["scenes"][0]["jobs"] = []
     (q.alpha / "production.json").write_text(json.dumps(led), encoding="utf-8")
     (q.beta / "production.json").unlink()

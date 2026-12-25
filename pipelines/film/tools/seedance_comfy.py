@@ -33,7 +33,7 @@ for folder in (ROOT / "scripts", Path(__file__).resolve().parent):
     if str(folder) not in sys.path:
         sys.path.insert(0, str(folder))
 import seedance_http as http  # noqa: E402
-from film_production.core import base, comfy, files as files_, requests_store as store, sends  # noqa: E402
+from film_production.core import base, comfy, files as files_, idents, requests_store as store, sends  # noqa: E402
 
 API = os.environ.get("COMFY_URL") or "http://localhost:8000"
 ROUTE = "replicate-seedance"
@@ -78,7 +78,7 @@ def load(job_dir):
     world = base.world_of(job_dir) or job_dir.parents[1]
     job = json.loads((job_dir / "job.json").read_text(encoding="utf-8"))
     try:
-        words = files_.words(files_.named(world, job["prompt_file"], job_dir))
+        raw = files_.stored(files_.named(world, job["prompt_file"], job_dir))
         media = {k: [files_.named(world, x, at) for x in job.get(f"reference_{k}s") or []]
                  for k, at in (("image", None), ("video", job_dir), ("audio", None))}
     except files_.Outside:  # a job.json from an archive can name any file of this PC
@@ -90,8 +90,10 @@ def load(job_dir):
             sys.exit(f"NOT READY: {x.file.name}, which job.json names, lies outside this world. Nothing was read or sent.")
     if lacks := [k for k in ("name", *KEYS) if k not in job]:
         sys.exit(f"NOT READY: job.json has no {', '.join(lacks)}. Nothing was read or sent.")
-    prompt = words.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").strip()
-    return world, job, prompt, {k: [x.file for x in rows] for k, rows in media.items()}, {"prompt": hashlib.sha1(words).hexdigest()}
+    prompt = idents.spelled(raw, base.world_of(job_dir)).decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if idents.left_open(prompt):
+        sys.exit(f"NOT READY: the prompt speaks of somebody this world does not know ({idents.left_open(prompt)}). Nothing was sent.")
+    return world, job, prompt, {k: [x.file for x in rows] for k, rows in media.items()}, {"prompt": hashlib.sha1(raw).hexdigest()}
 
 
 def preflight(world, job_dir, job, prompt, media, origin, args):

@@ -16,7 +16,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 
-from . import base
+from . import base, idents
 
 
 # --------------------------------------------------------------------------- a path that is written down
@@ -64,16 +64,23 @@ def inside(world: Path, file: str | Path) -> bool:
     return isinstance(named(world, file), WorldPath)
 
 
-def words(at: WorldPath | OutsidePath) -> bytes:
-    """The bytes of a text that is read, shown or sent as words."""
+def stored(at: WorldPath | OutsidePath) -> bytes:
+    """The bytes of a text as its file has them: a character or a place in it is its id (idents). What a sha1 is taken of."""
     if not isinstance(at, WorldPath):
         raise Outside("The file lies outside this world: its words are not read.")
     return at.file.read_bytes()
 
 
-def text(at: WorldPath | OutsidePath, errors: str = "strict") -> str:
+def words(at: WorldPath | OutsidePath, data: dict | None = None) -> bytes:
+    """The bytes of a text that is read, shown or sent as words: with the names in it. data: the ledger as it is held now, when
+    its names may be newer than the file's."""
+    raw = stored(at)
+    return idents.spelled(raw, data if data is not None else base.world_of(at.file.parent)) if b"{{" in raw else raw
+
+
+def text(at: WorldPath | OutsidePath, errors: str = "strict", data: dict | None = None) -> str:
     """The same as words, with one kind of line end."""
-    return words(at).decode("utf-8", errors).replace("\r\n", "\n").replace("\r", "\n")
+    return words(at, data).decode("utf-8", errors).replace("\r\n", "\n").replace("\r", "\n")
 
 
 SENT_LISTS = {"reference_images": "image", "reference_videos": "video", "reference_audios": "audio"}  # job.json's

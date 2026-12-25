@@ -500,7 +500,7 @@ def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems:
     text, blocks = "", {}
     if pkg.get("prompt") and pkg["prompt"].get("sha1"):
         try:
-            text = files_.text(files_.named(L.dir, pkg["prompt"]["path"]))
+            text = files_.text(files_.named(L.dir, pkg["prompt"]["path"]), data=L.data)
         except (OSError, UnicodeDecodeError):
             problems.append(f"the prompt {pkg['prompt']['path']} does not read as UTF-8 text")
         blocks, bp = prompt_blocks(text)
@@ -757,6 +757,25 @@ ADAPTERS = {**{t: (compile_paid, lambda L, job, hand, m=m: paid_leaves(L, job, h
 
 
 # --------------------------------------------------------------------------- the prompt check
+IN_WORDS = "prompt_in_words.txt"  # beside a job's prompt: the same with the names in it, for a program that reads the file itself
+
+
+def args_in_words(L, job: dict, args: list[str]) -> list[str]:
+    """The arguments of the H3 studio with a prompt file that says names: it reads the file by its path. Written anew for each run."""
+    args = list(args)
+    at = args.index("--prompt-file") + 1 if "--prompt-file" in args else None
+    f = Path(args[at]) if at and args[at] else None
+    if f is None or not f.is_file() or not fp.idents.ids_in(raw := f.read_bytes()):
+        return args
+    text = fp.idents.spelled(raw, L.data)
+    if left := fp.idents.left_open(text.decode("utf-8", "replace")):
+        raise fp.UserError(f"the prompt speaks of somebody who is not in this world any more ({left}). Write their name in it")
+    to = L.dir / "jobs" / job["id"] / IN_WORDS
+    files_.swap_in(to, text)
+    args[at] = str(to)
+    return args
+
+
 def sent_prompt(L, job: dict, inputs: dict, text: str | None, v: str | None) -> tuple[str | None, str | None]:
     """(the text of the prompt file a hand-written job.json names, how to call it): the current version when it is that
     file, else the file by its path in the project (text None: it does not read, or lies outside the project)."""
@@ -766,7 +785,7 @@ def sent_prompt(L, job: dict, inputs: dict, text: str | None, v: str | None) -> 
     if cur and at.file == files_.named(L.dir, cur["path"]).file:
         return text, v
     try:
-        return files_.text(at), at.stored
+        return files_.text(at, data=L.data), at.stored
     except files_.Outside:
         return None, "the file job.json names, outside the project"
     except (OSError, ValueError):

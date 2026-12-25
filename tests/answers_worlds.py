@@ -9,6 +9,7 @@ import json
 import struct
 import zlib
 from pathlib import Path
+from world_file import read_world  # noqa: E402
 
 
 def touch(path: Path, data: bytes | str = b"x") -> Path:
@@ -30,7 +31,7 @@ def clip(name: str, seconds: int) -> bytes:
 
 
 def led(world: Path) -> dict:
-    return json.loads((world / "production.json").read_text(encoding="utf-8"))
+    return read_world(world)
 
 
 def put(world: Path, data: dict) -> None:

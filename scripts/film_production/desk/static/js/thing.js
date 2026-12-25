@@ -199,9 +199,9 @@ export const whoKey = (some) => (some ? h("p", { class: "props-key" }, icon("cla
 
 // ----------------------------------------------------------------------------- number and name, made from, used in
 /** What every thing's page begins with: its kind, "Shot 3." and its name, changed in place, and under it where it stands.
-    body(name) -> the op. of: what it belongs to, when its number alone does not say it (the run of a take). */
-export function nameHead(ctx, key, body, of = null) {
-  const x = known(key) || { name: "", own: false };
+    body(name) -> the op. name: of a character or a place, which has no other. of: what it belongs to, when its number alone does not say it (the run of a take). */
+export function nameHead(ctx, key, body, of = null, name = null) {
+  const x = known(key) || { n: null, name: name || "", own: Boolean(name) };
   const field = control(ctx, { key: "name", item: key, label: "Name", kind: "text", value: x.own ? x.name : "", placeholder: x.name || "Give it a name", said: "Named.", body });
   const el = field.querySelector(".f");
   el.maxLength = 80;

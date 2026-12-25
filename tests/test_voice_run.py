@@ -22,6 +22,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
+from world_file import read_world  # noqa: E402
 from film_production import fp, voice_run  # noqa: E402
 
 KEY = "made-up-test-key-7f3a9c"
@@ -423,7 +424,7 @@ def test_registers_through_the_real_fp(env, capsys):
     h = expect_of(run(env.p, "s01", capsys=capsys)[1])
     code, out = run(env.p, "s01", "--go", "--expect", h, "--fp", real, capsys=capsys)
     assert code == 0, out
-    data = json.loads((env.p / "production.json").read_text(encoding="utf-8"))
+    data = read_world(env.p)
     audio = data["scenes"][0]["audio"]
     assert [a["made_from"]["line"] for a in audio] == ["l01", "l02"]
     assert audio[0]["made_from"]["voice_id"] == "VOICEana123"

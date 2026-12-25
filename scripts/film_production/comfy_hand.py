@@ -181,7 +181,7 @@ def export(L, sc: dict, job: dict, a) -> dict:
     if not h3_run.comfy_state(a.comfy)["reachable"]:
         raise fp.UserError("ComfyUI does not answer. Start it, then press again")
     offers = c.offers()
-    nodes, save = build(a.h3_studio, pkg["h3"]["args"], a.comfy, L.dir / "jobs" / job["id"] / "by_hand.mp4")
+    nodes, save = build(a.h3_studio, targets.args_in_words(L, job, pkg["h3"]["args"]), a.comfy, L.dir / "jobs" / job["id"] / "by_hand.mp4")
     nodes[save]["inputs"]["filename_prefix"] = f"{place(L, job)}/clip"
     book = names.book(L.data)
     run, scene = names.call(book, f"job:{job['id']}"), names.call(book, f"scene:{sc['id']}")
@@ -335,7 +335,7 @@ def bring(L, sc: dict, job: dict, a) -> dict:
     try:
         take, _ = fp.add_take(job, to, L, usd=0, route=h3_run.ROUTE)
         own = pkg.get("prompt") or {}
-        text = fp.abs_path(L, own["path"]).read_text(encoding="utf-8").strip() if own.get("path") and fp.abs_path(L, own["path"]).is_file() else None
+        text = fp.files_.text(fp.files_.named(L.dir, own["path"]), data=L.data).strip() if own.get("path") and fp.abs_path(L, own["path"]).is_file() else None
         changed = u["prompt"].strip() if u and u["prompt"] and u["prompt"].strip() != text else None
         mw = {**fp.package_facts(pkg), "shots": fp.shots_made(L, job), "by_hand": True}
         if changed or not u:  # its words are not a version of the job's, or are not known

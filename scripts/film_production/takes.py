@@ -39,7 +39,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fp import FileLock, history  # noqa: E402  (the ledger's cross-process lock, here on a lock file beside the log; fp finds core)
-from film_production.core import paid  # noqa: E402
+from film_production.core import idents, paid  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LABELS = ("performance", "action", "test")
@@ -534,7 +534,7 @@ def cmd_check(a) -> int:
 
     if a.prompt:
         try:
-            text = Path(a.prompt).read_text(encoding="utf-8").lower()
+            text = idents.read(a.prompt).lower()
         except FileNotFoundError:
             raise UserError(f"no prompt file: {a.prompt}")
         for e in entries:

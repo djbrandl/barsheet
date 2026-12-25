@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from . import kinds
+from . import idents, kinds
 from .paid import PAID
 
 HAND, AI = "hand", "ai"
@@ -78,6 +78,14 @@ def stamp(data: dict, changed: list[dict], who: str, said=frozenset()) -> bool:
                 mark(row, [k], new)
                 any_ = True
     return any_
+
+
+def same_maker(L, data: dict, path: list[str]) -> None:
+    """A property that only says a name now, where the word of an earlier one stood, is still made by who made it."""
+    kind, row, rest = _row(data, path)
+    if isinstance(row, dict) and rest and rest[0] in kind.keys() and not maker(row, rest[0]):
+        if who := told_by(L).get(tuple(path[:len(path) - len(rest) + 1])):
+            mark(row, [rest[0]], who)
 
 
 def told_by(L) -> dict:
@@ -158,24 +166,27 @@ class Part:
     save: str = ""  # how a fact of it is saved
     counts: bool = True  # whether a change of it leaves behind what was written from the brief
 
-    @property
-    def sha(self) -> str:
-        return hashlib.sha1("\n".join(f"{f.key}={f.value}" for f in self.facts if f.counts).encode()).hexdigest()[:12]
+    def sha(self, first) -> str:
+        return hashlib.sha1(first("\n".join(f"{f.key}={f.value}" for f in self.facts if f.counts)).encode()).hexdigest()[:12]
 
 
 @dataclass(frozen=True)
 class Brief:
     title: str
     parts: tuple
+    data: dict = field(default_factory=dict)
 
     def marks(self) -> dict:
-        return {p.key: p.sha for p in self.parts if p.counts}
+        """Told in first names (idents): who is called otherwise now is not who has changed."""
+        first = idents.in_first(self.data)
+        return {first(p.key): p.sha(first) for p in self.parts if p.counts}
 
     def changed(self, was: dict) -> list[str]:
         """The titles of the parts that are not what they were; one that is gone, by its key."""
-        now = {p.key: p for p in self.parts if p.counts}
-        return [p.title for k, p in now.items() if was.get(k) != p.sha] + \
-            [k.partition(":")[2] or k for k in was if k not in now]
+        now, title = self.marks(), {p.key: p.title for p in self.parts}
+        called = lambda k: idents.key_now(self.data, k)
+        return [title[called(k)] for k, sha in now.items() if was.get(k) != sha] + \
+            [called(k).partition(":")[2] or k for k in was if k not in now]
 
     def text(self) -> str:
         out = [f"# {self.title}", "", "What is marked [director] was set by hand: keep it as it stands. Everything else came "
@@ -295,7 +306,7 @@ class Thing:
         return [self.part(self.id)]
 
     def to_brief(self) -> Brief:
-        return Brief(f"Brief of {self.title}", tuple(self.parts()))
+        return Brief(f"Brief of {self.title}", tuple(self.parts()), self.world.data)
 
 
 class Character(Thing):
@@ -388,7 +399,7 @@ class Scene(Thing):
     def text_of(self, kind: str) -> str:
         cur = self.fp.current(self.fp.slot("scene", self.row, kind))
         try:
-            return self.fp.files_.text(self.fp.files_.named(self.L.dir, cur["path"]), "replace") if cur else ""
+            return self.fp.files_.text(self.fp.files_.named(self.L.dir, cur["path"]), "replace", self.L.data) if cur else ""
         except (OSError, self.fp.files_.Outside):
             return ""
 

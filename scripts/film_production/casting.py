@@ -53,7 +53,7 @@ def from_plan(fp, L, sc: dict, text: str | None = None) -> dict:
     if (cur is None and text is None) or not (people or places):
         return {}
     try:
-        text = fp.files_.text(fp.files_.named(L.dir, cur["path"]), "replace") if text is None else text
+        text = fp.files_.text(fp.files_.named(L.dir, cur["path"]), "replace", L.data) if text is None else text
     except (OSError, fp.files_.Outside):
         return {}
     bc = _plans(fp)

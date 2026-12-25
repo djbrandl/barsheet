@@ -19,6 +19,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
+from world_file import read_world  # noqa: E402
 from film_production import fp  # noqa: E402
 from test_film_desk import build_alpha, touch  # noqa: E402
 
@@ -217,7 +218,7 @@ def test_the_happy_path_runs_fp_on_the_project_folder(world):
     words = 'a note & echo pwned | x > y "q" %PATH%'
     text, err = call(cfg, "fp", ["note", "alpha", "s01", "--text", words])
     assert not err, text
-    notes = json.loads((alpha / "production.json").read_text(encoding="utf-8"))["scenes"][0]["notes"]
+    notes = read_world(alpha)["scenes"][0]["notes"]
     assert notes[-1]["text"] == words and notes[-1]["by"] == "claude"                # one argument; Claude's note
     text, err = call(cfg, "fp", ["flag", "alpha", "add", "--item", "scene:s01", "--text", "t", "--cause", "c"])
     assert not err, text
@@ -229,7 +230,7 @@ def test_a_turn_may_set_its_own_projects_fields_and_no_others(world):
     cfg, *_ = world
     text, err = call(cfg, "fp", ["project", "alpha", "set", "--title", "Alpha & Co", "--bpm", "90"])
     assert not err and "Alpha & Co" in text, text
-    led = json.loads((cfg.base / "production.json").read_text(encoding="utf-8"))
+    led = read_world(cfg.base)
     assert led["title"] == "Alpha & Co" and led["format"]["bpm"] == 90
     text = refused(cfg, "fp", ["project", "alpha", "set", "--aspect", "wide"])
     assert text.splitlines()[0] == "error: The aspect 'wide' is not width:height, such as 16:9."
@@ -242,7 +243,7 @@ def test_a_project_relative_path_means_the_project(world):
     cfg, platform, alpha, *_ = world
     text, err = call(cfg, "fp", ["ref", "alpha", "add", "refs/stray.png", "--tags", "probe"])
     assert not err, text
-    lib = fp.library_of(json.loads((alpha / "production.json").read_text(encoding="utf-8")))
+    lib = fp.library_of(read_world(alpha))
     assert any(e.get("path") == "refs/stray.png" for e in lib)
     touch(alpha / "scenes" / "s01" / "beats_v001.md", BEATS)
     text, err = call(cfg, "beats_check", ["scenes/s01/beats_v001.md", "--beats-only"])
@@ -387,7 +388,7 @@ def test_a_turn_saves_and_opens_no_archive(world, monkeypatch):
 
 def test_a_turn_does_not_change_a_finals_grade(world, monkeypatch):
     cfg, _, alpha, *_ = world
-    led = json.loads((alpha / "production.json").read_text(encoding="utf-8"))
+    led = read_world(alpha)
     jb = led["scenes"][0]["jobs"][0]
     jb["grade"] = "final"
     (alpha / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
@@ -400,12 +401,12 @@ def test_a_turn_does_not_change_a_finals_grade(world, monkeypatch):
     assert (alpha / "production.json").read_bytes() == before
     text, err = call(cfg, "fp", ["job", "alpha", "s01", "add", "j_a", "--grade", "draft"])  # add cannot change it
     assert err, text
-    jb = json.loads((alpha / "production.json").read_text(encoding="utf-8"))["scenes"][0]["jobs"][0]
+    jb = read_world(alpha)["scenes"][0]["jobs"][0]
     assert jb["grade"] == "final"
     monkeypatch.setattr(mcp, "director_act", lambda a: None)                         # fp's panel refusal (exit 3)
     text, err = call(cfg, "fp", ["job", "alpha", "s01", "grade", "j_a", "draft"])
     assert err and "director's to do on the desk" in text, text                      # waits on fp.py (model-fix)
-    jb = json.loads((alpha / "production.json").read_text(encoding="utf-8"))["scenes"][0]["jobs"][0]
+    jb = read_world(alpha)["scenes"][0]["jobs"][0]
     assert jb["grade"] == "final"
 
 
@@ -427,7 +428,7 @@ def test_a_turn_runs_the_reshapes_commands(world):
                  ["ready", "alpha"]):
         text, err = call(cfg, "fp", args)
         assert not err, (args, text)
-    led = json.loads((alpha / "production.json").read_text(encoding="utf-8"))
+    led = read_world(alpha)
     assert [f["title"] for f in led["films"]][-1] == "The Second Film"
     assert fp.state_of(led["bible"]["cast"]["Zed"]) == "tested" and fp.state_of(led["locks"][0]) == "tested"
     r1, r2 = fp.library_of(led)
@@ -664,4 +665,4 @@ def test_a_draft_adds_a_place_in_words(world):
     cfg, _, alpha, *_ = world
     text, err = call(cfg, "fp", ["location", "alpha", "add", "Yard", "--about", "a walled yard, wet stone"])
     assert not err, text
-    assert "plate" not in json.loads((alpha / "production.json").read_text(encoding="utf-8"))["bible"]["locations"]["Yard"]
+    assert "plate" not in read_world(alpha)["bible"]["locations"]["Yard"]

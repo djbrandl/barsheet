@@ -25,6 +25,7 @@ import time
 import types
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from world_file import read_world  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 SLOW = "import os as _o, time as _t\n_t.sleep(float(_o.environ.get('STUB_SLEEP', '0')))\n"
@@ -93,7 +94,7 @@ def seed_alpha(tfd, tfr, projects: Path) -> Path:
     run("ref", "want", "--kind", "image", "--about", "the hall at dusk, lamp lit", "--route", "nano-banana-3",
         "--prompt", "a long panelled hall at dusk, one warm lamp on the left, empty, eye-height 35mm")
     # two rejected takes sharing a symptom: j_a/2 (already rejected) and j_a/1
-    led = json.loads((alpha / "production.json").read_text(encoding="utf-8"))
+    led = read_world(alpha)
     led["scenes"][0]["jobs"][0]["takes"][1]["symptoms"] = ["camera"]
     (alpha / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
     run("take", "j_a", "1", "reject", "--symptom", "camera", "--symptom", "identity")

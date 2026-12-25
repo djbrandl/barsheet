@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from world_file import read_world  # noqa: E402
 from test_film_desk import FAKE_CLAUDE, Desk, server, touch
 from test_review_run import AGY
 
@@ -813,7 +814,7 @@ def test_fp_sets_and_reverts_a_steps_model_and_refuses_an_odd_one(tmp_path, caps
     p = str(tmp_path / "w")
     assert fp.main(["init", p, "--title", "W"]) in (0, None)
     assert fp.main(["project", p, "set", "--model", "idea=opus", "--model", "shoot=gemini"]) in (0, None)
-    data = lambda: json.loads((tmp_path / "w/production.json").read_text(encoding="utf-8"))  # noqa: E731
+    data = lambda: read_world(tmp_path / "w")  # noqa: E731
     assert data()["models"] == {"idea": "opus", "shoot": "gemini"}
     for bad in ("idea", "idea=gpt", "x=opus", "x=", "=opus"):
         assert fp.main(["project", p, "set", "--model", bad]) not in (0, None), bad
@@ -849,7 +850,7 @@ def test_the_history_names_gemini_as_its_own_author(monkeypatch):
 
 def test_a_steps_model_can_be_taken_back_in_the_history(tmp_path, capsys):
     p = tmp_path / "w"
-    data = lambda: json.loads((p / "production.json").read_text(encoding="utf-8"))  # noqa: E731
+    data = lambda: read_world(p)  # noqa: E731
     assert fp.main(["init", str(p), "--title", "W"]) in (0, None)
     for model in ("opus", "gemini"):
         assert fp.main(["project", str(p), "set", "--model", f"idea={model}"]) in (0, None)

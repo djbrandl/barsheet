@@ -149,7 +149,7 @@ def shots_from_plan(plan_md):
     BEATS list and SHOTS specs and re-check the grouping with P.shot_list. -> (beats, shots, plan_warnings).
     Neutral intent becomes "" so the toolkit's audit still flags a camera the metres put off the eye line."""
     try:
-        text = Path(plan_md).read_text(encoding="utf-8-sig")
+        text = beats_check.words(plan_md)
     except OSError as e:
         raise PrevisError(f"cannot read plan {plan_md}: {e.strerror}") from None
     plan = beats_check.load_plan(text)
@@ -228,7 +228,7 @@ def load_set(set_json, plan_md, layer=None):
         data, src, base = _json(set_json), str(set_json), Path(set_json).resolve().parent
     else:
         base = Path(plan_md).resolve().parent
-        text = Path(plan_md).read_text(encoding="utf-8-sig")
+        text = beats_check.words(plan_md)
         sec = re.search(r"^##\s+set\s*$(.*?)(?=^##\s|\Z)", text, re.M | re.S | re.I)
         block = re.search(r"```(?:json)?\s*\n(.*?)```", sec.group(1), re.S) if sec else None
         if not block:

@@ -8,6 +8,7 @@ import textwrap
 
 import pytest
 
+from world_file import read_world  # noqa: E402
 from test_film_desk import touch
 from test_gemini_turn import SAME, ask, desk, thread  # noqa: F401  (desk is a fixture)
 from test_sessions import DRAFT, given
@@ -50,7 +51,7 @@ def put(d, **body) -> dict:
 
 
 def ledger(d) -> dict:
-    return json.loads((d.projects / "alpha/production.json").read_text(encoding="utf-8"))
+    return read_world(d.projects / "alpha")
 
 
 def made(d) -> list[str]:

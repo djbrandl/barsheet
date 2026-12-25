@@ -18,6 +18,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
+from world_file import read_world  # noqa: E402
 from film_production import fp  # noqa: E402
 
 # A legacy house shotlist.md table (| # | time | size / angle / move | ...), invented for the tests: a bracketed note in
@@ -126,7 +127,7 @@ def ok(capsys, *args):
 
 
 def ledger(proj) -> dict:
-    return json.loads((proj / "production.json").read_text(encoding="utf-8"))
+    return read_world(proj)
 
 
 def scene(proj, sid="s01") -> dict:
@@ -195,7 +196,7 @@ def test_init(capsys, proj):
     # v3 since 2026-11-02: the stills rung between plan and previs (the six-step process reset)
     # v4 since 2026-12-20: project story/script slots, the reference library, project learnings
     # v5 since 2026-12-21: films (story, script, finish per film), locks, asset states
-    assert d["schema"] == "film_production/v5" and d["project"] == "proj" and d["title"] == "Test Waltz"
+    assert d["schema"] == "film_production/v6" and d["project"] == "proj" and d["title"] == "Test Waltz"
     assert d["format"] == {"aspect": "16:9", "fps": 24, "target_length_s": 36, "bpm": 180, "meter": "3/4", "bar_s": 1}
     assert d["route"] == {"video": "seedance-2.5", "platform": "fal", "stills": "krea2", "previs": "blender-clay"}
     assert d["artifacts"] == {"song": {"current": None, "versions": []}} and d["locks"] == []
@@ -1211,7 +1212,7 @@ def test_audio_add_set_remove_list_and_the_id_is_never_reused(capsys, proj):
     assert first == {"id": "a01", "kind": "song", "path": "audio/waltz.wav", "label": "waltz", "at_s": 0, "in_s": 0,
                      "gain_db": 0, "mute": False, "sha1": fp.file_sha1(song), "bytes": 10, "date": first["date"]}
     assert second["at_s"] == -2.5 and second["in_s"] == 1 and second["gain_db"] == -6 and sc["audio_seq"] == 2
-    assert ledger(proj)["schema"] == "film_production/v5" and ledger(proj)["log"][-1]["event"].startswith("audio a02 added")
+    assert ledger(proj)["schema"] == "film_production/v6" and ledger(proj)["log"][-1]["event"].startswith("audio a02 added")
     listing = ok(capsys, "audio", proj, "s01", "list")
     assert 'a01 song "waltz" at 0 s' in listing and 'a02 voice "Bronson asks" at -2.5 s, skip 1 s, gain -6 dB' in listing
 
@@ -1326,7 +1327,7 @@ def test_parallel_writers_lose_nothing(tmp_path):
     p = tmp_path / "proj"
     assert fp.main(["init", str(p), "--title", "Lock"]) == 0
     assert fp.main(["scene", str(p), "add", "s01", "--name", "One", "--purpose", "x"]) == 0
-    led = json.loads((p / "production.json").read_text(encoding="utf-8"))
+    led = read_world(p)
     led["scenes"][0]["jobs"] = [{"id": "j_a", "shots": [], "route": "fal-seedance", "duration_s": 5,
                                  "prompt": {"current": None, "versions": []}, "takes": []}]
     (p / "production.json").write_text(json.dumps(led), encoding="utf-8")
@@ -1342,7 +1343,7 @@ def test_parallel_writers_lose_nothing(tmp_path):
         pr.stdout.close()
         pr.stderr.close()
     assert all(code == 0 for code, _ in results), [err for code, err in results if code]
-    led = json.loads((p / "production.json").read_text(encoding="utf-8"))
+    led = read_world(p)
     sc = led["scenes"][0]
     assert sorted(x["text"] for x in sc["notes"]) == sorted(f"note {i}" for i in range(n))
     assert sorted(t["request_id"] for t in sc["jobs"][0]["takes"]) == [f"req-{i:06d}" for i in range(n)]
@@ -4019,7 +4020,7 @@ def test_a_rejected_take_is_not_listed_as_out_of_date(capsys, proj):
     ok(capsys, "take", proj, "d1", "add", touch(proj / "jobs" / "d1" / "take_1.mp4", "t1"))
     ok(capsys, "art", proj, "d1", "prompt", "add", touch(proj / "jobs" / "d1" / "prompt_v2.txt", "words two"))
     assert "take:d1/1" in {x["item"] for x in affected(capsys, proj)}
-    data = json.loads((proj / "production.json").read_text(encoding="utf-8"))
+    data = read_world(proj)
     data["scenes"][0]["jobs"][0]["takes"][0]["verdict"] = "rejected"
     (proj / "production.json").write_text(json.dumps(data), encoding="utf-8")
     assert "take:d1/1" not in {x["item"] for x in affected(capsys, proj)}

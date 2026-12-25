@@ -20,6 +20,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
+from world_file import read_world  # noqa: E402
 from film_production import fp  # noqa: E402
 from film_production.desk import server  # noqa: E402
 from standin_comfy import EDIT, INK, StillComfy, recipe, workspace  # noqa: E402
@@ -33,7 +34,7 @@ pictures = fp.pictures
 
 
 def ledger(p: Path) -> dict:
-    return json.loads((p / fp.LEDGER).read_text(encoding="utf-8"))
+    return read_world(p)
 
 
 def entry(p: Path, rid="r001") -> dict:

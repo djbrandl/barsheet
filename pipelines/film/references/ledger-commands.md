@@ -35,6 +35,10 @@ fp location <p> add|set <name> [--plate P] [--about T]      # add needs one of t
     # cast, location and ref add|set (ref want too): [--real "<real game or world>"] [--real-refs r004,r007]; "" clears.
     #   A desk turn replaces no words, height, sheet, plate, LoRA or prompt of such a design, writes and removes no lock of it,
     #   does not remove it, and replaces no wardrobe a scene gives it; with a source picture named it fills what is empty (ledger.md)
+fp cast|location <p> rename <name> <new name>                # one change: every text, shot, line and picture says the new name; finished takes keep theirs
+fp cast|location <p> mentions <name>                         # where the word of an earlier name still stands as a plain word, each with its mark
+fp cast|location <p> settle <name> <mark>[,<mark>...]        # those are this one: they say the name from now on
+fp names <p> [--convert]                                     # who has which id; --convert: a world from before ids, once, with a copy kept
 fp cast|location <p> fill <name> <file>                     # the sheet or plate it has none of (or whose file is gone); never replaces one
 fp cast|location <p> state <name> draft|tested|locked [--evidence E] [--note T]   # --evidence is optional; a place whose plate is not there stays draft
     # locked, and leaving locked, are the director's; while locked --sheet/--voice/--plate and remove are refused

@@ -11,6 +11,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
+from world_file import read_world  # noqa: E402
 from film_production import fp, review_flags as rf  # noqa: E402
 from test_review_run import env, ledger, reports, run, touch  # noqa: E402,F401
 
@@ -132,7 +133,7 @@ def real(env, monkeypatch):  # noqa: F811
     """The run with the real fp behind it."""
     monkeypatch.setenv("FILM_FP", str(Path(fp.__file__).resolve()))
     env.say = lambda text: monkeypatch.setenv("STUB_CHECK", CHECKS + text)
-    env.data = lambda: json.loads((env.p / "production.json").read_text(encoding="utf-8"))
+    env.data = lambda: read_world(env.p)
     return env
 
 

@@ -32,6 +32,7 @@ from pathlib import Path
 
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from film_production.core import idents  # noqa: E402
 from film_production.core.paid import PAID  # noqa: E402
 
 SECTIONS = ["Subject", "Action", "Camera", "Style", "Constraints"]
@@ -508,7 +509,7 @@ CONCEIT_TABLE = re.compile(r"^## Conceit \([^)]*\)\s*$(.*?)(?=^## |\Z)", re.M | 
 def conceit_from_sheet(sheet_path, shots):
     """{shot: text} from the hand-off sheet's '## Conceit (<key>)' table for the job's shots: the Performance cell
     (what the prompt carries) when a line carries the tag, else the plan tag. {} when the sheet has no such table."""
-    text = Path(sheet_path).read_text(encoding="utf-8-sig")
+    text = idents.read(sheet_path)
     m = CONCEIT_TABLE.search(text)
     if not m:
         return {}
@@ -1067,7 +1068,7 @@ def main():
                     help="h3: the prompt laws only (the Seedance grammar is not asked of an H3 prompt)")
     ap.add_argument("--music", action="store_true", help="the job sends a music reference: a score was asked for")
     args = ap.parse_args()
-    text = Path(args.prompt).read_text(encoding="utf-8-sig")
+    text = idents.read(args.prompt)
     broken = law_lines(laws(text, args.target, args.duration, args.music or args.audios > 0 and args.target == "h3"))
     laws_said = [f"  prompt laws: {len(broken) or 'none'} broken (notices, they refuse nothing)",
                  *(f"    - {x}" for x in broken)]

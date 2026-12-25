@@ -6,6 +6,7 @@ import re
 
 import pytest
 
+from world_file import read_world  # noqa: E402
 from test_film_desk import ok, pdesk, refused, server  # noqa: E402,F401
 from test_forks import p, run  # noqa: E402,F401
 from test_one_press import last  # noqa: E402
@@ -111,7 +112,7 @@ def test_fixed_words_are_in_use_where_a_run_shows_whom_they_are_for(p):
 # --------------------------------------------------------------------------- once more, of what a world and a scene hold
 def test_a_line_a_character_and_a_place_are_copied(pdesk):
     d = pdesk
-    led = lambda: json.loads((d.projects / "beta/production.json").read_text(encoding="utf-8"))
+    led = lambda: read_world(d.projects / "beta")
     sid = led()["scenes"][0]["id"]
     ok(d, {"op": "cast.set", "name": "Mara", "about": "tall"})
     ok(d, {"op": "cast.state", "name": "Mara", "state": "locked"})

@@ -89,7 +89,7 @@ def overlay_plan(shots, plan_path):
     the plan is the source of those cells and of the [<key>: ...] conceit tags, while the pre-vis gives the cameras."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "film_production"))
     import beats_check
-    plan = beats_check.load_plan(Path(plan_path).read_text(encoding="utf-8-sig"))
+    plan = beats_check.load_plan(beats_check.words(plan_path))
     rows = {r["id"]: r for r in plan.shots}
     ids = [s["id"] for s in shots]
     if list(rows) != ids:
@@ -112,15 +112,14 @@ def plan_gate(path):
     p = Path(path)
     if p.is_dir() or p.suffix.lower() == ".json":
         return []
-    text = p.read_text(encoding="utf-8-sig")
-    if not re.search(r"^\|\s*id\s*\|\s*beats\s*\|", text, re.I | re.M):
+    if not re.search(r"^\|\s*id\s*\|\s*beats\s*\|", p.read_text(encoding="utf-8-sig"), re.I | re.M):
         return []  # not a plan table (a previs shotlist.md, say): parse_shots explains what to pass instead
     fp_dir = str(HERE.parent / "film_production")
     if fp_dir not in sys.path:
         sys.path.insert(0, fp_dir)
     import beats_check  # stdlib only; the plan contract's parser and gate
 
-    problems, warnings, facts = beats_check.check(beats_check.load_plan(text))
+    problems, warnings, facts = beats_check.check(beats_check.load_plan(beats_check.words(p)))
     if problems:
         raise ContractError(f"plan check failed (scripts/film_production/beats_check.py {p}):\n  " + "\n  ".join(problems))
     if facts.get("track") != "quick":

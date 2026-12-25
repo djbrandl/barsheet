@@ -173,7 +173,7 @@ function factsView(job, take, m) {
   const prompt = w && w.prompt && arr(job.prompt ? job.prompt.versions : job.earlier).find((x) => x.v === w.prompt);
   const head = [
     links([LINKS.take.shot, refList(arr(w ? w.shots : job.shots).map((id) => `shot:${id}`), (k) => `${hrefOf("storyboard", job.scene)}/${enc(k.slice(5))}`)],
-      [LINKS.take.library, [pictures, prompt && prompt.file ? [sign("prompt", w.prompt === (job.prompt || {}).v ? "The run's prompt" : "An earlier prompt"), () => openFile(prompt.file, S.project), !job.prompt ? "The run has none in use now" : w.prompt === job.prompt.v ? "The prompt the run has now" : `The run has ${job.prompt.v} now`]
+      [LINKS.take.library, [pictures, prompt && prompt.file ? [sign("prompt", w.prompt === (job.prompt || {}).v ? "The run's prompt" : "An earlier prompt"), () => openFile(w.then ? { ...prompt.file, text_url: `${prompt.file.text_url}&take=${enc(`${job.id}/${take.n}`)}` } : prompt.file, S.project), !job.prompt ? "The run has none in use now" : w.prompt === job.prompt.v ? "The prompt the run has now" : `The run has ${job.prompt.v} now`]
         : take.own_prompt ? [sign("prompt", "Its own prompt"), () => openFile(take.own_prompt, S.project), "As it was changed in ComfyUI"] : null]],
       [LINKS.take.cut, isIn(key, "in_cut") ? [[sign("cut", "The cut"), hrefOf("cut", job.scene)]] : []]),
     takesOfShots(S.data.jobs, job).length > 1 ? h("p", {}, h("a", { class: "btn small", href: compareHref(S.ctx, job) }, "Compare it with the other takes")) : null];

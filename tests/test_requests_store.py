@@ -11,6 +11,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts" / "film_production"))
+from world_file import read_world  # noqa: E402
 import fp  # noqa: E402
 from film_production.core import base, files, requests_store as store  # noqa: E402
 
@@ -53,7 +54,7 @@ def lock(jd):
 
 
 def takes(world: Path) -> list[dict]:
-    return json.loads((world / "production.json").read_text(encoding="utf-8"))["scenes"][0]["jobs"][0]["takes"]
+    return read_world(world)["scenes"][0]["jobs"][0]["takes"]
 
 
 def put(jd: Path, lock, state: str, comfy: str | None = None) -> store.PaidRequest:
@@ -250,7 +251,7 @@ def test_it_all_works_while_the_ledger_does_not_read(world, jd, lock):
 
 def test_registering_says_what_is_wrong_and_never_raises(world, jd, lock):
     r = put(jd, lock, store.FETCHED)
-    led = json.loads((world / "production.json").read_text(encoding="utf-8"))
+    led = read_world(world)
     led["scenes"][0]["jobs"][0]["takes"] = [3]  # a shape no command writes
     touch(world / "production.json", json.dumps(led))
     assert "take not registered" in fp.record_take(jd, r.video, usd=1, request_id="req-1", route="x")

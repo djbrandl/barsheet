@@ -21,13 +21,15 @@ def last(proj) -> dict:
 
 
 def bare(proj) -> dict:
-    """The ledger without its log and date, the counters that only go up and empty lists (absent means none)."""
+    """The ledger without its log and date, the counters that only go up, the ids that nobody has now (none is given again) and
+    empty lists (absent means none)."""
     def strip(x):
         if isinstance(x, dict):
             return {k: strip(v) for k, v in x.items()
                     if k not in ("log", "updated", "removed_max") and not k.endswith("_seq") and v != []}
         return [strip(v) for v in x] if isinstance(x, list) else x
-    return strip(ledger(proj))
+    out = strip(data := ledger(proj))
+    return {**out, "names": {i: data["names"][i] for i in fp.idents.live(data)}}
 
 
 def undo(capsys, proj, n=None) -> str:

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from world_file import read_world  # noqa: E402
 import test_film_desk as tfd
 from test_film_desk import FAKE_CLAUDE, Desk, touch
 
@@ -35,7 +36,7 @@ def film(p: Path, title="Two Doors", scenes=("s01", "s02")) -> Path:
             run("art", sid, kind, "add", touch(p / f"scenes/{sid}/{kind}_v001.md", f"{kind}\n"))
         run("job", sid, "add", f"j_{sid}", "--shots", f"{sid}_sh010", "--duration", "5", "--target", "h3")
         run("art", f"j_{sid}", "prompt", "add", touch(p / f"jobs/j_{sid}/prompt.txt", "A door.\n"))
-    back = json.loads((p / "production.json").read_text(encoding="utf-8"))
+    back = read_world(p)
     for _, sl in fp.slots_of(back):  # kept some days ago
         for x in sl["versions"]:
             x.update(date="2026-12-01T10:00:00Z", verdict="approved")
@@ -193,7 +194,7 @@ def test_a_long_film_goes_in_as_many_presses_as_a_command_line_carries(d, monkey
     monkeypatch.delenv("FAKE_FP")
     big = film(d.projects / "big", scenes=[f"s{n:02d}" for n in range(1, 46)])
     new(big, "film:f01", "story", "story/story_v002.md")
-    led = json.loads((big / "production.json").read_text(encoding="utf-8"))
+    led = read_world(big)
     led["background"] = led["films"][0]["background"] = 'He said "no". ' * 200
     (big / "production.json").write_text(json.dumps(led), encoding="utf-8")
     code, out, _ = d.get(f"/api/projects/{big.name}/out-of-date")

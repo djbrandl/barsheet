@@ -396,7 +396,7 @@ def plan_beats(plan) -> tuple[list[dict], dict[str, dict]]:
             sys.path.insert(0, str(FP_DIR))
         import beats_check  # the plan contract's own parser (stdlib only)
 
-        parsed = beats_check.load_plan(p.read_text(encoding="utf-8-sig"))
+        parsed = beats_check.load_plan(beats_check.words(p))
         shot_of = {}
         for row in parsed.shots:
             nums = beats_check.parse_beat_spec(row.get("beats", "")) or []

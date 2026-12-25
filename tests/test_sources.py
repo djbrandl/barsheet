@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from world_file import read_world  # noqa: E402
 from test_film_desk import touch  # first: it puts the scripts on the path
 
 import fp
@@ -115,7 +116,7 @@ def test_a_sheet_from_before_a_new_description_is_only_worth_a_look(p):
 
 
 def test_a_version_from_before_sources_were_kept_goes_by_its_date(p):
-    old = json.loads((p / "production.json").read_text(encoding="utf-8"))
+    old = read_world(p)
     for x in old["scenes"][0]["artifacts"]["beats"]["versions"]:
         x.pop("sources")
         x["date"] = "2026-12-01T10:00:00Z"

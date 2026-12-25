@@ -130,6 +130,9 @@ select.f { padding-right: 28px; cursor: pointer; background-image: linear-gradie
 .fold-p { margin-top: 14px; border-top: 1px solid var(--line-soft); padding-top: 10px; }
 .fold-p > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
 .fold-p > summary:hover { color: var(--text); }
+.left-word { display: flex; gap: 12px; align-items: start; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--line-soft); }
+.left-word p { margin: 0; }
+.left-word .btn { flex: none; }
 .fold-p[open] > summary { color: var(--text); margin-bottom: 10px; }
 .wrong { display: flex; flex-wrap: wrap; gap: 7px; margin: 10px 0; }
 .wrong button { padding: 6px 11px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; }

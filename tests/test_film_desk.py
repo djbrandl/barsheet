@@ -26,6 +26,7 @@ import re
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
+from world_file import read_world  # noqa: E402
 from film_production import fp, takes  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location(
@@ -159,7 +160,7 @@ def build_alpha(root: Path) -> Path:
     touch(p / "refs/stray.png", png)
     touch(p / "refs/_inbox/new one.png", png)
     touch(p / "notes.md", "# notes\n")
-    ledger = json.loads((p / "production.json").read_text(encoding="utf-8"))
+    ledger = read_world(p)
     sc = ledger["scenes"][0]
 
     def slot(path: str, verdict: str) -> dict:
@@ -254,7 +255,7 @@ class Desk:
         return 200, events
 
     def ledger(self, name="alpha") -> dict:
-        return json.loads((self.projects / name / "production.json").read_text(encoding="utf-8"))
+        return read_world(self.projects / name)
 
     def close(self):
         self.app.shutdown()
@@ -945,7 +946,7 @@ def test_a_ledger_command_is_said_to_read_only_when_it_writes_nothing(tmp_path, 
               ["board"], ["handoff"], ["package", "j_a", "--write"]]
     sub = next(a for a in fp.build_parser()._actions if isinstance(a.choices, dict))
     worded = {c for c in sub.choices if c in server.FP_READING or c in server.FP_WRITING}
-    assert worded == {c[0] for c in reads + writes} and set(sub.choices) - worded == {"init", "review", "gate", "revert", "archive", "still-right",
+    assert worded == {c[0] for c in reads + writes} and set(sub.choices) - worded == {"init", "review", "gate", "revert", "archive", "still-right", "names",
                                                                               "open-archive"}  # refused to a turn
 
     def tree() -> dict:
@@ -1550,7 +1551,7 @@ def build_beta(root: Path) -> Path:
     touch(p / "audio/waltz.mp3", b"ID3" + bytes(100))
     assert fp.main(["audio", str(p), "s01", "add", str(p / "audio/voice one.wav"), "--kind", "voice", "--at", "3"]) in (0, None)
     assert fp.main(["audio", str(p), "s01", "add", str(p / "audio/waltz.mp3"), "--kind", "song"]) in (0, None)
-    ledger = json.loads((p / "production.json").read_text(encoding="utf-8"))
+    ledger = read_world(p)
     sc = ledger["scenes"][0]
     ledger_shots = {s["id"]: s for s in sc["shots"]}
     ledger_shots["s01_sh010"]["size"] = "wide"                # the ledger's value wins over the plan row
@@ -1884,7 +1885,7 @@ SAME = {"Sec-Fetch-Site": "same-origin"}
 
 def edit_ledger_job(p: Path, jid: str, sha1: str | None = None, **fields) -> None:
     """Set fields on a job of alpha's ledger (None removes one); sha1 goes on the job's current prompt version."""
-    led = json.loads((p / "production.json").read_text(encoding="utf-8"))
+    led = read_world(p)
     jb = next(j for j in led["scenes"][0]["jobs"] if j["id"] == jid)
     for k, v in fields.items():
         if v is None:
@@ -2853,7 +2854,7 @@ def test_scene_shot_cast_and_location_ops_run_fp_and_report_the_change(pdesk):
     out = ok(d, {"op": "cast.set", "name": "Ana", "colour": "red", "sheet": "refs/_inbox/ana.png"})   # new: add
     assert out["change"]["item"] == "cast:Ana" and fields(out)["colour"] == ("", "red")
     mine = out["change"]["n"]
-    assert mine == json.loads((d.projects / "beta/production.json").read_text(encoding="utf-8"))["log"][-1]["n"] and ok(d, {"op": "cast.set", "name": "Ana", "colour": "blue"})["change"]["n"] == mine + 1
+    assert mine == read_world(d.projects / "beta")["log"][-1]["n"] and ok(d, {"op": "cast.set", "name": "Ana", "colour": "blue"})["change"]["n"] == mine + 1
     write = d.app.run_checked
 
     def between(*a):  # a turn saves in the same moment: which change is whose cannot be told, so none is named
@@ -3224,7 +3225,7 @@ def test_reviews_say_whether_the_file_changed_since_and_whether_the_read_was_ver
 def test_a_reviews_facts_are_on_the_report_and_on_the_shot(pdesk):
     d = pdesk
     beta = d.projects / "beta"
-    led = json.loads((beta / "production.json").read_text(encoding="utf-8"))  # the take still waits for its verdict
+    led = read_world(beta)  # the take still waits for its verdict
     next(t for jb in led["scenes"][0]["jobs"] if jb["id"] == "j_b" for t in jb["takes"] if t["n"] == 2)["verdict"] = "pending"
     (beta / "production.json").write_text(json.dumps(led), encoding="utf-8")
     touch(beta / "reviews/a.md", "# Gemini review\n\n- read check: matches ffprobe for every file\n")
@@ -3715,7 +3716,7 @@ def test_an_idea_from_a_clip_waits_for_geminis_read_of_it(tmp_path, monkeypatch)
         beta = build_beta(d.projects) or d.projects / "beta"
         touch(beta / "refs/dog.mp4", b"video")
         assert fp.main(["ref", str(beta), "add", "refs/dog.mp4", "--tags", "reference"]) == 0
-        rid = json.loads((beta / "production.json").read_text(encoding="utf-8"))["library"][-1]["id"]
+        rid = read_world(beta)["library"][-1]["id"]
         send = lambda clip: d.sse({"project": "beta", "message": f"Write a new idea for The Hall (at night) (f01) from the clip {clip}, the way Gemini read it."})
         status, events = send(rid)
         assert status == 409 and "has not read" in events[0]["error"] and "Start an idea from this clip" in events[0]["error"]
@@ -4688,7 +4689,7 @@ def test_an_opened_world_keeps_the_talk_and_starts_a_new_session(claude_desk):
 def test_every_approved_take_is_in_the_edit_list_or_named_with_the_reason(desk, beta, monkeypatch, tmp_path):
     from test_review_run import FFPROBE
     monkeypatch.setenv("FILM_FFPROBE", str(touch(tmp_path / "ffprobe_stub.py", FFPROBE)))
-    led = json.loads((beta / "production.json").read_text(encoding="utf-8"))
+    led = read_world(beta)
     sc = led["scenes"][0]
     base = next(j for j in sc["jobs"] if j["id"] == "j_b")
     ok_take = next(t for t in base["takes"] if t["verdict"] == "approved")
@@ -4734,7 +4735,7 @@ def test_cut_the_edit_list_and_the_strip_hold_the_same_take_for_each_shot(desk, 
     """The reviewer's worlds: a newer job for a shot of a longer one, and an older approved draft beside a newer final."""
     from test_review_run import FFPROBE
     monkeypatch.setenv("FILM_FFPROBE", str(touch(tmp_path / "ffprobe_stub.py", FFPROBE)))
-    led = json.loads((beta / "production.json").read_text(encoding="utf-8"))
+    led = read_world(beta)
     sc = led["scenes"][0]
     base = next(j for j in sc["jobs"] if j["id"] == "j_b")
     ok_take = next(t for t in base["takes"] if t["verdict"] == "approved")
@@ -4774,7 +4775,7 @@ def test_cut_the_edit_list_and_the_strip_hold_the_same_take_for_each_shot(desk, 
 
 
 def test_an_open_replacement_stands_with_the_live_jobs(desk, beta):
-    led = json.loads((beta / "production.json").read_text(encoding="utf-8"))
+    led = read_world(beta)
     sc = led["scenes"][0]
     base = next(j for j in sc["jobs"] if j["id"] == "j_b")
     sc["jobs"] = [{**base, "shots": ["s01_sh010", "sh020"]}, {**base, "id": "j_try", "shots": ["sh020"], "takes": []}]
@@ -4828,7 +4829,7 @@ def test_a_removal_from_the_page_is_kept_first(desk):
     assert desk.post("/api/projects/alpha/set", {"op": "cast.remove", "name": "Zed"})[0] == 200
     (row,) = desk.get("/api/projects/alpha/backups")[1]["removed"]
     assert row["by"] == "director" and "Zed" in row["said"][0] and row["files"] == []
-    kept = json.loads((desk.tmp / "backups/alpha/removed" / row["id"] / "production.json").read_text(encoding="utf-8"))
+    kept = read_world(desk.tmp / "backups/alpha/removed" / row["id"])
     assert "Zed" in kept["bible"]["cast"] and "Zed" not in desk.ledger()["bible"]["cast"]
 
 
@@ -5103,13 +5104,13 @@ def test_a_beat_is_changed_where_it_stands_and_the_shots_keep_their_beats(pdesk)
     text = "## Beats\n1. A lamp.\n2. A knock. [added]\n3. A dog.\n4. Morning.\n\nCount: 4 beats\n"
     ok(d, {"op": "text.new", "scope": "s01", "kind": "beats", "text": text})
     path = d.projects / "beta/production.json"
-    ledger = json.loads(path.read_text(encoding="utf-8"))
+    ledger = read_world(path)
     shots = next(sc for sc in ledger["scenes"] if sc["id"] == "s01")["shots"]
     for sh, beats in zip(shots, ("1-2", "3-4")):
         sh["beats"] = beats
     path.write_text(json.dumps(ledger), encoding="utf-8")
     scene = lambda: d.get("/api/projects/beta/storyboard")[1]["scenes"][0]
-    spans = lambda: [x.get("beats") for x in next(sc for sc in json.loads(path.read_text(encoding="utf-8"))["scenes"] if sc["id"] == "s01")["shots"]][:2]
+    spans = lambda: [x.get("beats") for x in next(sc for sc in read_world(path)["scenes"] if sc["id"] == "s01")["shots"]][:2]
     was = scene()
     assert [x["added"] for x in was["beats"]] == [None, 3, None, None]
     beats = was["rungs"]["beats"]
@@ -5131,12 +5132,12 @@ def test_only_a_line_under_beats_is_a_beat_and_a_shot_left_with_none_shows_none(
             "## Open questions\n1. Who knocks?\n2. Which dog?\n")
     ok(d, {"op": "text.new", "scope": "s01", "kind": "beats", "text": text})
     path = d.projects / "beta/production.json"
-    ledger = json.loads(path.read_text(encoding="utf-8"))
+    ledger = read_world(path)
     for sh, beats in zip(next(sc for sc in ledger["scenes"] if sc["id"] == "s01")["shots"], ("2", "3")):
         sh["beats"] = beats
     path.write_text(json.dumps(ledger), encoding="utf-8")
     scene = lambda: d.get("/api/projects/beta/storyboard")[1]["scenes"][0]
-    spans = lambda: [x.get("beats") for x in next(sc for sc in json.loads(path.read_text(encoding="utf-8"))["scenes"] if sc["id"] == "s01")["shots"]][:2]
+    spans = lambda: [x.get("beats") for x in next(sc for sc in read_world(path)["scenes"] if sc["id"] == "s01")["shots"]][:2]
 
     def strike(line):
         b = scene()["rungs"]["beats"]

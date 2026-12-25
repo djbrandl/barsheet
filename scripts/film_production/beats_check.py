@@ -462,11 +462,19 @@ def plan_start(beats_text: str, track: str) -> str:
             f"## Runtime\nTotal: {total} s | Beats: {len(beats.beats)} | Per beat: {total / len(beats.beats):.2f} s\n")
 
 
+def words(path) -> str:
+    """The text of a plan or a beats file, with the names of the characters and places it speaks of (core/idents.py)."""
+    if (up := str(Path(__file__).resolve().parents[1])) not in sys.path:
+        sys.path.append(up)
+    from film_production.core import idents
+    return idents.read(path)
+
+
 def _read(path: str) -> str | None:
     try:
         if path == "-":
             return sys.stdin.buffer.read().decode("utf-8-sig")
-        return Path(path).read_text(encoding="utf-8-sig")
+        return words(path)
     except OSError as e:
         print(f"cannot read {path}: {e.strerror}", file=sys.stderr)
         return None

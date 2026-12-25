@@ -81,6 +81,19 @@ def holds(sc: dict, jb: dict, shot_id: str) -> bool:
 
 
 # --------------------------------------------------------------------------- picked
+def notes_of(jb: dict, v: str, path: str, sha1: str) -> list[dict]:
+    """What the takes of a run that were sent this version of its prompt note that they were made with."""
+    return [m for t in jb["takes"] if (m := t.get("made_with")) and (p := m.get("prompt") or {}).get("sha1") == sha1
+            and p.get("v") in (None, v, path)]
+
+
+def note_of(data: dict, take: str) -> dict:
+    """What the take "<run>/<n>" notes that it was made with."""
+    jid, _, n = take.partition("/")
+    row = next((t for sc in data["scenes"] for jb in sc["jobs"] if jb["id"] == jid for t in [take_of(jb, n)] if t), {})
+    return row.get("made_with") or {}
+
+
 def is_picked(t: dict) -> bool:
     return t.get("verdict") == PICKED
 

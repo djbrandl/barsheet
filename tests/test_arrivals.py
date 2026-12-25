@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from world_file import read_world  # noqa: E402
 from test_film_desk import desk  # noqa: F401  (a fixture)
 from test_film_desk_runs import TOOLS, until, runs, rw, touch  # noqa: F401
 from film_production import fp
@@ -49,7 +50,7 @@ def w(rw, monkeypatch):  # noqa: F811
 
     rw.do, rw.take, rw.look = do, take, look
     rw.on = lambda: do("film", "set", "f01", "--review-arrivals", "on")
-    rw.data = lambda: json.loads((rw.p / "production.json").read_text(encoding="utf-8"))
+    rw.data = lambda: read_world(rw.p)
     rw.items = lambda: [r["item"] for r in rw.data().get("reports") or []]
     return rw
 

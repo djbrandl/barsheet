@@ -1,5 +1,19 @@
 # Ledger: schema, kinds, migrations
 
+## Names by id: schema v6 (`film_production/v6`, since 2026-12-25)
+A character or a place is named once, in `names`, and everything else says its id. Everything below is v5 as every tool reads it, with the names in it; only the file differs.
+```json
+{"schema": "film_production/v6",
+ "names": {"c01": {"name": "Vera Quill", "first": "Tailor", "was": ["Tailor"]}, "p01": {"name": "the shop", "first": "the shop"}},
+ "bible": {"cast": {"{{c01}}": {}}}}
+```
+- `c..` is a character, `p..` a place. An id is never given again. `first` never changes: what is compared or filed by a name (`fp affected`, a conversation) uses it, so another name puts nothing out of date. `was` holds the earlier names.
+- **The mark** is `{{c01}}`, in the ledger and in the words of every idea, script, beats, plan and prompt. `|upper`, `|title`, `|first` say how the name was written there. A word that may be anyone ("a tailor") is no mark; nor is a name that is an ordinary word too where any word has a capital ("Will you come?"), nor one that a character and a place share.
+- Before a rename, what was typed before the character was added is held by its id too; no word changes.
+- `core/idents.py` is the one place that reads and writes marks. Read a ledger with `Ledger(...).load()`, a text with `files.text` or `idents.read`: never the file by itself. What is sent holds names; a mark that nobody has is refused.
+- A checksum of a text is of its file, marks and all, so another name leaves it as it is. A take keeps the names its prompt was sent with (`made_with.names`), and its prompt is shown in those. A prompt version whose file was rewritten with marks keeps `held_from`: `{sha1 before: {sha1, names, parts}}` (`parts`: the words before, where they held marks already), by which a request sent before finds it.
+- A v5 world works as plain words until it is converted, once: by the desk when it starts, by `fp names <p> --convert`, or by its first rename. Every file that is rewritten is first copied to `backups/<p>/before_names/`. It waits while a run is going. One that was cut off is put back and done again at the next start.
+
 ## Schema v5 (`film_production/v5`, since 2026-12-21; v4 on 2026-12-20, v3 `stills` 2026-11-02, v2 2026-11-01)
 The v3 core below, plus the v4 fields, plus the v5 fields after them.
 ```json
@@ -173,6 +187,7 @@ Every older ledger is migrated in memory on every load, chained (v1 -> v2 -> v3 
 commands (`status`, `next`, `verify`, `board`, `handoff`, `affected`, `ready`, `package`, the `list` ops) never write
 it; the first write saves it as v5 and logs one line per step. Versions, verdicts, notes, takes, costs, log and paths
 never change.
+- **v5 -> v6** is no migration on load: `fp names <p> --convert` does it once ("Names by id", above).
 - **v4 -> v5**: one film `f01` titled as the project (`order` 1, `target_length_s` the format's, `about` ""), holding
   every scene (`film: f01`); the project's `story` and `script` slots move into it (`song` stays); a world
   `gates.finish` becomes its `finish`; `films_seq` 1, `locks []`. Log: `migrate film_production/v4 ->

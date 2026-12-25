@@ -9,6 +9,7 @@ import time
 
 import pytest
 
+from world_file import read_world  # noqa: E402
 from test_film_desk import touch
 from test_gemini_turn import END, INIT, SAME, desk, said, step, thread  # noqa: F401  (desk is a fixture)
 
@@ -371,7 +372,7 @@ def test_a_flag_on_a_cast_member_that_is_gone_goes_to_the_world(desk):
     check(desk)
     last = view(desk)["last"]
     path = desk.projects / "alpha/production.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = read_world(path)
     data["bible"]["cast"].pop(last["rows"][0]["a"]["item"][5:])
     path.write_text(json.dumps(data), encoding="utf-8")
     assert flag(desk, at=last["at"], n=1)[0] == 200

@@ -18,6 +18,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
+from world_file import read_world  # noqa: E402
 from film_production import gemini_tool, review_run  # noqa: E402
 
 AGY = r'''import json, os, sys, time
@@ -612,7 +613,7 @@ def test_registration_through_the_real_fp(env, capsys, monkeypatch):
     monkeypatch.delenv("FILM_FP")  # the real fp.py writes the report entry into the temp ledger
     code, out = run(env, "take:j_a/1", "--go", "--model", "gemini-3-pro", capsys=capsys)
     assert code == 0, out
-    [rep] = json.loads((env.p / "production.json").read_text(encoding="utf-8"))["reports"]
+    [rep] = read_world(env.p)["reports"]
     assert (rep["item"], rep["by"], rep["model"], rep["of"]) == ("take:j_a/1", "gemini", "gemini-3-pro",
                                                                  "jobs/j_a/take_1.mp4")
     assert rep["path"] == "reviews/" + reports(env)[0].name
@@ -892,7 +893,7 @@ def test_what_a_killed_review_left_is_removed_at_the_next_start_and_a_going_ones
 
 
 def test_a_prompt_file_changed_since_it_was_registered_is_not_in_an_arrivals_request(env, capsys):
-    d = json.loads((env.p / "production.json").read_text(encoding="utf-8"))
+    d = read_world(env.p)
     job = d["scenes"][0]["jobs"][0]
     f = env.p / job["prompt"]["versions"][-1]["path"]
     for t in job["takes"]:

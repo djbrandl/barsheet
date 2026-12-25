@@ -43,7 +43,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import base, files as files_, paid, requests_store as store, sends  # noqa: E402
+from film_production.core import base, files as files_, idents, paid, requests_store as store, sends  # noqa: E402
 from film_production.core.sends import KINDS, MB, ROUTES, NoAnswer, NotMade  # noqa: E402
 KNOWN_INPUTS = {"prompt_file", "duration", "resolution", "aspect_ratio", "reference_images", "reference_videos",
                 "reference_audios", "keep_original_sound", "generate_audio", "draft"}
@@ -81,14 +81,16 @@ def load(job_dir):
     inp = job["inputs"]
     try:
         named = job_files(job_dir, inp)
-        words = files_.words(named["prompt"])
+        raw = files_.stored(named["prompt"])  # its sha1 is what the ledger knows the prompt by; who it names is told as they are called now
     except files_.Outside:
         sys.exit("NOT READY: the prompt that job.json names lies outside this world. Nothing was read or sent.")
     except files_.NotAPath as e:
         sys.exit(f"NOT READY: {e}. Nothing was read or sent.")
-    prompt = words.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").strip()
+    prompt = idents.spelled(raw, base.world_of(job_dir)).decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if idents.left_open(prompt):
+        sys.exit(f"NOT READY: the prompt speaks of somebody this world does not know ({idents.left_open(prompt)}). Nothing was sent.")
     media = {k: [x.file for name, x in named.items() if name.startswith(k + " ")] for k in KINDS}
-    return job, inp, prompt, media, {"prompt": hashlib.sha1(words).hexdigest()}
+    return job, inp, prompt, media, {"prompt": hashlib.sha1(raw).hexdigest()}
 
 
 def private_copy(media, folder, read):

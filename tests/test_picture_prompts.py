@@ -10,6 +10,7 @@ import zipfile
 
 import pytest
 
+from world_file import read_world  # noqa: E402
 from test_looks import REPO, add_picture, home, look, patch, row  # noqa: F401  (home is a fixture; it sets the paths)
 from film_production import fp, krea_prompt as kp  # noqa: E402
 from standin_comfy import recipe  # noqa: E402
@@ -278,7 +279,7 @@ def test_one_press_lays_out_the_words_and_the_references(hand):
 def test_only_pictures_go_along_and_a_turn_gets_the_worlds_own(hand, tmp_path, monkeypatch, name, data, director, turn):
     d, p, away = hand, hand.projects / "beta", tmp_path / "away" / name
     touch(away, data)
-    led = json.loads((p / fp.LEDGER).read_text(encoding="utf-8"))
+    led = read_world(p)
     led["bible"]["cast"]["Mara"]["sheet"] = away.as_posix()
     if not director:
         led["bible"]["locations"]["Mill"]["plate"] = away.as_posix()

@@ -35,5 +35,5 @@ def test_a_take_says_what_it_was_made_with_or_nothing():
     assert server.made_with_view({"n": 1}) is None
     t = {"n": 2, "target": "h3", "grade": "draft", "made_with": {"prompt": {"v": "v3", "sha1": "a"}, "duration_s": 12,
          "refs": [{"id": "r001", "role": "character", "sha1": "b", "path": "x.png"}], "shots": [{"id": "s01_sh010"}]}}
-    assert server.made_with_view(t) == {"prompt": "v3", "duration_s": 12, "target": "h3", "grade": "draft", "by_hand": False, "own": False,
+    assert server.made_with_view(t) == {"then": False, "prompt": "v3", "duration_s": 12, "target": "h3", "grade": "draft", "by_hand": False, "own": False,
                                         "refs": [{"id": "r001", "role": "character", "sha1": "b"}], "shots": ["s01_sh010"]}

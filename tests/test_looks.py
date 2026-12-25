@@ -12,6 +12,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
+from world_file import read_world  # noqa: E402
 from film_production import fp, looks  # noqa: E402
 from standin_comfy import BUILD, BUILDS, GRAIN, INK, ZOOM, recipe, workspace  # noqa: E402
 from test_film_desk import fields, ok, pdesk, refused, touch  # noqa: E402,F401  (pdesk is a fixture)
@@ -19,7 +20,7 @@ from test_film_desk import fields, ok, pdesk, refused, touch  # noqa: E402,F401 
 
 def patch(d, rid, **fields) -> None:
     path = d.projects / "beta" / fp.LEDGER
-    led = json.loads(path.read_text(encoding="utf-8"))
+    led = read_world(path)
     next(e for e in led["library"] if e["id"] == rid).update(fields)
     path.write_text(json.dumps(led), encoding="utf-8")
 

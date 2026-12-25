@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from world_file import read_world  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -50,7 +51,7 @@ def w(tmp_path, monkeypatch, capsys):
 
         @property
         def data(self):
-            return json.loads((p / "production.json").read_text(encoding="utf-8"))
+            return read_world(p)
 
         def edit(self, change):
             led = self.data

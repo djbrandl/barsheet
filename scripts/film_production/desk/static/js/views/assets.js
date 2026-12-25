@@ -21,7 +21,7 @@ import { sourceLine } from "../sources.js";
 import { makeMissing, makeWanted, newLooks, missingWords, ownWords, handOwn, madeWith, madeFor, choices, openNewLook } from "../making.js";
 import { linesPart } from "./lines.js";
 import { queueButton } from "./queue.js";
-import { setBar, note, undoButton } from "../bar.js";
+import { setBar, note, undoButton, afterSave, carryNote } from "../bar.js";
 import { removeItem, copyItem, lockItem } from "../things.js";
 import { redraw, props, whoKey, nameHead, plainHead, links, chip, refList, columns } from "../thing.js";
 import { ref, isIn, stateWords, stateSays } from "../kinds.js";
@@ -879,13 +879,14 @@ function choiceOf(L) {
   const item = String(named ? named[1] : L.ctx.item || "").replace(/^wanted:/, "");
   const cut = item.indexOf(":");
   const [kind, id] = cut < 0 ? [item, ""] : [item.slice(0, cut), item.slice(cut + 1)];
-  const person = (list, k) => { const x = arr(list).find((y) => y.name === id); return x ? { kind: k, x, item } : null; };
+  const called = (list) => arr(list).find((y) => y.name === id) || arr(list).find((y) => y.id && y.id === L.who) || arr(list).find((y) => arr(y.was).includes(id)); // by its name, by who was open here, or by an earlier name
+  const person = (list, k) => { const x = called(list); return x ? { kind: k, x, item, moved: x.name !== id } : null; };
   const first = () => (arr(a.cast)[0] ? { kind: "cast", x: a.cast[0], item } : arr(a.places)[0] ? { kind: "location", x: a.places[0], item } : { kind: "none", item });
   switch (kind) {
     case "cast": return person(a.cast, "cast") || first();
     case "place":
     case "location": return person(a.places, "location") || first();
-    case "voice": return { kind: "voice", name: id, item };
+    case "voice": { const x = called(a.voices); return { kind: "voice", name: x ? x.name : id, item, moved: Boolean(x) && x.name !== id }; }
     case "style": return { kind: "style", item };
     case "look": return { kind: "pictures", item };
     case "lock": return { kind: "locks", item };
@@ -991,7 +992,7 @@ function personView(kind, x) {
     ...(kind === "cast" ? [row("height", "text"), row("colour", "text", { placeholder: "In a guide, like red" })] : [])];
   const fixed = [...arr(x.locks).map((id) => { const k = arr(a.locks).find((y) => y.id === id); return [k ? k.title || LOCK_WORDS[k.kind] || k.kind : id, () => openLockForm(formCtx(), id), k ? k.text : ""]; }),
     [act("add"), () => openLockForm(formCtx(), null, { kind: kind === "cast" ? "behaviour" : "light", owner: x.name }), "Exact words that every prompt it is in should carry"]];
-  return [left, h("div", {}, plainHead(x.name, `${kind}:${x.name}`),
+  return [left, h("div", {}, nameHead(live.ctx, keyOf(kind, x), (to) => ({ op: `${kind}.rename`, name: x.name, to }), null, x.name),
     links([LINKS.cast.shot, refList(u.shots.map((s) => `shot:${s.id}`), (k) => `${href("storyboard", (known(k) || {}).scene)}/${encodeURIComponent(k.slice(5))}`), "no shot yet"],
       [LINKS.cast.job, refList(u.jobs.map((j) => `job:${j.id}`), (k) => href("shoot", k.slice(4)))],
       [LINKS.cast.take, refList(u.takes.map((t) => `take:${t.job}/${t.n}`), (k) => href("shoot", k.slice(5).split("/")[0]) + `/${k.split("/").pop()}`)],
@@ -1000,7 +1001,34 @@ function personView(kind, x) {
     props(live.ctx, keyOf(kind, x), [...props_, { key: "locks", label: "Fixed words", node: h("div", { class: "row wrap props-say" }, fixed.map(chip)) },
       kind === "cast" ? { key: "voice", label: "Voice", node: h("div", { class: "row wrap props-say" }, chip([voiceWords(x), href("assets", `voice:${x.name}`)])) } : null]),
     whoKey(props_.some((r) => r.by === "ai")),
+    leftWords(kind, x),
     sourceLine(x, a.library, live.project))];
+}
+
+/** "Script", "Shot plan, Scene 1. The Fitting": where a mention stands. */
+function standsIn(m) {
+  const scene = /^rung:([^/]+)/.exec(m.item);
+  const at = scene ? titleOf(`scene:${scene[1]}`) : m.item.startsWith("film:") ? "" : placed(m.item);
+  return [KINDS[m.what] && KINDS[m.what].word, at].filter(Boolean).join(", ");
+}
+
+const sortMessage = (kind, x) => `${x.name} was called ${arr(x.was).join(", then ")}. See where that word still stands as a plain word (fp ${kind} mentions "${x.name}"), decide for each place from what the sentence says whether it is ${x.name} or anyone, and settle those that are ${x.name} (fp ${kind} settle "${x.name}" ID,ID,...). Leave the rest as they are, change no other word, and tell me how many you settled and which you were unsure of.`;
+
+/** Where the word of an earlier name still stands as a plain word, each with the press that says it is this one. */
+function leftWords(kind, x) {
+  const its = arr(x.mentions);
+  if (!its.length) return null;
+  const words = [...new Set(its.map((m) => m.word.toLowerCase()))];
+  return h("details", { class: "fold-p" }, h("summary", {}, `${words.map((w) => `“${w}”`).join(" and ")} is still written in ${its.length} ${its.length === 1 ? "place" : "places"}`),
+    h("p", { class: "small muted" }, `There it may be anyone, so it was left as it is. Press the ones that are ${x.name}.`),
+    its.length > 3 ? h("p", {}, button(act("ask", "Have Claude sort them"), { small: true, title: `Claude reads each place and says ${x.name} where it is ${x.name}`, onClick: () => live.ctx.discuss(keyOf(kind, x), x.name, { mode: "do", send: true, text: sortMessage(kind, x) }) })) : null,
+    its.map((m) => h("div", { class: "left-word" }, h("p", {}, m.line, h("br"), h("span", { class: "muted small" }, standsIn(m))),
+      button(act("use", `This is ${x.name}`), { small: true, onClick: async () => {
+        const res = await attempt(() => api.set(live.project, { op: `${kind}.settle`, name: x.name, at: m.id }));
+        if (!res) return;
+        afterSave(live.ctx, res, `It says ${x.name} now.`);
+        if (live.ctx.refreshAll) await live.ctx.refreshAll();
+      } }))));
 }
 
 const voiceWords = (x) => { const v = arr(live.data.assets.voices).find((y) => y.name === x.name); return !v ? "None yet" : v.voice_name || (v.voice && v.voice.exists ? "Its own clip" : v.voice_id ? "Chosen" : "None yet"); };
@@ -1219,6 +1247,12 @@ function render(force) {
   const d = L.data;
   const now = choiceOf(L);
   L.now = now;
+  const is = now.x || (now.kind === "voice" && arr(d.assets.voices).find((v) => v.name === now.name)) || null;
+  L.who = is && is.id;
+  if (now.moved) { // it has another name since: the address says it too
+    carryNote(); // the Undo of the new name stays
+    location.replace(href("assets", `${now.item.slice(0, now.item.indexOf(":"))}:${is.name}`));
+  }
   L.seen = (L.seen || 0) + (force ? 1 : 0);
   const key = now.x ? keyOf(now.kind, now.x) : now.kind === "library" ? `library:${now.e.id}` : now.kind === "voice" ? `voice:${now.name}` : now.kind;
   const words = now.x ? now.x.name : now.kind === "library" ? nameOf(`library:${now.e.id}`) : now.kind === "voice" ? `${now.name}'s voice` : WIDE_NAME[now.kind];
