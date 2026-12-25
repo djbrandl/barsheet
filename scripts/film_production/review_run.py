@@ -756,9 +756,9 @@ def shot_line(sh: dict, here: tuple[float, float] | None = None) -> str:
             parts.append(f"{label} {sh[k]}")
     if sh.get("cast"):
         parts.append("cast " + ", ".join(sh["cast"]))
-    for k in ("action", "intent"):
+    for k in ("action", *fp.model.ACTING, "intent"):
         if sh.get(k):
-            parts.append(f"{k} {q(sh[k])}")
+            parts.append(f"{fp.kinds.label('shot', k).lower() if k in fp.model.ACTING else k} {q(sh[k])}")
     return f"- {sh['id']}: " + "; ".join(parts)
 
 

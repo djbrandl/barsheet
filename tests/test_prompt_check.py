@@ -8,9 +8,10 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts" / "film_production"))
+sys.path[:0] = [str(ROOT / "scripts" / "film_production"), str(ROOT / "scripts")]
 sys.path.insert(0, str(ROOT / "tests"))
 import prompt_lint as pl  # noqa: E402
+from film_production.core import pace  # noqa: E402
 from test_targets import CHAIN_TEXT, add_chain, add_job, comp, fp, load, proj, save, targets, touch  # noqa: E402,F401
 
 GOOD_H3 = """integrated_multimodal_description: [Shot 1] A woman in a red wool coat, short black hair, stands at a tiled
@@ -143,6 +144,23 @@ def test_a_law_that_is_a_word_list_says_so():
     rows = {r["id"]: r for r in pl.laws(GOOD_H3, "h3", 5)}
     assert all(r["state"] in ("ok", "other") for r in rows.values())
     assert {k for k, r in rows.items() if r["listed"]} == {"buzzwords", "seen", "camera", "dead-time", "describe", "moves", "positive"}
+
+
+def test_a_pause_the_shot_asks_for_is_let_through_up_to_its_length():
+    still = change("she pours the water into a white cup.", "she stands still for 1.5 seconds, then pours into a white cup.")
+    assert "dead-time" in broken(still) and "Pause" in broken(still)["dead-time"][0][1]
+    assert "dead-time" not in broken(still, pauses=[1.5, 0])
+    assert "2" not in broken(still, pauses=[1, 0])["dead-time"][0][1] and "1 s at most" in broken(still, pauses=[1, 0])["dead-time"][0][1]
+    assert "dead-time" in broken(still, pauses=[0, 1.5])                                 # it is another shot's
+    assert "dead-time" not in broken(still, pauses=[1.5])                                # one text for shots it does not divide
+    assert "dead-time" in broken(change("she pours the water into a white cup", "she stands still"), pauses=[1.5, 0])  # with no length
+
+
+@pytest.mark.parametrize("text, s", [("1.5 s after the clasp shuts", 1.5), ("half a second", 0.5), ("a half second", 0.5), ("two seconds, then", 2),
+                                     ("one and a half seconds", 1.5), ("a full second", 1), ("a 2-second hold", 2), ("0,8 sec", 0.8), (".5s", 0.5),
+                                     ("At 00:03.500, cut", None), ("the 2 sisters", None), ("after the second knock", None), ("", None), (None, None)])
+def test_a_length_is_read_from_words(text, s):
+    assert pace.seconds(text) == s
 
 
 def test_the_edges_that_are_allowed():

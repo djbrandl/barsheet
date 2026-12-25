@@ -12,7 +12,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 
-from . import idents, kinds
+from . import idents, kinds, pace
 from .paid import PAID
 
 HAND, AI = "hand", "ai"
@@ -110,8 +110,12 @@ def told_by(L) -> dict:
 
 
 # ----------------------------------------------------------------------------- what a plan says of its scene and shots
+PLAYED_AS = {"want": "want", "changes": "turn", "reaction": "reaction", "pause": "pause", "because": "why"}  # a shot note's own parts, after its action
+PLAYED = re.compile(r"\b(Want|Changes|Reaction|Pause|Because):")
+
+
 def of_plan(text: str) -> tuple[dict, dict]:
-    """(the scene's own words, {sh010: {"action", "why", "staging", "names", "keyframe_candidate"}}) from a plan's header, shot
+    """(the scene's own words, {sh010: {"action", "want", "turn", "reaction", "pause", "why", "staging", "names", "keyframe_candidate"}}) from a plan's header, shot
     notes and floor plan."""
     head, section, scene, shots, last = True, "", {}, {}, None
     for line in text.splitlines():
@@ -132,8 +136,11 @@ def of_plan(text: str) -> tuple[dict, dict]:
         elif section == "floor plan" and (m := STAGED.match(line)):
             shots.setdefault(m[1], {})["staging"] = ADDED.sub("", m[2]).strip()
     for x in shots.values():
-        action, _, why = ADDED.sub("", x.pop("said", "")).partition("Because:")
-        x.update({k: v.strip() for k, v in (("action", action), ("why", why)) if v.strip()})
+        said = ADDED.sub("", x.pop("said", ""))
+        marks = [m for m in PLAYED.finditer(said) if re.search(r'(?:^|[.!?]["\u201d)]*)\s*$', said[:m.start()])]
+        ends = [m.start() for m in marks[1:]] + [len(said)]
+        parts = [("action", said[:marks[0].start()] if marks else said), *((PLAYED_AS[m[1].lower()], said[m.end():end]) for m, end in zip(marks, ends))]
+        x.update({k: v.strip() for k, v in parts if v.strip()})
     return scene, shots
 
 
@@ -322,12 +329,15 @@ class Place(Character):
     PROPS = kinds.props("location", ("about", True))
 
 
+ACTING = ("want", "turn", "reaction", "pause")  # how a shot is played, beside its action
+
+
 class Shot(Thing):
     CALLED = ("name",)
     # in the order the briefs' marks were made with: another order would leave every prompt behind
     PROPS = kinds.props("shot", ("name", True), ("size", True), ("lens", False), ("height", False), ("angle", False), ("move", True), ("staging", False),
                         ("location", True), ("cast", True), ("action", True), ("intent", False), ("why", False), ("cut_out", False), ("range_s", False),
-                        ("beats", False))
+                        ("beats", False), *((k, False) for k in ACTING))
 
     def __init__(self, world: World, row: dict, path: tuple, scene: "Scene"):
         super().__init__(world, row, path)
@@ -539,7 +549,11 @@ class Job(Thing):
             + (f" ({contract})" if contract else "") + ", from this brief alone. The performance, "
             "the light and the wording are yours; these must be in it:",
             "- every shot, in this order, each at its own time;", "- every picture by its label, and what it is for;",
-            "- every spoken word, exactly;", "- the art style's words, whole, when there is one, and every locked text.",
+            "- every spoken word, exactly;",
+            *(["- what each shot says of its acting (want, what changes, reaction), as what the face, eyes, hands and body do and when, never as a feeling;"]
+              if any(s.words(k) for s in self.shots for k in ACTING[:3]) else []),
+            *(["- every pause, at its place and with its length in seconds: what stops, and the one small thing that still moves;"]
+              if any(s.words("pause") for s in self.shots) else []), "- the art style's words, whole, when there is one, and every locked text.",
             f"Register it: fp art {self.L.cli} {self.id} prompt add -. It is then held against this brief, and what it leaves out is said.", ""])
 
     def unsaid(self, text: str | None) -> list[str]:
@@ -555,6 +569,9 @@ class Job(Thing):
                 if not (re.search(rf"\bshot\s*{i}\b", said) or s.short in said or any(c in said for c in clock)
                         or any(abs(at - t) < 0.06 for t in timed if at is not None)):
                     out.append(f"shot {s.short}")
+        still = [s for s in shots if s.words("pause")]
+        if still and not pace.STILL.search(text):
+            out += [f"the pause of shot {s.short}" for s in still]
         out += [f"the words \"{x}\"" for s in shots for x in s.says() if flat(x).strip(" .!?,") not in said]
         words = str((self.scene.style or {}).get("words") or "")
         if words.strip() and flat(words).strip(" .") not in said:

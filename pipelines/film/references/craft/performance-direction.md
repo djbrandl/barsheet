@@ -6,6 +6,22 @@ Used for the hand-off sheet's Performance lines (Assets: the blockout) and the p
 
 Play the moment through first: where do the eyes go, what do the hands do, where does the breath fall. Then write down exactly that. Never paste script dialogue straight into a prompt: a script says how people feel, and the model needs what their faces and bodies do.
 
+## Four answers for each shot
+
+A shot keeps these beside its action (`fp shot <p> <sid> set <shot> --want --turn --reaction --pause`; on the desk, "How it is played"). The prompt is written from them. Fill in the ones the moment has; an insert of a hand on a clasp may have none.
+
+| Field | Answers | Strong | Weak |
+|---|---|---|---|
+| Want | What is this person trying to get, from whom, right now? | "To be asked to stay, without asking" | "She is sad" |
+| What changes | At which instant is it no longer the same, and what shows it? | "When the clasp shuts, her smile goes and her eyes drop to it" | "The mood shifts" |
+| Reaction | Who takes it in, and what does their face do, before they answer? | "He hears it before he looks: his hands stop on the tape" | "He reacts" |
+| Pause | Where does everything stop, and for how many seconds? | "1.5 s after the clasp shuts; only her breath moves" | "A dramatic pause" |
+
+- A shot where nothing changes is a shot to cut, or to join to its neighbour.
+- A reaction needs time to be seen: about a second on a face after the thing it reacts to. With less, give it the shot after.
+- **A pause is chosen, and has a length.** It belongs right before or right after what changes, never at the end of a shot because the action ran out. One a scene is strong, three are slow. Its seconds come out of the shot's length: when they do not fit, the shot gets longer or the pause goes.
+- In the prompt a pause is written with its seconds, what stops, and the one small thing that still moves: "For 1.5 seconds neither moves; her breath lifts the collar." Stillness with no length, and stillness the shot did not ask for, is still dead time.
+
 ## Notes that land
 
 1. **The body, not the emotion.** "Skeptical" gives a cartoon. "Brow knitted, eyes narrowed, lips slightly parted as if about to speak" gives a person.
@@ -14,14 +30,14 @@ Play the moment through first: where do the eyes go, what do the hands do, where
 4. **Name the opposite you do not want.** "Stating the obvious, not smug." The model overshoots, so fence it on both sides.
 5. **One notch at a time.** "One degree softer, not soft." A big correction swings to the other extreme.
 6. **The character's condition:** tired, sick, injured, drunk, cold. It changes how they move and how loud they are.
-7. **Nobody freezes.** Everyone has business between lines: writing, adjusting a sleeve, turning a page, a blink, a small shift of the head.
+7. **Nobody freezes by accident.** Outside a pause that the shot asks for, everyone has business between lines: writing, adjusting a sleeve, turning a page, a blink, a small shift of the head.
 8. **Direct the listener.** The reaction is often the moment: eyes lifting before an answer, searching the other face, looking up only after being prodded. Say what the listener does while the other speaks.
 9. **Cut repeated tics.** If a character looks into the distance twice in one scene, take it out of the prompt.
 10. **State the register of realism** for a creature: restrained, natural, understated; a real animal's behaviour as in wildlife footage; the face stays a wild animal's from first frame to last.
 
 ## Always alive
 
-- Say outright that no part of the subject is ever still, and list the small motions: breath, nostrils, ears or whiskers, throat, jaw, hair or fur, blinks, hands.
+- Say outright that no part of the subject is ever still (in a pause: name the one part that is not), and list the small motions: breath, nostrils, ears or whiskers, throat, jaw, hair or fur, blinks, hands.
 - After the main beat, write what the subject keeps doing until the last frame.
 - Repeat it in the closing lock: the model lets a subject go dead once its action is over.
 

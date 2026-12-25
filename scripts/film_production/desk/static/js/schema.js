@@ -998,6 +998,22 @@ export const FIELDS = {
    "label": "Action",
    "help": "What happens, and how it is played"
   },
+  "want": {
+   "label": "Want",
+   "help": "What they are after in this moment"
+  },
+  "turn": {
+   "label": "What changes",
+   "help": "The instant it shifts, and what shows it"
+  },
+  "reaction": {
+   "label": "Reaction",
+   "help": "Who takes it in, and what their face does"
+  },
+  "pause": {
+   "label": "Pause",
+   "help": "A stillness on purpose: where, and how many seconds"
+  },
   "intent": {
    "label": "Why this framing",
    "help": "Why the camera sees it this way"

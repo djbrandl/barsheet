@@ -3421,7 +3421,7 @@ def _text_versions(a, kind_type: str, obj: dict, kind: str) -> dict:
 # keys of the ledger that hold words, names or ids: a lone word under one of them (a flag on the item `story`, a film
 # titled Story) is not the folder of that name. Under any other key it is taken for a folder, so a file is kept rather
 # than deleted. A string with a slash, or one that is the file itself, is a path under every key.
-WORD_KEYS = {"blocking", "driver", "duration_s", "lens", "range_s", "staging", "tone", "value", "about", "action", "added", "angle", "background", "beat", "beats", "by", "cast", "cause", "colour", "cut_out",
+WORD_KEYS = {*model.ACTING, "blocking", "driver", "duration_s", "lens", "range_s", "staging", "tone", "value", "about", "action", "added", "angle", "background", "beat", "beats", "by", "cast", "cause", "colour", "cut_out",
              "film", "grade", "height", "id", "injuries", "injuries_why", "intent", "item", "kind", "label", "location",
              "locations", "mode", "model", "move", "name", "note", "owner", "project", "prompt", "props", "props_why",
              "purpose", "role", "route", "said", "scene_props",
@@ -3859,7 +3859,7 @@ def cmd_shot(a):
         shot["range_s"] = [num(lo), num(hi)]
         changed.append("range")
     check_hand(L, a, shot, "shot " + a.shot_id, [k for k in model.Shot.keys() if getattr(a, "range" if k == "range_s" else k, None) is not None])
-    for key in ("name", "beat", "beats", "size", "angle", "height", "move", "location", "action", "intent", "why", "staging", "cut_out"):
+    for key in ("name", "beat", "beats", "size", "angle", "height", "move", "location", "action", "intent", "why", "staging", "cut_out", *model.ACTING):
         if getattr(a, key) is not None:
             shot[key] = getattr(a, key) or None  # "" clears the field
             changed.append(key)
@@ -9102,6 +9102,10 @@ def build_parser() -> Parser:
         s.add_argument(flag)
     s.add_argument("--why", help="why this shot: what it is for in the scene")
     s.add_argument("--staging", help="where the camera stands")
+    s.add_argument("--want", help="its acting: what they are after in this moment")
+    s.add_argument("--turn", help="its acting: what changes, at which instant, and what shows it")
+    s.add_argument("--reaction", help="its acting: who takes it in, and what their face does")
+    s.add_argument("--pause", help="its acting: a stillness on purpose, where it falls and how many seconds, like \"1.5 s after the door shuts\"")
     asked_flag(s)
     s.add_argument("--lens", type=finite)
     s.add_argument("--keyframe", nargs="?", const="on", choices=["on", "off"])

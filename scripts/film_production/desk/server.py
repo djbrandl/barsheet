@@ -1524,7 +1524,8 @@ SHOT_FIELDS = (NAME_FIELD, Arg("range", "range", "--range"), _text("beats", "--b
                _text("size", "--size"), Arg("lens", "num", "--lens", hi=2000, above=True), _text("height", "--height"),
                _text("angle", "--angle"), _text("move", "--move"), _text("intent", "--intent"),
                _text("location", "--location"), Arg("cast", "names", "--cast"), _text("action", "--action"),
-               _text("why", "--why"), _text("staging", "--staging"), _text("cut_out", "--cut-out"), Arg("keyframe", "bool", "--keyframe"))
+               _text("why", "--why"), _text("staging", "--staging"), _text("cut_out", "--cut-out"),
+               *(_text(k, f"--{k}") for k in fp.model.ACTING), Arg("keyframe", "bool", "--keyframe"))
 CAST_FIELDS = (Arg("sheet", "file", "--sheet", exts=tuple(IMAGE_EXT), clear=True),
                Arg("voice", "file", "--voice", exts=tuple(AUDIO_EXT), clear=True), _text("height", "--height", 40),
                _text("colour", "--colour", 40), _text("lora", "--lora", 300), _text("about", "--about"),
@@ -2876,7 +2877,7 @@ class App:
                 "beats": list(beats) if isinstance(beats, list) else [],
                 **{k: pick(k) for k in ("size", "lens", "height", "move", "intent", "cut_out")},
                 "location": (led or {}).get("location"), "cast": list((led or {}).get("cast") or []),
-                "action": (led or {}).get("action"), "why": (led or {}).get("why"), "staging": (led or {}).get("staging")}
+                "action": (led or {}).get("action"), **{k: (led or {}).get(k) for k in ("why", "staging", *fp.model.ACTING)}}
 
     def scene_shots(self, base: Path, sc: dict) -> tuple[list[dict], list[dict], str | None]:
         """(the scene's shots, the earlier ones, what is wrong with the plan). The scene's are the plan's and those added
@@ -4335,8 +4336,8 @@ class App:
                              "takes": [{"n": t.get("n"), "refs": [r.get("id") for r in (t.get("made_with") or {}).get("refs") or []]} for t in jb["takes"]]})
             shots = [{"id": sh["id"], **{k: sh.get(k) for k in ("range_s", "beats", "beat", "size", "lens", "height",
                                                                 "angle", "move", "intent", "location", "action",
-                                                                "cut_out", "why", "staging")},
-                      "made": who_made[sh["id"]].makers(), "told": {k: who_made[sh["id"]].words(k) for k in ("action", "why", "staging")},
+                                                                "cut_out", "why", "staging", *fp.model.ACTING)},
+                      "made": who_made[sh["id"]].makers(), "told": {k: who_made[sh["id"]].words(k) for k in ("action", "why", "staging", *fp.model.ACTING)},
                       "cast": sh.get("cast") or [], "shows": {"cast": who[sh["id"]][0], "location": who[sh["id"]][1]},
                       "keyframe": bool(sh.get("keyframe_candidate"))} for sh in sc["shots"]]
             scenes.append({"sid": sc["id"], "film": sc.get("film"), "name": sc.get("name"), "purpose": sc.get("purpose"),
@@ -5655,6 +5656,7 @@ class App:
                      ", ".join(f"{k} {q(f[k])}" for k in ("size", "lens", "height", "move") if f.get(k) is not None),
                      f"intent {q(f['intent'])}" if f.get("intent") else "",
                      f"cut {q(f['cut_out'])}" if f.get("cut_out") else "",
+                     *(f"{k} {q(f[k])}" for k in ("action", *fp.model.ACTING) if f.get(k)),
                      f"location {q(f['location'])}" if f.get("location") else "",
                      "cast " + ", ".join(q(c) for c in f["cast"]) if f["cast"] else ""]
             jb = f["job"]

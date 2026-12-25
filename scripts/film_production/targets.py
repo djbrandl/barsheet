@@ -28,7 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, guide_lint, prompt_lint  # noqa: E402
-from film_production.core import cut, files as files_, paid  # noqa: E402
+from film_production.core import cut, files as files_, pace, paid  # noqa: E402
 from film_production.core.paid import PAID  # noqa: E402
 from film_production.core.paid_model import KINDS, ROLES  # noqa: E402
 from film_production.core.sends import PROVIDERS  # noqa: E402
@@ -840,7 +840,9 @@ def prompt_check(L, job: dict, pkg: dict | None, words: str | None = None) -> di
         frames = (pkg["continuity"].get("spec") or {}).get("frames_per_scene")
         seconds = frames / H3_FPS if number(frames) else None
     known = target if target in TARGETS else None
-    rows = [{**r, "gate": False} for r in prompt_lint.laws(text, known, number(seconds), music)] + rows
+    of = {s["id"]: s for sc in L.data["scenes"] for s in sc["shots"]}
+    pauses = [pace.pause_s(of[s].get("pause")) for s in job.get("shots") or [] if s in of]
+    rows = [{**r, "gate": False} for r in prompt_lint.laws(text, known, number(seconds), music, pauses)] + rows
     return {"v": v, "rows": rows, "broken": sum(r["state"] == "broken" for r in rows), "grammar": grammar}
 
 

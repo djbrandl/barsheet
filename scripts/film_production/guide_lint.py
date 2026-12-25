@@ -169,10 +169,11 @@ def main():
     ap.add_argument("--target", choices=[m.id for m in PAID.values() if m.timed], required=True, help="the model it is for")
     for kind in KINDS:
         ap.add_argument(f"--{kind}s", type=int, default=0, help=f"how many {kind} files the job sends")
+    ap.add_argument("--pause", type=float, action="append", default=[], help="the seconds a shot holds still on purpose, 0 for none: once for each shot, in order")
     ap.add_argument("--music", action="store_true", help="a score was asked for")
     a = ap.parse_args()
     text = idents.read(a.prompt)
-    found = [*rows(a.target, text, a.images, a.videos, a.audios, a.duration, a.music), *pl.laws(text, a.target, a.duration, a.music)]
+    found = [*rows(a.target, text, a.images, a.videos, a.audios, a.duration, a.music), *pl.laws(text, a.target, a.duration, a.music, a.pause)]
     for r in found:
         print(f"  [{ {'ok': 'OK', 'broken': 'FIX'}.get(r['state'], 'READ') }] {r['law']}")
         for x in r["hits"]:

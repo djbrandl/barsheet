@@ -287,3 +287,23 @@ def test_a_run_moved_to_another_paid_model_can_start_there(desk, was, now):
     assert desk.mgr.run_view(desk.p.resolve(), L, job_of(desk.p)) == {"kind": "paid", "route": PAID[now].route, "why_not": None}
     r = desk.mgr.prepare("alpha", "j")
     assert r["ok"] and json.loads((desk.p / "jobs/j/job.json").read_text(encoding="utf-8"))["route"] == PAID[now].route, r
+
+
+def test_a_shots_acting_is_in_its_brief_and_a_pause_the_prompt_forgets_is_said(tmp_path, capsys):
+    p = build(tmp_path)
+    add_job(p, "j", clip=False, duration=5, **HW)
+    assert do(p, "shot", "s01", "add", "sh1", "--range", "0", "5", "--want", "To be asked to stay", "--turn", "Her smile goes",
+              "--reaction", "His hands stop", "--pause", "1.5 s after the clasp shuts") == 0
+    assert do(p, "job", "s01", "set", "j", "--shots", "sh1") == 0
+    capsys.readouterr()
+    assert do(p, "brief", "j") == 0
+    said = capsys.readouterr().out
+    assert all(x in said for x in ("Want: To be asked to stay", "What changes: Her smile goes", "Reaction: His hands stop", "1.5 s after the clasp shuts"))
+    assert "every pause, at its place and with its length" in said
+    job = lambda: fp.model.World(fp, fp.Ledger(str(p)).load()).job("j")
+    assert job().unsaid("0-5s: She looks up.") == ["the pause of shot sh1"]
+    assert job().unsaid("0-5s: She looks up. For 1.5 seconds neither moves.") == [] == job().unsaid("0-5s: A 1.5 second pause.")
+    rows = lambda text: {r["id"]: r["state"] for r in targets.prompt_check(fp.Ledger(str(p)).load(), job_of(p), comp(p, "j")[0], text)["rows"]}
+    assert rows("0-5s: She stands still for 1.5 seconds, then turns.")["dead-time"] == "ok"
+    assert do(p, "shot", "s01", "set", "sh1", "--pause", "") == 0
+    assert rows("0-5s: She stands still for 1.5 seconds, then turns.")["dead-time"] == "broken"

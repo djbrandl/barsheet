@@ -97,7 +97,9 @@ check prints a `WARN`, never a failure, because music videos run to the song; sa
 
 ## `## Shot notes`
 The reasoning, one entry per shot, below the table: `[sh010 | WHO, WHO] <action and positions, screen sides>. Because: <...>.
-[KEYFRAME CANDIDATE]`. Do not restate size, lens, height, move or cut here; the table owns them, and two copies drift.
+[KEYFRAME CANDIDATE]`. Between the action and the because, the acting in up to four labelled parts, each a sentence or two, only those the
+moment has: `Want: <...>. Changes: <...>. Reaction: <...>. Pause: <where, and how many seconds>.` They become fields of the shot
+(`pipelines/film/references/craft/performance-direction.md`, Four answers for each shot). A pause fits inside the shot's `dur`. Do not restate size, lens, height, move or cut here; the table owns them, and two copies drift.
 
 ## `## Ledger and checks`
 `Signature moves used:` and `Rhythm check:` (pass/fail per checklist item). The plan carries no reference-mode line: the

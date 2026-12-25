@@ -18,4 +18,5 @@
 /* ---------------------------------------------------------------- the Idea and Script steps (st-*; columns in forms.css) */
 .st-lines { display: flex; flex-direction: column; min-width: 0; }
 .st-lines > .section:last-child { margin-bottom: 0; }
-
+.st-played { margin-top: 14px; gap: 4px 12px; align-items: center; }
+.st-played > h2 { margin: 0; }

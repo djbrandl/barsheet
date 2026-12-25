@@ -28,7 +28,7 @@ NAME_MAX = 80
 NAMED = {"cast": "c", "locations": "p", "location": "p", "who": "c", "owner": "cp"}
 # the keys under which stand words of a world, in which a name is told by a mark
 WORDS = frozenset("""about action angle background beat blocking change cut_out driver injuries injuries_why intent label lessons move name note
-    prompt props props_why purpose said scene_props scene_props_why staging state_note story_note surface text time_why title tone value wardrobe
+    pause prompt props props_why purpose reaction said scene_props scene_props_why staging state_note story_note surface text time_why title tone turn value want wardrobe
     wardrobe_why why words""".split())
 WORDS_IN = frozenset(("prompt_fields",))  # every value in it is words, whatever its key
 APART = frozenset(("made_with", "held_from", "recipe", "made_by", "brief", "names"))  # what was sent, as it was sent; and what holds no words

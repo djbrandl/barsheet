@@ -150,6 +150,12 @@ function shotProps(L, sc, shot) {
     row("move", "pick", { options: MOVES }),
     { key: "length", kind: "text", value: shot.range_s ? `${num(shot.range_s[1] - shot.range_s[0])} s` : "", by: made.range_s, made: "range_s", parse: number("The length"), body: set("length"), said: "Saved. The shots after it moved along." },
   ];
+  const played = [
+    row("want", "area", { placeholder: "To be asked to stay" }),
+    row("turn", "area", { placeholder: "When the clasp shuts, her smile goes and her eyes drop to it" }),
+    row("reaction", "area", { placeholder: "He hears it before he looks: his hands stop" }),
+    row("pause", "text", { placeholder: "1.5 s after the clasp shuts" }),
+  ];
   const rest = [
     row("staging", "area"),
     row("why", "area"),
@@ -159,8 +165,17 @@ function shotProps(L, sc, shot) {
     row("angle", "text"),
   ];
   const key = `more:${shot.id}`;
-  return [props(L.ctx, item, first), whoKey([...first, ...rest].some((r) => r.by === "ai")),
+  return [props(L.ctx, item, first.slice(0, 1)), whoKey([...first, ...played, ...rest].some((r) => r.by === "ai")),
+    h("div", { class: "row wrap st-played" }, h("h2", {}, "How it is played"), button(act("write_ai", "Have Claude work it out"), { small: true, title: "Claude fills in what is empty here, from the script and the shots around it. What you wrote stays.", onClick: () => askActing(L, sc, [shot]) })),
+    props(L.ctx, item, played),
+    h("h2", {}, "In the frame"), props(L.ctx, item, first.slice(1)),
     h("details", { class: "fold-p", open: L.open.has("more"), dataset: { key }, on: { toggle: (e) => L.open[e.currentTarget.open ? "add" : "delete"]("more") } }, h("summary", {}, "More about this shot"), props(L.ctx, item, rest))];
+}
+
+/** Claude works the acting of these shots out, in the chat: what is empty is filled in, the director's own words stay. */
+function askActing(L, sc, shots) {
+  const [key, one] = shots.length === 1 ? [`shot:${shots[0].id}`, true] : [`scene:${sc.id}`, false];
+  L.ctx.discuss(key, titleOf(key), { mode: "do", send: true, text: `Work out how ${one ? "this shot is" : "the shots of this scene are"} played, by the acting guide (performance-direction.md), from the script, the beats, the lines and ${one ? "the shots around it" : "each other"}. For ${one ? "it" : `each of ${shots.map((s) => s.id).join(", ")}`} set with fp shot set: --want, what they are after in this moment; --turn, the instant something changes and what shows it; --reaction, who takes it in and what their face does; --pause, a stillness on purpose with where it falls and its seconds, only where the moment needs one and the shot has the time for it. Each in one or two plain sentences that a camera could see. Leave what I wrote. Where the acting does not fit the shot's seconds, say so and by how much; change no length and no prompt. Start nothing.` });
 }
 
 function paintShot(L, sc, shot) {

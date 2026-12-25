@@ -33,6 +33,18 @@ def shot(p, nn):
     return next(s for s in scene(p)["shots"] if s["id"].endswith(nn))
 
 
+def test_a_plans_note_gives_each_part_of_the_acting_its_own_field(world):
+    plan(world, NOTES.replace("He threads the needle, eyes narrowed. Because:", "He threads the needle. Want: to finish before she comes. Changes: the bell "
+                              "rings and his hands stop.\n  Pause: 1 s after the bell. Because:").replace("she watches him.", "she says \"Reaction: none\"."))
+    one, three = shot(world, "sh010"), shot(world, "sh030")
+    assert [one.get(k) for k in ("action", "want", "turn", "reaction", "pause", "why")] == [
+        "He threads the needle.", "to finish before she comes.", "the bell rings and his hands stop.", None, "1 s after the bell.", "we meet him by his hands."]
+    assert three["action"].endswith('she says "Reaction: none".') and not three.get("reaction")  # words in a line are not a label
+    run(world, "shot", "s09", "set", one["id"], "--pause", "")                              # taken out by hand: another plan leaves it out
+    plan(world, NOTES.replace("eyes narrowed. Because:", "eyes narrowed. Pause: 2 s. Because:"))
+    assert not shot(world, "sh010")["pause"]
+
+
 def world_of(p):
     return model.World(fp, fp.Ledger(str(p)).load())
 

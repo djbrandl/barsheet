@@ -62,7 +62,7 @@ Action line / Journeys / Cameras (one line per shot id)
 Total: <N> s | Beats: <N> | Per beat: <x.xx> s | Budget: 1.6-1.9 s per beat
 
 ## Shot notes
-[sh010 | NAME] <action, positions, screen sides>. Because: <...>. [KEYFRAME CANDIDATE]
+[sh010 | NAME] <action, positions, screen sides>. Want: <...>. Changes: <...>. Reaction: <...>. Pause: <where, seconds>. Because: <...>. [KEYFRAME CANDIDATE]
 
 ## Ledger and checks
 Signature moves used: <none | list> -> ledger
