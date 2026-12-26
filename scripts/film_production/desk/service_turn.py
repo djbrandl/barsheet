@@ -41,7 +41,7 @@ def why_not(app, c: assistants.Choice) -> str | None:
     """Why this one cannot answer on this PC, in a sentence; None when nothing is known to stand in its way."""
     if c.id == assistants.CLAUDE:
         return None if app.claude_cmd else "Claude Code was not found on this PC. Install it and sign in, then start the desk again."
-    if c.id == assistants.GEMINI:
+    if c.assistant.agy:
         return None if gemini_turn.tool(app.paid) else f"{gemini_turn.NOT_FOUND}. Install Google's Antigravity CLI and run agy login, then start the desk again."
     if why := assistants.missing(c.assistant, c.model):
         return f"{assistants.name_of(c.id)} is not set up on this PC: {why[0].lower()}{why[1:]}"
@@ -77,7 +77,7 @@ def rows(app) -> list[dict]:
         model = own.get("model", "")
         out.append({"id": a.id, "name": assistants.said_name(a), "title": a.title, "how": a.how, "why": why_not(app, c),
                     "why_named": why_not(app, assistants.Choice(a, "x")),  # for one of its models by name
-                    "model": model, "effort": own.get("effort", ""), "goes_to": assistants.goes_to(c), "cost": assistants.cost_words(c), "paid": a.paid,
+                    "model": model, "effort": own.get("effort", ""), "first": a.first, "goes_to": assistants.goes_to(c), "cost": assistants.cost_words(c), "paid": a.paid,
                     **({"url": assistants.url_of(a), "moves": a.moves, "needs_key": a.needs_key, "key": assistants.key_there(a),
                         "key_page": a.key_page, "context": own.get("context") or a.context or None} if a.how == assistants.SERVICE else {})})
     return out
@@ -149,7 +149,7 @@ def job(app, name: str, turn, system: str, said: list[dict], tools: str, only: l
     """What agent_turn is given: the same folders, files and tools a Claude turn has (App.turn_settings)."""
     c, platform = turn.choice, name == PLATFORM
     model, effort = assistants.model_of(c), assistants.effort_of(c)
-    if c.id == assistants.GEMINI:  # its program takes the two as one name
+    if c.assistant.agy:  # its program takes the two as one name
         model, effort = model_names.together(model, effort) if model else "", ""
     own = assistants.setting(c.id)
     writes = tools == agent_turn.ALL and only is None

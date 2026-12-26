@@ -129,8 +129,8 @@ class Lists:
         try:
             if who == assistants.CLAUDE:
                 found = claude_models(app.claude_cmd or [], app.turn_env())
-            elif who == assistants.GEMINI:
-                found = model_names.marked(a, gemini_turn.models(gemini_turn.tool(app.paid) or []))
+            elif a.agy:
+                found = model_names.marked(a, gemini_turn.models(gemini_turn.tool(app.paid) or [], a.offers))
             else:
                 found = model_names.marked(a, agent_turn.wire_to(a).models())
         except wires.Trouble as e:
@@ -138,7 +138,7 @@ class Lists:
             raise
         except (OSError, ValueError, IndexError, subprocess.SubprocessError) as e:
             why = ("Claude Code did not list its models. Its newest of each kind can still be chosen." if who == assistants.CLAUDE else
-                   "Gemini's tool did not list its models. Run agy login once in a terminal, then try again.")
+                   "Google's tool did not list its models. Run agy login once in a terminal, then try again.")
             self.failed[who] = (time.monotonic(), why)
             raise wires.Trouble("away", why, type(e).__name__ if who == assistants.CLAUDE else str(e)) from None
         with self.guard:
@@ -213,7 +213,7 @@ class Lists:
                 if m is None:
                     raise wires.Trouble("model", GONE.format(name=assistants.said_name(a), model=name.removeprefix("~")))
         if m is not None:
-            effort = model_names.nearest(effort, m.efforts) or (m.effort if who == assistants.GEMINI else "")
+            effort = model_names.nearest(effort, m.efforts) or (m.effort if a.agy else "")
         return assistants.Choice(a, name if own or m is None else m.id, effort)
 
 

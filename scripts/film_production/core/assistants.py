@@ -20,11 +20,13 @@ from dataclasses import dataclass
 from . import model_names, settings
 from .assistant import EFFORTS, PROGRAM, SERVICE, Assistant, address, this_pc
 
-CLAUDE, GEMINI = "claude", "gemini"  # the two that are a program of their maker
+CLAUDE, GEMINI = "claude", "gemini"  # each its maker's own program
 
 ASSISTANTS: dict[str, Assistant] = {a.id: a for a in (
     Assistant(CLAUDE, "Claude", "Claude, with your Claude plan", "Anthropic", PROGRAM),
-    Assistant(GEMINI, "Gemini", "Gemini, with your Google plan", "Google", PROGRAM, kinds=True),
+    Assistant(GEMINI, "Gemini", "Gemini, with your Google plan", "Google", PROGRAM, agy=True, offers="gemini-", kinds=True),
+    Assistant("google-claude", "Claude on Google", "Claude, on your Google plan", "Google", PROGRAM, agy=True, offers="claude-",
+              first="~claude-opus", kinds=True),  # without a choice the program would answer with a Gemini model
     Assistant("openai", "GPT", "GPT, with an OpenAI key", "OpenAI", SERVICE, wire="responses", url="https://api.openai.com/v1",
               key_env="OPENAI_API_KEY", needs_key=True, key_page="https://platform.openai.com/api-keys", paid=True, kinds=True),
     Assistant("google", "Gemini", "Gemini, with a Google AI key", "Google", SERVICE, wire="google",
@@ -47,7 +49,7 @@ CLAUDE_MODELS = ("fable", "opus", "sonnet", "haiku")  # Claude Code's own names 
 CLAUDE_NAME = re.compile(r"claude-[a-z0-9][a-z0-9.-]{0,80}")  # one of its models by its full name
 MODEL_NAME = re.compile(r"[A-Za-z0-9][\w./:@+ -]{0,158}")
 CONTEXTS = (4096, 2_000_000)
-FIELDS = ("model", "effort", "url", "context", "name")  # what the setting of a service can hold; Gemini's own program: the first two
+FIELDS = ("model", "effort", "url", "context", "name")  # what the setting of a service can hold; of Google's program: the first two
 
 
 @dataclass(frozen=True)
@@ -81,7 +83,7 @@ def named(words) -> Choice | None:
     a = ASSISTANTS.get(who)
     if a is None or colon and (a.id == CLAUDE or not is_model(a, model)) or effort and not model and a.id != CLAUDE:
         return None
-    return Choice(a, *(model_names.apart(model) if a.id == GEMINI and not effort else (model, effort)))
+    return Choice(a, *(model_names.apart(model) if a.agy and not effort else (model, effort)))
 
 
 def is_model(a: Assistant, words: str) -> bool:
@@ -100,6 +102,11 @@ def is_one(who) -> bool:
     return isinstance(who, str) and who in ASSISTANTS
 
 
+def on_agy(who) -> bool:
+    """Whether Google's own program answers for `who`."""
+    return is_one(who) and ASSISTANTS[who].agy
+
+
 # --------------------------------------------------------------------------- this PC's settings
 def setting(who: str) -> dict:
     """What this PC's setting holds for one assistant: only what is of its kind."""
@@ -109,7 +116,7 @@ def setting(who: str) -> dict:
     out = {k: got[k].strip() for k in ("model", "effort", "url", "name") if isinstance(got.get(k), str) and got[k].strip()}
     if out.get("effort") not in EFFORTS:
         out.pop("effort", None)
-    if who == GEMINI and "model" in out and "effort" not in out:  # as it was written before the two were kept apart
+    if on_agy(who) and "model" in out and "effort" not in out:  # as it was written before the two were kept apart
         out |= {k: v for k, v in zip(("model", "effort"), model_names.apart(out["model"])) if v}
     n = got.get("context")
     return out | ({"context": n} if isinstance(n, int) and not isinstance(n, bool) and CONTEXTS[0] <= n <= CONTEXTS[1] else {})
@@ -128,7 +135,7 @@ def url_of(a: Assistant) -> str:
 
 
 def model_of(c: Choice) -> str:
-    return c.model or ("" if c.id == CLAUDE else setting(c.id).get("model", ""))
+    return c.model or ("" if c.id == CLAUDE else setting(c.id).get("model") or c.assistant.first)
 
 
 def effort_of(c: Choice) -> str:

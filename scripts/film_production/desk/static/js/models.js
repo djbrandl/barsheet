@@ -96,7 +96,7 @@ export function groups({ only = null, not = null, keep = null, reads = true } = 
   const these = here.assistants.filter((a) => (only ? a.id === only : a.id !== not && offered(a)));
   return these.map((a) => {
     const list = listOf(a.id);
-    const short = (words) => (words.startsWith(`${a.name} `) ? words.slice(a.name.length + 1).replace(/^\((.*)\)$/, "$1") : words);
+    const short = (words) => (words.startsWith(`${a.name} `) ? words.slice(a.name.length + 1).replace(/^\((.*)\)$/, "$1") : bare(a, words));
     const row = (m, value, name, note, tip) => ({ value: written(a.id, value), name: short(name), note, tip, id: m.id, efforts: m.efforts || [], tools: m.tools });
     const exact = (m) => row(m, m.id, exactName(m), m.newest_as ? "newest" : "", m.newest_as ? `Always ${exactName(m)}, also when a newer one comes out` : exactName(m));
     const newest = (m) => (!m.newest_as ? row(m, m.id, exactName(m), "", exactName(m)) : m.name && numberOf(m.id)
@@ -164,10 +164,12 @@ export function answering({ choice, models, step }) {
   return !wanted || whyNot(wanted) ? "" : wanted;
 }
 
+/** Whether Google's own program answers for it, on the Google plan. */
+const onGoogle = (a) => a.how === "program" && a.id !== CLAUDE;
 /** What a message to `model` costs and where it goes. */
 export const costWords = (model) => {
   const a = assistantOf(model);
-  if (a.id === GEMINI) return "Uses the Google plan, the same allowance as picture and video reviews: no charge per turn.";
+  if (onGoogle(a)) return "Uses the Google plan, the same allowance as picture and video reviews: no charge per turn.";
   if (a.id === CLAUDE) return "Uses the Claude plan: no charge per turn.";
   const to = destination(model);
   return to && !a.goes_to ? `Your words go to ${to}.` : a.cost; // a model of Ollama's cloud beside one of this PC
@@ -176,7 +178,7 @@ export const costWords = (model) => {
 /** The same in a few words, for the foot of the menu. */
 export function costShort(who) {
   const a = assistantOf(who);
-  if (a.id === CLAUDE || a.id === GEMINI) return `On your ${a.id === CLAUDE ? "Claude" : "Google"} plan`;
+  if (a.id === CLAUDE || onGoogle(a)) return `On your ${a.id === CLAUDE ? "Claude" : "Google"} plan`;
   return a.paid ? `Charged per message by ${a.goes_to}` : a.goes_to ? `Goes to ${a.goes_to}` : "Stays on this PC, free";
 }
 
@@ -207,13 +209,18 @@ export function modelName(model) {
   const effort = effortIn(model);
   return `${plainName(p, a)}${effort ? `, ${(EFFORTS.find(([e]) => e === effort) || ["", effort])[1].toLowerCase()}` : ""}`;
 }
+/** A model's name without its maker's word where the assistant's says it already: "Claude on Google", "Claude Opus 5.5" -> "Opus 5.5". */
+function bare(a, words) {
+  const maker = `${a.name.split(" ")[0]} `;
+  return a.how === "program" && a.name.startsWith(maker) && words.startsWith(maker) ? words.slice(maker.length) : words;
+}
 function plainName(p, a) {
   if (p.who !== CLAUDE) {
     const own = p.name || a.model;
     if (!own) return a.name;
     const m = listed(p.who === GEMINI ? `${GEMINI}:${own}` : written(p.who, own));
     const words = !m ? own.replace(/^~/, "") : own.startsWith("~") ? kindName(m) : exactName(m);
-    return words.startsWith(a.name) ? words : `${a.name} (${words})`;
+    return words.startsWith(a.name) ? words : `${a.name} (${bare(a, words)})`;
   }
   if (!p.name) return "Claude, account default";
   const said = p.name;

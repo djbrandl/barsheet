@@ -23,7 +23,7 @@ named = assistants.named
 def nobody_real(monkeypatch):
     """The desk's tests carry keys that are none (test_gemini_turn.py), and LM Studio may run on this PC: neither is asked."""
     ready = model_lists.Lists.ready
-    monkeypatch.setattr(model_lists.Lists, "ready", lambda self: [who for who in ready(self) if who in ("claude", "gemini", "other")])
+    monkeypatch.setattr(model_lists.Lists, "ready", lambda self: [who for who in ready(self) if who in ("claude", "gemini", "google-claude", "other")])
 
 
 # --------------------------------------------------------------------------- names
@@ -101,7 +101,7 @@ def test_an_effort_a_service_refuses_is_said_plainly(service):  # noqa: F811
 def test_every_assistant_that_is_set_up_lists_its_models_and_the_answer_is_kept(desk):  # noqa: F811
     assert desk.app.lists.view()["claude"]["models"] == []  # nothing is asked before someone wants it
     got = desk.get("/api/assistants/models")[1]
-    assert set(got) == {"claude", "gemini"} and all(x["why"] is None and not x["old"] for x in got.values())
+    assert set(got) == {"claude", "gemini", "google-claude"} and all(x["why"] is None and not x["old"] for x in got.values())
     claude = {m["id"]: m for m in got["claude"]["models"]}
     assert claude["claude-opus-5-6"]["newest_as"] == "opus" and claude["claude-opus-5-5"]["older"] and "efforts" not in claude["claude-haiku-4-5-20251001"]
     kept = desk.app.lists.file.read_text(encoding="utf-8")
@@ -113,11 +113,11 @@ def test_every_assistant_that_is_set_up_lists_its_models_and_the_answer_is_kept(
 def test_a_list_is_asked_again_when_it_is_a_day_old_or_on_refresh(desk, monkeypatch):  # noqa: F811
     lists, asked = desk.app.lists, []
     monkeypatch.setattr(lists, "ask", asked.append)
-    lists.kept = {who: {"at": time.time() - age, "url": assistants.url_of(assistants.ASSISTANTS[who]), "models": [Model("x")]} for who, age in (("claude", 3600), ("gemini", 90000))}
+    lists.kept = {who: {"at": time.time() - age, "url": assistants.url_of(assistants.ASSISTANTS[who]), "models": [Model("x")]} for who, age in (("claude", 3600), ("gemini", 90000), ("google-claude", 3600))}
     desk.get("/api/assistants/models")
     assert asked == ["gemini"]
     desk.get("/api/assistants/models?now=1")
-    assert sorted(asked[1:]) == ["claude", "gemini"]
+    assert sorted(asked[1:]) == ["claude", "gemini", "google-claude"]
 
 
 def test_one_that_does_not_answer_keeps_its_last_list_and_is_not_asked_at_once_again(house):  # noqa: F811
@@ -141,7 +141,7 @@ def test_the_newest_of_a_kind_becomes_the_exact_model_when_a_turn_starts(desk): 
     assert settle("opus#high") == "opus#high" and settle("claude") == "claude"  # Claude Code knows its newest
 
 
-@pytest.mark.parametrize("words", ["gemini:gemini-7-neon", "gemini:~gemini-iron"])
+@pytest.mark.parametrize("words", ["gemini:gemini-7-neon", "gemini:~gemini-iron", "gemini:claude-opus-8", "google-claude:gemini-9-neon"])
 def test_a_model_that_is_no_longer_offered_is_said_and_nobody_answers_for_it(desk, words):  # noqa: F811
     status, body = desk.sse({"project": "alpha", "mode": "do", "message": "hello", "model": words})
     assert status == 409 and "no longer offers" in json.dumps(body)

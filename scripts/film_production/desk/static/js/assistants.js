@@ -4,7 +4,7 @@
 import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, clear, button, field, modal, errorText, toast, confirmDialog, spinner } from "./ui.js";
-import { GEMINI, thisPc, assistants, listed, modelName, notListed, parts, setLists, whyNot, withEffort } from "./models.js";
+import { CLAUDE, thisPc, assistants, listed, modelName, notListed, parts, setLists, whyNot, withEffort } from "./models.js";
 import { modelPick } from "./whopick.js";
 
 const tokens = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)} million` : n.toLocaleString("en-US"));
@@ -45,7 +45,7 @@ export function whoAnswers(changed) {
 
 function row(a, changed) {
   const service = a.how === "service";
-  const opens = service || (a.id === GEMINI && !a.why); // a program that is not here is set up outside the desk
+  const opens = service || (a.id !== CLAUDE && !a.why); // a program that is not here is set up outside the desk
   return h("li", { class: "wa-row" },
     h("div", { class: "wa-who" }, h("b", {}, a.title), a.model ? h("span", { class: "small muted" }, `${modelName(a.id)}${asItStands(a.id)}`) : null),
     h("div", { class: "small wa-state" }, a.why ? h("span", { class: "muted" }, service ? "Not set up" : a.why) : h("span", {}, "Ready"), h("div", { class: "muted" }, a.cost)),
@@ -55,15 +55,17 @@ function row(a, changed) {
 /** The dialog that sets `a` up; `changed` when it closes. */
 export function setUp(a, changed) {
   const service = a.how === "service";
+  const unset = service ? "Choose one of its models" : "The program's own choice";
   const problem = h("p", { class: "small red", attrs: { role: "alert" } });
   const key = h("input", { class: "input", type: "password", autocomplete: "off", placeholder: a.key ? "One is in place. Type another to replace it" : "", dataset: { asks: "" } });
   const url = h("input", { class: "input", type: "text", placeholder: a.url || "http://127.0.0.1:8080/v1" });
   url.value = url.defaultValue = a.url || "";
   const name = h("input", { class: "input", type: "text", maxlength: "40" });
   name.value = name.defaultValue = a.id === "other" ? a.name : "";
-  let model = a.model ? withEffort(`${a.id}:${a.model}`, a.effort || "") : a.id; // a.id alone: none is chosen
+  const own = a.model || a.first; // first: the one that answers when none is chosen
+  let model = own ? withEffort(`${a.id}:${own}`, a.effort || "") : a.id; // a.id alone: none is chosen
   const pick = modelPick("Model", () => ({ only: a.id, now: model, model: parts(model).name ? model : null, reads: true, done: (m) => { model = m; describe(); kept.value = m; kept.dispatchEvent(new Event("input", { bubbles: true })); },
-    extra: service ? [] : [[a.id, "The program's own choice", ""]] }));
+    extra: service || a.first ? [] : [[a.id, unset, ""]] }));
   const kept = h("input", { type: "text", hidden: true }); // so that closing with another model chosen asks first, as it does for words typed
   kept.value = kept.defaultValue = model;
   const room = h("input", { class: "input", type: "number", min: "4096", step: "1024" });
@@ -73,7 +75,7 @@ export function setUp(a, changed) {
 
   const describe = () => {
     const named = parts(model).name;
-    pick.say(named ? `${modelName(model)}${notListed(model) ? " (not in its list)" : ""}` : service ? "Choose one of its models" : "The program's own choice");
+    pick.say(named ? `${modelName(model)}${notListed(model) ? " (not in its list)" : ""}` : unset);
     const m = named && listed(model);
     said.textContent = m ? modelWords(m) : "";
   };

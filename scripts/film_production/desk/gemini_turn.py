@@ -1,5 +1,5 @@
-"""A turn by Gemini through its maker's own program: Google's Antigravity CLI (`agy`, the reviewer's tool), on the plan's login. The
-only code that starts one is server.py's start_claude, on the director's press.
+"""A turn through Google's own program, the Antigravity CLI (`agy`, the reviewer's tool), on the plan's login: by Gemini, or by one of
+the Claude models that the plan has too (Assistant.agy, core/assistants.py). The only code that starts one is server.py's start_claude, on the director's press.
 
 It works with what every other assistant has: the prompt a Claude turn gets, and the tools of desk/agent_turn.py (the world's files,
 the ledger), which that module serves to it (--serve). A reading of a whole world for contradictions is given its text and no tool.
@@ -41,7 +41,7 @@ log = logging.getLogger("film-desk.gemini")
 
 NAME = "gemini"
 MODES = ("ask", "review")  # what an assistant with no tools takes
-NOT_FOUND = "Gemini's command-line tool (agy) was not found on this PC"
+NOT_FOUND = "Google's command-line tool (agy) was not found on this PC"
 FILE_MAX = 60_000    # characters of one file
 TOTAL_MAX = 300_000  # characters of the world's text in one turn
 TALK_TURNS, TALK_EACH, TALK_MAX = 12, 4_000, 24_000  # the conversation so far
@@ -51,13 +51,13 @@ AGENT, SERVER = "desk", "barsheet"  # what its files call the assistant and our 
 ITS_OWN = ("manage_task", "list_resources", "read_resource", "wait", "wait_5_seconds", "finish")  # it has these whatever it is given; they reach nothing
 TOOL_S = 300  # one call; fp_mcp ends its own sooner
 MODELS_S = 40
-USED_A_TOOL = "Gemini used a tool of its own, which a turn here may not do, so it was stopped. What it did before that stands."
-NOT_KNOWN = "Gemini's tool answered in a way the desk does not know, so the turn was stopped."
-CREDITS = ("Gemini's tool says it used paid AI credits, so the turn was stopped. Turn Use AI Credits off in its own settings (run "
+USED_A_TOOL = "The assistant used a tool of its own, which a turn here may not do, so it was stopped. What it did before that stands."
+NOT_KNOWN = "Google's tool answered in a way the desk does not know, so the turn was stopped."
+CREDITS = ("Google's tool says it used paid AI credits, so the turn was stopped. Turn Use AI Credits off in its own settings (run "
            "agy, then /settings).")
-WORDS = {"quota": "The plan's Gemini quota is used up for now. Try again later.",
-         "signin": "Gemini has no sign-in on this PC. Run agy login once in a terminal, then ask again.",
-         "failed": "Gemini ended without an answer."}
+WORDS = {"quota": "What the Google plan allows is used up for now. Try again later, or choose another in the list of models.",
+         "signin": "Google's tool has no sign-in on this PC. Run agy login once in a terminal, then ask again.",
+         "failed": "It ended without an answer."}
 INTRO = (
     "You are answering in the barsheet desk, a local app for one film director. The director typed the message at the end. "
     "You have no tools: you cannot open a file, run anything, look anything up or change anything, so do not try. All you "
@@ -86,16 +86,16 @@ def command(tool_cmd: list[str], model: str = "", tools: bool = True) -> list[st
             *(["--model", model] if model else [])]
 
 
-def environment(env) -> dict:
-    """What the tool is started with: gemini_tool.ENV_KEEP only, and the mark of a turn, Gemini's."""
-    return {**gemini_tool.environment(env), fp.PANEL_MARK: NAME}
+def environment(env, who: str = NAME) -> dict:
+    """What the tool is started with: gemini_tool.ENV_KEEP only, and the mark of a turn, by whoever answers."""
+    return {**gemini_tool.environment(env), fp.PANEL_MARK: who}
 
 
-def server_environment(env) -> dict:
+def server_environment(env, who: str = NAME) -> dict:
     """What our tool server needs besides that: where this desk keeps its things. It is written in the turn's folder, so nothing
     that is named as a key."""
     return {**{k: v for k, v in env.items() if (k.startswith(("BARSHEET_", "FILM_")) or k == "COMFY_URL")
-               and not re.search(r"KEY|TOKEN|SECRET", k)}, fp.PANEL_MARK: NAME, "PYTHONIOENCODING": "utf-8"}
+               and not re.search(r"KEY|TOKEN|SECRET", k)}, fp.PANEL_MARK: who, "PYTHONIOENCODING": "utf-8"}
 
 
 def message(talk: list[dict]) -> str:
@@ -121,14 +121,14 @@ def launch(tool_cmd: list[str], job: dict, env: dict) -> tuple:
         given = folder / "job.json"
         files_.new(given, files_.as_json({k: v for k, v in job.items() if k not in ("system", "talk")}))
         files_.new(own / "mcp_config.json", files_.as_json({"mcpServers": {SERVER: {
-            "command": sys.executable, "args": [agent_turn.__file__, "--serve", str(given)], "env": server_environment(env),
+            "command": sys.executable, "args": [agent_turn.__file__, "--serve", str(given)], "env": server_environment(env, job["who"]),
             "timeoutSeconds": TOOL_S, "tools": {name: {"eager": True} for name in tools}}}}))
     line = json.dumps({"event": "user", "message": {"content": message(job["talk"])}}) + "\n"
-    return command(tool_cmd, job["model"], bool(tools)), folder, environment(os.environ), line.encode("ascii")
+    return command(tool_cmd, job["model"], bool(tools)), folder, environment(os.environ, job["who"]), line.encode("ascii")
 
 
-def models(tool_cmd: list[str]) -> list[Model]:
-    """The models the plan offers. The program lists each once for every effort it takes, "gemini-4-neon-high" and "Gemini Neon (High)":
+def models(tool_cmd: list[str], offers: str = "gemini-") -> list[Model]:
+    """The models the plan offers, of those whose names begin with `offers`: it has other makers' too. The program lists each once for every effort it takes, "gemini-4-neon-high" and "Gemini Neon (High)":
     here it is one, with its efforts. OSError or ValueError when it does not answer."""
     got = subprocess.run([*tool_cmd, "models"], env=environment(os.environ), stdin=subprocess.DEVNULL, capture_output=True, timeout=MODELS_S,
                          cwd=tempfile.gettempdir(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -138,9 +138,7 @@ def models(tool_cmd: list[str]) -> list[Model]:
         raise ValueError(got.stderr.decode("utf-8", "replace")[-400:] or "no model in its list")
     out: dict[str, tuple[str, list]] = {}
     for slug, name in found:
-        # Google's plan has other makers' models too (Claude's, 2026-12): here they would answer under Gemini's name. An orchestrator hands
-        # work to others, which nobody is here
-        if not slug.startswith("gemini-") or "orchestrator" in slug:
+        if not slug.startswith(offers) or "orchestrator" in slug:  # one that hands work to others, which nobody is here
             continue
         model, effort = model_names.apart(slug)
         out.setdefault(model, (re.sub(r"\s*\([^()]*\)$", "", name) if effort else name, []))[1].append(effort)

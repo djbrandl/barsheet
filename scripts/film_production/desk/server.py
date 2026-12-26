@@ -326,7 +326,7 @@ STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
                 ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8", ".map": "application/json"}
 CSP = ("default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
        "object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
-CLAUDE, GEMINI = assistants.CLAUDE, gemini_turn.NAME  # the two assistants that are a program of their maker
+CLAUDE = assistants.CLAUDE
 MAX_JSON = 1024 * 1024
 MAX_UPLOAD = 512 * 1024 * 1024
 MAX_DRAIN = 64 * 1024 * 1024
@@ -5460,7 +5460,7 @@ class App:
                 cmd, cwd, env = self.claude_command(name, session, model, focus, extra, only=only), self.turn_cwd(name), self.turn_env()
             if who != CLAUDE:
                 run.folder = cwd
-                if why := gemini_tool.not_now() if who == GEMINI else None:  # its settings are its own: they can have changed while the text was put together
+                if why := gemini_tool.not_now() if assistants.on_agy(who) else None:  # its settings are its own: they can have changed while the text was put together
                     raise HttpError(409, why)
             else:
                 run.folder = Path(tempfile.mkdtemp(prefix=SETTINGS_FOLDER))
@@ -6517,7 +6517,7 @@ class App:
 
     def wired(self, who: str) -> str:
         """What an assistant is on this desk, as its times are kept: live, test (a stand-in) or none."""
-        return (self.paid.reviewer_kind() if who == GEMINI else tool_health.claude_wired(self.claude_cmd) if who == CLAUDE else "live")
+        return (self.paid.reviewer_kind() if assistants.on_agy(who) else tool_health.claude_wired(self.claude_cmd) if who == CLAUDE else "live")
 
     def find_reply(self, name: str, item: Item, at) -> dict:
         """The reply a second opinion is about, by its time: {at, question, who, text}. 409 when the thread, as it is
@@ -6583,7 +6583,7 @@ class App:
         only, and closes nothing that waits. Only Claude has a session: another is given the conversation's last turns."""
         turn = Turn(item, mode, model, reply)
         self.look_up(turn, message)
-        why = gemini_tool.not_now() if turn.who == GEMINI else None
+        why = gemini_tool.not_now() if assistants.on_agy(turn.who) else None
         if why:
             raise HttpError(409, why)
         if mode == CHECK:
@@ -6743,7 +6743,7 @@ class App:
             system = f"{self.turn_prompt(name, focus, said.extra)}\n\n{service_turn.LINE.format(name=assistants.name_of(turn.who))}"
             job = service_turn.job(self, name, turn, system, service_turn.talk([] if opinion else said.talk, message, assistants.goes_to(turn.choice) is not None),
                                    "read" if opinion else service_turn.agent_turn.ALL, said.only)
-        return gemini_turn.launch(gemini_turn.tool(self.paid), job, self.turn_env()) if turn.who == GEMINI else service_turn.launch(self, job)
+        return gemini_turn.launch(gemini_turn.tool(self.paid), job, self.turn_env()) if assistants.on_agy(turn.who) else service_turn.launch(self, job)
 
     # ---- the world consistency read
     def past_checks(self, name: str) -> tuple[list[dict], str | None]:
@@ -6782,7 +6782,7 @@ class App:
             return self.key_link(name, L, key)
 
         return {"running": bool(run and run.mode == CHECK), "ready": any(s["script"] for s in given), "missing": missing,
-                "by": by.id, "sends": [*(gemini_tool.own_ways()[1] if by.id == GEMINI else []), *(s["label"] for s in given if consistency.whole(s))], "cut": consistency.cut(given), "ended": ended,
+                "by": by.id, "sends": [*(gemini_tool.own_ways()[1] if assistants.on_agy(by.id) else []), *(s["label"] for s in given if consistency.whole(s))], "cut": consistency.cut(given), "ended": ended,
                 "time": film_runs.run_times.last_said(self.paid.times(), "turn", self.wired(by.id), CHECK if by.id == CLAUDE else f"{CHECK}-{by.id}",
                                                       "check"),
                 "last": consistency.shown(reads, given, L.data, link)}
@@ -7486,7 +7486,7 @@ def make_handler(app: App):
             comment line every few seconds: the write fails once the browser has gone, which stops the child."""
             home = app.turn_cwd(name)
             tr = Translator(home, turn.choice.effort) if turn.who == CLAUDE else service_turn.Translator(
-                turn.who, turn.model, lambda tool, given: doing_words(tool, given, home), THINKING, gemini_turn.Reader(run.stderr) if turn.who == GEMINI else None)
+                turn.who, turn.model, lambda tool, given: doing_words(tool, given, home), THINKING, gemini_turn.Reader(run.stderr) if assistants.on_agy(turn.who) else None)
             tr = consistency.Listed(tr, *turn.check) if turn.check else tr
             lines: queue.Queue = queue.Queue()
 

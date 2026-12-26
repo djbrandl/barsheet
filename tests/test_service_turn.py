@@ -203,7 +203,8 @@ def test_a_service_is_asked_for_its_models(house):
 def test_the_page_offers_what_is_set_up_and_names_who_answers(house):
     d = service_turn.view(house.app)
     on = lambda expr: js(f"(setAssistants({json.dumps(d)}), {expr})")  # noqa: E731
-    assert on("groups().map((g) => g.id)") == ["claude", "gemini", "other"] and on("groups({ not: 'claude' }).map((g) => g.id)") == ["gemini", "other"]
+    assert on("groups().map((g) => g.id)") == ["claude", "gemini", "google-claude", "other"]
+    assert on("groups({ not: 'claude' }).map((g) => g.id)") == ["gemini", "google-claude", "other"]
     assert on("groups({ only: 'openai' }).map((g) => g.id)") == ["openai"] and on("nobody()") is False
     assert on("[ai(), modelName(''), whoOf('claude-opus-5-6'), modelName('claude')]") == ["House", "House (m-1)", "Claude", "Claude, account default"]
     assert on("[destination(''), destination('opus'), destination('ollama:gpt-oss:120b-cloud')]") == [None, "Anthropic", "Ollama's own machines"]

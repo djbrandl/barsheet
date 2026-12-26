@@ -249,6 +249,21 @@ def test_a_model_of_the_plan_can_be_named(desk):
         {"id": "gemini-8-neon", "name": "Gemini Neon", "tools": True, "sees": True, "efforts": ["high"], "effort": "high", "older": True}]
 
 
+def test_claude_on_the_google_plan_is_an_assistant_of_its_own(desk, tmp_path, monkeypatch):
+    monkeypatch.setenv("BARSHEET_LOCAL", str(tmp_path / "local.json"))
+    assert [m["id"] for m in desk.get("/api/assistants/models?who=google-claude")[1]["models"]] == ["claude-opus-8"]
+    assert ask(desk, FLAG, mode="do", model="google-claude")[1][-1]["ok"]  # no model named: never Google's own choice, which is a Gemini
+    (call,) = desk.calls()
+    assert call["argv"][call["argv"].index("--model") + 1] == "claude-opus-8-high" and "You are Claude on Google, the assistant" in call["agent"]
+    assert [x["FILM_DESK_PANEL"] for x in (call["env"], call["servers"]["barsheet"]["env"])] == ["google-claude"] * 2
+    turn = thread(desk)["turns"][-1]
+    assert (turn["role"], turn["model"]) == ("google-claude", "google-claude:claude-opus-8#high")
+    assert [f["by"] for f in read_world(desk.alpha)["flags"]] == ["google-claude"]
+    (tmp_path / "home/.gemini/antigravity-cli").mkdir(parents=True)  # held to the plan as Gemini is
+    monkeypatch.setattr(G.gemini_tool, "credits_refusal", lambda home=None: "credits are on")
+    assert ask(desk, model="google-claude")[0] == 409 and len(desk.calls()) == 1
+
+
 def test_gemini_can_be_the_one_that_answers_here(desk, tmp_path, monkeypatch):
     monkeypatch.setenv("BARSHEET_LOCAL", str(tmp_path / "local.json"))
     assistants.set_up("gemini", {"model": "gemini-9-neon-high"})
@@ -682,6 +697,17 @@ def js(expr: str):
 
 
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node is not on this PC")
+
+
+@needs_node
+def test_its_models_are_named_without_saying_claude_twice(desk):
+    desk.get("/api/assistants/models")
+    d = service_turn.view(desk.app)
+    on = lambda expr: js(f"(setAssistants({json.dumps(d)}), {expr})")  # noqa: E731
+    assert on("['google-claude:claude-opus-8#high', 'google-claude:~claude-opus', 'google-claude'].map(modelName)") == [
+        "Claude on Google (Opus 8), high", "Claude on Google (Opus)", "Claude on Google"]
+    assert on("groups({ only: 'google-claude' })[0].main.map((m) => [m.name, m.note, m.value])") == [["Opus", "now 8", "google-claude:~claude-opus"]]
+    assert on("[costShort('google-claude'), destination('google-claude'), costShort('gemini')]") == ["On your Google plan", "Google", "On your Google plan"]
 
 
 @needs_node

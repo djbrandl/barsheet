@@ -21,6 +21,10 @@ class Assistant:
     title: str  # as a list offers it
     maker: str | None  # who gets the words; None: they stay on this PC
     how: str  # PROGRAM or SERVICE
+    # ---- a program
+    agy: bool = False  # Google's own (desk/gemini_turn.py), on the plan it is signed in with there
+    offers: str = ""  # how the names of its models begin, among all that the program lists
+    first: str = ""  # its model when none is chosen; "": the program's own choice
     # ---- a service
     wire: str = ""  # a key of wires.WIRES
     url: str = ""  # its address; "": the setting says it
