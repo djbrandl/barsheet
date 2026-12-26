@@ -1240,7 +1240,7 @@ function picturesView(d) {
   const wanted = lib.filter((e) => e.wanted);
   const there = lib.filter((e) => !e.wanted);
   return h("div", {}, plainHead("All pictures", "library:"), wanted.length || arr((a.make_all || {}).make).length > 1 ? [h("h2", {}, "Not made yet"), wanted.length ? grid(wanted) : null, allFacts(a.make_all, href)] : null,
-    there.length ? [wanted.length ? h("h2", {}, "In the library") : null, grid(there)] : h("p", { class: "muted" }, "None yet."),
+    there.length ? [wanted.length ? h("h2", {}, "In the library") : null, grid(there)] : wanted.length ? null : h("p", { class: "muted" }, "None yet."),
     h("details", { class: "fold-p", open: L_open("looks") || String(live.ctx.item).startsWith("look:") || live.ctx.item === "section:looks", on: { toggle: (e) => { if (e.target === e.currentTarget && live) live.folds[e.currentTarget.open ? "add" : "delete"]("looks"); } } },
       h("summary", {}, "Recipes for pictures made on this PC"), looksSection(formCtx(), arr(a.looks), a.look_use || {}, { href, model: d.model })));
 }

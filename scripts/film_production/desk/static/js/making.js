@@ -75,7 +75,7 @@ export function allFacts(all, href) {
   const list = (rows, words) => h("ul", { class: "lib-plain small" }, rows.map((x) => h("li", {}, h("a", { href: at(x) }, x.label), words(x))));
   const near = left.filter((x) => x.kind !== "film");
   const fold = (words, ...inner) => h("details", {}, h("summary", { class: "small" }, words), inner);
-  return [make.length > 1 ? fold(`${make.length} can be made in one press: ${all.time}`, list(make, (x) => `, ${x.maker}`)) : null,
+  return [make.length > 1 ? fold(`${make.length} can be made in one press${/^at most/.test(all.time) ? `, ${all.time}` : ""}`, list(make, (x) => `, ${x.maker}`)) : null,
     left.length && make.length > 1 ? fold(`${left.length} ${left.length === 1 ? "is" : "are"} not part of it`, near.length ? list(near, (x) => `: ${x.why}`) : null,
       left.length > near.length ? h("p", { class: "small muted" }, leftWords(left).pop()) : null) : null];
 }

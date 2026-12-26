@@ -54,7 +54,9 @@ logs.mkdir(parents=True)
 made = home / "picture_1.jpg"
 rows = [{"type": "USER_INPUT", "content": "Generated image is saved at C:\\elsewhere\\x.jpg."},
         {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "generate_image", "args": args}]}]
-if say != "nothing":
+if say == "full":
+    rows.append({"type": "GENERIC", "content": "Encountered error in step execution: transport error (Unavailable, HTTP 503): No capacity available"})
+elif say != "nothing":
     Image.new("RGB", (96, 54), (20 * n, 90, 120)).save(made, format="JPEG")
     rows.append({"type": "GENERIC", "content": f"Generated image is saved at {made}."})
 (logs / "transcript_full.jsonl").write_text("\n".join(map(json.dumps, rows)), "utf-8")
@@ -213,3 +215,21 @@ def test_a_desk_whose_google_tool_is_not_there_says_so(env, monkeypatch):
     monkeypatch.setenv("FILM_REVIEW_TOOL", str(env.home / "none"))
     mgr = runs.RunManager(env.p.parent, [sys.executable, str(FAKE)], TOOLS)
     assert "Google's tool is not on this PC" in refused(409, mgr.still_prepare, "alpha", "r001").message
+
+
+def test_a_full_google_is_asked_again_after_a_pause(env):
+    code, out = env.run("r001", "--go", STUB_SAYS="full,ok")
+    assert code == 0 and len(env.asked()) == 2 and "the next try is in 5 s" in out and entry(env.p)["path"]
+
+
+def test_a_google_that_stays_full_is_said_so(monkeypatch):
+    slept, tries = [], []
+
+    def full(*a):
+        tries.append(a)
+        raise plan_picture.Full(plan_picture.WHY["full"])
+    monkeypatch.setattr(plan_picture, "once", full)
+    monkeypatch.setattr(plan_picture.time, "sleep", slept.append)
+    with pytest.raises(plan_picture.NotMade, match="no room for another picture"):
+        plan_picture.make(None, "a bell", [], "16:9")
+    assert len(tries) == 3 and slept == [5, 20]

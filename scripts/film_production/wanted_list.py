@@ -54,6 +54,7 @@ def label(fp, entry: dict) -> str:
     if what:
         return f"{what[1]}'s {fp.pictures.BOOKS[what[0]][1]}"
     about = " ".join(str(entry.get("about") or "").split())
+    about = about[:1].upper() + about[1:]
     return about if about and len(about) <= 90 else about[:87].rstrip() + "..." if about else f"library {entry.get('id')}"
 
 
@@ -94,7 +95,7 @@ def why_not(fp, L, entry: dict) -> tuple[str, str] | None:
     if how == stills.HAND or how == stills.LOCAL and pictures.words_alone(fp, L.data, entry):
         return OWN, "it is made by hand, or with its own press"
     if how == stills.SENT:
-        return OWN, f"it is paid: its own press shows what {m.name} costs"
+        return OWN, f"it is paid, and its own press shows what {m.name} costs"
     if fp.state_of(entry) == "locked":
         return NEEDS, "it is locked"
     there = sum(1 for c in pictures.listed(entry) if not c.get("removed"))
