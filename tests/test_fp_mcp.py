@@ -265,7 +265,7 @@ def test_argv_is_a_list_with_no_shell_and_the_panel_mark(world, monkeypatch):
     assert (text, err) == ("ok", False)
     assert isinstance(seen["argv"], list) and seen["shell"] is False
     assert seen["argv"][1:] == [str(mcp.FP_DIR / "fp.py"), "status", str(alpha.resolve()), "--json"]
-    assert seen["env"]["FILM_DESK_PANEL"] == "1" and seen["env"]["FILM_PLATFORM_LEARNINGS"] == str(inbox.resolve())
+    assert seen["env"]["FILM_DESK_PANEL"] == "claude" and seen["env"]["FILM_PLATFORM_LEARNINGS"] == str(inbox.resolve())
     assert seen["cwd"] == str(alpha.resolve()) and seen["timeout"] == mcp.TIMEOUT_S and seen["stdin"] == subprocess.DEVNULL
 
 

@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import base, clock, cut, files as files_, idents, kinds, model, names as names_, paid, rehearsals, requests_store, sources, spoken, standing, stills  # noqa: E402
+from film_production.core import assistants, base, clock, cut, files as files_, idents, kinds, model, names as names_, paid, rehearsals, requests_store, sources, spoken, standing, stills  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LOCAL_CONFIG = "barsheet.local.json"  # at the root, never in the repository: this machine's own settings
@@ -83,7 +83,6 @@ DIR_KINDS = ("stills",)  # one folder per version: the shot stills, stills/<sid>
 # The six steps (core/kinds.py) over the ladder's rungs: a recommended path, never a wall. Idea and script are the
 # film's story and script (not rungs); a shot board is storyboard work, a shot paint asset work, a run and its takes the shoot.
 STEP_NAMES = kinds.STEP_NAMES
-TURN_MODELS = ("fable", "opus", "sonnet", "haiku", "gemini")  # who can answer a conversation turn; none named: Claude
 STEPS = {rung: f"{STEP_NAMES.index(s) + 1}/{len(STEP_NAMES)} {s}" for rung, s in kinds.RUNG_STEP.items()}
 ASSET_STATES = ("draft", "tested", "locked")  # a cast member's, a place's, a library entry's and a lock's; absent: draft
 LOCK_KINDS = ("lens", "light", "voice", "behaviour", "other")  # craft/reference-scoping.md, Locks
@@ -270,16 +269,22 @@ def seconds(text: str) -> float:
 IGNORED_FILES, file_sha1, facts = files_.IGNORED_FILES, files_.sha1, files_.facts
 
 
-PANEL_MARK = "FILM_DESK_PANEL"  # set by the desk on its turns ("gemini" on Gemini's); the desk's own routes call fp without it
+PANEL_MARK = "FILM_DESK_PANEL"  # set by the desk on its turns, to the assistant's id (core/assistants.py); the desk's own routes call fp without it
 PRESS_MARK = "FILM_DESK_PRESS"  # set by the desk on what the director presses, his runs included
 
 
 def actor() -> str:
-    """Who this command is for, claude, gemini or director: a desk turn is its model's, a press on the desk the
+    """Who this command is for, an assistant or the director: a desk turn is its assistant's, a press on the desk the
     director's. At a terminal, a command a Claude Code session types is Claude's (it marks its shells with CLAUDECODE)."""
     if PANEL_MARK in os.environ:
-        return "gemini" if os.environ[PANEL_MARK] == "gemini" else "claude"
+        return who if assistants.is_one(who := os.environ[PANEL_MARK]) else assistants.CLAUDE
     return "claude" if "CLAUDECODE" in os.environ and PRESS_MARK not in os.environ else "director"
+
+
+def writer() -> str:
+    """Who a note that comes with a command is by: the assistant whose turn it is, else this PC's own, as notes a program leaves are."""
+    who, own = actor(), assistants.default()
+    return who if who != "director" else own.id if own else assistants.CLAUDE
 
 
 # --------------------------------------------------------------------------- the cross-process lock
@@ -2271,19 +2276,22 @@ def check_campaign_file(L: Ledger, value: str) -> Path:
     return f
 
 
+TURN_MODELS = f"{', '.join((*assistants.CLAUDE_MODELS, *assistants.ASSISTANTS))}, or an assistant's own as openai:MODEL"
+
+
 def check_step_model(step: str, model: str) -> None:
     if step not in STEP_NAMES:
         raise refusal(f"There is no step {step!r} (steps: {', '.join(STEP_NAMES)}).")
-    if model not in TURN_MODELS:
-        raise refusal(f"There is no model {model!r} to answer the {step} step (models: {', '.join(TURN_MODELS)}).")
+    if assistants.named(model) is None:
+        raise refusal(f"There is no model {model!r} to answer the {step} step (models: {TURN_MODELS}).")
 
 
 def step_models(data: dict) -> dict[str, str]:
     """Who answers a conversation about each step first, {step: model}: the entries the command would take. A step that
-    is not named has Claude's account default."""
+    is not named is answered by whoever this PC's setting names (core/assistants.py)."""
     m = data.get("models")
     m = {**{now: m[was] for was, now in kinds.WAS_STEP.items() if was in m}, **m} if isinstance(m, dict) else {}
-    return {s: m[s] for s in STEP_NAMES if m.get(s) in TURN_MODELS}
+    return {s: m[s] for s in STEP_NAMES if assistants.named(m.get(s))}
 
 
 def project_view(data: dict) -> dict:
@@ -2306,7 +2314,7 @@ def cmd_project(a):
             check_step_model(step, model)
             models[step] = model
         else:
-            check_step_model(step, TURN_MODELS[0])  # the step still has to be one
+            check_step_model(step, assistants.CLAUDE)  # the step still has to be one
             models.pop(step, None)
 
     def opt(text, key, cur):
@@ -3170,7 +3178,7 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     entry = new_version(L, sl, f, note=a.note, parent=getattr(a, "parent", None), raw=raw)
     copy = prompt_brought_in(L, obj, kind, entry) if raw is None else None
     if a.note and PANEL_MARK in os.environ:  # a desk turn wrote this note: never shown as the director's
-        entry["note_by"] = "claude"
+        entry["note_by"] = actor()
     if inputs:
         entry["inputs"] = inputs
     events = [f"{oid(obj)} {kind} {entry['v']} registered: {entry['path']}" + (f" ({a.note})" if a.note else "")
@@ -3327,7 +3335,7 @@ def _retire(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     entry["verdict"] = "retired"
     events = [f"{oid(obj)} {kind} {entry['v']} retired (was {entry['retired_from']})" + (f": {a.note}" if a.note else "")]
     if a.note:
-        add_note(entry, a.note, None, "claude")
+        add_note(entry, a.note, None, writer())
     if sl.get("current") == entry["v"]:
         live = [x for x in sl["versions"] if x.get("verdict") not in ("retired", "rejected")]
         sl["current"] = max(live, key=lambda x: vnum(x["v"]))["v"] if live else None
@@ -4180,8 +4188,9 @@ def cmd_line(a):
         for ln in lines:
             v = line_voice(data, ln)
             cur, clip = line_heard(data, sc, ln), recordings.of(data, ln)
+            sound = f", recording {clip['id']}" if clip else ", sound current" if cur else ""
             print(f"{ln['id']} {ln['who']}" + (f" at {num(ln['at_s'])} s" if ln.get("at_s") is not None else "")
-                  + f" [voice {v or 'none'}{f", recording {clip['id']}" if clip else ', sound current' if cur else ''}]: {ln['text']}"
+                  + f" [voice {v or 'none'}{sound}]: {ln['text']}"
                   + (f" | note {ln['note']}" if ln.get("note") else ""))
         return 0
     if a.json:
@@ -5027,9 +5036,9 @@ def add_take(job: dict, f: Path, L: Ledger, usd=None, request_id=None, date=None
     if verdict == "approved":  # used in the film: a run like any other
         job.pop("rehearses", None)
     if note:  # a decided take's note is the director's verdict note; a pending take's is the registrar's
-        add_note(take, note, t, "director" if verdict != "pending" else "claude", date)
+        add_note(take, note, t, "director" if verdict != "pending" else writer(), date)
     if r and target not in ("h3", OWN) and mw is None:
-        add_note(take, "what this take was made with is not known: its run could not keep it", None, "claude", date)
+        add_note(take, "what this take was made with is not known: its run could not keep it", None, writer(), date)
     return take, sup
 
 
@@ -5500,7 +5509,7 @@ def _record_take(job_dir: Path, f: Path, usd, request_id, route, lint, error) ->
     if error:
         note += (f"; FAILED at the provider: {error}; no video; billing not confirmed: check the dashboard, then "
                  f"fp take {L.cli} {job['id']} {take['n']} price --usd X")
-    add_note(take, note, None, "claude")
+    add_note(take, note, None, writer())
     L.save(f"take {job['id']}/{take['n']} added by the {route} runner (pending): {take['path']} {money(usd)}"
            + (" FAILED" if error else ""))
     return f"ledger: take {job['id']}/{take['n']} registered (pending) {money(usd)} in {L.data.get('project')}"
@@ -5565,7 +5574,7 @@ def cmd_take(a):
         was = take.get("usd")
         take["usd"] = a.usd
         if a.note:
-            add_note(take, a.note, None, "claude")
+            add_note(take, a.note, None, writer())
         L.save(f"take {job['id']}/{take['n']} price {money(a.usd)} (was {money(was)})"
                + (f": {a.note}" if a.note else ""))
         print(f"take {job['id']}/{take['n']} price {money(a.usd)} (was {money(was)})")
@@ -5680,9 +5689,9 @@ def cmd_adopt(a):
 
 
 # --------------------------------------------------------------------------- what a change touches (Part 6)
-FLAG_BY = ("claude", "director", "gemini", "platform")
+FLAG_BY = (*assistants.ASSISTANTS, "director", "platform")
 FLAG_STATES = ("open", "addressed", "task", "ignored")
-REPORT_BY = ("gemini", "claude")
+REPORT_BY = tuple(assistants.ASSISTANTS)  # who looked at a picture or a video
 LENGTH_TOL_S = 0.5
 
 
@@ -7784,7 +7793,7 @@ def cmd_film(a):
             raise refusal("The budget is a dollar amount from 0.01 to 100000.")
         return num(round(x, 2))
 
-    if a.review_arrivals is not None and (a.op != "set" or actor() == "claude"):
+    if a.review_arrivals is not None and (a.op != "set" or actor() != "director"):
         raise refusal("Review on arrival uploads what is added to a film to Google without asking again: only the director "
                       "turns it on or off, in the film's settings. A new film starts with it off.")
     if a.op == "add":
@@ -8914,7 +8923,7 @@ def build_parser() -> Parser:
     s.add_argument("--background", help="the world's backstory and context, in the director's words; \"\" clears")
     s.add_argument("--background-file", help="a text file holding the background")
     s.add_argument("--model", action="append", metavar="STEP=MODEL",
-                   help=f"who answers a conversation about a step first ({', '.join(TURN_MODELS)}); \"STEP=\" clears")
+                   help=f"who answers a conversation about a step first ({TURN_MODELS}); \"STEP=\" clears")
     s.add_argument("--bin-days", type=int, help=f"how long what was removed or edited over is kept, 1 to {BIN_MOST} "
                                                 f"days, 0 for good (default {BIN_DAYS}); the director's")
     s.add_argument("--campaign-file", help="the campaign file outside the world, its whole path; \"\" clears; the director's")
@@ -9116,7 +9125,7 @@ def build_parser() -> Parser:
     s.add_argument("target", nargs="?", help="set: the learning id LNNN")
     s.add_argument("--text")
     s.add_argument("--source")
-    s.add_argument("--by", choices=["director", "claude"], default="claude")
+    s.add_argument("--by", choices=["director", *assistants.ASSISTANTS], default="claude")
     s.add_argument("--platform", action="store_true", help="also file it in the platform's inbox")
     s.add_argument("--state", choices=["kept", "dropped"])
     s.add_argument("--note")
@@ -9229,7 +9238,7 @@ def build_parser() -> Parser:
     s.add_argument("target", nargs="*", help="<kind> <vN> | take <N> (omit for a note on the scope itself)")
     s.add_argument("--text", required=True)
     s.add_argument("--t", type=seconds)
-    s.add_argument("--by", choices=["director", "claude"], default="director")
+    s.add_argument("--by", choices=["director", *assistants.ASSISTANTS], default="director")
     s.add_argument("--film", **film_flag_)
 
     s = sub("audio", cmd_audio, "sid")

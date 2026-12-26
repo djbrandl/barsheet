@@ -28,7 +28,7 @@ export function fillAdded(ctx, el, of) {
 let busy = false; // the text changes under the other lines: one at a time
 
 /** "Claude added this", and the press that takes it out. */
-export function takeOut(ctx, { scope, kind, v, seen, what, onDone }, x, words = "Claude added this") {
+export function takeOut(ctx, { scope, kind, v, seen, what, onDone }, x, words = "AI added this") {
   const out = h("span", {});
   const stays = x.under ? `. The ${count(x.under, "line", "lines")} under it ${x.under === 1 ? "stays" : "stay"}` : "";
   const press = h("button", { type: "button", class: "linkish", title: `Takes it out of ${what}${stays}`, on: { click: async () => {
@@ -49,8 +49,8 @@ export function assumedCard(ctx, of) {
   const more = of.marked === undefined ? added(items).length : of.marked;
   const open = items.filter((x) => x.is === "question");
   if (!more && !open.length) return null;
-  return h("section", { class: "asm", attrs: { "aria-label": "What Claude added" } },
-    more ? h("p", { class: "muted" }, `Claude added ${count(more, "line", "lines")} of its own, marked in the text. They stay unless you take them out.`) : null,
-    open.length ? [h("h4", { class: "asm-title" }, "Claude left this open. Answer it in the chat, or take it out."),
+  return h("section", { class: "asm", attrs: { "aria-label": "What AI added" } },
+    more ? h("p", { class: "muted" }, `AI added ${count(more, "line", "lines")} of its own, marked in the text. They stay unless you take them out.`) : null,
+    open.length ? [h("h4", { class: "asm-title" }, `AI left this open. Answer it in the chat, or take it out.`),
       h("ul", { class: "asm-list" }, open.map((x) => h("li", { class: "asm-row" }, h("span", { class: "asm-text" }, x.text, " ", takeOut(ctx, of, x, "")))))] : null);
 }

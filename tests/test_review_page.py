@@ -186,7 +186,7 @@ ASKED = 'Write a new idea for The Dog (f01) from the clip r002, the way Gemini r
 @NODE
 def test_an_idea_asked_for_comes_when_the_dialog_was_closed(tmp_path):
     quiet, line, asked, told = played(tmp_path, CLIP.replace("TICKED", "true").replace("READ", "true"))
-    assert quiet == [] and asked == [ASKED] and "Claude was asked" in line and any("Claude now writes the idea of The Dog" in x for x in told)
+    assert quiet == [] and asked == [ASKED] and "An idea was asked for" in line and any("Claude now writes the idea of The Dog" in x for x in told)
 
 
 @NODE
@@ -243,8 +243,8 @@ def test_claude_was_asked_only_when_the_message_went(tmp_path):
   overlays.appendChild(clipLine(ctx, [])); await wait(120);
   out([page(), told]);"""))
     (line, told), (left, said) = got
-    assert "Claude was asked" in line and "Claude now writes" in told[0]
-    assert "Claude was asked" not in left and "No idea is written from it yet" in left and "it waits in the conversation's box" in said[0]
+    assert "An idea was asked for" in line and "Claude now writes" in told[0]
+    assert "An idea was asked for" not in left and "No idea is written from it yet" in left and "it waits in the conversation's box" in said[0]
 
 
 @NODE

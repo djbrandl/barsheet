@@ -11,6 +11,7 @@ import { held, hold, letGo } from "./kept.js";
 import { known, titleOf, placed, numberOf } from "./names.js";
 import { fieldOf, kindIcon, kindOf, stateSays, whyOf, ref, mark } from "./kinds.js";
 import { KINDS } from "./schema.js";
+import { ai } from "./models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 
@@ -160,21 +161,21 @@ export function control(ctx, spec) {
   return h("div", {}, el, problem);
 }
 
-const WHO = {
-  ai: ["claude", "Written by Claude, who may rework it. Change it and it is yours; press to keep it as it is."],
-  hand: ["edit", "Yours: Claude leaves it as it is. Press to let Claude rework it."],
-};
+const saidOf = () => ({
+  ai: ["claude", `Written by AI, which may rework it. Change it and it is yours; press to keep it as it is.`],
+  hand: ["edit", `Yours: ${ai()} leaves it as it is. Press to let ${ai()} rework it.`],
+});
 
 /** Who wrote a property, and the press that hands it over. */
 export function madeBy(ctx, item, key, by) {
-  const said = WHO[by];
+  const said = saidOf()[by];
   if (!said) return h("span", { class: "by" });
   const b = h("button", { type: "button", class: `by ${by}`, title: said[1], dataset: { key: `by:${item}:${key}` }, attrs: { "aria-label": said[1] } }, icon(said[0]));
   b.addEventListener("click", async () => {
     b.disabled = true;
     try {
       const res = await api.set(ctx.project, { op: "made.set", item, keys: key, by: by === "hand" ? "ai" : "hand" });
-      afterSave(ctx, res, by === "hand" ? "Claude may rework it now." : "It is yours now.");
+      afterSave(ctx, res, by === "hand" ? `${ai()} may rework it now.` : "It is yours now.");
       if (ctx.refreshAll) await ctx.refreshAll();
     } catch (e) {
       b.disabled = false;
@@ -195,7 +196,7 @@ export function props(ctx, item, rows) {
 }
 
 /** What the marks beside the properties mean; only when some are Claude's. */
-export const whoKey = (some) => (some ? h("p", { class: "props-key" }, icon("claude"), "Claude filled this in. Change it and it is yours.") : null);
+export const whoKey = (some) => (some ? h("p", { class: "props-key" }, icon("claude"), "AI filled this in. Change it and it is yours.") : null);
 
 // ----------------------------------------------------------------------------- number and name, made from, used in
 /** What every thing's page begins with: its kind, "Shot 3." and its name, changed in place, and under it where it stands.

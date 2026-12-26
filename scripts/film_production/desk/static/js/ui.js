@@ -1,5 +1,6 @@
 // barsheet: DOM helpers and the shared components. Nothing here ever turns data into HTML: text goes in as text.
 
+import { hold, plainly } from "./models.js";
 import { richText } from "./markdown.js";
 import { api, ApiError } from "./api.js";
 import { act, sign, face, orderOf } from "./icons.js";
@@ -137,7 +138,7 @@ export function moreMenu(what, items) {
   const more = h("details", { class: "more" }, summary, list);
   const shut = () => { more.open = false; };
   const outside = (e) => { if (!more.contains(e.target)) shut(); };
-  add(list, filled.map((p) => [p.head && filled.length > 1 ? h("div", { class: "more-head" }, p.head) : null, p.rows.map(([words, onClick]) => button(words, { kind: `ghost${words && words.act === "remove" ? " last" : ""}`, small: true, onClick: () => { shut(); summary.focus(); onClick(); } }))]));
+  add(list, filled.map((p) => [p.head && filled.length > 1 ? h("div", { class: "more-head" }, p.head) : null, p.rows.map(([words, onClick]) => button(words, { kind: `ghost${words && words.act === "remove" ? " last" : ""}`, small: true, onClick: (e) => { shut(); summary.focus(); return onClick(e); } }))]));
   more.addEventListener("toggle", () => {
     document[more.open ? "addEventListener" : "removeEventListener"]("mousedown", outside);
     list.classList.remove("end");
@@ -170,7 +171,29 @@ export function gradePill(grade) {
 }
 
 export function button(label, { kind = "", onClick, title, disabled, small } = {}) {
-  return h("button", { class: `btn ${kind}${small ? " small" : ""}`.trim(), type: "button", title, disabled, on: onClick ? { click: onClick } : {} }, face(label));
+  return h("button", { class: `btn ${kind}${small ? " small" : ""}`.trim(), type: "button", title, disabled, on: pressOn(label, onClick) }, face(label));
+}
+
+let openWho = null; // set by whopick.js: (event, button, what its label asks for, its onClick)
+export function setWhoPicker(fn) { openWho = fn; }
+/** The listeners of a press. One that hands work to an AI (byAi) opens the list of who can do it on its arrow, or with the Down key. */
+export function pressOn(label, onClick) {
+  if (!onClick) return {};
+  const asks = label && label.asks;
+  if (!asks) return { click: onClick };
+  return {
+    click: (e) => {
+      const t = e && e.target;
+      if (openWho && t && t.classList && t.classList.contains("who-arrow")) return void openWho(e, e.currentTarget, asks, onClick);
+      if (!overlayOpen()) plainly(); // in a dialog the one it was opened with goes on
+      return onClick(e);
+    },
+    keydown: (e) => {
+      if (e.key !== "ArrowDown" || !openWho) return;
+      e.preventDefault();
+      openWho(e, e.currentTarget, asks, onClick);
+    },
+  };
 }
 
 export function emptyState(text) {
@@ -289,9 +312,11 @@ function trapTab(e, root) {
 export function modal({ title, body, actions = [], foot: footNodes = [], wide = false, onClose } = {}) {
   let closed = false;
   const previous = document.activeElement;
+  const free = hold(); // who was chosen for the press that opens it does what is pressed in it
   const close = () => {
     if (closed) return;
     closed = true;
+    free();
     openOverlays.delete(close);
     document.removeEventListener("keydown", onKey, true);
     backdrop.remove();

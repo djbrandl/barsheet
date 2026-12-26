@@ -92,6 +92,7 @@
 .rev-cl-msg.opinion { margin-top: 10px; padding-left: 10px; border-left: 2px solid var(--line); }
 .rev-cl-opinion-foot { margin-top: 2px; }
 .rev-cl-opinion-foot .btn { padding-left: 0; padding-right: 0; color: var(--muted); font-size: 13px; }
+.rev-cl-opinion-foot .who-arrow { margin-right: 0; }
 .rev-cl-opinion-foot .btn:hover { background: transparent; color: var(--text); text-decoration: underline; }
 .rev-cl .banner { margin: 8px 14px 0; font-size: 13px; }
 .rev-cl-slot { flex: 1; min-height: 0; display: flex; flex-direction: column; }

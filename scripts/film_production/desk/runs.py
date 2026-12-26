@@ -88,7 +88,7 @@ SUBMITTED = re.compile(rb"request (\S+) submitted -> take_(\d+)\.json")  # the r
 NUMBER = re.compile(rb"^  (?:request \S+ submitted -> take_(\d+)\.json \(resume|the record of this request is take_(\d+)\.json from here on\r?$)", re.M)
 ON_DISK = "this job has a take on disk that the ledger does not hold: register it first (no new charge)"
 NO_TAKE = "desk: the runner finished but no take arrived"
-IN_PANEL = "a paid take cannot be started from the Claude panel: the director starts it on the desk"
+IN_PANEL = "a paid take cannot be started from a conversation: the director starts it on the desk"
 # The local H3 render (h3_run.py, the render slot) and the Gemini review (review_run.py, a slot per project).
 REVIEW_MARKER, REVIEW_LOCK = "review.json", "review.lock"
 LOCAL_QUOTE_S = 600  # contract 9.5: a local render's quote lives 10 minutes
@@ -110,7 +110,7 @@ NO_ITEM = "there is no such item in this project: "
 UNKNOWN_ITEM = re.compile(r"(no (job|shot|cast|location|library entry) |There is no film |unknown scene |job \S+ has no take |"
                           r"bad take number |bad item key |Gemini reviews .* is not one of those)")
 FILE_ARG_MAX = 300
-LOCAL_IN_PANEL = "a local render cannot be started from the Claude panel: the director starts it on the desk"
+LOCAL_IN_PANEL = "a local render cannot be started from a conversation: the director starts it on the desk"
 REVIEW_IN_PANEL = "a review is started by the director, from the item's Review with Gemini button"
 LOCAL_END = {  # h3_run.py's exit meanings, one sentence each
     "done": "The render finished. The take waits on Shoot.",
@@ -146,8 +146,8 @@ def reason(state: str, said: str | None, end: dict) -> str:
         return f"{lead}: {known}"
     if state == "failed":
         return end[state]
-    why = re.sub(r"^refused: ", "", said)
-    return f"{lead}: {re.sub(r' \(and [0-9]+ more above\)$', '', why).split('; ')[0].strip().rstrip('.')}."
+    why = re.sub(r" \(and [0-9]+ more above\)$", "", re.sub(r"^refused: ", "", said)).split("; ")[0].strip().rstrip(".")
+    return f"{lead}: {why}."
 
 
 REVIEW_END = {  # review_run.py's exit meanings, one sentence each
@@ -165,7 +165,7 @@ REVIEW_END = {  # review_run.py's exit meanings, one sentence each
     "unknown": "The review ended without saying how. Send it again when you want its facts.",
 }
 # The local still (still_run.py: one wanted picture on ComfyUI): the render slot, as the local H3 render.
-STILL_IN_PANEL = "a picture cannot be made from the Claude panel: the director starts it on the desk"
+STILL_IN_PANEL = "a picture cannot be made from a conversation: the director starts it on the desk"
 ONE_PRESS_S = 300  # what is known to take longer, all its pictures together, is quoted first (one_press)
 STILL_END = {  # still_run.py's exit meanings, one sentence each
     "done": "The picture is made and in the library.",
@@ -184,7 +184,7 @@ REVIEW_EXIT = {0: "done", 1: "error", 2: "error", 3: "refused", 4: "failed", 5: 
 VOICE_MARKER, VOICE_LOCK = "voice.json", "voice.lock"
 VOICE_QUOTE_S = 600
 VOICE_MAX_S = 3600  # a pid-less voice marker: requests of 120 s each, one per line
-VOICE_IN_PANEL = "a voice run cannot be started from the Claude panel: the director starts it on the desk"
+VOICE_IN_PANEL = "a voice run cannot be started from a conversation: the director starts it on the desk"
 VOICE_BUSY = "a voice run is going for this project"
 LINE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,15}")
 # voice_run.py's dry-run line for one line to speak

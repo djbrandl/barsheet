@@ -162,7 +162,7 @@ def test_go_refused_in_a_panel_turn_before_reading_anything(env, capsys, monkeyp
     code = h3_run.main([str(env.p / "no_such_folder"), "--go"])
     out = capsys.readouterr().out
     assert code == h3_run.EXIT_REFUSED == 3
-    assert out.strip() == ("refused: a local render cannot be started from the desk's Claude panel. "
+    assert out.strip() == ("refused: a local render cannot be started from a conversation on the desk. "
                            "The director starts it.")
     assert env.calls() == []
 
@@ -590,7 +590,7 @@ def test_abbreviated_go_is_not_go(env, capsys):
 def test_empty_panel_mark_refuses_go_and_abbreviation_cannot_bypass(env, capsys, monkeypatch):
     monkeypatch.setenv("FILM_DESK_PANEL", "")
     code, out = run(env, "--go", capsys=capsys)
-    assert code == 3 and out.startswith("refused: a local render cannot be started from the desk's Claude panel.")
+    assert code == 3 and out.startswith("refused: a local render cannot be started from a conversation on the desk.")
     with pytest.raises(SystemExit) as ex:
         h3_run.main([str(env.jdir), "--g"])
     assert ex.value.code == 2 and env.calls() == [] and takes(env) == []

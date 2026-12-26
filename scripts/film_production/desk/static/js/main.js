@@ -41,6 +41,7 @@ import { placeIn, stand, see, placeOf, placeHref, itemAt, carrierOf } from "./pl
 import { openJobAdd, openSceneAdd } from "./forms.js";
 import { addShot } from "./newshot.js";
 import { addBeat, newTake } from "./things.js";
+import { ai, setAssistants, whyNot, modelName, onChosenGone } from "./models.js";
 
 // a film's pages: "" is its strip (Film); the rest are the steps in order
 const PAGES = {
@@ -456,6 +457,8 @@ async function pollWorlds() {
 /** Read again what each tool is wired to, so the top bar says what the Health page says. */
 async function refreshHealth() {
   state.health = await api.health();
+  setAssistants(state.health);
+  if (panel) panel.retitle();
   renderTop();
 }
 
@@ -583,7 +586,8 @@ function toolLines() {
   const rows = [["Paid takes", H.runner], ["This PC", H.local], ["Gemini", H.reviewer], ["Voice", H.voice]];
   const out = rows.filter(([, v]) => typeof v === "string").map(([k, v]) =>
     h("li", { class: `top-tool ${v}` }, k, h("b", {}, RUN_STATE[v] || v)));
-  if (H.claude && !H.claude.found) out.unshift(h("li", { class: "top-tool missing" }, "Claude Code", h("b", {}, "not found")));
+  const lacks = whyNot("");
+  out.unshift(h("li", { class: `top-tool ${lacks ? "missing" : "live"}`, title: lacks || "" }, "Answers", h("b", {}, lacks ? "not set up" : modelName(""))));
   return out.length ? h("ul", { class: "top-tools", attrs: { "aria-label": "What each tool is wired to" } }, out) : null;
 }
 
@@ -729,7 +733,7 @@ function settingsMenu() {
     ]),
     menuGroup("Do", [
       d ? menuItem("Undo the last change", { lead: "revert", act: () => { close(); openUndo(ctx(), { item: "project", label: worldTitle() }); } }) : null,
-      menuItem(noticesOn() ? "Turn notices off" : "Notify me when I am away", { lead: "waiting", sub: noticesOn() ? "" : "When Claude asks or is done, or a run ends", act: async () => { close(); toast(await setNotices(!noticesOn())); renderTop(); } }),
+      menuItem(noticesOn() ? "Turn notices off" : "Notify me when I am away", { lead: "waiting", sub: noticesOn() ? "" : `When ${ai()} asks or is done, or a run ends`, act: async () => { close(); toast(await setNotices(!noticesOn())); renderTop(); } }),
     ]),
     toolLines(),
   ]);
@@ -1016,13 +1020,15 @@ function mountDockEdge() {
 async function start() {
   try {
     state.health = await api.health();
+    setAssistants(state.health);
     namePaid(state.health);
   } catch (e) {
     clear(els.view).appendChild(h("div", { class: "banner red" }, errorText(e)));
     return;
   }
   mountDockEdge();
-  panel = mountPanel(els.dock, { health: state.health, onTurnDone, refreshThreads, threads: threadList, setDock, panelShown, navMark, follow: followTo, changed, turnBegan: () => { if (state.tab === "shoot") updateView(); }, viewCtx: () => ctx(), buildEnded: () => { updateView(); } });
+  panel = mountPanel(els.dock, { health: state.health, onTurnDone, refreshThreads, threads: threadList, setDock, panelShown, navMark, follow: followTo, changed, turnBegan: () => { if (state.tab === "shoot") updateView(); }, viewCtx: () => ctx(), renamed: () => { renderTop(); renderHead(); updateView(); }, buildEnded: () => { updateView(); } });
+  onChosenGone(() => { renderTop(); renderHead(); updateView(); });
   setReviewStarter((change) => panel.review({ change })); // a save pressed with "agent review"
   bindKeys({ root: els.main, dock: els.dock, view: () => state.view, jump });
   // one key to the composer: "/" outside a field, or Ctrl+/ anywhere

@@ -25,6 +25,7 @@ import { sourcesBody } from "../sources.js";
 import { variantForm, filmMade } from "../forks.js";
 import { foldSec, flagsSection, learningRow, learnComposer, itemFilm } from "./film.js";
 import { inWords } from "../names.js";
+import { ai } from "../models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, ctx, project, data, extra: {model, takes, run, aff, spend}, busy, learn, seq}
@@ -98,10 +99,10 @@ export function openFilmSettings(ctx, fid, field = null) {
 function backgroundFold(L) {
   const text = L.data.background || "";
   const edit = () => filmDialog("Background of the world", () => fieldForm({
-    project: L.project, op: "project.set", fields: [{ key: "background", kind: "area", rows: 16, hint: "Backstory, context, anything Claude should know before writing. Empty clears it." }],
+    project: L.project, op: "project.set", fields: [{ key: "background", kind: "area", rows: 16, hint: `Backstory, context, anything ${ai()} should know before writing. Empty clears it.` }],
     values: { background: text }, onSaved: () => L.ctx.refreshAll().catch(() => {}),
   }).el);
-  return foldSec(L, "Background", text ? "Claude reads it before it writes" : "nothing yet", [button(act("write", text ? "Edit" : "Write it"), { small: true, onClick: edit })],
+  return foldSec(L, "Background", text ? `${ai()} reads it before it writes` : "nothing yet", [button(act("write", text ? "Edit" : "Write it"), { small: true, onClick: edit })],
     text ? h("p", { class: "fl-background" }, text) : h("p", { class: "muted" }, "Backstory and context every film in this world should know."));
 }
 

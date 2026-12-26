@@ -3,6 +3,7 @@
 
 import { h, mediaThumb, openFile } from "./ui.js";
 import { stepHref } from "./nav.js";
+import { ai } from "./models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 export const sourcesHref = (world) => `${stepHref(world)}/sources`;
@@ -16,7 +17,7 @@ export function sourceFields(data, names, id) {
     return [...lib.filter(its), ...lib.filter((e) => !its(e))].map((e) => [e.id, `${e.id} ${e.about || (e.path || "").split("/").pop()}`.slice(0, 80)]);
   };
   return [
-    { key: "real", kind: "text", says: ["real game or world"], hint: "Its name, for a design that is not invented here. Claude then never changes its description or its picture. For the art style of a show, use Style on Assets instead. Empty clears the mark and its source pictures." },
+    { key: "real", kind: "text", says: ["real game or world"], hint: `Its name, for a design that is not invented here. ${ai()} then never changes its description or its picture. For the art style of a show, use Style on Assets instead. Empty clears the mark and its source pictures.` },
     { key: "real_refs", kind: "checks", options: pictures, empty: "No pictures in the library yet.", says: ["source picture"], hint: "Pictures of the real design, from the library. Add a new one under Inbox on Assets first." },
   ];
 }

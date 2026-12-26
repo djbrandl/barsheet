@@ -27,6 +27,7 @@ import consistency
 import fp
 import gemini_turn as G
 import probe_gemini_turn as probe
+from film_production.core import assistants
 
 # agy's streaming mode in the shapes its documentation gives and the program declares. A call without --input-format is a review: AGY answers it.
 FAKE_GEMINI = textwrap.dedent('''
@@ -872,7 +873,7 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node is no
 
 @needs_node
 def test_the_page_and_the_ledger_name_the_same_models_and_gemini_reads_only():
-    assert js("[MODELS, READS]") == [server.MODELS, list(G.MODES)]
+    assert js("[choices(), READS]") == [["", *assistants.CLAUDE_MODELS, "gemini"], list(G.MODES)]
 
 
 @needs_node
@@ -890,11 +891,10 @@ def test_every_kind_of_conversation_belongs_to_a_step():
 @needs_node
 def test_who_answers_is_never_gemini_where_something_can_change():
     def who(**k):
-        return js(f"answering({json.dumps({'choice': None, 'models': {'script': 'gemini', 'shoot': 'opus'}, 'gemini': True, **k})})")
+        return js(f"answering({json.dumps({'choice': None, 'models': {'script': 'gemini', 'shoot': 'opus'}, **k})})")
     assert who(step="script", mode="ask") == "gemini" and who(step="script", mode="do") == ""
     assert who(step="shoot", mode="do") == "opus" and who(step=None, mode="ask") == ""
     assert who(step="script", mode="ask", choice="") == "" and who(step="shoot", mode="review", choice="gemini") == "gemini"
-    assert who(step="script", mode="ask", gemini=False) == ""
     for mode in ("revise", "do", "apply", "ramify", "polish"):
         assert who(step="shoot", mode=mode, choice="gemini") == ""
 
@@ -1281,4 +1281,4 @@ def test_send_says_who_answers_now_when_the_page_changed_it():
     assert js("[switched(null, 'gemini', 'Script'), switched('gemini', 'gemini', 'Script'), switched(undefined, '', null)]") == ["", "", ""]
     words = js("switched('', 'gemini', 'Script')")
     assert "Script's default answers on this page: Gemini, not Claude, account default." in words and "still goes to Claude" in words
-    assert js("switched('gemini', 'opus', null)") == "Claude Opus, not Gemini."
+    assert js("switched('gemini', '', null)") == "Claude, account default, not Gemini."

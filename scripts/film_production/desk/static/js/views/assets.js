@@ -5,7 +5,7 @@
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, emptyState, errorText, toast, modal, mediaThumb, moreMenu, openFile, fileGrid, spinner, field, attempt, versionSelect } from "../ui.js";
-import { act, sign, face, relabel } from "../icons.js";
+import { act, sign, face, relabel, byAi, plain } from "../icons.js";
 import { activityItem, toastUndo } from "../activity.js";
 import { openSubjectAdd, openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLockForm, openWantedAdd, makerOf, routeWords, LOCK_WORDS } from "../forms.js";
 import { runOp } from "../form.js";
@@ -29,6 +29,7 @@ import { ref, isIn, stateWords, stateSays } from "../kinds.js";
 import { KINDS, LINKS } from "../schema.js";
 import { ofShot } from "../newshot.js";
 import { titleOf, nameOf, numberOf, known, setNames, say, placed } from "../names.js";
+import { ai } from "../models.js";
 
 const ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.m4v,.wav,.mp3,.flac,.ogg,.m4a";
 const ACCEPT_BY_KIND = { image: ".png,.jpg,.jpeg,.webp", video: ".mp4,.webm,.mov,.m4v", audio: ".wav,.mp3,.flac,.ogg,.m4a" };
@@ -295,13 +296,13 @@ const pictureThere = (f) => !!f && f.exists && f.kind !== "folder";
 const planned = (kind, x) => arr(live.data.assets.library).some((e) => arr(e.tags).includes("reference-set") && arr(e[kind === "cast" ? "cast" : "locations"]).includes(x.name));
 const PLAN = "asset-pictures";
 /** The row of More that has Claude plan them; none once they are, or with nothing written to plan from. */
-const planItem = (kind, x) => (x.about && x.state !== "locked" && !planned(kind, x) ? [act("write_ai", "Have Claude plan its pictures"), () => askDraft(live.ctx, PLAN, `${kind}:${x.name}`)] : null);
+const planItem = (kind, x) => (x.about && x.state !== "locked" && !planned(kind, x) ? [act("write_ai", `Have ${ai()} plan its pictures`), () => askDraft(live.ctx, PLAN, `${kind}:${x.name}`)] : null);
 /** The row of More for a look that is not settled: six designs to see side by side, then the parts the director likes made one. */
 const designItem = (kind, x) => {
   if (kind !== "cast" || !x.about || x.state === "locked" || x.real) return null;
   const drawn = arr(live.data.assets.library).some((e) => arr(e.tags).includes("design") && arr(e.cast).includes(x.name));
   return drawn ? [act("write_ai", "Merge the designs I like"), () => live.ctx.discuss(keyOf(kind, x), x.name, { mode: "do", text: `Merge the designs of ${x.name}, by the routine cast-designs. What I like: ` })]
-    : [act("write_ai", "Have Claude propose six designs"), () => askDraft(live.ctx, "cast-designs", `cast:${x.name}`)];
+    : [act("write_ai", `Have ${ai()} propose six designs`), () => askDraft(live.ctx, "cast-designs", `cast:${x.name}`)];
 };
 
 /** A job sends library entries only: the entry this card's picture has, or the one press that makes it one. */
@@ -1054,7 +1055,7 @@ function leftWords(kind, x) {
   const words = [...new Set(its.map((m) => m.word.toLowerCase()))];
   return h("details", { class: "fold-p" }, h("summary", {}, `${words.map((w) => `“${w}”`).join(" and ")} is still written in ${its.length} ${its.length === 1 ? "place" : "places"}`),
     h("p", { class: "small muted" }, `There it may be anyone, so it was left as it is. Press the ones that are ${x.name}.`),
-    its.length > 3 ? h("p", {}, button(act("ask", "Have Claude sort them"), { small: true, title: `Claude reads each place and says ${x.name} where it is ${x.name}`, onClick: () => live.ctx.discuss(keyOf(kind, x), x.name, { mode: "do", send: true, text: sortMessage(kind, x) }) })) : null,
+    its.length > 3 ? h("p", {}, button(byAi(act("ask", `Have ${ai()} sort them`)), { small: true, title: `${ai()} reads each place and says ${x.name} where it is ${x.name}`, onClick: () => live.ctx.discuss(keyOf(kind, x), x.name, { mode: "do", send: true, text: sortMessage(kind, x) }) })) : null,
     its.map((m) => h("div", { class: "left-word" }, h("p", {}, m.line, h("br"), h("span", { class: "muted small" }, standsIn(m))),
       button(act("use", `This is ${x.name}`), { small: true, onClick: async () => {
         const res = await attempt(() => api.set(live.project, { op: `${kind}.settle`, name: x.name, at: m.id }));
@@ -1266,9 +1267,9 @@ function wideBar(kind, d) {
     pictures: { main: { label: act("upload", "Add my own picture"), onClick: () => pickFile("image", openOwn) }, others: [{ label: act("new", "A picture to make"), onClick: () => openWantedAdd(formCtx()) }] },
     locks: { main: { label: act("new", "New fixed words"), onClick: () => openLockForm(formCtx(), null) } },
     files: { main: { label: act("upload", "Choose files"), onClick: () => live.main.querySelector(".lib-drop input").click() } },
-    style: { state: arr(d.assets.styles).length ? "" : "Without a style, pictures are asked for as real photographs.", main: { label: act("write_ai", "From a show or an idea"), title: "Claude writes it", onClick: style("show") },
+    style: { state: arr(d.assets.styles).length ? "" : "Without a style, pictures are asked for as real photographs.", main: { label: plain(act("write_ai", "From a show or an idea")), title: `${ai()} writes it`, onClick: style("show") },
       others: [{ label: act("new", "From a picture"), title: "Gemini reads it off the picture", onClick: style("picture") }, { label: act("write", "Write it myself"), onClick: style("own") }] },
-    none: { main: d.draftFrom ? { label: act("write_ai", `List them from the ${d.draftWord}`), title: "Claude reads it and lists who and what the film needs", onClick: () => askDraft(live.ctx, "assets-from-script", d.draftFrom) } : { label: act("open", "Go to Idea"), href: href("idea") },
+    none: { main: d.draftFrom ? { label: act("write_ai", `List them from the ${d.draftWord}`), title: `${ai()} reads it and lists who and what the film needs`, onClick: () => askDraft(live.ctx, "assets-from-script", d.draftFrom) } : { label: act("open", "Go to Idea"), href: href("idea") },
       others: [{ label: act("new", "New character"), onClick: () => addOne("cast") }, { label: act("new", "New place"), onClick: () => addOne("location") }] },
   }[kind];
   setBar(spec ? { ...spec, what: WIDE_NAME[kind] } : null);

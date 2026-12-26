@@ -6,6 +6,7 @@ import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, button, errorText, fmt } from "./ui.js";
 import { itemLabel, itemHref } from "./form.js";
+import { ai } from "./models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const LOOK_MS = 4000;
@@ -19,7 +20,7 @@ export const ARRIVALS_FIELD = {
   key: "review_arrivals", label: "Review on arrival", kind: "bool",
   boxText: "Upload each take and picture I add to this film to Google, for Gemini's facts",
   hint: "On, every take and picture you add here from then on is uploaded without asking again, a take with its cast sheets, place plates, shot list and prompt. "
-    + "What Claude adds, what is here already, and what you rule or replace before its turn is not sent. Turning it off drops what waits.",
+    + `What ${ai()} adds, what is here already, and what you rule or replace before its turn is not sent. Turning it off drops what waits.`,
 };
 
 /** What the desk says of one film, in sentences: st is GET run's review.arrivals (null: the desk has not looked yet). */

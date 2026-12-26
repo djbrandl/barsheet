@@ -291,7 +291,7 @@ def log_add(proj: Path, *argv) -> None:
 def test_health_names_the_caps_and_whether_claude_was_found(desk):
     status, body, hdrs = desk.get("/api/health")
     assert status == 200 and body["app"] == "film-desk" and body["claude"] == {"found": False}
-    assert body["caps"] == {"takes": 7, "note_at": 5} and body["models"] == ["", "fable", "opus", "sonnet", "haiku", "gemini"]
+    assert body["caps"] == {"takes": 7, "note_at": 5} and body["claude_models"] == ["fable", "opus", "sonnet", "haiku"]
     assert body["rates_date"] == takes.RATES_DATE
     assert hdrs["cache-control"] == "no-store" and hdrs["x-content-type-options"] == "nosniff"
 

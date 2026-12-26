@@ -37,7 +37,7 @@ from pathlib import Path
 import fp
 import gemini_tool
 import review_run
-from film_production.core import files as files_
+from film_production.core import assistants, files as files_
 
 log = logging.getLogger("film-desk.gemini")
 
@@ -251,10 +251,13 @@ def quoted(parts: list[tuple[str, str]]) -> tuple[str, str]:
     return p.mark, "\n\n".join(p.blocks)
 
 
+def speaker(who) -> str:
+    return "the director" if who == "director" else assistants.name_of(who) if assistants.is_one(who) else "someone"
+
+
 def talk(turns: list[dict]) -> list[tuple[str, str]]:
     """The last turns of a conversation (thread lines, oldest first): (who said it, the words), each to be a block of its own,
     so that no turn's words can pass for another's."""
-    who = {"director": "the director", "claude": "Claude", NAME: "Gemini"}
     out, size = [], 0
     for x in reversed(turns[-TALK_TURNS:]):
         words = x.get("text") if isinstance(x.get("text"), str) else ""
@@ -264,7 +267,7 @@ def talk(turns: list[dict]) -> list[tuple[str, str]]:
         size += len(said)
         if size > TALK_MAX:
             break
-        out.append((f"Said by {who.get(x.get('role'), 'someone')}{', a second opinion' if x.get('type') == 'opinion' else ''}", said))
+        out.append((f"Said by {speaker(x.get('role'))}{', a second opinion' if x.get('type') == 'opinion' else ''}", said))
     return out[::-1]
 
 

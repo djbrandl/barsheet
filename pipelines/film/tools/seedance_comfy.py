@@ -246,7 +246,7 @@ def main():
     ap.add_argument("--take", metavar="N", type=int, help="with --resume: the id is that of take N, which is open")
     args = ap.parse_args()
     if args.go and "FILM_DESK_PANEL" in os.environ:  # set at all, even to nothing
-        sys.exit("refused: a paid run cannot be started from the desk's Claude panel. The director starts it.")
+        sys.exit("refused: a paid run cannot be started from a conversation on the desk. The director starts it.")
     if args.go and args.resume:
         sys.exit("--go asks for a new take and --resume fetches one: give one of them.")
     job_dir = Path(args.job).resolve()

@@ -95,7 +95,7 @@ def main() -> None:
     mode = os.environ.get("FAKE_RUNNER_MODE", "ok")
     wait = float(os.environ.get("FAKE_RUNNER_SECONDS", "2"))
     if args.go and os.environ.get("FILM_DESK_PANEL"):
-        sys.exit("refused: a paid run cannot be started from the desk's Claude panel. The director starts it.")
+        sys.exit("refused: a paid run cannot be started from a conversation on the desk. The director starts it.")
     job_dir = Path(args.job).resolve()
     if args.resume:
         real = live()

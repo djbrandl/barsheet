@@ -280,7 +280,7 @@ def test_a_conversation_and_an_archive_are_shown_and_hold_the_checks(q):
     assert {(g["kind"], g["world"]) for g in v["going"]} == {("turn", "beta"), ("archive", "alpha")}
     assert v["rows"][0]["blocked"] == fp.ARCHIVING  # a conversation in another world holds nothing up
     q.app.runs["alpha"] = SimpleNamespace(proc=None)
-    assert "Claude is working in this world" in q.view()["rows"][0]["blocked"]
+    assert "A conversation is running in this world" in q.view()["rows"][0]["blocked"]
     q.app.runs.clear()
     assert q.view()["rows"][0]["blocked"] == fp.ARCHIVING
     q.app.archiving.clear()

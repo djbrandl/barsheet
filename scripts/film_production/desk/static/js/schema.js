@@ -596,7 +596,7 @@ export const ACTS = {
   "icon": "edit"
  },
  "write_ai": {
-  "words": "Write with Claude",
+  "words": "Write with {ai}",
   "icon": "claude"
  },
  "new": {
@@ -660,11 +660,11 @@ export const ACTS = {
   "icon": "lock"
  },
  "ask": {
-  "words": "Ask Claude",
+  "words": "Ask {ai}",
   "icon": "chat"
  },
  "check": {
-  "words": "Check with Claude",
+  "words": "Check with {ai}",
   "icon": "touches"
  },
  "check_gemini": {
@@ -827,7 +827,7 @@ export const FIELDS = {
   },
   "background": {
    "label": "Background",
-   "help": "What Claude should know before writing"
+   "help": "What {ai} should know before writing"
   },
   "budget": {
    "label": "Budget",
@@ -885,7 +885,7 @@ export const FIELDS = {
   },
   "background": {
    "label": "Background",
-   "help": "What Claude should know before writing"
+   "help": "What {ai} should know before writing"
   },
   "budget": {
    "label": "Budget",

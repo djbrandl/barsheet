@@ -4,11 +4,13 @@
 // cleared, or on a press when the clip was read before. Closed while Gemini reads, it goes on: `carry` waits for the read, and
 // the Idea step says where it stands (`clipLine`) until a version written from the clip is there.
 
-import { act, sign } from "./icons.js";
+import { whoSelect } from "./whopick.js";
+import { act, sign, byAi } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, button, errorText, modal, reader, spinner, toast } from "./ui.js";
 import { stepHref } from "./nav.js";
 import { reviewPanel } from "./reviewpanel.js";
+import { ai, pressed, chosenNow, whoOf } from "./models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const LOOK_MS = 3000;
@@ -85,8 +87,8 @@ async function carry(ctx, title, film, w) {
     if (read) {
       const open = location.hash === stepHref(project) || location.hash.startsWith(`${stepHref(project)}/`);
       if (now.auto && open) {
-        toast(ask(ctx, title, film, now.id) ? `Gemini has read the clip. Claude now writes the idea of ${title}.`
-          : `Gemini has read the clip for ${title}. The message to Claude did not go: it waits in the conversation's box.`);
+        toast(pressed(now.who, () => (ask(ctx, title, film, now.id) ? `Gemini has read the clip. ${ai()} now writes the idea of ${title}.`
+          : `Gemini has read the clip for ${title}. The message to ${ai()} did not go: it waits in the conversation's box.`)));
       } else toast(`Gemini has read the clip for ${title}. No idea is written yet: the Idea step has the button.`);
       break;
     }
@@ -122,13 +124,13 @@ export function clipLine(ctx, versions) {
       sig = now;
       clear(el);
       if (w) {
-        const go = (words) => button(words, { small: true, kind: "primary", onClick: () => ask(ctx, title, film, w.id) });
+        const go = (words) => button(byAi(words), { small: true, kind: "primary", onClick: () => ask(ctx, title, film, w.id) });
         add(el, h("div", { class: "row wrap small", attrs: { role: "status" } },
-          h("span", {}, waits ? `Gemini is reading the clip ${w.id}. ${by ? "Claude writes the idea when it has." : "The idea is not written by itself; the button comes here."}`
+          h("span", {}, waits ? `Gemini is reading the clip ${w.id}. ${by ? `${typeof w.who === "string" ? whoOf(w.who) : ai()} writes the idea when it has.` : "The idea is not written by itself; the button comes here."}`
             : w.failed ? `No idea was written from the clip ${w.id}. ${w.failed}`
-              : w.asked ? `Claude was asked to write an idea from the clip ${w.id}, ${fmt.datetime(w.asked)}. It appears here as a new version.`
+              : w.asked ? `An idea was asked for from the clip ${w.id}, ${fmt.datetime(w.asked)}. It appears here as a new version.`
                 : `Gemini has read the clip ${w.id}. No idea is written from it yet.`),
-          read ? go("Write the idea") : w.asked ? button(act("refresh", "Ask again"), { small: true, onClick: () => ask(ctx, title, film, w.id) }) : null,
+          read ? go("Write the idea") : w.asked ? button(byAi(act("refresh", "Ask again")), { small: true, onClick: () => ask(ctx, title, film, w.id) }) : null,
           w.failed ? button(act("watch", "Open the clip"), { small: true, onClick: () => openClipIdea(ctx, w.id) }) : null,
           button(act("dismiss", "Leave it"), { small: true, kind: "ghost", onClick: () => keep(project, film, null) })));
       }
@@ -155,12 +157,14 @@ export async function openClipIdea(ctx, id = null) {
   const S = { id, videos: [], shown: "", panel: null, busy: false, read: null, unread: null };
 
   const start = () => { if (S.panel) S.panel.stop(); S.panel = null; ask(ctx, title, film, S.id); }; // it closes this dialog
-  const write = button(act("write", "Write the idea"), { kind: "primary", disabled: true, title: "Claude writes it in the world's conversation", onClick: () => { if (S.read) start(); } });
+  const write = button(byAi(act("write", "Write the idea")), { kind: "primary", disabled: true, title: `${ai()} writes it in the world's conversation`, onClick: () => { if (S.read) start(); } });
   const opened = new Date().toISOString();
   // the box is the one that counts, also for a read that went on after an earlier close
   const go = h("input", { type: "checkbox", checked: true, on: { change: () => { const w = pending(project, film, S.id); if (w) keep(project, film, { ...w, auto: go.checked }); } } });
-  const boxAsKept = () => { const w = pending(project, film, S.id); if (w) go.checked = !!w.auto; };
-  const onward = h("label", { class: "row" }, go, h("span", {}, "Have Claude write the idea as soon as Gemini has read the clip"));
+  const by = whoSelect((who) => { const w = pending(project, film, S.id); if (w) keep(project, film, { ...w, who }); });
+  const chosen = () => (by.value() !== null ? by.value() : chosenNow());
+  const boxAsKept = () => { const w = pending(project, film, S.id); if (w) { go.checked = !!w.auto; by.set(w.who); } };
+  const onward = h("div", { class: "row wrap" }, h("label", { class: "row" }, go, h("span", {}, "Have")), by.el, h("span", {}, "write the idea as soon as Gemini has read the clip"));
 
   async function videos() {
     const m = await api.model(project);
@@ -252,14 +256,14 @@ export async function openClipIdea(ctx, id = null) {
   const m = modal({
     title: `An idea for ${title} from a clip`, wide: true,
     onClose: () => {
-      if (S.panel && S.panel.going()) carry(ctx, title, film, { id: S.id, at: new Date().toISOString(), auto: go.checked });
+      if (S.panel && S.panel.going()) carry(ctx, title, film, { id: S.id, at: new Date().toISOString(), auto: go.checked, who: chosen() });
       if (S.panel) S.panel.stop();
     },
     body: [
       h("div", { class: "fm-sub" }, "1. The clip"), pick, drop, sent,
       h("div", { class: "fm-sub" }, "2. Gemini reads it as a story"), why, step, onward,
       h("div", { class: "fm-sub" }, "3. The idea"),
-      h("p", { class: "small muted" }, `Claude writes a new version of the idea of ${title}. It keeps what happens in the clip and when the story turns; the people, the place and the details come from your film. Each line says whether it is from the clip or added. Earlier versions stay.`),
+      h("p", { class: "small muted" }, `${ai()} writes a new version of the idea of ${title}. It keeps what happens in the clip and when the story turns; the people, the place and the details come from your film. Each line says whether it is from the clip or added. Earlier versions stay.`),
       h("div", { class: "row" }, write),
     ],
   });

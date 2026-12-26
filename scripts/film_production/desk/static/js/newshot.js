@@ -11,6 +11,7 @@ import { askDraft } from "./routines.js";
 import { firstMaker, worldMaker } from "./forms.js";
 import { titleOf, setNames } from "./names.js";
 import { sizeWords } from "./words.js";
+import { ai } from "./models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 
@@ -120,8 +121,8 @@ export async function makePicture(ctx, scene, shot) {
     askDraft(ctx, "krea-prompt", id, { stay: true });
   });
   const m = modal({ title: `Make the picture of ${titleOf(`shot:${shot.id}`)}`, wide: true,
-    body: [h("p", { class: "muted" }, "This is what it is made from. Change anything, or have Claude fill in what is not said, such as the light, the clothes and the background."), area, problem],
-    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("write_ai", "Have Claude fill the gaps"), onClick: () => fill() }, { label: act("start", "Make it"), kind: "primary", onClick: () => make() }] });
+    body: [h("p", { class: "muted" }, `This is what it is made from. Change anything, or have ${ai()} fill in what is not said, such as the light, the clothes and the background.`), area, problem],
+    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("write_ai", `Have ${ai()} fill the gaps`), onClick: () => fill() }, { label: act("start", "Make it"), kind: "primary", onClick: () => make() }] });
   area.focus();
   area.setSelectionRange(0, 0);
   area.scrollTop = 0;

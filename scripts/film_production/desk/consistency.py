@@ -1,6 +1,6 @@
-"""The world consistency read: one Gemini turn that reads every film's script, the cast list, the places, the locks and the
-backgrounds in one pass and names each contradiction with the two places it stands in. It is a gemini_turn like any other (text
-only, no tool); this module says what it is given, reads its answer back, and checks each quoted place against the text that was
+"""The world consistency read: one turn that reads every film's script, the cast list, the places, the locks and the
+backgrounds in one pass and names each contradiction with the two places it stands in. Whichever assistant does it is given text
+only and no tool of use (gemini_turn.Packet); this module says what it is given, reads its answer back, and checks each quoted place against the text that was
 sent. The answer is kept on the turn's own line of the world's conversation. Nothing here writes a file or starts a program.
 """
 from __future__ import annotations
@@ -12,11 +12,12 @@ import unicodedata
 
 import fp
 import gemini_turn
+from film_production.core import assistants
 
 MODE = "check"
 MESSAGE = "Check every script, the cast list, the places and the locks for contradictions."
 NO_SCRIPT = "No film of this world has a script that can be read yet, so there is nothing to check"
-UNREAD = "Gemini's answer could not be read as a list, so nothing was kept. Check again."
+UNREAD = "The answer could not be read as a list, so nothing was kept. Check again."
 MAX_ROWS, WHAT_MAX, QUOTE_MAX = 60, 400, 300
 WORDS_MIN = 3  # a shorter quote is found almost anywhere, so it is not looked for
 INTRO = (
@@ -200,6 +201,15 @@ def in_words(found: dict) -> str:
     return "\n\n".join(out)
 
 
+def found(answer: str, given: list[dict], missing: list[str]) -> dict | None:
+    """What is kept of an answer: its checked rows and every text as it was, also one that did not fit, because what changed since is
+    told from all of them. None when the answer is not the list."""
+    rows = read_answer(answer, given)
+    return rows and rows | {"missing": [*missing, *cut(given)],
+                            "read": [{"item": s["item"], "label": s["label"], "script": s["script"], "sent": bool(s["sent"]), "sha1": sha(s["text"])}
+                                     for s in given]}
+
+
 class Translator(gemini_turn.Translator):
     """A Gemini turn whose answer is the list: the checked rows in words take the answer's place. The done event carries
     `check`, what is kept on the turn's line."""
@@ -212,15 +222,40 @@ class Translator(gemini_turn.Translator):
         events = super().feed(line)
         if not events or events[-1]["type"] != "done":
             return events
-        found = read_answer("".join(e["delta"] for e in events if e["type"] == "text"), self.given)
-        if found is None:
+        rows = found("".join(e["delta"] for e in events if e["type"] == "text"), self.given, self.missing)
+        if rows is None:
             return self.stop(UNREAD, "an answer that is not the list")
-        # every text as it was, also one that did not fit: what changed since is told from all of them
-        found |= {"missing": [*self.missing, *cut(self.given)],
-                  "read": [{"item": s["item"], "label": s["label"], "script": s["script"], "sent": bool(s["sent"]), "sha1": sha(s["text"])}
-                           for s in self.given]}
-        events[-1]["check"] = found
-        return [{"type": "text", "delta": in_words(found)}, events[-1]]
+        events[-1]["check"] = rows
+        return [{"type": "text", "delta": in_words(rows)}, events[-1]]
+
+
+class Listed:
+    """The same over any other assistant's translator."""
+
+    def __init__(self, inner, given: list[dict], missing: list[str]):
+        self.inner, self.given, self.missing, self.parts = inner, given, missing, []
+
+    @property
+    def finished(self) -> bool:
+        return self.inner.finished
+
+    @finished.setter
+    def finished(self, on: bool) -> None:
+        self.inner.finished = on
+
+    def ended(self, stderr: list[str]) -> str:
+        return self.inner.ended(stderr)
+
+    def feed(self, line: bytes) -> list[dict]:
+        events = self.inner.feed(line)
+        self.parts += [e["delta"] for e in events if e["type"] == "text"]
+        events = [e for e in events if e["type"] != "text"]
+        if not events or events[-1]["type"] != "done" or not events[-1].get("ok"):
+            return events
+        rows = found("".join(self.parts), self.given, self.missing)
+        if rows is None:
+            return [*events[:-1], {**events[-1], "ok": False, "problem": UNREAD}]
+        return [*events[:-1], {"type": "text", "delta": in_words(rows)}, {**events[-1], "check": rows}]
 
 
 # --------------------------------------------------------------------------- the last read, for the world page
@@ -256,8 +291,8 @@ def flag_text(row: dict, limit: int) -> str:
 
 
 def same(a: dict, b: dict) -> bool:
-    """Two rows name the same contradiction: the same two things, and at each the same words or a part of them. What Gemini
-    says of it, and which place it names first, differ from read to read."""
+    """Two rows name the same contradiction: the same two things, and at each the same words or a part of them. What a
+    model says of it, and which place it names first, differ from read to read."""
     def at(p: dict, q: dict) -> bool:
         x, y = sorted((f" {' '.join(words_of(z['quote'])).lower()} " for z in (p, q)), key=len)
         return p["item"] == q["item"] and (x == y or len(x.split()) >= WORDS_MIN and x in y)
@@ -269,7 +304,7 @@ def flagged(row: dict, at: str, n: int, flags: list, reads: list[dict]) -> dict 
     read and the row). One that was addressed counts only for the read it was made from: named again after that, it can be
     flagged again."""
     for f in reversed(flags):
-        m = CAUSE.fullmatch(str(f.get("cause"))) if f.get("by") == gemini_turn.NAME else None
+        m = CAUSE.fullmatch(str(f.get("cause"))) if assistants.is_one(f.get("by")) else None
         if m and f["cause"] == cause(at, n):
             return f
         old = next((x["rows"] for x in reads if x["at"][:19].replace("T", " ") == m[1]), []) if m and f.get("state") != "addressed" else []
@@ -297,6 +332,7 @@ def kept(line: dict) -> dict | None:
     for s in lists["read"]:
         s["sent"] = s.get("sent") is not False
     return {**lists, "missing": [m for m in lists["missing"] if isinstance(m, str)], "at": line["at"],
+            "by": line["role"] if assistants.is_one(line.get("role")) else gemini_turn.NAME,
             **{k: c.get(k) if isinstance(c.get(k), int) else 0 for k in ("left_out", "over")}}
 
 
@@ -314,5 +350,5 @@ def shown(reads: list[dict], given: list[dict], data: dict, link) -> dict | None
         places = {k: {**r[k], "link": link(r[k]["item"]), "changed": now.get(r[k]["item"]) != then.get(r[k]["item"])}
                   for k in "ab"}
         rows.append({"n": n, "what": r["what"], "flag": flag and {"id": flag.get("id"), "state": flag.get("state")}, **places})
-    return {"at": last["at"], "rows": rows, "left_out": last["left_out"], "over": last["over"], "missing": last["missing"],
+    return {"at": last["at"], "by": assistants.name_of(last["by"]), "rows": rows, "left_out": last["left_out"], "over": last["over"], "missing": last["missing"],
             "read": [s["label"] for s in last["read"] if s["sent"]], "changed": now != then}

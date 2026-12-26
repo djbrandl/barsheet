@@ -3,13 +3,14 @@
 // missing. Claude rewrites the texts in one turn; the server reads the list again when that turn begins. A take that was
 // made before a change is never in it: it says on its own page what it was made from.
 
-import { act } from "./icons.js";
+import { act, byAi } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, button, spinner, attempt } from "./ui.js";
 import { itemHref } from "./form.js";
 import { stepHref } from "./nav.js";
 import { sizeWords } from "./words.js";
 import { say, told, titleOf, withNames, inWords, known as named } from "./names.js";
+import { ai, whyNot } from "./models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
@@ -37,8 +38,8 @@ const leave = (L, items, again) => button(act("dismiss", "Leave it"), {
 });
 
 const ask = (L, label, text, title) => {
-  const there = !L.ctx.health || !L.ctx.health.claude || L.ctx.health.claude.found;
-  return button(label, { small: true, disabled: !there, title: there ? title : "Claude Code was not found on this PC", onClick: () => L.ctx.discuss("project", "The world's conversation", { mode: "do", text, send: true }) });
+  const why = whyNot("");
+  return button(byAi(label), { small: true, disabled: !!why, title: why || title, onClick: () => L.ctx.discuss("project", "The world's conversation", { mode: "do", text, send: true }) });
 };
 
 /** The rows of an out-of-date answer `d`. L: {project, ctx, film: {model}}; again(): read it anew after a press. */
@@ -57,14 +58,14 @@ function filmRows(L, f, again) {
       return n === 1 ? `1 ${w[0]}` : `${n} ${w[1]}`;
     });
     out.push(row(causes.length ? `${cap(list(causes))} changed` : "Some texts are behind",
-      `${list(kinds)} ${steps.length === 1 ? "was" : "were"} written before that.${f.press && f.press.n < f.press.of ? ` Claude rewrites the first ${f.press.n} now.` : ""}`,
+      `${list(kinds)} ${steps.length === 1 ? "was" : "were"} written before that.${f.press && f.press.n < f.press.of ? ` ${ai()} rewrites the first ${f.press.n} now.` : ""}`,
       [roots.length ? leave(L, roots.map((s) => s.key), again) : null,
-        f.press ? ask(L, steps.length === 1 ? "Rewrite it" : "Rewrite them", f.press.message, "Claude writes each again, in order. The earlier ones stay. Nothing is started.") : null],
+        f.press ? ask(L, steps.length === 1 ? "Rewrite it" : "Rewrite them", f.press.message, `${ai()} writes each again, in order. The earlier ones stay. Nothing is started.`) : null],
       steps.map((s) => say(s.label)).join("\n")));
   }
   for (const x of arr(f.apart)) {
     out.push(row(`You changed what the shot plan of ${titleOf(`scene:${x.scene}`)} says`, dot(list(arr(x.why).map((w) => say(w, x.scene).replace(/\b(ecu|cu|mcu|ms|mls|ws|ews)\b/g, (s) => sizeWords(s).toLowerCase())))),
-      [leave(L, [`scene:${x.scene}`], again), ask(L, "Update the plan", x.message, "Claude writes the plan again with your values in it")]));
+      [leave(L, [`scene:${x.scene}`], again), ask(L, "Update the plan", x.message, `${ai()} writes the plan again with your values in it`)]));
   }
   const voices = new Map();
   const short = new Set(arr(f.settle).filter((x) => x.kind === "length" && x.item.startsWith("job:")).map((x) => (named(x.item) || {}).scene)); // said by the run itself
@@ -79,7 +80,7 @@ function filmRows(L, f, again) {
   }
   for (const [who, n] of voices) out.push(row(`${who} has no voice`, `${n} spoken ${n === 1 ? "line waits" : "lines wait"} for it.`, h("a", { class: "btn small", href: stepHref(L.project, f.id, "assets", `voice:${who}`) }, "Add it")));
   const guides = arr(f.held).filter((x) => x.act === "guide");
-  if (guides.length) out.push(row(`${cap(list(guides.map((x) => say(x.label))))} ${guides.length === 1 ? "is" : "are"} from before a change`, "It is made again in a Claude session.", leave(L, guides.map((x) => x.key), again)));
+  if (guides.length) out.push(row(`${cap(list(guides.map((x) => say(x.label))))} ${guides.length === 1 ? "is" : "are"} from before a change`, "It is made again in a session with Claude Code.", leave(L, guides.map((x) => x.key), again)));
   return out;
 }
 

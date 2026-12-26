@@ -3,6 +3,7 @@
 // world and in the answer to every save. A page never works a state out for itself.
 
 import { KINDS, STATES, FIELDS } from "./schema.js";
+import { ai } from "./models.js";
 import { icon } from "./icons.js";
 import { h } from "./ui.js";
 import { known, placed } from "./names.js";
@@ -10,7 +11,10 @@ import { known, placed } from "./names.js";
 export const kindOf = (key) => String(key).slice(0, String(key).indexOf(":"));
 
 /** {label, help} of a field of a kind, the same on a page, in a form and in a sentence; {} for a field that is a page's own. */
-export const fieldOf = (kind, field) => (FIELDS[kind] || {})[field] || {};
+export function fieldOf(kind, field) {
+  const f = (FIELDS[kind] || {})[field] || {};
+  return f.help && f.help.includes("{ai}") ? { ...f, help: f.help.replace("{ai}", ai()) } : f;
+}
 
 /** The state a thing is in, by its key; null when nothing is known of it. */
 export const stateOf = (key) => (known(key) || {}).state || null;

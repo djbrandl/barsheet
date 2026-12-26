@@ -9,11 +9,12 @@ import { stepHref } from "../nav.js";
 import { told, titleOf } from "../names.js";
 import { openRun, budgetOver, routeWords } from "../runs.js";
 import { sec } from "./film.js";
+import { ai } from "../models.js";
 
 const POLL_MS = 3000;
 const CANVAS_EVERY = 5; // the canvas is asked every fifth look
 const arr = (x) => (Array.isArray(x) ? x : []);
-const GOING = { paid: "A paid take", local: "A local render", still: "A picture on this PC", fetch: "Fetching a result", review: "A Gemini review", voice: "A voice run", archive: "An archive is being saved", turn: "Claude is working in a conversation" };
+const GOING = { paid: "A paid take", local: "A local render", still: "A picture on this PC", fetch: "Fetching a result", review: "A Gemini review", voice: "A voice run", archive: "An archive is being saved" };
 const SOURCE = { job: "worked out when the run was written", rates: "the rates on file" };
 let live = null; // {ctx, el, d, canvas, seq, timer, looks}
 
@@ -21,7 +22,7 @@ const jobHref = (r) => (r.film ? stepHref(r.world, r.film, "shoot", r.job) : ste
 
 function goingRow(L, g) {
   return h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" },
-    h("b", {}, GOING[g.kind] || "A run", g.name || g.what ? `: ${g.name || String(g.what).replace(":", " ")}` : ""),
+    h("b", {}, g.kind === "turn" ? `${ai()} is working in a conversation` : GOING[g.kind] || "A run", g.name || g.what ? `: ${g.name || String(g.what).replace(":", " ")}` : ""),
     h("span", { class: "small muted" }, [g.title || "", g.started ? `since ${fmt.datetime(g.started)}` : "", g.time ? `time: ${g.time}` : ""].filter(Boolean).join(" · "))),
     g.kind === "local" && g.what ? button(act("stop"), { small: true, title: "Ends this render and takes it out of ComfyUI; anything else there goes on", onClick: async (e) => {
       const b = e.currentTarget;

@@ -197,7 +197,7 @@ def test_what_the_writer_added_stands_apart_and_is_kept_only_as_a_note_that_says
     now = ledger(world)
     film, scene = now["films"][-1], now["scenes"][-1]
     assert film["background"] == "He asked for a name instead of a coin."
-    assert [n["text"] for n in film["notes"]] == ["Added by Claude, not in the session notes: The ferry has no oars."]
+    assert [n["text"] for n in film["notes"]] == ["Added by the assistant, not in the session notes: The ferry has no oars."]
     assert [n["text"] for n in scene["notes"]] == ["The party crossed the salt marsh."]  # left out: its tick was taken
     assert "[added]" not in json.dumps(now) and "Fog" not in json.dumps([now["films"], now["scenes"]])
     ok(capsys, "status", world)

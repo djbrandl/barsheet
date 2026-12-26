@@ -2,7 +2,7 @@
 // A style starts from a show or an idea (Claude writes the words), from a picture (Gemini reads them off it) or is typed.
 // The words are added to a picture's prompt by the server when it is sent or copied (styles.py); nothing here writes a prompt.
 
-import { act } from "./icons.js";
+import { act, byAi } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, button, moreMenu, field, errorText, modal, mediaThumb } from "./ui.js";
 import { activityItem } from "./activity.js";
@@ -14,6 +14,7 @@ import { copyItem, removeItem } from "./things.js";
 import { usedFor } from "./looks.js";
 import { askDraft } from "./routines.js";
 import { openDescribe } from "./describe.js";
+import { ai } from "./models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const ROUTINE = "style-words";
@@ -75,20 +76,20 @@ export function styleInstead(ctx, e, { styles, out, model }) {
   };
   return h("div", { class: "as-made" },
     h("p", { class: "small warn" }, `This picture is marked as a design out of ${e.real} itself, so it has to match pictures from there, and it has none yet.`),
-    h("div", { class: "row wrap" }, button(act("write_ai", "I meant only the art style"), { small: true, kind: "small primary", title: "Takes the mark off and adds it as a style, which Claude then writes", onClick: press })));
+    h("div", { class: "row wrap" }, button(act("write_ai", "I meant only the art style"), { small: true, kind: "small primary", title: `Takes the mark off and adds it as a style, which ${ai()} then writes`, onClick: press })));
 }
 
 // ----------------------------------------------------------------------------- a new style
-const KINDS = {
-  show: { title: "A style from a show or an idea", save: "Have Claude write it",
-    lede: "Name a show, a film or an artist, or say what you have in mind. Claude writes what the look consists of; the name itself stays out of the prompts." },
+const kinds = () => ({
+  show: { title: "A style from a show or an idea", save: byAi(`Have ${ai()} write it`),
+    lede: `Name a show, a film or an artist, or say what you have in mind. ${ai()} writes what the look consists of; the name itself stays out of the prompts.` },
   picture: { title: "A style from a picture", save: "Add it and read its style",
     lede: "Gemini puts the picture's art style into words and leaves out what it shows. You see what would go to Google first. The picture then goes along with every picture made in Gemini, as the style only." },
   own: { title: "A style in your own words", save: "Add the style", lede: "Say what an eye sees: medium, line, brushwork, light, colours." },
-};
+});
 
 export function openNewStyle(ctx, how, { model, dropBox }) {
-  const K = KINDS[how];
+  const K = kinds()[how];
   const name = h("input", { class: "input", type: "text", maxlength: "120" });
   const text = h("textarea", { class: "input", rows: how === "own" ? 6 : 3 });
   const picked = h("div", { class: "small", attrs: { role: "status" } });
@@ -155,7 +156,7 @@ function openStyleForm(ctx, id) {
         fields: [
           { key: "title", kind: "text", says: ["name"] },
           { key: "words", kind: "area", rows: 7, hint: "What an eye sees: medium, line, brushwork, light, colours. No person, place or story: they would be in every picture. Pictures already made stay as they are.", says: ["words"] },
-          { key: "note", kind: "text", hint: "For you and Claude; it is in no prompt." },
+          { key: "note", kind: "text", hint: `For you and ${ai()}; it is in no prompt.` },
           { key: "refs", kind: "checks", options: pictures, empty: "No pictures in the library yet.", hint: "They go along, as the style only, with every picture made in Gemini. One or two are enough." }],
         values: { title: k.title, words: k.words || "", note: k.note || "", refs: arr(k.refs) },
         onSaved: async (res) => { added(own(res), { said: "The style is saved." }); await ctx.refreshAll().catch(() => {}); },
@@ -167,7 +168,7 @@ function openStyleForm(ctx, id) {
 
 function styleCard(ctx, k, { href, library }) {
   const shown = arr(k.refs).map((id) => library.find((x) => x.id === id)).filter((x) => x && x.file && x.file.exists);
-  const claude = [k.words ? "Have Claude write it again" : "Have Claude write it", () => askDraft(ctx, ROUTINE, k.id)];
+  const claude = [k.words ? `Have ${ai()} write it again` : `Have ${ai()} write it`, () => askDraft(ctx, ROUTINE, k.id)];
   const gemini = shown.length ? [k.words ? "Have Gemini read it off the picture again" : "Have Gemini read it off the picture", () => openDescribe(ctx, "style", k.id)] : null;
   const lead = k.words ? null : gemini || claude;
   const key = `style:${k.id}`;

@@ -194,7 +194,7 @@ class Arrivals:
     def _holds(self, pdir: Path) -> str | None:
         """What a review waits for now, or None. The same that refuses the director's own press, and their own review."""
         if self.turn(pdir.name):
-            return "A Claude turn is going, and nothing is uploaded until it ends"
+            return "A conversation is running, and nothing is uploaded until it ends"
         with self.m._guard:
             q = self.m._review_quotes.get(pdir.name)
         if q is not None and time.monotonic() < q["expires"]:

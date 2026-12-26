@@ -97,7 +97,7 @@ TOOL_DOCS = {
            "saying why a scene's continuity changes, "
            "making films and scenes from session notes, writing the campaign file and saving or opening a world's archive."),
     "learnings": ("The film platform's learnings inbox, scripts/film_production/learnings.py. args: the command line "
-                  "after `learnings`, e.g. [\"add\", \"--text\", \"...\", \"--by\", \"claude\"] or [\"list\"]. A ruling "
+                  "after `learnings`, e.g. [\"add\", \"--text\", \"...\"] or [\"list\"]. A ruling "
                   "is the director's on the desk and is refused here."),
     "beats_check": ("The beats and plan checker, scripts/film_production/beats_check.py. args: [\"-\"] with the words as "
                     "`text`, to check them before they are registered, or [\"<file>\"] of a version, plus "
@@ -119,9 +119,10 @@ def quiet():
 class Config:
     def __init__(self, projects: Path, project: str | None, inbox: Path | None, workspace: Path = ROOT,
                  timeout: float = TIMEOUT_S, python: str = sys.executable,
-                 new_versions: list[tuple[str, str]] | None = None):
+                 new_versions: list[tuple[str, str]] | None = None, who: str = "claude"):
         self.projects = Path(projects).resolve()
         self.project = project  # None: the platform turn
+        self.who = who  # the assistant whose turn it is (core/assistants.py): what it writes carries its name
         self.inbox = Path(inbox).resolve() if inbox else None
         self.workspace = Path(workspace).resolve()
         self.timeout = timeout
@@ -327,6 +328,20 @@ def text_of(a) -> tuple[str, str]:
     return (a.scope, a.kind) if a.cmd == "art" else (a.sid, "plan")
 
 
+def signed(cfg: Config, args: list[str], by: str) -> list[str]:
+    """The line with the turn's own assistant as the author. The guides write `--by claude` in their examples: from another
+    assistant that is itself. Raises Refused for anyone else's name."""
+    if explicit(args, "--by") and by not in ("claude", cfg.who):
+        raise Refused(DIRECTOR.format(what="speaking as the director") if by == "director"
+                      else f"a turn writes as {cfg.who}, never as {by}.")
+    out, value = [], False
+    for x in args:
+        if not (value or x == "--by" or x.startswith("--by=")):
+            out.append(x)
+        value = x == "--by" and not value
+    return [*out, f"--by={cfg.who}"]
+
+
 def fp_argv(cfg: Config, args: list[str], words=None) -> tuple[list[str], str, bytes | None]:
     """The checked fp argument list (the project as its folder), the project's name and the words for its standard
     input. Raises Refused."""
@@ -361,11 +376,8 @@ def fp_argv(cfg: Config, args: list[str], words=None) -> tuple[list[str], str, b
     if what:
         raise Refused(DIRECTOR.format(what=what))
     new_versions_only(cfg, a)
-    if explicit(args, "--by") and getattr(a, "by", None) not in (None, "claude"):
-        raise Refused(DIRECTOR.format(what="speaking as the director") if a.by == "director"
-                      else f"a turn writes as claude, never as {a.by}.")
-    if a.cmd == "note" and not explicit(args, "--by"):
-        args.append("--by=claude")  # fp's note defaults to the director: a turn's note is Claude's
+    if a.cmd == "note" or a.cmd in ("flag", "learn", "report") and a.op == "add":
+        args = signed(cfg, args, a.by)
     if a.cmd == "init" and cfg.project is not None:
         raise Refused("a new project is made from the desk's project list.")
     if a.cmd != "init" and not pdir.is_dir():
@@ -419,8 +431,7 @@ def learnings_argv(cfg: Config, args: list[str]) -> list[str]:
     except SystemExit:
         raise Refused("learnings did not accept those arguments.")
     if a.cmd == "add":
-        if a.by == "director":
-            raise Refused(DIRECTOR.format(what="speaking as the director"))
+        args = signed(cfg, args, a.by)
         if cfg.project is not None:
             if a.project is not None and a.project != cfg.project:
                 raise Refused(f"this conversation belongs to project {cfg.project}.")
@@ -476,7 +487,7 @@ def scrub(cfg: Config, text: str) -> str:
 def run(cfg: Config, script: str, argv: list[str], checks: bool = False, words: bytes | None = None) -> tuple[str, bool]:
     """(text for the model, is_error). words: its standard input. One process, an argument list, no shell. A nonzero exit is passed on only as
     the program's own `error: ...` lines (or, for a checker, its exit 1 report); anything else is logged and generic."""
-    env = {**os.environ, PANEL_ENV: "1", "PYTHONIOENCODING": "utf-8"}
+    env = {**os.environ, PANEL_ENV: cfg.who, "PYTHONIOENCODING": "utf-8"}
     if cfg.inbox is not None:
         env[platform_learnings.ENV_FILE] = str(cfg.inbox)
     try:

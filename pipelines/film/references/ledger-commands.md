@@ -218,7 +218,7 @@ the job's most recent approved take); `fp.asset_counts(data)`;
 Platform inbox: `python scripts/film_production/learnings.py [--file F] add --text T [--project P] [--source S]
 [--by B] | list [--state S] [--json] | propose <PNNNN> --outcome covered|rule|app|trial|decline --text T | rule <PNNNN>
 accept|decline [--words "<the director's>"] | close <PNNNN> --changed a.md,b.md --note T` (env
-`FILM_PLATFORM_LEARNINGS` moves the file; a ruling is refused from the desk's Claude panel).
+`FILM_PLATFORM_LEARNINGS` moves the file; a ruling is refused from a conversation on the desk).
 
 **Symptoms** (`fp.SYMPTOMS`, in this order; agrees with the Fix ladder in `rules.md`):
 
@@ -280,7 +280,7 @@ line, and the zip's manifest, name each thing that is not in it. `fp open-archiv
 world, never over a folder, and leaves nothing when the archive is damaged; `takes/runs/opened_from.json` then names the
 unfetched paid requests that stay with the world that sent them.
 
-**The desk's Claude panel** (`FILM_DESK_PANEL` set, any value): exit 3, "that is the director's to do on the desk:
+**A conversation on the desk** (`FILM_DESK_PANEL` set, any value): exit 3, "that is the director's to do on the desk:
 ...", for `review`, a take `approve|reject` or `--verdict approved|rejected`, `adopt --verdict approved|rejected`,
 `art amend` of a version the director kept, `job grade final`, `job add --grade final`, `job grade draft` of a final job
 ("making final job <jid> a draft"), every `gate` write, every `revert`, `archive`, `open-archive`, `session settle|write|strike|remove`, `project set --campaign-file`, `learn set --state`, `flag set --state addressed|ignored`, `report add --flags`,

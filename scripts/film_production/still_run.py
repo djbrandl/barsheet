@@ -50,7 +50,7 @@ from film_production.h3_run import (DEFAULT_COMFY, EXIT_FAILED, EXIT_INPUT, EXIT
                                     EXIT_UNREGISTERED, comfy_state, state_line)
 
 looks, pictures = fp.looks, fp.pictures
-PANEL_REFUSAL = "refused: a picture cannot be made from the desk's Claude panel. The director starts it."
+PANEL_REFUSAL = "refused: a picture cannot be made from a conversation on the desk. The director starts it."
 SEED_MAX = 2 ** 32 - 1
 EXIT_STOPPED = 6
 POLL_S = 1.0

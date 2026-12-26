@@ -23,6 +23,7 @@ import { fieldOf, kindIcon, ref, isIn, stateSays, stateWords, whyOf } from "../k
 import { KINDS } from "../schema.js";
 import { openFilmSettings } from "./world.js";
 import { variantOf } from "../forks.js";
+import { ai, isWriter } from "../models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, main, project, fid, ctx, film, changes, song, last (where they stood), busy, seq}
@@ -123,7 +124,7 @@ export function flagRow(L, f, asTask) {
       f.note ? h("span", { class: "small muted" }, `note: ${f.note}`) : null),
     h("div", { class: "fl-row-acts" },
       states.includes("addressed") ? button(act("accept", "Done"), { small: true, onClick: () => setState(L, "flag.set", f.id, "addressed") }) : null,
-      button(act("write_ai", "Have Claude fix it"), { small: true, onClick: () => L.ctx.discuss(threadOf(key), label, { mode: "do", text: f.text || "" }) }),
+      button(act("write_ai", `Have ${ai()} fix it`), { small: true, onClick: () => L.ctx.discuss(threadOf(key), label, { mode: "do", text: f.text || "" }) }),
       moreMenu("this reminder", [
         !asTask && states.includes("task") ? [act("accept", "Make it a task"), () => setState(L, "flag.set", f.id, "task")] : null,
         states.includes("ignored") ? [act("dismiss", "Ignore"), async () => {
@@ -258,14 +259,14 @@ function nextOf(L) {
   const draft = nextDraft(L, n);
   const all = ["story", "script", "beats", "plan"].includes(n.rung) ? boardPress(L.ctx) : null;
   if (all) return { say: said, href, main: all, others: [go], more: draft ? [[act("write_ai", draft[2].replace(/^Draft/, "Draft only")), () => askDraft(L.ctx, draft[0], draft[1])]] : [] };
-  return draft ? { say: said, href, main: { label: act("write_ai", draft[2]), title: "Claude writes a first draft; what it writes is then the one in use", onClick: () => askDraft(L.ctx, draft[0], draft[1]) }, others: [go] } : { say: said, href, main: go };
+  return draft ? { say: said, href, main: { label: act("write_ai", draft[2]), title: `${ai()} writes a first draft; what it writes is then the one in use`, onClick: () => askDraft(L.ctx, draft[0], draft[1]) }, others: [go] } : { say: said, href, main: go };
 }
 
 /** Claude writes every text the film still lacks up to its first prompts; null when one draft or none is left. */
 function buildPress(L) {
   const b = L.film.d.build;
   if (!b || !b.next || (b.left.length < 2 && !b.more)) return null;
-  return { label: act("write_ai", "Let Claude build the rest"), title: `Claude writes, one after the other: ${b.left.map((x) => say(x)).join(", ")}${b.more ? ", and each scene's beats, shots and prompt" : ""}. What you wrote stays. No picture or video is started.`,
+  return { label: act("write_ai", `Let ${ai()} build the rest`), title: `${ai()} writes, one after the other: ${b.left.map((x) => say(x)).join(", ")}${b.more ? ", and each scene's beats, shots and prompt" : ""}. What you wrote stays. No picture or video is started.`,
     onClick: () => L.ctx.buildRest(L.fid, filmOf(L).title || "the film") };
 }
 
@@ -315,11 +316,11 @@ export function changeWords(events) {
 const short = (s, n = 150) => (s.length > n ? `${s.slice(0, n).replace(/\s+\S*$/, "")}\u2026` : s);
 
 function claudeSec(L) {
-  const all = arr(L.changes).filter((c) => c.by === "claude" && !c.reverted_by && !c.reverts);
+  const all = arr(L.changes).filter((c) => isWriter(c.by) && !c.reverted_by && !c.reverts);
   const fresh = L.last ? all.filter((c) => c.at > L.last.at) : [];
   const rows = (fresh.length ? fresh : all).slice(0, 4);
   if (!rows.length) return null;
-  return [h("h2", {}, fresh.length ? "What Claude changed while you were away" : "What Claude changed last"),
+  return [h("h2", {}, fresh.length ? "What AI changed while you were away" : "What AI changed last"),
     rows.map((c) => {
       const [what, why] = changeWords(arr(c.events));
       return h("div", { class: "fl-row" }, h("div", { class: "fl-row-text", title: arr(c.events).map((e) => say(e)).join("\n") }, h("b", {}, short(what, 90)), why ? h("span", { class: "muted" }, short(why)) : null),
@@ -359,9 +360,9 @@ function story(L, next) {
   const since = [];
   if (last) {
     const takes = arr(L.film.takes && L.film.takes.jobs).flatMap((j) => arr(j.takes)).filter((t) => t.date > last.at).length;
-    const changes = arr(L.changes).filter((c) => c.by === "claude" && !c.reverted_by && c.at > last.at).length;
+    const changes = arr(L.changes).filter((c) => isWriter(c.by) && !c.reverted_by && c.at > last.at).length;
     if (takes) since.push(`${plural(takes, "take")} arrived`);
-    if (changes) since.push(`Claude changed ${plural(changes, "thing")}`);
+    if (changes) since.push(`AI changed ${plural(changes, "thing")}`);
   }
   const now = running(L);
   return [last ? line("You were at", h("a", { href: last.href }, last.words), h("span", { class: "muted" }, `, ${fmt.ago(last.at)}.`)) : null,
@@ -395,7 +396,7 @@ function filmProps(L) {
   return props(L.ctx, `film:${L.fid}`, [
     { key: "about", kind: "area", value: f.about, placeholder: "In a sentence or two", body: set("about") },
     { key: "length", kind: "num", value: f.target_length_s, placeholder: "How long it should be, in seconds", body: set("length") },
-    { key: "background", kind: "area", value: f.background, placeholder: "Anything Claude should know before writing", body: set("background") },
+    { key: "background", kind: "area", value: f.background, placeholder: `Anything ${ai()} should know before writing`, body: set("background") },
     { key: "budget", kind: "num", value: f.budget_usd, placeholder: "In dollars", body: set("budget") },
     { key: "arrivals", node: h("div", { class: "props-say" }, arrivalsLine(L.ctx, L.fid, f.review_arrivals, L.film.model)) },
   ]);

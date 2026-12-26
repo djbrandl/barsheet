@@ -460,7 +460,7 @@ def test_nothing_goes_while_a_turn_runs_or_when_it_is_turned_off_during_the_dry_
     new = w.take()
     w.mgr.arrivals.turn = lambda world: True
     st = w.look(2)
-    assert w.sent() == [] and "Claude turn" in st["held"] and st["films"]["f01"]["waiting"] == [new]
+    assert w.sent() == [] and "A conversation is running" in st["held"] and st["films"]["f01"]["waiting"] == [new]
     w.mgr.arrivals.turn = lambda world: False
     real = w.mgr._review_prepare
 

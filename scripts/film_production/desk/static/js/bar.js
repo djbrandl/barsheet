@@ -2,12 +2,13 @@
 // two others, and More; it never scrolls away. Over it one line says what the last save caused, with its Undo and the one
 // press that brings the rest up to date; it stays until the next save, until they go to another page, or until it is closed.
 
-import { h, add, clear, button, errorText, toast, moreMenu } from "./ui.js";
-import { act, sign, face, wordsOf } from "./icons.js";
+import { h, add, clear, button, errorText, toast, moreMenu, pressOn } from "./ui.js";
+import { act, sign, face, wordsOf, byAi } from "./icons.js";
 import { api } from "./api.js";
 import { startReview } from "./form.js";
 import { say, inWords, setNames, known } from "./names.js";
 import { MODELS } from "./words.js";
+import { ai } from "./models.js";
 
 const bar = () => document.getElementById("bar");
 const strip = () => document.getElementById("note");
@@ -20,7 +21,7 @@ export function press(x, main = false) {
   const inside = face(x.label);
   const cls = `btn${main ? " primary" : ""}${x.kind ? ` ${x.kind}` : ""}`;
   const el = x.href && !x.disabled ? h("a", { class: cls, href: x.href, title: x.title }, inside)
-    : h("button", { class: cls, type: "button", title: x.title, disabled: x.disabled, on: x.onClick ? { click: x.onClick } : {} }, inside);
+    : h("button", { class: cls, type: "button", title: x.title, disabled: x.disabled, on: pressOn(x.label, x.onClick) }, inside);
   el.dataset.key = `bar:${x.key || wordsOf(x.label)}`;
   if (x.rule) el.dataset.rule = x.rule;
   return el;
@@ -139,11 +140,11 @@ export function afterSave(ctx, res, said = "Saved.", { review = false, after } =
   const n = res.change && res.change.n;
   const busy = (fn) => async (e) => { const b = e.currentTarget; b.disabled = true; try { await fn(); } catch (err) { toast(errorText(err), "error"); } b.disabled = false; };
   const acts = [];
-  if (runs.length) acts.push(button(act("write_ai", `Have Claude rewrite ${runs.length === 1 ? "it" : "them"}`), { small: true, onClick: busy(async () => { note(null); await catchUp(ctx, runs); }) }));
+  if (runs.length) acts.push(button(act("write_ai", `Have ${ai()} rewrite ${runs.length === 1 ? "it" : "them"}`), { small: true, onClick: busy(async () => { note(null); await catchUp(ctx, runs); }) }));
   else if (rest.length && ctx.project) acts.push(h("a", { class: "btn small", href: `#/p/${encodeURIComponent(ctx.project)}/out-of-date` }, "See them"));
   if (n) acts.push(button(act("undo"), { small: true, onClick: busy(async () => { if (await undo(ctx, n) && after) after(); }) }));
   if (res.change && review) toast(startReview(res.change));
-  else if (res.change && res.change.item) acts.push(button(sign("touches", "What else does it touch?"), { kind: "ghost small", title: "Claude reads what this was made from and what is made from it, and suggests what to do", onClick: () => toast(startReview(res.change)) }));
+  else if (res.change && res.change.item) acts.push(button(byAi(sign("touches", "What else does it touch?")), { kind: "ghost small", title: `${ai()} reads what this was made from and what is made from it, and suggests what to do`, onClick: () => toast(startReview(res.change)) }));
   note(words, acts);
 }
 

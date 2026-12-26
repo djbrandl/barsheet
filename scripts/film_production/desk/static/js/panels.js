@@ -2,6 +2,7 @@
 // Facts only: what the package holds and what is missing from it; who wrote a report, when, and whether the file it
 // reviewed has changed since.
 
+import { writerOf } from "./models.js";
 import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, pill, gradePill, button, spinner, errorText, reader, mediaThumb, openFile } from "./ui.js";
@@ -158,7 +159,7 @@ export function reportsBlock(ctx, key, { title = "Reports", seek = null, none = 
       h("div", { class: "fm-sub" }, `${title} (${reports.length})`),
       h("ul", { class: "pk-replist" }, reports.map((r) =>
         h("li", { class: "row wrap" },
-          h("span", { class: "small" }, `${r.by === "gemini" ? "Gemini" : r.by === "claude" ? "Claude" : r.by || "unknown"}'s report`),
+          h("span", { class: "small" }, `${writerOf(r.by) || r.by || "unknown"}'s report`),
           r.model ? h("span", { class: "small muted" }, r.model) : null,
           r.date ? h("span", { class: "small muted" }, fmt.datetime(r.date) || r.date) : null,
           r.arrival ? h("span", { class: "small muted" }, "sent by the film's review on arrival") : null,

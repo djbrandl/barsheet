@@ -11,6 +11,7 @@ import { setBar, afterSave, note } from "./bar.js";
 import { redraw } from "./thing.js";
 import { titleOf, shortTitle, say } from "./names.js";
 import { stepHref } from "./nav.js";
+import { ai } from "./models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const LABEL_W = 176; // as on the Cut page
@@ -365,9 +366,9 @@ export function rehearsal(host) {
     const more = host.bar(D);
     setBar({
       state: `${D.shots.length} ${D.shots.length === 1 ? "shot" : "shots"}, ${secs(D.length_s)}`, what: "the rehearsal", main: more.main,
-      others: [...arr(more.others), { label: act("ask", "Tell Claude what you see"), onClick: tell }],
+      others: [...arr(more.others), { label: act("ask", `Tell ${ai()} what you see`), onClick: tell }],
       more: [[act("note", "Write a note at this moment"), noteHere],
-        D.reading.length ? [act("write_ai", "Have Claude mend the timing"), () => host.ctx().discuss(`scene:${D.scene.id}`, titleOf(`scene:${D.scene.id}`), { mode: "do", send: true, text: `Mend the timing of scene ${D.scene.id}. The rehearsal says:\n${D.reading.map((x) => `- ${x.shot || x.line || "the scene"}: ${x.words}`).join("\n")}\nChange the lengths of its shots (fp shot set --length) and the times of its lines (fp line set --at) so that every line, pause and reaction has its time, and say in one line each what you changed and why. Keep the lengths I set by hand, the order, the words and the prompts as they are. Start nothing.` })] : null,
+        D.reading.length ? [act("write_ai", `Have ${ai()} mend the timing`), () => host.ctx().discuss(`scene:${D.scene.id}`, titleOf(`scene:${D.scene.id}`), { mode: "do", send: true, text: `Mend the timing of scene ${D.scene.id}. The rehearsal says:\n${D.reading.map((x) => `- ${x.shot || x.line || "the scene"}: ${x.words}`).join("\n")}\nChange the lengths of its shots (fp shot set --length) and the times of its lines (fp line set --at) so that every line, pause and reaction has its time, and say in one line each what you changed and why. Keep the lengths I set by hand, the order, the words and the prompts as they are. Start nothing.` })] : null,
         ...arr(more.more)],
     });
   }

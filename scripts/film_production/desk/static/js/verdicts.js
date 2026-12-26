@@ -12,6 +12,7 @@ import { stepHref, STEP_LABELS } from "./nav.js";
 import { ruleKey } from "./keys.js";
 import { titleOf } from "./names.js";
 import { MODELS } from "./words.js";
+import { ai } from "./models.js";
 
 // ----------------------------------------------------------------------------- a version
 const isKept = (x) => String((x && x.mark) || "").startsWith("kept");
@@ -34,8 +35,8 @@ function sender(project, at, x, done) {
 
 /** The mark as a row of a More menu, and going back to an earlier version as a button: a text's page. */
 export function keepItem(project, at, x, done) {
-  return isKept(x) ? ["Let Claude write over this version again", sender(project, at, x, done)("unkeep")]
-    : ["Protect this version from Claude", sender(project, at, x, done)("keep")];
+  return isKept(x) ? [`Let ${ai()} write over this version again`, sender(project, at, x, done)("unkeep")]
+    : [`Protect this version from ${ai()}`, sender(project, at, x, done)("keep")];
 }
 export const useButton = (project, at, x, done) => button(act("use"), { small: true, onClick: sender(project, at, x, done)("use") });
 
@@ -46,7 +47,7 @@ export const useButton = (project, at, x, done) => button(act("use"), { small: t
 export function versionActs(project, at, x, inUse, done) {
   const send = sender(project, at, x, done);
   const keep = button(act(isKept(x) ? "unlock" : "lock"), {
-    small: true, kind: "ghost", title: "A mark for a version you like: Claude does not write over it. Nothing waits for it.", onClick: send(isKept(x) ? "unkeep" : "keep"),
+    small: true, kind: "ghost", title: `A mark for a version you like: ${ai()} does not write over it. Nothing waits for it.`, onClick: send(isKept(x) ? "unkeep" : "keep"),
   });
   const line = h("input", { class: "input", type: "text", placeholder: "One line, then Enter", attrs: { "aria-label": `Note on ${x.v} of ${at.what}` } });
   const note = button(act("note", "Note"), { small: true, kind: "ghost", onClick: () => { note.replaceWith(line); line.focus(); } });

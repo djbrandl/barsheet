@@ -4,7 +4,7 @@
 // stands and the bar holds the saves; what is typed and not saved is kept while they look elsewhere.
 
 import { LINKS } from "../schema.js";
-import { act, sign, wordsOf } from "../icons.js";
+import { act, sign, wordsOf, byAi } from "../icons.js";
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, errorText, refusalWords, toast, attempt, spinner, versionSelect } from "../ui.js";
 import { richText } from "../markdown.js";
@@ -19,6 +19,7 @@ import { clipItem, clipLine, openClipIdea } from "../clipidea.js";
 import { setBar, afterSave } from "../bar.js";
 import { redraw, plainHead, props, links, refList, columns } from "../thing.js";
 import { say } from "../names.js";
+import { ai } from "../models.js";
 
 // kind -> [its name, the words for it in a sentence]
 const WORDS = { story: ["Idea", "the idea"], script: ["Script", "the script"], song: ["Song brief", "the song brief"] };
@@ -127,7 +128,7 @@ function facts(L, kind, version) {
 /** Nothing written yet: what can start it. */
 function emptyWords(L, kind) {
   if (kind === "script" && !blockOf(L, "story").current) return "The idea comes first. Write it on the Idea page, or write the script here straight away.";
-  if (kind === "script") return "Claude can draft it from the idea, or write it yourself.";
+  if (kind === "script") return `${ai()} can draft it from the idea, or write it yourself.`;
   return "Nothing is written yet.";
 }
 
@@ -175,7 +176,7 @@ function nextStep(L, kind) {
     ? [blockOf(L, "script").current, "script-from-story", "Draft the script", "script"]
     : [scenes, "script-to-scenes", "Draft the scenes", "storyboard"];
   return there ? { label: act("open", `Next: ${STEP_LABELS[step]}`), href: stepHref(L.project, film, step) }
-    : { label: act("write_ai", `Next: ${draft[0].toLowerCase()}${draft.slice(1)}`), title: "Claude writes a first draft; what it writes is then the one in use", onClick: () => askDraft(L.ctx, routine, film) };
+    : { label: act("write_ai", `Next: ${draft[0].toLowerCase()}${draft.slice(1)}`), title: `${ai()} writes a first draft; what it writes is then the one in use`, onClick: () => askDraft(L.ctx, routine, film) };
 }
 
 /** The one step after this text by itself, as a row of More. */
@@ -250,16 +251,16 @@ function editBar(L, kind) {
   const fresh = { label: act("save", "Save as a new version"), onClick: () => save(L, kind, false) };
   const over = { label: act("save"), onClick: () => save(L, kind, true) };
   if (e.first) {
-    return setBar({ state: hasBasis(L) ? "Write it here, or let Claude draft it from what you wrote about the film." : "Write it here, or start from a clip.", main: { ...fresh, label: act("save", "Save the idea") }, what: "the idea",
-      others: [{ label: act("new", "Start from a clip"), title: "Gemini reads the clip as a story, then Claude writes an idea from it: shows what is uploaded first", onClick: () => openClipIdea(L.ctx) },
-        hasBasis(L) ? { label: act("write_ai", "Have Claude draft it"), onClick: () => askDraft(L.ctx, "story-from-idea", L.data.film) } : null].filter(Boolean),
+    return setBar({ state: hasBasis(L) ? `Write it here, or let ${ai()} draft it from what you wrote about the film.` : "Write it here, or start from a clip.", main: { ...fresh, label: act("save", "Save the idea") }, what: "the idea",
+      others: [{ label: act("new", "Start from a clip"), title: `Gemini reads the clip as a story, then ${ai()} writes an idea from it: shows what is uploaded first`, onClick: () => openClipIdea(L.ctx) },
+        hasBasis(L) ? { label: act("write_ai", `Have ${ai()} draft it`), onClick: () => askDraft(L.ctx, "story-from-idea", L.data.film) } : null].filter(Boolean),
       more: [undoItem(L.ctx, threadOf(L, kind), "the idea")] });
   }
   setBar({
     state: !e.v ? "Saving writes the first version." : e.over ? `You are changing version ${vnum(e.v)}.` : `Saving writes a new version; version ${vnum(e.v)} stays.`,
     main: e.over ? over : { ...fresh, label: e.v ? fresh.label : act("save", "Save") }, what: "saving",
     others: [{ label: act("cancel"), onClick: () => { typed.delete(editKey(L, kind)); draw(L); } }, e.over ? fresh : null].filter(Boolean),
-    more: [[act("ask", "Save, and have Claude look at what else it touches"), () => save(L, kind, e.over, true)]],
+    more: [[byAi(act("ask", `Save, and have ${ai()} look at what else it touches`)), () => save(L, kind, e.over, true)]],
   });
   if (e.over && block.current !== e.v) e.over = false; // another version came into use meanwhile
 }

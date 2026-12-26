@@ -1,6 +1,7 @@
 // barsheet: the worlds (#/). One card per world (a project folder and its ledger), and a way to start a new one.
 // Renders from ctx.projects (the shell fetched it); refreshProjects() keeps it current.
 
+import { whyNot } from "../models.js";
 import { act } from "../icons.js";
 import { api } from "../api.js";
 import { openArchive } from "../backups.js";
@@ -61,6 +62,7 @@ function draw() {
   clear(L.el);
   const list = (data && data.projects) || [];
   L.el.appendChild(h("div", { class: "fl-work faces" }, h("h1", {}, "Your worlds"),
+    whyNot("") ? h("p", {}, "No AI is set up on this PC yet, so nothing here can write or answer for you. ", h("a", { href: "#/health" }, "Choose who answers")) : null,
     list.length ? h("div", { class: "face-grid" }, list.map(projectCard)) : h("p", { class: "muted" }, "No worlds yet. A world holds the films that share its people and places."),
     othersFold(data && data.others)));
   setBar({ state: list.length ? `${list.length} ${list.length === 1 ? "world" : "worlds"}` : "", main: { label: act("new", "New world"), onClick: () => newProject(L.ctx) }, what: "the worlds",

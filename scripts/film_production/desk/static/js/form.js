@@ -4,8 +4,9 @@
 // do. After a save a form of one thing closes with a short notice (forms.js); one that stays open says so and lists what no
 // longer agrees.
 
+import { ai } from "./models.js";
 import { fieldOf } from "./kinds.js";
-import { sign, wordsOf } from "./icons.js";
+import { sign, wordsOf, byAi } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, button, field, errorText } from "./ui.js";
 import { stepHref } from "./nav.js";
@@ -29,7 +30,7 @@ export function withoutReview(build) {
 
 /** The second button beside a Save: the same save, then the review. Null where a save has none (h() skips it). */
 export function reviewButton(label, onClick) {
-  return without ? null : button(sign("touches", `${wordsOf(label)} with agent review`), { kind: "small", title: "Saves it, then Claude reads what it was made from and what was made from it, and suggests what to do", onClick });
+  return without ? null : button(byAi(sign("touches", `${wordsOf(label)} with agent review`)), { kind: "small", title: `Saves it, then ${ai()} reads what it was made from and what was made from it, and suggests what to do`, onClick });
 }
 
 // The shell's starter of a review (set by main.js): (change) -> what became of it, a sentence.

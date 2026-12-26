@@ -1,9 +1,10 @@
-// barsheet: the Health page (#/health), outside any world. One row per tool: what it is for, what it is wired to,
+// barsheet: Tools and keys (#/health), outside any world. Who answers on this PC (assistants.js), then one row per tool: what it is for, what it is wired to,
 // whether it answers, whether its key is there, and what cannot run now. The server looks (desk/tool_health.py); this
 // page only shows it. It looks once when opened and again on "Check again", never by itself.
 
 import { act } from "../icons.js";
 import { api } from "../api.js";
+import { whoAnswers } from "../assistants.js";
 import { h, clear, fmt, button, errorText, spinner } from "../ui.js";
 
 const WIRED = { live: "live", test: "stand-in", none: "not set up" }; // the top bar's words
@@ -73,9 +74,12 @@ async function look(L) {
   }
   if (live !== L || mine !== L.seq) return;
   const tools = Array.isArray(d.tools) ? d.tools : [];
-  clear(L.el).appendChild(h("div", { class: "pf" },
+  const who = h("div", {});
+  const draw = () => clear(who).appendChild(whoAnswers(async () => { await L.ctx.refreshHealth(); if (live === L) draw(); }));
+  draw();
+  clear(L.el).appendChild(h("div", { class: "pf" }, who,
     h("div", { class: "row wrap pf-top" },
-      h("h1", { class: "section-title" }, headline(tools)),
+      h("h2", { class: "section-title" }, headline(tools)),
       h("span", { class: "spacer" }),
       h("span", { class: "small faint" }, `checked ${fmt.datetime(new Date().toISOString())}`),
       button(act("refresh", "Check again"), { kind: "small", onClick: () => look(L) })),

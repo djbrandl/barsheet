@@ -6,9 +6,9 @@ import { api } from "./api.js";
 import { h, add, clear, fmt, button, field, modal, spinner, emptyState, errorText, toast } from "./ui.js";
 import { refusalView } from "./form.js";
 import { openUndo } from "./activity.js";
+import { writerOf } from "./models.js";
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
-const WHO = { director: "You", claude: "Claude", gemini: "Gemini" };
 const SHOWN = 5; // removals listed before "Show all"
 const saving = new Set(); // worlds whose archive this page asked for and has no answer on yet
 const said = new Map(); // world -> why its last archive was refused
@@ -117,7 +117,7 @@ function removedRow(ctx, r) {
   return h("div", { class: "fl-row" },
     h("div", { class: "fl-row-text" },
       r.said.map((x) => h("span", {}, x)),
-      h("span", { class: "small muted" }, [WHO[r.by], r.at ? fmt.datetime(r.at) : "", kept.length ? `${files(kept.length)} and the ledger, ${fmt.bytes(r.bytes)}` : `the ledger, ${fmt.bytes(r.bytes)}`, goesWords(r.goes)].filter(Boolean).join(" · ")),
+      h("span", { class: "small muted" }, [writerOf(r.by), r.at ? fmt.datetime(r.at) : "", kept.length ? `${files(kept.length)} and the ledger, ${fmt.bytes(r.bytes)}` : `the ledger, ${fmt.bytes(r.bytes)}`, goesWords(r.goes)].filter(Boolean).join(" · ")),
       stay.length ? h("span", { class: "small muted" }, `Still in the world's folder: ${stay.map((f) => f.path).join(", ")}`) : null,
       kept.map((f) => leftOut(f.left_out)),
       gone.map((f) => h("span", { class: "small warn" }, `Not kept: ${f.path} (${f.why})`))),
@@ -188,7 +188,7 @@ export async function openArchive(ctx, chosen = null) {
   const m = modal({
     title: "Open an archive",
     body: [
-      h("p", { class: "small muted" }, "It opens as a new world, as it was when it was saved. No world that is there changes. Its conversations keep their text and start a new Claude session. A paid take that was sent and not fetched stays with the world that sent it; if that world is gone, give this one its name."),
+      h("p", { class: "small muted" }, "It opens as a new world, as it was when it was saved. No world that is there changes. Its conversations keep their text and start a new session. A paid take that was sent and not fetched stays with the world that sent it; if that world is gone, give this one its name."),
       chosen ? null : field("Archive", pick),
       missing,
       field("Folder name of the new world", name, "The title stays the saved one; change it in the world's settings."),

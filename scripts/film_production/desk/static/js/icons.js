@@ -2,6 +2,7 @@
 // colour of the words beside them. Nothing guesses an icon from words: a press says which act it is, a title which icon it has.
 
 import { ACTS } from "./schema.js";
+import { ai } from "./models.js";
 
 const NS = "http://www.w3.org/2000/svg";
 
@@ -115,12 +116,18 @@ export function icon(name) {
 const ORDER = Object.keys(ACTS);
 
 /** What a press does (one of ACTS) and the words on it; without words, the act's own. */
-export function act(name, words = ACTS[name].words) {
-  return { act: name, icon: ACTS[name].icon, words };
+export function act(name, words = ACTS[name].words.replace("{ai}", ai())) {
+  return { act: name, icon: ACTS[name].icon, words, ...(name === "write_ai" ? { asks: {} } : {}) };
 }
 
 /** Words with an icon that is no act's: a title, a place to go to. */
 export const sign = (name, words) => ({ icon: name, words });
+
+/** A label whose press hands work to an AI: it gets the arrow that lists who can do it. asks: {reads: it changes nothing, not: an
+ *  assistant that cannot take it}. act("write_ai") is one by itself. */
+export const byAi = (label, asks = {}) => ({ ...(label && typeof label === "object" ? label : { words: label }), asks });
+/** The same label for a press that only opens a page or a box: no arrow. */
+export const plain = (label) => ({ ...label, asks: undefined });
 
 /** Where an act stands in a menu: every menu has the same order. */
 export const orderOf = (x) => { const i = x && x.act ? ORDER.indexOf(x.act) : -1; return i < 0 ? ORDER.length - 1.5 : i; };
@@ -129,7 +136,14 @@ export const orderOf = (x) => { const i = x && x.act ? ORDER.indexOf(x.act) : -1
 export const wordsOf = (x) => (x && typeof x === "object" && "words" in x ? x.words : x);
 
 /** What stands on a press or in a title: its icon, when it has one, and its words. */
-export const face = (x) => (x && typeof x === "object" && "words" in x ? [icon(x.icon), x.words] : [x]);
+export const face = (x) => (x && typeof x === "object" && "words" in x ? [x.icon ? icon(x.icon) : null, x.words, ...(x.asks ? [arrow()] : [])] : [x]);
+function arrow() {
+  const el = document.createElement("span");
+  el.className = "who-arrow";
+  el.title = "Choose who does this one";
+  el.setAttribute("aria-hidden", "true"); // the Down key opens the same list
+  return el;
+}
 
 /** New words on a button that is there, with the icon that goes with them (Play, then Pause). */
 export function relabel(btn, x) {

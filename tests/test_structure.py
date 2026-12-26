@@ -102,14 +102,14 @@ def measured() -> dict[str, dict[str, int]]:
     return out
 
 
-# Where each thing belongs, and so is not counted. "network": sends.py for what costs money, the others talk to this PC's ComfyUI or
-# look whether an address answers. "inside": whether a file belongs to a world is files.named's to say; the rest is about the
+# Where each thing belongs, and so is not counted. "network": sends.py for a paid run, wires.py for the language models, the others talk to this PC's
+# ComfyUI or look whether an address answers. "inside": whether a file belongs to a world is files.named's to say; the rest is about the
 # repository's own folders. "picked": whether a take is, and what its file holds; fp's two ask whether a text or picture was kept.
 HOME = {
     "request": {FP + "core/requests_store.py"},
     "write": {FP + "core/files.py"},
     "inside": {FP + "core/files.py"},
-    "network": {FP + "core/sends.py", FP + "core/comfy.py", FP + "h3_run.py", FP + "desk/comfy_canvas.py", FP + "desk/tool_health.py"},
+    "network": {FP + "core/sends.py", FP + "core/wires.py", FP + "core/comfy.py", FP + "h3_run.py", FP + "desk/comfy_canvas.py", FP + "desk/tool_health.py"},
     "picked": {FP + "core/cut.py"},
     "takes": {FP + "fp.py", *(f.relative_to(REPO).as_posix() for f in FILES if f.parent.name == "core")},
 }

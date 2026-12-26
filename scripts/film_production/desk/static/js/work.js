@@ -3,7 +3,7 @@
 // did. claude.js holds the turn and says here what there is to show. Also: a message the desk sends, and a change a turn
 // made, in plain words.
 
-import { act } from "./icons.js";
+import { act, byAi } from "./icons.js";
 import { h, add, clear, button, spinner } from "./ui.js";
 import { fieldOf } from "./kinds.js";
 import { inWords, titleOf, told, known } from "./names.js";
@@ -47,9 +47,9 @@ function going(x) {
 }
 
 function asks(x) {
-  return [h("div", { class: "work-words", attrs: { role: "status" } }, h("b", {}, "Claude asks: "), told(x.text)),
-    h("div", { class: "work-answers" }, arr(x.answers).map((a, i) => button(told(a), { small: true, kind: i ? "" : "primary", onClick: () => x.onAnswer(a) })),
-      button(act("accept", "You decide"), { small: true, title: "Claude takes what it thinks fits best, and goes on", onClick: () => x.onAnswer("You decide: take what you think fits best, and go on.") }), button(act("ask", "Answer in my own words"), { small: true, onClick: x.onOwn }), button(act("cancel", "Close"), { kind: "ghost small", onClick: x.onClose }))];
+  return [h("div", { class: "work-words", attrs: { role: "status" } }, h("b", {}, `${x.who} asks: `), told(x.text)),
+    h("div", { class: "work-answers" }, arr(x.answers).map((a, i) => button(byAi(told(a)), { small: true, kind: i ? "" : "primary", onClick: () => x.onAnswer(a) })),
+      button(byAi(act("accept", "You decide")), { small: true, title: `${x.who} takes what it thinks fits best, and goes on`, onClick: () => x.onAnswer("You decide: take what you think fits best, and go on.") }), button(act("ask", "Answer in my own words"), { small: true, onClick: x.onOwn }), button(act("cancel", "Close"), { kind: "ghost small", onClick: x.onClose }))];
 }
 
 const ended = (x) => [h("div", { class: `work-words${x.bad ? " warn" : ""}`, attrs: { role: "status" } }, x.words), arr(x.acts), button(act("cancel", "Close"), { kind: "ghost small", onClick: x.onClose })];

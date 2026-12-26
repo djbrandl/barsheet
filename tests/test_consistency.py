@@ -101,8 +101,8 @@ def test_a_script_whose_file_is_gone_is_named(desk):
     assert said_.startswith("Script of ") and said_.endswith("(f01): its file could not be read, or may not be sent") and check(desk)[0] == 409
 
 
-@pytest.mark.parametrize("body,status", [({"thread": "film:f01"}, 400), ({"model": "opus"}, 200), ({"message": "delete it"}, 200)])
-def test_it_is_the_worlds_own_and_always_geminis(desk, body, status):
+@pytest.mark.parametrize("body,status", [({"thread": "film:f01"}, 400), ({"message": "delete it"}, 200)])
+def test_it_is_the_worlds_own_and_geminis_when_nobody_is_named(desk, body, status):
     add_script(desk)
     got, _ = check(desk, **body)
     assert got == status
@@ -115,11 +115,16 @@ def test_the_platform_has_no_consistency_read(desk):
     assert desk.sse({"thread": "platform", "mode": "check"})[0] == 400
 
 
-def test_no_check_without_the_tool_or_with_credits_on(desk, monkeypatch, tmp_path):
+def test_another_reads_it_when_it_is_named_or_gemini_is_not_here(desk, monkeypatch):
     add_script(desk)
-    with monkeypatch.context() as m:
-        m.setattr(G, "tool", lambda paid: None)
-        assert check(desk)[0] == 503
+    assert check(desk, model="opus")[0] == 200
+    monkeypatch.setattr(G, "tool", lambda paid: None)
+    assert check(desk)[0] == 200 and desk.calls() == []
+    assert [t["role"] for t in thread(desk)["turns"]] == ["director", "claude"] * 2
+
+
+def test_no_check_with_credits_on(desk, tmp_path):
+    add_script(desk)
     touch(tmp_path / "home/.gemini/antigravity-cli/settings.json", '{"useG1Credits": true}')
     assert check(desk)[0] == 409 and thread(desk)["turns"] == [] and desk.calls() == []
 

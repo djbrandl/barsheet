@@ -262,7 +262,7 @@ def view(app) -> dict:
         except Exception:  # one odd value of a ledger stays with its row
             log.exception("the job %s of %s could not be read for the run queue", x["job"], x["world"])
             row["cannot"] = "the desk could not read this run, or its film's money"
-        row["blocked"] = ("Claude is working in this world: a check waits until that ends." if row["world"] in turns else
+        row["blocked"] = ("A conversation is running in this world: a check waits until that ends." if row["world"] in turns else
                           f"{called(slot)} is going: one paid take or render at a time."
                           if slot else fp.ARCHIVING if row["world"] in saving else None)
         rows.append(row)

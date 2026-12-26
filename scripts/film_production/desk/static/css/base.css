@@ -247,6 +247,17 @@ details.section:not([open]) > summary { margin-bottom: 0; border-bottom: 0; bord
 .more-head { padding: 6px 10px 2px; font-size: 13px; color: var(--muted); }
 .more-head:not(:first-child) { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
 .more-list .last { margin-top: 5px; border-top: 1px solid var(--line); border-radius: 0 0 var(--radius-s) var(--radius-s); }
+/* the arrow of a press that an AI does, and the list it opens: who does this one */
+.who-arrow { align-self: stretch; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 26px; margin: -6px -12px -6px 4px; border-left: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 0 var(--radius-s) var(--radius-s) 0; }
+.who-arrow::before { content: ""; width: 6px; height: 6px; margin-top: -3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.btn:not(:disabled) > .who-arrow:hover, .rt-row > .who-arrow:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
+.more-list .btn > .who-arrow { margin-left: auto; }
+.rt-row { position: relative; padding-right: 40px; }
+.rt-row > .who-arrow { position: absolute; top: 0; right: 0; bottom: 0; margin: 0; }
+.who-list { position: fixed; z-index: 65; display: flex; flex-direction: column; gap: 2px; width: max-content; min-width: 240px; max-width: min(420px, calc(100vw - 16px)); overflow-y: auto; padding: 6px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-s); box-shadow: 0 10px 28px rgba(0, 0, 0, .5); }
+.who-row { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 7px 10px; border: 0; border-radius: var(--radius-s); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.who-row:hover, .who-row:focus-visible { background: var(--hover); }
+.select.who-in { width: auto; max-width: 100%; padding: 2px 8px; }
 .select.ver-select { width: auto; max-width: 100%; padding: 3px 8px; font-size: 13px; }
 
 .pill { display: inline-block; font-size: 13px; line-height: 1.1; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; vertical-align: middle; transition: background-color var(--t) var(--ease), color var(--t) var(--ease), border-color var(--t) var(--ease); }

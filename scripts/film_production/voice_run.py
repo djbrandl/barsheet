@@ -69,7 +69,7 @@ MODEL_RE = re.compile(r"[a-z0-9_]{1,64}")
 MAX_VOICE_PAGES = 50
 LABEL_WORDS = 8
 FP_TIMEOUT_S = 120
-PANEL_REFUSAL = "a paid voice run cannot be started from the desk's Claude panel. The director starts it."
+PANEL_REFUSAL = "a paid voice run cannot be started from a conversation on the desk. The director starts it."
 
 
 # --------------------------------------------------------------------------- the plan (no network)

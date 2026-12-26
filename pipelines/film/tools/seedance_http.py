@@ -704,7 +704,7 @@ def main():
                     help="with --resume: the id is that of take N, which got no answer")
     args = ap.parse_args()
     if args.go and "FILM_DESK_PANEL" in os.environ:  # set at all, even to nothing
-        sys.exit("refused: a paid run cannot be started from the desk's Claude panel. The director starts it.")
+        sys.exit("refused: a paid run cannot be started from a conversation on the desk. The director starts it.")
     job_dir = Path(args.job).resolve() if Path(args.job).is_absolute() else (Path.cwd() / args.job).resolve()
     if not (job_dir / "job.json").exists() and not store.numbers(job_dir):
         job_dir = (ROOT / args.job).resolve()

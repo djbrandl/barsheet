@@ -5,8 +5,8 @@
 
 /** Why a held message has not gone. The first two go by themselves once the director has answered. */
 export const WHY = {
-  proposal: "Claude proposed a change there first. This is sent once you answer it.",
-  learning: "Claude proposed a learning there first. This is sent once you answer it.",
+  proposal: "A change was proposed there first. This is sent once you answer it.",
+  learning: "A learning was proposed there first. This is sent once you answer it.",
   stopped: "The turn was stopped, so this was not sent.",
   error: "The turn ended with an error, so this was not sent.",
   unread: "The conversation could not be read, so this was not sent.",

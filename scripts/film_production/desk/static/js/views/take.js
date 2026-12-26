@@ -6,7 +6,7 @@ import { LINKS } from "../schema.js";
 import { held, hold, letGo } from "../kept.js";
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, field, toast, attempt, modal, promptDialog, isTyping, lightbox, openFile } from "../ui.js";
-import { act, sign, relabel } from "../icons.js";
+import { act, sign, relabel, byAi } from "../icons.js";
 import { activityItem } from "../activity.js";
 import { reportsBlock } from "../panels.js";
 import { openRun } from "../runs.js";
@@ -22,6 +22,7 @@ import { MODELS } from "../words.js";
 import { removeItem, spentStays } from "../things.js";
 import { compareView, compareHref, takesOfShots } from "./compare.js";
 import { awaitRewrite } from "./run.js";
+import { ai, isWriter, writerOf } from "../models.js";
 
 const SPEEDS = [0.25, 0.5, 1];
 const DRIFT_S = 0.25; // while playing, the guide is re-seeked only past this; play, pause, seek and rate change resync exactly
@@ -178,8 +179,8 @@ function factsView(job, take, m) {
       [LINKS.take.cut, isIn(key, "in_cut") ? [[sign("cut", "The cut"), hrefOf("cut", job.scene)]] : []]),
     takesOfShots(S.data.jobs, job).length > 1 ? h("p", {}, h("a", { class: "btn small", href: compareHref(S.ctx, job) }, "Compare it with the other takes")) : null];
   if (isTurned(key)) return h("div", {}, head, wrongView(job, take));
-  const mine = arr(take.notes).filter((n) => n.by !== "claude");
-  const theirs = arr(take.notes).filter((n) => n.by === "claude");
+  const mine = arr(take.notes).filter((n) => !isWriter(n.by));
+  const theirs = arr(take.notes).filter((n) => isWriter(n.by));
   const target = w && w.target ? w.target : job.target;
   const f = take.file;
   return h("div", {}, head,
@@ -211,7 +212,7 @@ function routes(job, take) {
 const noteRow = (n) => h("div", { class: "st-note" },
   typeof n.t === "number" ? button(mmss(n.t), { kind: "small", title: "Go to this moment", onClick: () => S.player && S.player.seek(n.t) }) : null,
   h("div", { class: "rev-text" }, say(n.text)),
-  h("div", { class: "small faint" }, [n.by === "claude" ? "Claude" : "You", n.date ? fmt.datetime(n.date) : ""].filter(Boolean).join(", ")));
+  h("div", { class: "small faint" }, [writerOf(n.by) || "You", n.date ? fmt.datetime(n.date) : ""].filter(Boolean).join(", ")));
 
 /** The note being written, pinned to the moment the player stood at. */
 function noteBox(job, take) {
@@ -265,7 +266,7 @@ function wrongView(job, take) {
 function turnDown(job, take) {
   if (S.player) S.player.pause();
   S.noting = null;
-  const mine = arr(take.notes).filter((n) => n.by !== "claude").map((n) => `${typeof n.t === "number" ? `${mmss(n.t)} ` : ""}${n.text}`);
+  const mine = arr(take.notes).filter((n) => !isWriter(n.by)).map((n) => `${typeof n.t === "number" ? `${mmss(n.t)} ` : ""}${n.text}`);
   S.turning = { key: takeKey(job, take), why: new Set(arr(take.symptoms)), text: mine.join("\n") };
   redrawPage();
 }
@@ -279,7 +280,7 @@ async function setAside(job, take, again) {
   const text = T.text.trim();
   const why = [...T.why];
   if (again && !text && !why.length) return void toast("Say what is wrong first: press what it is, or write it.", "error");
-  const had = arr(take.notes).some((n) => n.by !== "claude" && text.includes(n.text)) && text.split("\n").length === arr(take.notes).filter((n) => n.by !== "claude").length;
+  const had = arr(take.notes).some((n) => !isWriter(n.by) && text.includes(n.text)) && text.split("\n").length === arr(take.notes).filter((n) => !isWriter(n.by)).length;
   const done = await decide(job, take, (project) => setTakeAside(project, job.id, take.n, had ? "" : text, why), "is set aside");
   if (!done || !S) return undefined;
   letGo(typedKey("wrong", job, take));
@@ -302,7 +303,7 @@ export function takeBar(job, take) {
   const key = takeKey(job, take);
   const is = stateOf(key);
   if (isTurned(key)) {
-    return { only: true, is, sig: "turned", state: is === "aside" ? "Set aside already." : "", main: { label: act("write_ai", "Have Claude fix the prompt"), title: "Claude rewrites the prompt with what you say here. You start the run.", onClick: () => setAside(job, take, true) },
+    return { only: true, is, sig: "turned", state: is === "aside" ? "Set aside already." : "", main: { label: act("write_ai", `Have ${ai()} fix the prompt`), title: `${ai()} rewrites the prompt with what you say here. You start the run.`, onClick: () => setAside(job, take, true) },
       others: [{ label: act("cancel", "Back"), kind: "ghost", onClick: () => { letGo(typedKey("wrong", job, take)); S.turning = null; redrawPage(); } }, { label: act("save", "Save what is wrong"), onClick: () => setAside(job, take, false) }] };
   }
   const rest = S.data.jobs.filter((j) => j.on_ladder || j.id === job.id).flatMap((j) => j.takes.map((t) => ({ job: j, take: t })))
@@ -310,8 +311,8 @@ export function takeBar(job, take) {
   const of = "take";
   const run = job.rehearses && S.data.jobs.find((j) => j.id === job.rehearses);
   if (run) return { is, sig: JSON.stringify([known(key), run.id]), rehearsal: true,
-    tell: { of, label: act("ask", "Say what to change"), title: "Claude changes the shots, their acting or the wording. You start the next take.", onClick: () => tellRehearsal(job, take, run) },
-    carry: { of, label: act("open", `Take it to ${numberOf(`job:${run.id}`)}`), title: "Claude brings that run's prompt up to what the rehearsal settled. You start it there.", onClick: () => carryOver(job, take, run) },
+    tell: { of, label: byAi(act("ask", "Say what to change")), title: `${ai()} changes the shots, their acting or the wording. You start the next take.`, onClick: () => tellRehearsal(job, take, run) },
+    carry: { of, label: byAi(act("open", `Take it to ${numberOf(`job:${run.id}`)}`)), title: `${ai()} brings that run's prompt up to what the rehearsal settled. You start it there.`, onClick: () => carryOver(job, take, run) },
     use: { of, label: act("use"), title: "This take goes into the film, and the rehearsal is a run like any other from then on", onClick: () => approve(job, take) },
     pin: { of, label: act("note", S.player ? `Note at ${mmss(S.rev.t)}` : "Write a note"), key: "note", onClick: () => startNote(job, take) } };
   return { is, sig: JSON.stringify(known(key)),
@@ -325,7 +326,7 @@ export function takeBar(job, take) {
 /** What the director saw in a rehearsal goes where it belongs: the shots first, when it is they that do not play, else the words. */
 async function tellRehearsal(job, take, run) {
   const ctx = S.ctx;
-  const said = await promptDialog({ title: "What should change?", label: "What you saw, and what you want instead", multiline: true, required: true, confirmLabel: "Send to Claude" });
+  const said = await promptDialog({ title: "What should change?", label: "What you saw, and what you want instead", multiline: true, required: true, confirmLabel: byAi(`Send to ${ai()}`) });
   if (typeof said !== "string") return;
   const notes = arr(take.notes).filter((n) => n.by === "director").map((n) => `- ${typeof n.t === "number" ? `at ${n.t} s: ` : ""}${n.text}`);
   awaitRewrite(S.project, job);
@@ -399,7 +400,7 @@ function openCall(job, take) {
   modal({
     title: `The take log: ${titleOf(takeKey(job, take))}`,
     body: [
-      h("p", { class: "muted" }, "Claude reads it before it writes the next prompt. It picks nothing."),
+      h("p", { class: "muted" }, `${ai()} reads it before it writes the next prompt. It picks nothing.`),
       field("What worked", win), field("What did not", fail)],
     actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("note", "Save to the take log"), kind: "primary", onClick: async (close) => {
       const body = { job: job.id, take: take.n };

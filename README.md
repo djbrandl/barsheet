@@ -2,17 +2,42 @@
 
 A local desk for making short films and music videos with AI video models.
 
-You talk an idea into a script, a storyboard, the assets each shot needs, prompts, drafts and takes. A world (its cast, places and look) can hold several films, one per script. An agent fills in the data model as you talk; every field can also be edited by hand in a form; nothing renders, uploads or spends until you press the button.
+You talk an idea into a script, a storyboard, the assets each shot needs, prompts, drafts and takes. A world (its cast, places and look) can hold several films, one per script. The AI of your choice (Claude, GPT, Gemini, or a model on your own computer) fills in the data model as you talk; every field can also be edited by hand in a form; nothing renders, uploads or spends until you press the button.
 
 The name is the animator's bar sheet: shots laid against the bars of a song. That is the home screen.
 
 ## Run it
 
-    python scripts/film_production/desk/server.py --port 8770
+You need Python 3.11 or newer, and nothing else to install for the desk itself. Double-click `start.bat` on Windows, or run `./start.sh` on a Mac or on Linux. It opens `http://127.0.0.1:8770/`, which only this computer can reach.
 
-or double-click `start.bat` on Windows. It serves `http://127.0.0.1:8770/` on this machine only. The desk needs only Python 3.11+; the conversation needs the Claude Code CLI signed in.
+## Choose who answers
 
-Local rendering goes through a ComfyUI workspace: copy `barsheet.example.json` to `barsheet.local.json` and set `comfy_home`. Paid takes need a key file beside the runners in `pipelines/film/tools/`. Neither file is ever committed.
+Open **Settings, Tools and keys**. "Who answers" lists what the desk can work with; set up one or several, and choose the one that answers.
+
+| Assistant | What it needs | Where your words go | Cost |
+|---|---|---|---|
+| Claude, with your Claude plan | Claude Code on this computer, signed in | Anthropic | within your plan |
+| Claude, with an Anthropic key | a key | Anthropic | per message |
+| GPT | an OpenAI key | OpenAI | per message |
+| Gemini | a Google AI key | Google | per message, or Google's free allowance |
+| OpenRouter | its key: many makers' models with one | OpenRouter and the model's maker | per message |
+| Ollama, LM Studio | the program, running, with a model in it | nowhere: it stays on your computer | nothing |
+| Another server | an address that speaks like OpenAI's (llama.cpp, vLLM and others) | that server | its own |
+
+Every button that hands work to the AI has a small arrow: it picks another model for that one action.
+
+A model on your own computer has to be able to use tools to write into a film; one that cannot still answers questions. It also needs room: the desk's own instructions take about 6,000 tokens before you say a word, so give it 32,000 or more. A world can name another assistant for a step, and you can choose one in any conversation.
+
+A key is kept in a file of its own in `pipelines/film/tools/`, the other choices in `barsheet.local.json`. Both stay on your computer: git ignores them, and no world, archive or page holds a key.
+
+## What else it can use
+
+Everything below is optional, and **Tools and keys** says what is there and what is missing.
+
+- Pictures and takes on your own graphics card: a ComfyUI workspace. Copy `barsheet.example.json` to `barsheet.local.json` and set `comfy_home`.
+- Paid video and pictures (fal, Replicate) and voices (ElevenLabs): a key each. Without them, every run can be exported, made elsewhere and brought back as a file.
+- Reviews of pictures and video: Google's `agy` program, signed in.
+- ffmpeg, for joining and cutting; Blender, for pre-vis.
 
 ## Layout
 

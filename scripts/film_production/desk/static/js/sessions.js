@@ -2,7 +2,8 @@
 // films and scenes in them, ticked to be made; another drafts the change to the director's campaign file, shown beside
 // the file and written only on their press.
 
-import { act } from "./icons.js";
+import { whoSelect } from "./whopick.js";
+import { act, byAi } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, button, field, modal, moreMenu, promptDialog, spinner, errorText, reader, toast } from "./ui.js";
 import { runOp, refusalView } from "./form.js";
@@ -10,6 +11,7 @@ import { activityItem, toastUndo } from "./activity.js";
 import { textRows } from "./compare.js";
 import { pickCard } from "./pickcard.js";
 import { stepHref } from "./nav.js";
+import { ai, pressed } from "./models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const count = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -27,14 +29,14 @@ function notesAsk(ctx, s, what, sessions) {
   ctx.discuss("project", "The world's conversation", { mode: "do", text, send: true });
 }
 
-const askButton = (ctx, s, what, sessions, words, first = true) => button(words, { kind: first ? "primary" : "", small: true,
-  title: "Claude drafts it without asking first; nothing is made or written until you press", onClick: () => notesAsk(ctx(), s, what, sessions) });
+const askButton = (ctx, s, what, sessions, words, first = true) => button(byAi(words), { kind: first ? "primary" : "", small: true,
+  title: `${ai()} drafts it without asking first; nothing is made or written until you press`, onClick: () => notesAsk(ctx(), s, what, sessions) });
 
 /** The world's campaign file, in one field: the same setting as under Name, shape and tools. */
 function setCampaignFile(ctx, now) {
   promptDialog({
     title: "Campaign file", label: "Campaign file", initial: now || "", placeholder: "C:\\Notes\\campaign.md", required: !now,
-    text: "The full path of your own campaign file on this PC, a .md or .txt outside this platform. Claude drafts on a copy; the file is written only when you press Write.",
+    text: `The full path of your own campaign file on this PC, a .md or .txt outside this platform. ${ai()} drafts on a copy; the file is written only when you press Write.`,
     save: (v) => api.set(ctx().project, { op: "project.set", campaign_file: v }),
   }).then((v) => (v === null ? null : ctx().refreshAll().catch(() => {})));
 }
@@ -69,7 +71,7 @@ export function sessionsBody(ctx) {
     const list = arr(d.sessions);
     fact.textContent = String(list.length);
     add(clear(el), cutShort(ctx, d, reload),
-      list.length ? null : h("p", { class: "muted" }, "No session notes yet. Paste what happened at the table: Claude looks for films and scenes in it and drafts the change to your campaign file. Nothing is made or written until you press."),
+      list.length ? null : h("p", { class: "muted" }, `No session notes yet. Paste what happened at the table: ${ai()} looks for films and scenes in it and drafts the change to your campaign file. Nothing is made or written until you press.`),
       (all ? list : list.slice(0, SHOWN)).map((s) => session(ctx, d, s, reload)),
       list.length > SHOWN && !all ? button(`Show all ${list.length}`, { small: true, onClick: () => { all = true; paint(d); } }) : null);
   }
@@ -183,7 +185,7 @@ function waitingCard(ctx, s, wait, place, reload) {
     box.addEventListener("change", () => { picked.set(`${x.id}+`, box.checked ? "accept" : "strike"); paint(); });
     paints.push(() => { box.checked = isOn(x) && withAdded(x); box.disabled = !isOn(x); });
     return h("div", { class: "ses-added small" }, box, h("div", {},
-      h("label", { attrs: { for: box.id } }, "Added by Claude, not in the notes"), h("span", { class: "muted" }, ` (kept as a note on the ${x.is})`),
+      h("label", { attrs: { for: box.id } }, "Added by AI, not in the notes"), h("span", { class: "muted" }, ` (kept as a note on the ${x.is})`),
       h("p", { class: "ses-said" }, x.added)));
   }
   async function settle(out) {
@@ -198,7 +200,7 @@ function waitingCard(ctx, s, wait, place, reload) {
   const weaker = rows(false);
   const card = h("div", { class: "ses-found" },
     h("ul", { class: "ses-list" }, rows(true)),
-    weaker.length ? [h("h5", { class: "ses-weaker" }, "Weaker, in Claude's reading"), h("ul", { class: "ses-list" }, weaker)] : null,
+    weaker.length ? [h("h5", { class: "ses-weaker" }, `Weaker, in ${ai()}'s reading`), h("ul", { class: "ses-list" }, weaker)] : null,
     foot);
   paint();
   return card;
@@ -217,7 +219,7 @@ function campaign(ctx, d, s, reload) {
   if (!d.campaign_file) return h("div", {}, past, line("No campaign file is set for this world.", "muted", settings));
   if (d.file_problem) return h("div", {}, past, line(d.file_problem, "small warn", settings));
   return h("div", {}, past, x && x.state !== "drafting" ? h("div", { class: "row" }, draft("Draft another change"))
-    : line(x ? "Claude started on a change and has not finished it." : "Nothing drafted yet.", "muted", draft()));
+    : line(x ? "A change was started and is not finished." : "Nothing drafted yet.", "muted", draft()));
 }
 
 function change(ctx, s, x, draft, reload) {
@@ -267,6 +269,7 @@ export function openSessionAdd(ctx) {
   const area = h("textarea", { class: "textarea", rows: 16, attrs: { spellcheck: "true" } });
   area.value = was.text;
   const now = h("input", { type: "checkbox", checked: true });
+  const by = whoSelect();
   const out = h("div", {});
   let busy = false;
   const keep = () => typed.set(project, { title: title.value, text: area.value });
@@ -296,7 +299,7 @@ export function openSessionAdd(ctx) {
     try { // the campaign file's change is drafted too when that file can be read
       const d = await api.sessions(project);
       const s = arr(d.sessions).find((x) => `session:${x.id}` === res.change.item);
-      if (s) notesAsk(ctx, s, d.campaign_file && !d.file_problem ? "both" : "films", d.sessions);
+      if (s) pressed(by.value(), () => notesAsk(ctx, s, d.campaign_file && !d.file_problem ? "both" : "films", d.sessions));
     } catch (e) {
       toast(`Nothing is being drafted. ${errorText(e)}`, "error");
     }
@@ -306,7 +309,7 @@ export function openSessionAdd(ctx) {
     body: [
       field("Title", title, "Such as the date, or what the table called the night."),
       field("Notes", area, "They stay in this world's folder. What is typed here is kept until it is added."),
-      h("label", { class: "ses-now" }, now, h("span", {}, "Draft from them now", h("span", { class: "small muted" }, ": the films and scenes, then the change to the campaign file when that is set"))), out],
+      h("div", { class: "ses-now" }, h("label", {}, now, h("span", {}, " Draft from them now", h("span", { class: "small muted" }, ": the films and scenes, then the change to the campaign file when that is set"))), h("span", {}, "by"), by.el), out],
     actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("new", "Add the notes"), kind: "primary", onClick: () => submit() }],
   });
 }

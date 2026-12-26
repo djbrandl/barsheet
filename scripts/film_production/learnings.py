@@ -9,7 +9,7 @@
 The file is pipelines/film-platform/learnings.jsonl (FILM_PLATFORM_LEARNINGS or --file override it), written only
 here: one JSON object per line, appended under a lock (learnings.jsonl.lock beside it, kept), never rewritten. A
 learning's current state is its last line. States: open -> proposed (the specialist) -> accepted | declined (the
-director) -> closed (an accepted one, once the change is made). `rule` is refused from the desk's Claude panel
+director) -> closed (an accepted one, once the change is made). `rule` is refused from a conversation on the desk
 (FILM_DESK_PANEL set): a ruling is the director's click. The specialist's contract: pipelines/film-platform/CONTEXT.md.
 Exit codes: 0 ok, 1 refused or user error, 2 the file is corrupt. Stdlib only.
 """
@@ -27,17 +27,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fp import FileLock  # noqa: E402  (the ledger's cross-process lock, here on a lock file beside the inbox)
+from fp import FileLock, assistants  # noqa: E402  (the ledger's cross-process lock, here on a lock file beside the inbox)
 
 DEFAULT_FILE = ROOT / "pipelines" / "film-platform" / "learnings.jsonl"
 ENV_FILE = "FILM_PLATFORM_LEARNINGS"
 STATES = ("open", "proposed", "accepted", "closed", "declined")
 OUTCOMES = ("covered", "rule", "app", "trial", "decline")
-BY = ("director", "claude")
+BY = ("director", *assistants.ASSISTANTS)
 TEXT_MAX = 1000
 WORDS_MAX = 600
 ID_RE = re.compile(r"P(\d{4,})")
-PANEL_REFUSAL = "refused: a ruling cannot be made from the desk's Claude panel. The director rules."
+PANEL_REFUSAL = "refused: a ruling cannot be made from a conversation on the desk. The director rules."
 
 
 class UserError(Exception):
@@ -162,7 +162,7 @@ def propose(ident, outcome, text, path=None) -> dict:
 
 
 def rule(ident, verdict, said, path=None) -> dict:
-    """The director's ruling on a proposed learning -> accepted | declined. Never from the desk's Claude panel."""
+    """The director's ruling on a proposed learning -> accepted | declined. Never from a conversation on the desk."""
     if "FILM_DESK_PANEL" in os.environ:
         raise UserError(PANEL_REFUSAL)
     if verdict not in ("accept", "decline"):

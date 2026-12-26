@@ -6,7 +6,7 @@ import { LINKS } from "../schema.js";
 import { held, hold, letGo } from "../kept.js";
 import { api, ApiError } from "../api.js";
 import { h, add, clear, fmt, button, field, spinner, toast, attempt, modal, promptDialog, errorText, refusalWords, openFile, patch } from "../ui.js";
-import { act, icon, face, wordsOf } from "../icons.js";
+import { act, icon, face, wordsOf, byAi } from "../icons.js";
 import { activityItem, undoItem } from "../activity.js";
 import { openJobForm, openJobAdd, openFlagAdd } from "../forms.js";
 import { packagePanel } from "../panels.js";
@@ -27,6 +27,7 @@ import { loraStack, sendLoras } from "../looks.js";
 import { tipsOf, dropTips, onTips } from "../tips.js";
 import { titleOf, shortTitle, inWords, known, say, nameOf } from "../names.js";
 import { MODELS } from "../words.js";
+import { ai } from "../models.js";
 
 const RESOLUTIONS = ["480p", "720p", "1080p"];
 const PRICE_DEBOUNCE_MS = 400;
@@ -59,7 +60,7 @@ function mendOf(job, mend = false) {
     if (has || !unsent.length) return null;
   }
   return {
-    label: unsent.length ? act("add", "Send what is missing") : act("write_ai", unnamed.length ? "Have Claude name the pictures" : "Have Claude fix the prompt"), first: !!(unsent.length || unnamed.length),
+    label: unsent.length ? (has ? byAi : (x) => x)(act("add", "Send what is missing")) : act("write_ai", unnamed.length ? `Have ${ai()} name the pictures` : `Have ${ai()} fix the prompt`), first: !!(unsent.length || unnamed.length),
     onClick: async (e) => {
       const b = e.currentTarget;
       b.disabled = true;
@@ -141,7 +142,7 @@ export function showNoRun(sel, tests) {
         : "It has no shots yet, so there is nothing to film. Its shots are made on the Storyboard."), tests)));
   const open = { label: act("new", "New run"), onClick: () => openJobAdd(S.ctx, scene ? scene.id : null, (jid) => S && S.ctx.navigate(jobHref(S.ctx, { id: jid })), sel.shot ? [sel.shot] : undefined) };
   setBar(!shots ? { main: { label: act("open", "Go to the storyboard"), href: hrefOf("storyboard", scene ? scene.id : null) } }
-    : sel.shot ? { main: open } : { main: { label: act("write_ai", "Have Claude write a run"), onClick: () => askDraft(S.ctx, "scenes-to-prompt", scene.id) }, others: [open] });
+    : sel.shot ? { main: open } : { main: { label: act("write_ai", `Have ${ai()} write a run`), onClick: () => askDraft(S.ctx, "scenes-to-prompt", scene.id) }, others: [open] });
 }
 
 /** The run in its half of the page, patched where it changed. */
@@ -383,7 +384,7 @@ function addPicture(job, refs) {
 // ---- its prompt
 function buildPrompt(job, P) {
   P.boxKey = typedKey(job); // whose words stand in the box
-  P.area = h("textarea", { class: "prompt-box", placeholder: "No prompt yet. Write it here, or have Claude write it from the shots.", dataset: { kept: "", key: `prompt:${job.id}` }, attrs: { "aria-label": "Prompt" } });
+  P.area = h("textarea", { class: "prompt-box", placeholder: `No prompt yet. Write it here, or have ${ai()} write it from the shots.`, dataset: { kept: "", key: `prompt:${job.id}` }, attrs: { "aria-label": "Prompt" } });
   P.area.addEventListener("input", () => {
     if (P.area.value !== P.area.defaultValue) hold(P.boxKey, P.area.value);
     else letGo(P.boxKey);
@@ -415,7 +416,7 @@ async function paintPrompt(job) {
     p ? versionMenu(S.project, { scope: job.id, kind: "prompt", text: true, what: `the prompt of ${titleOf(thread(job))}` }, p, promptMoved)
       : arr(job.earlier).length ? versionMenu(S.project, { scope: job.id, kind: "prompt", text: true, what: `the prompt of ${titleOf(thread(job))}` }, { v: null, versions: job.earlier }, promptMoved) : null,
     prev ? P.look = button(act("compare", "What changed"), { small: true, kind: "ghost", title: `Against ${prev}, the version before it`, onClick: () => showChanges(job, prev, P.changes.hidden) }) : null,
-    P.look2 = button(act("check", "Review my prompt"), { small: true, kind: "ghost", title: "Claude reads it against the model's guide and your shots, and suggests changes. You apply the ones you want.", onClick: () => reviewPrompt(currentJob()) }),
+    P.look2 = button(byAi(act("check", "Review my prompt")), { small: true, kind: "ghost", title: `${ai()} reads it against the model's guide and your shots, and suggests changes. You apply the ones you want.`, onClick: () => reviewPrompt(currentJob()) }),
     h("span", { class: "small faint" }, p ? "Type to change it." : null),
     madeBy(S.ctx, thread(job), "prompt", (job.made || {}).prompt)));
   P.changes.hidden = true;
@@ -438,7 +439,7 @@ async function paintPrompt(job) {
   const asked = AWAITED.get(mine);
   if (p && asked !== undefined && asked !== p.v) {
     AWAITED.delete(mine);
-    note(many ? "Claude rewrote the prompt. What it changed is marked." : "Claude wrote the prompt.");
+    note(many ? `${ai()} rewrote the prompt. What it changed is marked.` : `${ai()} wrote the prompt.`);
     if (asked && vs.includes(asked)) showChanges(job, asked, true);
   } else if (before && p && before !== p.v && !P.saved) note(`The prompt is ${p.v} now.`);
   P.saved = false;
@@ -522,7 +523,7 @@ function paintTips() {
   if (t.target !== job.target) return void dropTips(S.project, job.id); // they were for another model's prompt
   for (const x of t.rows) if (x.done && P.area.value.includes(x.old) && !(x.new && P.area.value.includes(x.new))) x.done = false; // taken back
   const shut = button(act("cancel", "Close"), { small: true, kind: "ghost", onClick: () => dropTips(S.project, job.id) });
-  if (t.going) return void add(P.tips, h("div", { class: "tips-head" }, h("span", { class: "muted" }, spinner(), " Claude is reading your prompt. You can go on typing."), shut));
+  if (t.going) return void add(P.tips, h("div", { class: "tips-head" }, h("span", { class: "muted" }, spinner(), ` ${ai()} is reading your prompt. You can go on typing.`), shut));
   const open = t.rows.filter((x) => !x.done);
   const apply = (rows) => {
     const at = P.area.value;
@@ -611,14 +612,14 @@ export function runBar(job) {
 /** A run that costs money can be seen first, made here. */
 const rehearsalsOf = (job) => arr(S.data && S.data.jobs).filter((j) => j.rehearses === job.id);
 const rehearseOther = (job) => (job.rehearses || !job.shots.length || !job.duration_s || ["h3", "own"].includes(job.target) ? null
-  : { label: act("rehearse", rehearsalsOf(job).some((j) => j.takes.length) ? "Rehearse in H3 again" : "Rehearse in H3 first"), key: "rehearse", title: "A quick, small take of the same shots by H3 on this PC, free. Claude writes its prompt; you start it.", onClick: () => rehearseRun(S.ctx, job) });
+  : { label: byAi(act("rehearse", rehearsalsOf(job).some((j) => j.takes.length) ? "Rehearse in H3 again" : "Rehearse in H3 first")), key: "rehearse", title: `A quick, small take of the same shots by H3 on this PC, free. ${ai()} writes its prompt; you start it.`, onClick: () => rehearseRun(S.ctx, job) });
 
 function stands(job, P) {
   if (P.kind === "own") return { state: job.takes.length ? "" : "It waits for your video.", main: { label: act("upload", job.takes.length ? "Add another video" : "Add your video"), onClick: () => P.own.choose() } };
-  if (typed(P)) return { only: true, sig: `typed ${!P.area.value.trim()}`, state: P.area.value.trim() ? "You changed the prompt." : "You emptied the prompt. Claude can write a new one once it is cleared.", main: { label: P.area.value.trim() ? act("save", "Save the prompt") : act("clear", "Clear the prompt"), onClick: savePrompt }, others: [{ label: act("cancel", "Drop my changes"), onClick: () => { P.area.value = P.area.defaultValue; letGo(typedKey(job)); paintBar(); paintTips(); } }] };
+  if (typed(P)) return { only: true, sig: `typed ${!P.area.value.trim()}`, state: P.area.value.trim() ? "You changed the prompt." : `You emptied the prompt. ${ai()} can write a new one once it is cleared.`, main: { label: P.area.value.trim() ? act("save", "Save the prompt") : act("clear", "Clear the prompt"), onClick: savePrompt }, others: [{ label: act("cancel", "Drop my changes"), onClick: () => { P.area.value = P.area.defaultValue; letGo(typedKey(job)); paintBar(); paintTips(); } }] };
   const own = ownOther(job);
-  if (S.ctx.writesPrompt(job)) return { sig: "writing", state: `Claude is ${job.prompt && job.prompt.v ? "rewriting" : "writing"} its prompt. It can start when that is done.`, main: { label: act("start"), disabled: true }, own };
-  if (!job.prompt || !job.prompt.v) return { state: "A run needs a prompt.", main: { label: act("write_ai", "Have Claude write the prompt"), onClick: () => rewrite(job) }, own };
+  if (S.ctx.writesPrompt(job)) return { sig: "writing", state: `${ai()} is ${job.prompt && job.prompt.v ? "rewriting" : "writing"} its prompt. It can start when that is done.`, main: { label: act("start"), disabled: true }, own };
+  if (!job.prompt || !job.prompt.v) return { state: "A run needs a prompt.", main: { label: act("write_ai", `Have ${ai()} write the prompt`), onClick: () => rewrite(job) }, own };
   const why = runOf(job).why_not;
   if (!P.kind) return { state: why ? say(String(why).replace(/\.?$/, "."), job.scene) : "This run cannot start; the desk gave no reason.", main: null, own };
   const b = P.kind === "local" ? withHand(job, localBar(job, P.local.now())) : paidBar(job);
@@ -633,7 +634,7 @@ export function runMore(job) {
   const said = titleOf(key);
   const has = job.prompt && job.prompt.v;
   return [
-    has ? [act("write_ai", "Have Claude rewrite the prompt"), () => rewrite(job)] : null,
+    has ? [act("write_ai", `Have ${ai()} rewrite the prompt`), () => rewrite(job)] : null,
     has ? [act("clear", "Clear the prompt"), () => clearPrompt(job)] : null,
     [act("settings", "Every setting of this run"), () => openJobForm(S.ctx, job.id)],
     [act("new", "New run"), () => openJobAdd(S.ctx, job.scene, (jid) => S && S.ctx.navigate(jobHref(S.ctx, { id: jid })))],
@@ -666,7 +667,7 @@ function startBar(job, state, go, mend, rs) {
   let main = go;
   if (mend && mend.first) { main = mend; others.push({ ...go, label: act("start", `${wordsOf(go.label)} as it is`) }); }
   else if (mend) others.push(mend);
-  else if (behind) others.push({ label: behind.seconds ? act("update") : act("write_ai", "Have Claude rewrite the prompt"), title: behind.seconds ? `Makes it ${behind.seconds} s long, and has Claude rewrite the prompt for that` : undefined, onClick: () => { awaitRewrite(S.project, job); catchUp(S.ctx, [{ key: thread(job), seconds: behind.seconds, target: job.target }]); } });
+  else if (behind) others.push({ label: behind.seconds ? byAi(act("update")) : act("write_ai", `Have ${ai()} rewrite the prompt`), title: behind.seconds ? `Makes it ${behind.seconds} s long, and has ${ai()} rewrite the prompt for that` : undefined, onClick: () => { awaitRewrite(S.project, job); return catchUp(S.ctx, [{ key: thread(job), seconds: behind.seconds, target: job.target }]); } });
   others.push(queueOther(job));
   return { state: rs || (behind ? behind.words : h("span", {}, sinceWords(job), typeof state === "string" ? cap(state).replace(/([^.!?])$/, "$1.") : state)), main, others };
 }

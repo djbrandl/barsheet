@@ -11,3 +11,6 @@ os.environ.pop("CLAUDECODE", None)
 _home = tempfile.mkdtemp(prefix="barsheet_tests_home_")
 atexit.register(shutil.rmtree, _home, ignore_errors=True)
 os.environ["USERPROFILE"] = os.environ["HOME"] = _home
+
+# nor who answers on this PC (core/assistants.py)
+os.environ["BARSHEET_LOCAL"] = os.path.join(_home, "barsheet.local.json")

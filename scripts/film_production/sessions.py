@@ -641,10 +641,10 @@ def _settle(fp, L, s, a) -> int:
             film = fp.find_film(L.data, of["made"] if of else c.get("film") or "")
             sc = fp.new_scene(L.data, _free_scene(fp, L), c["title"], c["about"], film["id"])
             if c.get("said"):
-                fp.add_note(sc, c["said"], by="claude")
+                fp.add_note(sc, c["said"], by=fp.writer())
             c["made"], into = sc["id"], sc
         if c.get("added") and c["id"] in added:
-            fp.add_note(into, "Added by Claude, not in the session notes: " + c["added"], by="claude")
+            fp.add_note(into, "Added by the assistant, not in the session notes: " + c["added"], by=fp.writer())
         c["state"] = "accepted"
         made.append(c)
     for x in strike:

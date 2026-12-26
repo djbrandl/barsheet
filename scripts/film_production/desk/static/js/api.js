@@ -9,6 +9,7 @@ export class ApiError extends Error {
   }
 }
 
+import { ai } from "./models.js";
 import { filmQuery } from "./nav.js";
 
 const GENERIC = "The desk could not do that. The server log has the reason.";
@@ -56,6 +57,10 @@ export const api = {
   health: () => request("GET", "/api/health"),
   /** Every tool looked at now: {tools: [{id, name, use, wired, reach, key, blocked: [{work, why}]}]}. */
   healthTools: () => request("GET", "/api/health/tools"),
+  /** The models of one assistant that is a service, asked of it now: {models: [{id, name, context, tools, sees}], why}. */
+  assistantModels: (who) => request("GET", `/api/assistants/models?${query({ who })}`),
+  /** Who answers on this PC: `what` is default {model}, set {who, model, url, context, name} or key {who, key}. */
+  assistantSet: (what, body) => request("POST", `/api/assistants/${what}`, body),
   projects: () => request("GET", "/api/projects"),
   /** Takes to pick and runs that failed or are not fetched: {worlds: [{name, title, films, items, error}]}. */
   waiting: () => request("GET", "/api/waiting"),
@@ -261,7 +266,7 @@ export const api = {
         chunk = await reader.read();
       } catch (e) {
         if (e && e.name === "AbortError") throw e;
-        throw new ApiError("The connection to the desk server dropped while Claude was answering.", 0);
+        throw new ApiError(`The connection to the desk server dropped while ${ai()} was answering.`, 0);
       }
       if (chunk.done) break;
       buffer = (buffer + decoder.decode(chunk.value, { stream: true })).replace(/\r\n/g, "\n");

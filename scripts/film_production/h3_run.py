@@ -50,7 +50,7 @@ ROUTE = "h3-local"
 DEFAULT_COMFY = "http://localhost:8000"
 RUNNER_ADDRESSES = ("http://127.0.0.1:8000", "http://localhost:8000")  # run_longtake.py S is fixed at 127.0.0.1:8000
 REAL_LONGTAKE = fp.COMFY_HOME / targets.LT_RUNNER
-PANEL_REFUSAL = "refused: a local render cannot be started from the desk's Claude panel. The director starts it."
+PANEL_REFUSAL = "refused: a local render cannot be started from a conversation on the desk. The director starts it."
 CHECK_REFUSAL = ("refused: the long-take runner's check reads ComfyUI and the GPU and cannot be started from the Film "
                  "Desk's Claude panel. The director starts it.")
 RUNNER_TOUCHES = ("the runner's own dry run reads ComfyUI's /object_info, /queue and /system_stats on 127.0.0.1:8000, "
@@ -447,7 +447,7 @@ def run(argv=None) -> int:
     print(line)
     m = re.search(r"take \S+/(\d+) registered \(pending\)", line)
     if note and m and L is not None:
-        rc = fp.main(["note", str(L.dir), job["id"], "take", m.group(1), "--text", note, "--by", "claude"])
+        rc = fp.main(["note", str(L.dir), job["id"], "take", m.group(1), "--text", note, "--by", fp.writer()])
         log.add(f"{fp.now()} note on take {m.group(1)}: {note}" + ("" if rc in (0, None) else f" (not saved: exit {rc})"))
     print(f"log: {fp.posix(log.path)}")
     return EXIT_OK if m else EXIT_UNREGISTERED

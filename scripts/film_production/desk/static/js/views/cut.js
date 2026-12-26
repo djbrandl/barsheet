@@ -9,6 +9,7 @@
 // DRIFT_S, the other loads and parks on the next segment so the cut is a swap. Each sound entry is an <audio> element
 // routed through its own GainNode in one AudioContext, made on the first Play (a user gesture).
 
+import { ai } from "../models.js";
 import { LINKS } from "../schema.js";
 import { api } from "../api.js";
 import { stepHref } from "../nav.js";
@@ -629,7 +630,7 @@ function paint(mine) {
   const t = Math.min(clockNow(E), D.length);
   setText(els.tc, fmt.tc(t));
   setText(els.barBeat, barBeat(D, t));
-  relabel(els.momentBtn, act("ask", `Tell Claude about ${fmt.tc(t)}`));
+  relabel(els.momentBtn, act("ask", `Tell ${ai()} about ${fmt.tc(t)}`));
   setText(els.now, E.nowText);
   setText(els.msg, E.msg || "");
   els.msg.classList.toggle("red", !!E.msgRed);
@@ -1004,7 +1005,7 @@ function build(mine) {
       reflect(mine);
     },
   });
-  els.momentBtn = button(act("ask", "Tell Claude about 00:00.00"), { kind: "tl-momentbtn", small: true, onClick: () => tellMoment(mine) });
+  els.momentBtn = button(act("ask", `Tell ${ai()} about 00:00.00`), { kind: "tl-momentbtn", small: true, onClick: () => tellMoment(mine) });
   const opts = h("div", { class: "row wrap tl-opts" },
     els.source, els.soundBtn, h("div", { class: "tl-seg", attrs: { role: "group", "aria-label": "Speed" } }, els.speedBtns), els.momentBtn);
 

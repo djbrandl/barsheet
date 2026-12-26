@@ -9,8 +9,8 @@ import { refusalView } from "./form.js";
 import { textRows } from "./compare.js";
 import { afterSave, note } from "./bar.js";
 import { told } from "./names.js";
+import { writerOf } from "./models.js";
 
-const WHO = { director: "You", claude: "Claude", gemini: "Gemini" };
 /** A value in words; a time the ledger holds (UTC) in the desk's own way. */
 const val = (v) => (v === "" || v === null || v === undefined ? "(empty)" : String(v).replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/g, (t) => fmt.datetime(t)));
 
@@ -78,7 +78,7 @@ export async function openUndo(ctx, { n = "last", item, label }) {
   const place = h("div", {});
   add(clear(body),
     p.passed ? h("p", { class: "small muted" }, `Passed over, change ${p.passed.n} (${p.passed.events.join("; ")}): ${p.passed.why}`) : null,
-    p.at ? h("div", { class: "row wrap" }, h("strong", {}, WHO[p.by] || "Not recorded"), h("span", { class: "small muted" }, fmt.datetime(p.at))) : null,
+    p.at ? h("div", { class: "row wrap" }, h("strong", {}, writerOf(p.by) || "Not recorded"), h("span", { class: "small muted" }, fmt.datetime(p.at))) : null,
     (p.events || []).map((e) => h("div", { class: "act-said" }, plain(e))),
     place);
   if (p.refused) {
@@ -139,7 +139,7 @@ function openActivity(ctx, key, label) {
     else if (known && c.stays) add(place, h("span", { class: "small faint" }, c.stays));
     return h("div", { class: "act-row", dataset: { n: known ? String(c.n) : "" } },
       h("div", { class: "row wrap" },
-        h("strong", {}, WHO[c.by] || "Not recorded"),
+        h("strong", {}, writerOf(c.by) || "Not recorded"),
         h("span", { class: "small muted" }, fmt.datetime(c.at)),
         known ? h("span", { class: "small faint" }, `change ${c.n}`) : null, // a refusal names what is in the way by it
         c.reverted_by ? h("span", { class: "pill none" }, "undone") : null),

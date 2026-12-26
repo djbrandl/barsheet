@@ -21,7 +21,7 @@ function inline(text) {
     else if (/^\*\*[^\n]+\*\*$/.test(part)) out.push(h("strong", {}, inline(part.slice(2, -2))));
     else if (/^\*[^*\n]+\*$/.test(part)) out.push(h("em", {}, inline(part.slice(1, -1))));
     else if (/^\[added@\d+\]$/.test(part)) out.push(h("span", { class: "md-added", dataset: { line: part.slice(7, -1) } })); // assumed.js puts its words and its press here
-    else if (/^\[added(?::[^\]\n]*)?\]$/.test(part)) out.push(h("span", { class: "md-added", title: "Claude added this" }, part));
+    else if (/^\[added(?::[^\]\n]*)?\]$/.test(part)) out.push(h("span", { class: "md-added", title: "AI added this" }, part));
     else out.push(words ? words(part) : part);
   }
   return out;

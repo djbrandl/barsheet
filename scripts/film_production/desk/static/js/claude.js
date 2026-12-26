@@ -1,4 +1,4 @@
-// barsheet: the conversation panel in the right dock. Claude answers, or Gemini in Ask and Check (models.js).
+// barsheet: the conversation panel in the right dock. Who answers is chosen here (models.js).
 // One thread is shown at a time: the general conversation ("project") or one item's discussion ("<kind>:<id>").
 // The server keeps every thread in the project and the session to resume; the page reads a thread's turns when it is
 // opened and after each turn, and keeps none of it in storage. A turn that is still running for
@@ -7,16 +7,17 @@
 // While a turn runs, one line says what Claude is doing, for how long, with Stop; a message written meanwhile is held
 // as the next one (nextmessage.js).
 
+import { anotherModel } from "./whopick.js";
 import { api } from "./api.js";
 import { h, add, clear, button, spinner, errorText, fmt, modal, toast } from "./ui.js";
-import { act, sign, icon, relabel } from "./icons.js";
+import { act, sign, icon, relabel, byAi } from "./icons.js";
 import { itemHref, itemLabel } from "./form.js";
 import { readyButton } from "./runs.js";
 import { openRoutines, routineMessage } from "./routines.js";
 import { stepHref, modelsHref, STEP_LABELS } from "./nav.js";
 import { notice } from "./notices.js";
 import { tipsOf, setTips, dropTips } from "./tips.js";
-import { GEMINI, READS, MODELS, ALLOWANCE, UNPROVEN, stepOf, answering, goesTo, switched, whoOf, modelName } from "./models.js";
+import { ai, setDoer, isWriter, GEMINI, CLAUDE, READS, UNPROVEN, assistantOf, whyNot, destination, choices, isModel, otherThan, checks, costWords, stepOf, answering, goesTo, switched, whoOf, modelName, chosenNow, thisPc } from "./models.js";
 import { nextMessages, WHY } from "./nextmessage.js";
 import { renderRich } from "./markdown.js";
 import { known, named, titleOf, told } from "./names.js";
@@ -25,10 +26,10 @@ import { showWork, askedFor, writesPrompt, changeRows, doneWords } from "./work.
 const FOLLOW_KEY = "film-desk.follow";
 const MODEL_KEY = "film-desk.model."; // + the world: the model the director picked there
 const STEP_CHOICE = "step"; // the choice "the step's default" in the model list
-const GEMINI_MISSING = "Gemini's tool (agy) was not found on this PC.";
+const ANOTHER = "another"; // and the one that asks for a name
 const GENERAL = "project";
 /** Why a turn ended with an error, as far as the desk knows, and what mends it. `x`: the turn or its done event. */
-const errorWords = (x) => (x.why === "signed_out" ? "Claude is signed out on this PC. Open a terminal, run: claude auth login, then ask again." : "The turn ended with an error.");
+const errorWords = (x) => (x.why === "signed_out" ? `Claude is signed out on this PC. Open a terminal, run: claude auth login, then ask again.` : x.problem || "The turn ended with an error.");
 const GENERAL_LABEL = "General conversation";
 /** The panel's "project" while the Platform tab is open: its one thread is the platform conversation. */
 export const PLATFORM_SPACE = ":platform";
@@ -40,10 +41,9 @@ const CARRY_KEY = "film-desk.review-carry"; // "1": what a review suggests is ca
 const REVIEW_MOST = 20; // saves one review takes in, as on the server
 const QUICK_PROMPTS = ["Where are we?", "What is the next step?"];
 // the one line of standing copy, in an empty conversation only
-const HINT_PROJECT = "Claude fills in the world and its films and hands you the button for any run. It never starts one.";
+const hintProject = () => `${ai()} fills in the world and its films and hands you the button for any run. It never starts one.`;
 const HINT_PLATFORM = "Ask the platform specialist about the inbox, the capability list or a rule. It never starts a run.";
 const STICK_PX = 40;
-const MISSING = "Claude Code was not found on this PC.";
 const OPINION = "opinion"; // a second opinion on one reply, drawn under it
 const CHECK = "check"; // the world consistency read, pressed on the world page
 const CHECK_TEXT = "Check every script, the cast list, the places and the locks for contradictions.";
@@ -187,15 +187,11 @@ export function mountPanel(el, shell) {
   let focus = null;
   let destroyed = false;
 
-  const found = (who) => { // read each time: the Health page looks again
-    const now = (shell.viewCtx && shell.viewCtx().health) || shell.health;
-    return !!(now && now[who] && now[who].found);
-  };
-  const claudeFound = () => found("claude");
-  const geminiFound = () => found(GEMINI);
+  /** The one who takes a turn that changes something, when nothing is chosen, is set up on this PC. */
+  const doerHere = () => !whyNot("");
   const geminiProven = () => !!((shell.viewCtx && shell.viewCtx().health) || shell.health || {}).gemini?.proven;
   /** The one that answers with `model` is on this PC. */
-  const canAnswer = (model) => (model === GEMINI ? geminiFound() : claudeFound());
+  const canAnswer = (model) => !whyNot(model);
   const tid = (p, key) => `${p}\n${key}`;
 
   // ---- fixed parts
@@ -204,10 +200,12 @@ export function mountPanel(el, shell) {
   function pickOf(p) {
     if (!picks.has(p)) {
       const kept = store("get", MODEL_KEY + p);
-      picks.set(p, MODELS.includes(kept) ? kept : null);
+      picks.set(p, kept !== null && isModel(kept) ? kept : null);
     }
     return picks.get(p);
   }
+  /** What was chosen for the conversation: for its next message alone (a press that filled the box), else for the world. */
+  const choiceOf = (t) => (t.once !== null ? t.once : pickOf(t.project));
   function setPick(p, model) {
     picks.set(p, model);
     store(model === null ? "remove" : "set", MODEL_KEY + p, model);
@@ -218,12 +216,18 @@ export function mountPanel(el, shell) {
   modelSel.addEventListener("change", () => {
     const t = cur();
     if (!t) return;
+    if (modelSel.value === ANOTHER) {
+      updateControls(); // the list shows what is chosen until another is named
+      return void anotherModel((m) => { t.once = null; setPick(t.project, m); typedNow(t); updateControls(); }, { reads: READS.includes(t.mode) });
+    }
+    t.once = null;
     setPick(t.project, modelSel.value === STEP_CHOICE ? null : modelSel.value);
-    if (modelSel.value === GEMINI && !READS.includes(t.mode)) t.mode = "ask"; // Gemini takes no turn that can change something
+    if (modelSel.value !== STEP_CHOICE && !assistantOf(modelSel.value).acts && !READS.includes(t.mode)) t.mode = "ask"; // it takes no turn that can change something
     typedNow(t);
     updateControls();
   });
   const modelsLink = h("a", { class: "small", title: "The model each step starts with, on the world's page" }, "Defaults");
+  const setupLink = h("a", { class: "small", href: "#/health", title: "Use GPT, Gemini, a model on this PC or another" }, "Set up another");
   const hideBtn = button(act("hide_chat", "Hide the conversation"), { kind: "ghost small", title: "The / key opens it again", onClick: () => { closeMore(); if (shell.setDock) shell.setDock(false); } });
 
   // Follow: the screen moves to the item of a turn's first change (default on, remembered)
@@ -321,17 +325,18 @@ export function mountPanel(el, shell) {
   const closeQuestion = (t) => { store("set", closedKey(t), t.question.text); t.question = null; };
   window.addEventListener("pagehide", () => { leaving = true; });
   const ends = new Map(); // world -> what the last turn there did, for its pages: {words, t, bad, read, href, go}; gone when they move on
-  const reviews = new Map(); // world -> [{change} or {note}]: saves whose review waits for the running turn
-  const carrying = new Map(); // world -> the message that carries out what a review suggested, waiting likewise
+  const reviews = new Map(); // world -> [{change} or {note}, and who does it when that was chosen]: saves whose review waits for the running turn
+  const carrying = new Map(); // world -> {text, who}: the message that carries out what a review suggested, waiting likewise
   const applyBtn = button(act("accept", "Apply this change"), { kind: "small primary", onClick: () => applyProposal() });
   const declineBtn = button(act("dismiss", "Do not apply"), { kind: "small", onClick: () => declineProposal() });
   const proposalBar = h("div", { class: "rev-cl-proposal", hidden: true, attrs: { role: "group", "aria-label": "Proposed change" } },
-    h("span", { class: "rev-cl-proposal-text" }, "Claude proposed a change."),
+    h("span", { class: "rev-cl-proposal-text" }, "A change is proposed."),
     h("span", { class: "spacer" }),
     applyBtn,
     declineBtn);
 
   // a PROPOSED LEARNING waiting for the director's answer
+  const learnHead = h("div", { class: "rev-cl-learn-head small" });
   const learnText = h("div", { class: "rev-cl-learn-text" });
   const learnBtns = LEARN_ACTIONS.map(([action, label]) => {
     const b = button(label, { kind: action === "drop" ? "small ghost" : "small", onClick: () => answerLearning(action) });
@@ -339,7 +344,7 @@ export function mountPanel(el, shell) {
     return b;
   });
   const learnBar = h("div", { class: "rev-cl-learn", hidden: true, attrs: { role: "group", "aria-label": "Proposed learning" } },
-    h("div", { class: "rev-cl-learn-head small" }, "Claude proposes a learning"),
+    learnHead,
     learnText,
     h("div", { class: "row wrap" }, learnBtns));
 
@@ -373,7 +378,7 @@ export function mountPanel(el, shell) {
     about,
     h("div", { class: "rev-cl-input" }, box, sendBtn),
     h("details", { class: "rev-cl-modes" }, setWords,
-      h("div", { class: "rev-cl-by" }, h("label", { class: "rev-cl-by-field" }, h("span", { class: "small muted nowrap" }, "Answered by"), modelSel), modelsLink),
+      h("div", { class: "rev-cl-by" }, h("label", { class: "rev-cl-by-field" }, h("span", { class: "small muted nowrap" }, "Answered by"), modelSel), modelsLink, setupLink),
       h("div", { class: "rev-cl-chips", attrs: { role: "group", "aria-label": "What it may do" } }, modeBtns),
       modeLine,
       unproven,
@@ -405,9 +410,12 @@ export function mountPanel(el, shell) {
       key,
       label: label || (isPlat(p) ? PLATFORM_LABEL : general ? GENERAL_LABEL : key),
       mode: pickOf(p) !== GEMINI ? "do" : "ask",
+      by: null, // the assistant that spoke last
+      once: null, // the model a press chose for the message it put in the box
+      picked: null, // the model a press chose for the last turn: an answer to its question goes to the same
       typedFor: null, // the model that would have answered when the words in the box were begun; null: none are there
       msgs: h("div", { class: "rev-cl-msgs", attrs: { "aria-live": "polite" } }),
-      hint: h("p", { class: "rev-cl-hint" }, isPlat(p) ? HINT_PLATFORM : HINT_PROJECT),
+      hint: h("p", { class: "rev-cl-hint" }, isPlat(p) ? HINT_PLATFORM : hintProject()),
       running: false,
       status: null, // the running turn's line: {el, says, ...}
       ctrl: null,
@@ -478,7 +486,7 @@ export function mountPanel(el, shell) {
     const mark = spinner();
     mark.removeAttribute("role"); // the words beside it are the status
     mark.setAttribute("aria-hidden", "true");
-    return { el: h("div", { class: "rev-cl-status" }, mark, h("div", { class: "rev-cl-status-words" }, words, " ", time), go, stopBtn), words, time, go, stopBtn, says: "Starting", who: "Claude", since: Date.now() };
+    return { el: h("div", { class: "rev-cl-status" }, mark, h("div", { class: "rev-cl-status-words" }, words, " ", time), go, stopBtn), words, time, go, stopBtn, says: "Starting", who: ai(), since: Date.now() };
   }
 
   function worldTitle(p) {
@@ -573,12 +581,13 @@ export function mountPanel(el, shell) {
     const q = [...transcripts.values()].find((x) => x.project === project && x.question);
     if (q) {
       const drop = () => { closeQuestion(q); endBuild(project); paintStatus(); };
-      return showWork({ is: "asks", key: q.key, text: q.question.text, answers: q.question.answers, onClose: drop,
+      return showWork({ is: "asks", who: whoOf(q.picked !== null ? q.picked : q.by || modelFor(q, "do")), key: q.key, text: q.question.text, answers: q.question.answers, onClose: drop,
         onAnswer: (words) => {
-          if (q.busy || !canAnswer(modelFor(q, "do"))) return;
+          const how = asked(q, "do", chosenNow() !== null ? chosenNow() : q.picked);
+          if (q.busy || !canAnswer(how.model)) return;
           q.question = null;
           if (building.has(project)) building.get(project).last = null; // the step that asked is still to be written
-          runTurn(q, words, "do", {}, asked(q, "do"));
+          runTurn(q, words, "do", {}, how);
         },
         onOwn: () => goTo(q) });
     }
@@ -594,7 +603,7 @@ export function mountPanel(el, shell) {
     if (!m) return;
     clear(nextHead).append("Next message", MODE_TAG[m.mode] ? h("span", { class: "rev-cl-mode" }, MODE_TAG[m.mode]) : "", h("span", { class: "rev-cl-mode" }, modelName(m.model)), m.t === t ? "" : `in ${threadName(m.t)}`);
     nextText.textContent = m.text;
-    const why = m.why ? WHY[m.why] : m.model === GEMINI ? "Sent to Gemini, at Google, when the turn ends." : "Sent when the turn ends.";
+    const why = m.why ? WHY[m.why] : destination(m.model) !== destination("") && destination(m.model) ? `Sent to ${whoOf(m.model)}, at ${destination(m.model)}, when the turn ends.` : "Sent when the turn ends.";
     if (nextWhy.textContent !== why) nextWhy.textContent = why;
     nextSend.hidden = projectRunning(t.project);
     nextSend.disabled = m.t.busy || !canAnswer(m.model);
@@ -612,14 +621,17 @@ export function mountPanel(el, shell) {
   }
 
   /** The model that answers `t` in `mode`, as chosen now. */
-  const modelFor = (t, mode) => answering({ choice: pickOf(t.project), models: defaultsOf(t.project), step: stepFor(t), mode, gemini: geminiFound() });
+  const modelFor = (t, mode) => answering({ choice: choiceOf(t), models: defaultsOf(t.project), step: stepFor(t), mode });
+
+  /** Whether a model chosen for one press can take a turn in `mode`. */
+  const able = (model, mode) => !whyNot(model) && (assistantOf(model).acts || [...READS, OPINION, CHECK].includes(mode));
 
   /** What answers now is what the typed words are meant for: they were typed, or the way to ask was chosen, just now. */
   function typedNow(t) {
     t.typedFor = modelFor(t, t.mode);
   }
 
-  /** Put words that were for `model` into the box of `t`. Among others already there, one part meant for Claude keeps it all there. */
+  /** Put words that were for `model` into the box of `t`. Among others already there, one part meant for another than Google keeps it all there. */
   function meant(t, model, put) {
     const empty = !box.value.trim();
     put();
@@ -631,7 +643,7 @@ export function mountPanel(el, shell) {
 
   /** What Send says when the page changed who answers the typed words, or "". */
   function switchedWords(t) {
-    const step = pickOf(t.project) === null ? stepFor(t) : null;
+    const step = choiceOf(t) === null ? stepFor(t) : null;
     return box.value.trim() ? switched(t.typedFor, modelFor(t, t.mode), step && STEP_LABELS[step]) : "";
   }
 
@@ -671,32 +683,35 @@ export function mountPanel(el, shell) {
     if (on) sends.read();
   }
 
-  /** The choice under the chips: the step's default first, then every model. -> who chose Gemini, in words, or "" */
+  /** The choice under the chips: the step's default first, then every model. -> [whose choice it was, the model] when that cannot answer now, or null */
   function paintModels(t, plat) {
     const step = stepFor(t);
     const preset = (step && defaultsOf(t.project)[step]) || "";
     const rows = [[STEP_CHOICE, step && preset ? `${STEP_LABELS[step]}'s default: ${modelName(preset)}` : modelName("")],
-      ...MODELS.filter((m) => m || preset).map((m) => [m, m === GEMINI ? `Gemini, Ask and Check only${geminiFound() ? "" : " (not on this PC)"}` : modelName(m)])];
+      ...choices(choiceOf(t) || "").filter((m) => m || preset).map((m) => [m, `${modelName(m)}${assistantOf(m).acts ? "" : ", Ask and Check only"}${whyNot(m) ? " (not set up here)" : ""}`]),
+      [ANOTHER, "Another model..."]];
     const said = JSON.stringify(rows);
     if (modelSel.dataset.rows !== said) { // an open list is left alone while nothing in it differs
       modelSel.dataset.rows = said;
-      clear(modelSel).append(...rows.map(([value, words]) => h("option", { value, disabled: value === GEMINI && !geminiFound() }, words)));
+      clear(modelSel).append(...rows.map(([value, words]) => h("option", { value, disabled: ![STEP_CHOICE, ANOTHER].includes(value) && !!whyNot(value) }, words)));
     }
-    const pick = pickOf(t.project);
+    const pick = choiceOf(t);
     modelSel.value = pick === null || (pick === "" && !preset) ? STEP_CHOICE : pick;
     modelsLink.hidden = plat;
     if (!plat) modelsLink.href = modelsHref(t.project);
-    return pick === GEMINI ? "Your pick" : preset === GEMINI && pick === null ? `${STEP_LABELS[step]}'s default` : "";
+    const wanted = pick === null ? preset : pick;
+    return wanted && modelFor(t, t.mode) !== wanted ? [pick === null ? `${STEP_LABELS[step]}'s default` : "Your pick", wanted] : null;
   }
 
   function updateControls() {
     const t = cur();
     paintStatus();
     root.hidden = !t;
-    if (!t) return;
+    if (!t) return void setDoer(null);
     paintNext(t);
     const plat = isPlat(t.project);
-    const byWhom = paintModels(t, plat);
+    const passed = paintModels(t, plat);
+    if (t.project === project && setDoer(answering({ choice: pickOf(t.project), models: defaultsOf(t.project), step: stepFor(t), mode: "do" })) && shell.renamed) shell.renamed();
     const model = boxGoesTo(t);
     paintSends(t, model === GEMINI);
     const changedTo = switchedWords(t);
@@ -704,10 +719,14 @@ export function mountPanel(el, shell) {
     if (switchLine.textContent !== changedTo) switchLine.textContent = changedTo;
     const who = whoOf(model);
     const found = canAnswer(model);
-    const none = !claudeFound() && !geminiFound();
-    const missingNow = none || model !== GEMINI ? MISSING : GEMINI_MISSING;
-    missing.hidden = claudeFound();
-    missing.textContent = none ? "Claude Code was not found on this PC, so this panel cannot answer." : "Claude Code was not found on this PC. Gemini can answer Ask and Check.";
+    const none = choices().slice(1).every((m) => whyNot(m)) && !doerHere();
+    const missingNow = whyNot(model) || "";
+    missing.hidden = doerHere();
+    const lacks = doerHere() ? "" : `${whyNot("")} ${none ? "Nobody can answer here until an assistant is set up." : "What is set up here can still answer Ask and Check."}`;
+    if (missing.dataset.said !== lacks) {
+      missing.dataset.said = lacks;
+      add(clear(missing), lacks, " ", h("a", { href: "#/health" }, "Set one up"));
+    }
     const general = t.key === generalKey(t.project);
     const busyHere = projectRunning(t.project);
     // the project's own conversation is named by the project's title; its id stays in the title attribute
@@ -723,10 +742,10 @@ export function mountPanel(el, shell) {
     noteBtn.hidden = plat;
     routinesBtn.hidden = plat;
     const going = goingNext(t.project);
-    routinesBtn.disabled = !claudeFound() || busyHere || going;
+    routinesBtn.disabled = !doerHere() || busyHere || going;
     followLabel.hidden = plat;
     box.disabled = none;
-    box.title = none ? MISSING : "";
+    box.title = none ? lacks : "";
     const open = general && !plat && focus && focus.thread && known(focus.thread) ? titleOf(focus.thread) : "";
     about.hidden = !open;
     if (about.dataset.said !== open) {
@@ -740,31 +759,32 @@ export function mountPanel(el, shell) {
     sendBtn.disabled = !found || full || !!(r && r.stopping);
     sendBtn.title = !found ? missingNow : full ? "One next message is held already: edit it, or remove it." : r ? "Held until the running turn ends, then sent" : "";
     newBtn.disabled = none || busyHere || t.busy;
-    newBtn.title = none ? MISSING : t.running ? `${t.status.who} is answering in this conversation.` : busyHere ? BUSY_OTHER : "The next message starts a fresh session. Earlier turns stay in the world's file.";
+    newBtn.title = none ? lacks : t.running ? `${t.status.who} is answering in this conversation.` : busyHere ? BUSY_OTHER : "The next message starts a fresh session. Earlier turns stay in the world's file.";
     quick.hidden = !general || plat || !t.hint.parentNode; // only in a conversation that has not begun
     for (const b of quickBtns) {
       b.disabled = none;
-      b.title = none ? MISSING : "";
+      b.title = none ? lacks : "";
     }
     for (const b of modeBtns) b.setAttribute("aria-pressed", b.dataset.mode === t.mode ? "true" : "false");
     const m = MODES.find(([id]) => id === t.mode);
-    setWords.textContent = `${model === GEMINI ? "Gemini" : modelName(model)} · ${t.mode === "do" ? "makes the changes you ask for" : t.mode === "revise" ? "suggests changes" : "only answers"}`;
+    setWords.textContent = `${modelName(model)} · ${t.mode === "do" ? "makes the changes you ask for" : t.mode === "revise" ? "suggests changes" : "only answers"}`;
     const took = (mode) => (t.times && t.times[mode] ? ` Time: ${t.times[mode]}.` : "");
-    modeLine.textContent = !m ? "" : model === GEMINI
-      ? `${m[2]}${took(`${t.mode}-${GEMINI}`)} Sends the text listed below to Google. ${ALLOWANCE}`
-      : `${byWhom && !changedTo ? `${byWhom} is Gemini, which ${geminiFound() ? "takes Ask and Check only" : "is not on this PC"}: Claude answers this. ` : ""}${m[2]}${took(t.mode)} Uses the Claude plan: no charge per turn.`;
+    const by = assistantOf(model).id;
+    const instead = passed && !changedTo ? `${passed[0]} is ${modelName(passed[1])}, which ${whyNot(passed[1]) ? "is not set up on this PC" : "takes Ask and Check only"}: ${who} answers this. ` : "";
+    modeLine.textContent = !m ? "" : `${instead}${m[2]}${took(by === CLAUDE ? t.mode : `${t.mode}-${by}`)} ${by === GEMINI ? "Sends the text listed below to Google. " : ""}${costWords(model)}`;
     for (const b of t.msgs.querySelectorAll("button.rev-cl-opinion-ask")) {
       const other = b.dataset.who;
       b.hidden = !canAnswer(other);
       b.disabled = busyHere || t.busy;
-      b.title = busyHere ? BUSY_OTHER : `A second opinion from ${whoOf(other)}, under this reply. It changes nothing.${took(`${OPINION}-${other}`)} ${other === GEMINI ? `${ALLOWANCE}${geminiProven() ? "" : ` ${UNPROVEN}`}` : "Uses the Claude plan: no charge per turn."}`;
+      b.title = busyHere ? BUSY_OTHER : `A second opinion from ${whoOf(other)}, under this reply. It changes nothing.${took(`${OPINION}-${other}`)} ${costWords(other)}${other === GEMINI && !geminiProven() ? ` ${UNPROVEN}` : ""}`;
     }
     proposalBar.hidden = !(t.proposal && !t.running);
-    applyBtn.disabled = declineBtn.disabled = !claudeFound() || busyHere || t.busy;
-    declineBtn.title = !claudeFound() ? MISSING : busyHere ? BUSY_OTHER : "";
+    applyBtn.disabled = declineBtn.disabled = !doerHere() || busyHere || t.busy;
+    declineBtn.title = !doerHere() ? lacks : busyHere ? BUSY_OTHER : "";
     applyBtn.title = declineBtn.title || took("apply").trim();
     learnBar.hidden = !(t.learning && !t.running);
     learnText.textContent = t.learning || "";
+    learnHead.textContent = `${whoOf(t.by || "")} proposes a learning`;
     for (const b of learnBtns) {
       b.hidden = plat && b.dataset.action === "keep"; // the platform thread has no project to keep it in
       b.disabled = t.busy || t.running;
@@ -828,7 +848,7 @@ export function mountPanel(el, shell) {
     turns.forEach((turn, i) => {
       if (turn.role === "director") {
         t.msgs.appendChild(directorNode(typeof turn.text === "string" ? turn.text : "", turn.mode));
-      } else if (turn.role === "claude" || turn.role === GEMINI) {
+      } else if (isWriter(turn.role)) {
         t.msgs.appendChild(withOpinions(t, turn, storedReplyNode(turn)));
         if (!isPlat(t.project) && Array.isArray(turn.changes)) {
           stored.add(i + 1);
@@ -861,8 +881,9 @@ export function mountPanel(el, shell) {
     const had = (Array.isArray(turn.opinions) ? turn.opinions : []).filter((o) => o && typeof o === "object");
     for (const o of had) el.appendChild(storedReplyNode(o, true));
     if (turn.ended !== "done" || !turn.at || typeof turn.text !== "string" || !turn.text.trim()) return el;
-    const other = turn.role === GEMINI ? "claude" : GEMINI;
-    const ask = button(act("ask", `${had.length ? "Another" : "Second"} opinion from ${whoOf(other)}`), { kind: "small ghost", onClick: () => secondOpinion(t, turn, el) });
+    const other = otherThan(turn.role);
+    if (!other) return el;
+    const ask = button(byAi(act("ask", `${had.length ? "Another" : "Second"} opinion from ${whoOf(other)}`), { reads: true, not: turn.role }), { kind: "small ghost", onClick: () => secondOpinion(t, turn, el) });
     ask.classList.add("rev-cl-opinion-ask");
     ask.dataset.who = other;
     el.appendChild(h("div", { class: "rev-cl-opinion-foot" }, ask));
@@ -871,10 +892,11 @@ export function mountPanel(el, shell) {
 
   /** One press: the other model's opinion on a reply, written under it. What waits for an answer goes on waiting. */
   function secondOpinion(t, turn, el) {
-    const other = turn.role === GEMINI ? "claude" : GEMINI;
-    if (t.busy || projectRunning(t.project) || goingNext(t.project) || !canAnswer(other)) return;
-    // Claude's: the model chosen for this conversation, never Gemini here
-    const how = { ...asked(t, OPINION), model: other === GEMINI ? GEMINI : modelFor(t, "do"), of: turn.at, under: el };
+    const other = chosenNow() !== null ? chosenNow() || thisPc().answers : otherThan(turn.role);
+    if (!other || t.busy || projectRunning(t.project) || goingNext(t.project) || !canAnswer(other)) return;
+    // the model chosen for this conversation, when it is the other one's
+    const mine = modelFor(t, "do");
+    const how = { ...asked(t, OPINION), model: chosenNow() === null && assistantOf(mine).id === assistantOf(other).id ? mine : other, of: turn.at, under: el };
     runTurn(t, "", OPINION, {}, how);
   }
 
@@ -885,7 +907,7 @@ export function mountPanel(el, shell) {
     const vctx = shell.viewCtx();
     const btns = ready.map((r) => readyButton(vctx, r)).filter(Boolean);
     if (btns.length) {
-      t.msgs.appendChild(h("div", { class: "rev-cl-ready", attrs: { role: "group", "aria-label": "Runs Claude handed you" } },
+      t.msgs.appendChild(h("div", { class: "rev-cl-ready", attrs: { role: "group", "aria-label": `Runs ${ai()} handed you` } },
         h("div", { class: "row wrap" }, btns),
         h("div", { class: "small muted" }, "Each opens its check first. Nothing starts until you confirm there.")));
     }
@@ -913,6 +935,7 @@ export function mountPanel(el, shell) {
     if (seq !== t.loadSeq || t.running || destroyed) return null;
     if (data && typeof data.label === "string" && data.label) t.label = data.label;
     t.proposal = !!(data && data.proposal);
+    t.by = ((data && Array.isArray(data.turns) ? data.turns : []).filter((x) => x && isWriter(x.role)).pop() || {}).role || null; // who spoke last
     t.question = data && data.question && typeof data.question.text === "string" && data.question.text !== store("get", closedKey(t)) ? data.question : null;
     t.learning = data && data.learning && typeof data.learning.text === "string" && data.learning.text ? data.learning.text : null;
     t.times = data && data.times;
@@ -959,32 +982,35 @@ export function mountPanel(el, shell) {
   }
 
   // ---- one turn
-  async function send(textOverride) {
+  async function send(textOverride, who = null) {
     const t = cur();
     const typed = textOverride === undefined;
     if (!t || t.busy) return;
-    const model = typed ? boxGoesTo(t) : modelFor(t, t.mode);
-    if (!canAnswer(model)) return;
+    const how = asked(t, t.mode, typed ? t.once : who);
+    if (typed) how.model = boxGoesTo(t);
+    if (!canAnswer(how.model)) return;
     const message = (typed ? box.value : textOverride).trim();
     if (!message) return;
     const r = runningT(t.project);
     if (goingNext(t.project)) return; // it stays in the box: the held one goes first
     // while a turn runs, what he typed is held; a full hold or a turn on its way out leaves it in the box
-    if (r && (!typed || r.stopping || !holdNext(t, message, true, model))) return;
+    if (r && (!typed || r.stopping || !holdNext(t, message, true, how))) return;
     if (typed) box.value = "";
     t.draft = "";
-    if (typed) t.typedFor = null;
-    if (!r) await runTurn(t, message, t.mode, {}, { typed, ...asked(t), model });
+    if (typed) t.typedFor = t.once = null;
+    if (!r) await runTurn(t, message, t.mode, {}, { typed, ...how });
   }
 
   /** Hold what he typed or pressed behind the running turn; false when a message is held already. */
-  const holdNext = (t, text, typed = true, model = modelFor(t, t.mode)) => next.hold(t.project, { t, text, typed, overOffer: !t.running && !!(t.proposal || t.learning), ...asked(t), model });
+  const holdNext = (t, text, typed, how) => next.hold(t.project, { t, text, typed, overOffer: !t.running && !!(t.proposal || t.learning), ...how });
 
   /** Whether exactly this message runs in project `p` now, or is held to go next. */
-  const withClaude = (p, text) => [runningT(p), next.of(p)].some((x) => x && (x.asked || x.text) === text);
+  const withClaude = (p, text, who = null) => [runningT(p), next.of(p)].some((x) => x && (x.asked || x.text) === text && (who === null || (x.askedModel || x.model) === who));
 
-  /** How a message of `t` is asked in `mode`, as chosen now: the mode, the model and the page they look at. */
-  const asked = (t, mode = t.mode) => ({ mode, model: modelFor(t, mode), choice: pickOf(t.project), focus: t.project === project && !isPlat(t.project) ? focus : null });
+  /** How a message of `t` is asked in `mode`, as chosen now: the mode, the model (`who`: the one chosen for this press alone) and the
+   *  page they look at. */
+  const asked = (t, mode = t.mode, who = null) => ({ mode, model: who !== null && able(who, mode) ? who : answering({ choice: pickOf(t.project), models: defaultsOf(t.project), step: stepFor(t), mode }), picked: who,
+    choice: pickOf(t.project), once: t.once, focus: t.project === project && !isPlat(t.project) ? focus : null });
 
   /** Send the held message now: his press, whatever it was waiting for. */
   function sendHeld() {
@@ -1005,6 +1031,7 @@ export function mountPanel(el, shell) {
     }
     m.t.mode = m.mode;
     setPick(m.t.project, m.choice);
+    m.t.once = m.once;
     meant(m.t, m.model, () => putText(m.text));
     updateControls();
   }
@@ -1013,11 +1040,11 @@ export function mountPanel(el, shell) {
    * A typed message whose turn never started goes back into its box with its mode. When he is writing something else
    * there, that is left as it is and the message is held, for his press.
    */
-  function giveBack(t, text, mode, { model, choice, focus: page }) {
+  function giveBack(t, text, mode, { model, picked = null, choice, once = null, focus: page }) {
     const here = t === cur();
     const old = here ? box.value : t.draft;
     if (old.trim()) {
-      if (next.hold(t.project, { t, text, typed: true, mode, model, choice, focus: page }, "refused")) return;
+      if (next.hold(t.project, { t, text, typed: true, mode, model, picked, choice, once, focus: page }, "refused")) return;
       const at = [box.selectionStart, box.selectionEnd];
       if (here) {
         meant(t, model, () => { box.value = `${old}\n${text}`; }); // another is held already: after his words, the cursor where it was
@@ -1029,6 +1056,7 @@ export function mountPanel(el, shell) {
     else t.draft = text;
     t.mode = mode;
     setPick(t.project, choice);
+    t.once = once;
     t.typedFor = model;
     updateControls();
   }
@@ -1139,7 +1167,7 @@ export function mountPanel(el, shell) {
     t.notice = null;
     t.loadSeq++; // a read still out would draw over this turn: drop it
     if (!opinion && mode !== CHECK) t.proposal = false; // any director turn closes a waiting proposal
-    if (mode !== "ramify" && mode !== "polish" && who === "Claude" && !opinion) t.learning = null; // a later claude turn replaces a waiting learning
+    if (mode !== "ramify" && mode !== "polish" && assistantOf(how.model).acts && !opinion) t.learning = null; // a later turn by one that acts replaces a waiting learning
     if (t.readNote) {
       t.readNote.remove();
       t.readNote = null;
@@ -1148,7 +1176,7 @@ export function mountPanel(el, shell) {
     if (!opinion) addToList(t, directorNode(message, mode));
 
     const steps = stepsFold();
-    let whoEl = whoNode(how.model || "claude", how.model, opinion);
+    let whoEl = whoNode(how.model, how.model, opinion);
     const msgEl = h("div", { class: `rev-cl-msg claude${opinion ? " opinion" : ""}` }, whoEl);
     if (opinion) {
       how.under.insertBefore(msgEl, how.under.lastElementChild); // above the foot with the press
@@ -1190,6 +1218,8 @@ export function mountPanel(el, shell) {
     t.running = true;
     t.asked = message;
     t.askedMode = mode;
+    t.askedModel = how.model;
+    t.picked = how.picked === undefined ? null : how.picked;
     t.question = null;
     ends.delete(t.project);
     t.status = statusLine(t);
@@ -1204,8 +1234,8 @@ export function mountPanel(el, shell) {
       switch (ev.type) {
         case "session":
           doing("Thinking"); // the server keeps the session itself
-          if (typeof ev.model === "string" && ev.model && who === "Claude") {
-            const named = whoNode("claude", ev.model, opinion);
+          if (typeof ev.model === "string" && ev.model && assistantOf(how.model).acts) {
+            const named = whoNode(assistantOf(how.model).id, ev.model, opinion);
             whoEl.replaceWith(named);
             whoEl = named;
           }
@@ -1331,9 +1361,9 @@ export function mountPanel(el, shell) {
       }
       const actions = doneEv && mode === "ramify" && Array.isArray(doneEv.actions) ? doneEv.actions : [];
       if (halted) carrying.delete(t.project);
-      else if (actions.length && store("get", CARRY_KEY) === "1") carrying.set(t.project, carryText(actions, true));
+      else if (actions.length && store("get", CARRY_KEY) === "1") carrying.set(t.project, { text: carryText(actions, true), who: t.picked });
       if (!halted && mode === "ramify" && ends.has(t.project)) Object.assign(ends.get(t.project), actions.length
-        ? { words: `Claude suggests ${plural(actions.length, "thing", "things")} to do about your change.`, read: "See them" } : { words: "Your change touches nothing else." });
+        ? { words: `${who} suggests ${plural(actions.length, "thing", "things")} to do about your change.`, read: "See them" } : { words: "Your change touches nothing else." });
       if (!destroyed) paintStatus();
       if (drawn) drawn.then(() => onward(t.project, halted));
     }
@@ -1352,25 +1382,25 @@ export function mountPanel(el, shell) {
     }
     if (building.get(p) !== b || destroyed || projectRunning(p)) return;
     const t = getT(p, GENERAL);
+    const how = asked(t, "do", b.who === undefined ? null : b.who);
     const stuck = d && d.next && d.next.message === b.last;
-    if (!d || !d.next || stuck || !canAnswer(modelFor(t, "do"))) {
+    if (!d || !d.next || stuck || !canAnswer(how.model)) {
       endBuild(p);
-      if (stuck) ends.set(p, { t, bad: true, words: `Claude did not write ${d.next.what}, so it stopped there.`, read: "See why" });
+      if (stuck) ends.set(p, { t, bad: true, words: `${whoOf(how.model)} did not write ${d.next.what}, so it stopped there.`, read: "See why" });
       else if (d && !d.next) ends.set(p, d.cannot ? { bad: true, words: d.cannot } : b.to === "storyboard" ? { words: "The storyboard is written. Change what you like, then go on to the pictures.", href: stepHref(p, b.film, "storyboard"), go: "Open the storyboard" }
         : { words: `${b.title} is written up to its prompts. Nothing is started.`, href: stepHref(p, b.film, "shoot"), go: "Open the runs" });
-      if (d && ends.has(p)) notice(stuck || d.cannot ? "Claude stopped" : "Claude is done", ends.get(p).words, ends.get(p).href || location.hash);
+      if (d && ends.has(p)) notice(`${whoOf(how.model)} ${stuck || d.cannot ? "stopped" : "is done"}`, ends.get(p).words, ends.get(p).href || location.hash);
       updateControls();
       return;
     }
     const rest = d.left.length - 1;
     Object.assign(b, { last: d.next.message, left: rest ? `${d.left.slice(1, 3).join(", ")}${rest > 2 ? ` and ${rest - 2} more` : ""}` : "" });
-    const how = asked(t, "do");
     runTurn(t, d.next.message, "do", {}, { ...how, focus: { ...how.focus, build: true }, auto: true });
   }
 
   /** Go on with a film being built after a moment, and say so meanwhile. */
   function goOn(p) {
-    ends.set(p, { words: `Claude goes on with ${building.get(p).title} in a moment.` });
+    ends.set(p, { words: `${whoOf(building.get(p).who ?? modelFor(getT(p, GENERAL), "do"))} goes on with ${building.get(p).title} in a moment.` });
     paintStatus();
     setTimeout(() => buildOn(p), 4000);
   }
@@ -1380,7 +1410,7 @@ export function mountPanel(el, shell) {
     if (destroyed || !project || isPlat(project)) return;
     if (building.has(project)) return void toast("It is being built already.", "info");
     for (const x of transcripts.values()) if (x.project === project && x.question) closeQuestion(x); // an old one does not hold this up
-    building.set(project, { film, title, to, last: null, left: "" });
+    building.set(project, { film, title, to, who: chosenNow(), last: null, left: "" });
     keepBuilds();
     updateControls();
     if (projectRunning(project)) return void toast("It starts when the running turn ends.", "info");
@@ -1392,28 +1422,31 @@ export function mountPanel(el, shell) {
   async function onward(p, halted) {
     if (!halted) await next.next(p);
     if (destroyed || projectRunning(p)) return;
-    const text = carrying.get(p);
+    const carry = carrying.get(p);
     carrying.delete(p);
     const t = getT(p, GENERAL);
-    if (text && canAnswer(modelFor(t, "do"))) return void runTurn(t, text, "do", {}, { ...asked(t, "do"), auto: true });
+    const how = asked(t, "do", carry ? carry.who : null);
+    if (carry && canAnswer(how.model)) return void runTurn(t, carry.text, "do", {}, { ...how, auto: true });
     if (!startReviews(p) && !halted) buildOn(p);
   }
 
   /** Start one review of the saves that wait for it in world `p`; false when none waits. */
   function startReviews(p) {
     const list = reviews.get(p) || [];
-    if (!list.length || projectRunning(p) || !claudeFound()) return false;
+    if (!list.length || projectRunning(p)) return false;
     const t = getT(p, GENERAL);
     if (t.busy) return false;
-    const notes = list.findIndex((x) => x.note || x.prompt); // each of these is a turn of its own
+    const { who } = list[0];
+    const notes = list.findIndex((x, i) => x.note || x.prompt || i > 0 && x.who !== who); // each of these is a turn of its own; so is what another does
+    if (!canAnswer(asked(t, "do", who).model)) return false;
     if (notes === 0 && list[0].prompt) {
       const { job, text, label } = list.shift().prompt;
-      runTurn(t, `Review my prompt for ${label}.`, "polish", { job, text }, { ...asked(t, "polish"), auto: true });
+      runTurn(t, `Review my prompt for ${label}.`, "polish", { job, text }, { ...asked(t, "polish", who), auto: true });
       return true;
     }
     const now = notes === 0 ? list.splice(0, 1) : list.splice(0, Math.min(notes < 0 ? list.length : notes, REVIEW_MOST));
     const words = now.map((x) => x.note || `${itemLabel(x.change.item)}: ${fieldsText(x.change.fields)}`).join("\n");
-    runTurn(t, `What follows from this change? ${words}`, "ramify", notes === 0 ? { note: now[0].note } : { changes: now.map((x) => x.change.id) }, { ...asked(t, "ramify"), auto: true });
+    runTurn(t, `What follows from this change? ${words}`, "ramify", notes === 0 ? { note: now[0].note } : { changes: now.map((x) => x.change.id) }, { ...asked(t, "ramify", who), auto: true });
     return true;
   }
 
@@ -1421,26 +1454,26 @@ export function mountPanel(el, shell) {
    *  turn runs it waits, and the saves that wait are reviewed together. -> what became of it, a sentence. */
   function review(what) {
     if (destroyed || !project || isPlat(project)) return "There is no world open.";
-    if (!claudeFound()) return `There is no review: ${MISSING}`;
-    reviews.set(project, [...(reviews.get(project) || []), what]);
-    if (projectRunning(project) || goingNext(project)) return "Claude reviews it when the running answer ends.";
+    if (!doerHere() && chosenNow() === null) return `There is no review: ${whyNot("")}`;
+    reviews.set(project, [...(reviews.get(project) || []), { ...what, who: chosenNow() }]);
+    if (projectRunning(project) || goingNext(project)) return `${ai()} reviews it when the running answer ends.`;
     if (cur() !== getT(project, GENERAL)) {
       leave();
       show(GENERAL);
     }
-    return startReviews(project) ? "Claude is reviewing what follows from it." : "Claude reviews it when the conversation is free.";
+    return startReviews(project) ? `${ai()} is reviewing what follows from it.` : `${ai()} reviews it when the conversation is free.`;
   }
 
   /** Claude reads a prompt as it stands in its box, {job, text, label}; what it suggests is shown beside the prompt (tips.js).
    *  -> what to say when it does not begin now, or null. */
   function reviewPrompt(what) {
     if (destroyed || !project || isPlat(project)) return "There is no world open.";
-    if (!claudeFound()) return `There is no review: ${MISSING}`;
+    if (!doerHere() && chosenNow() === null) return `There is no review: ${whyNot("")}`;
     const waits = (reviews.get(project) || []).filter((x) => !x.prompt || x.prompt.job !== what.job); // asked twice: the last words
-    reviews.set(project, [...waits, { prompt: what }]);
+    reviews.set(project, [...waits, { prompt: what, who: chosenNow() }]);
     setTips(project, what.job, null);
-    if (projectRunning(project) || goingNext(project)) return "Claude reads it when the running answer ends.";
-    return startReviews(project) ? null : "Claude reads it when the conversation is free.";
+    if (projectRunning(project) || goingNext(project)) return `${ai()} reads it when the running answer ends.`;
+    return startReviews(project) ? null : `${ai()} reads it when the conversation is free.`;
   }
 
   /** The Do message that carries out suggestions: on his press they are his word; by itself what he set by hand stays. */
@@ -1451,14 +1484,15 @@ export function mountPanel(el, shell) {
   }
 
   function carryOut(t, actions) {
-    if (!canAnswer(modelFor(t, "do"))) return false;
+    const how = asked(t, "do", chosenNow());
+    if (!canAnswer(how.model)) return false;
     const text = carryText(actions, false);
     if (!t.busy && !projectRunning(t.project) && !goingNext(t.project)) {
-      runTurn(t, text, "do", {}, asked(t, "do"));
+      runTurn(t, text, "do", {}, how);
       return true;
     }
     const had = carrying.get(t.project);
-    carrying.set(t.project, had ? [had, ...text.split("\n").slice(1)].join("\n") : text);
+    carrying.set(t.project, { text: had ? [had.text, ...text.split("\n").slice(1)].join("\n") : text, who: chosenNow() !== null || !had ? chosenNow() : had.who });
     toast("It starts when the running answer ends.", "info");
     return true;
   }
@@ -1475,10 +1509,10 @@ export function mountPanel(el, shell) {
       left = left.filter((a) => !some.includes(a));
       for (const a of some) asks.get(a).replaceWith(h("span", { class: "small muted" }, "Asked for"));
       if (all && left.length < 2) all.remove();
-      else if (all) relabel(all, act("accept", `Do all ${left.length}`));
+      else if (all) relabel(all, byAi(act("accept", `Do all ${left.length}`)));
     };
-    const all = left.length > 1 ? button(act("accept", `Do all ${left.length}`), { kind: "primary small", onClick: () => press(left) }) : null;
-    for (const a of left) asks.set(a, button(act("accept", "Do it"), { kind: "small", onClick: () => press([a]) }));
+    const all = left.length > 1 ? button(byAi(act("accept", `Do all ${left.length}`)), { kind: "primary small", onClick: () => press(left) }) : null;
+    for (const a of left) asks.set(a, button(byAi(act("accept", "Do it")), { kind: "small", onClick: () => press([a]) }));
     const by = h("input", { type: "checkbox", checked: store("get", CARRY_KEY) === "1" });
     by.addEventListener("change", () => store("set", CARRY_KEY, by.checked ? "1" : "0"));
     return h("div", { class: "rev-cl-actions", attrs: { role: "group", "aria-label": "What the review suggests" } },
@@ -1489,22 +1523,23 @@ export function mountPanel(el, shell) {
       h("label", { class: "small", title: "What you set by hand stays, and no run is started" }, by, " Carry suggestions out by themselves after a review"));
   }
 
-  /** The world consistency read: Gemini, in the world's general conversation, which is not opened. `done(refused)` once it has
+  /** The world consistency read, in the world's general conversation, which is not opened. `done(refused)` once it has
    *  ended: why the desk refused it, or null. -> "started", or why it did not start. */
   function checkWorld(done) {
     if (destroyed || !project || isPlat(project)) return "There is no world open.";
-    if (!geminiFound()) return GEMINI_MISSING;
+    const model = chosenNow() !== null ? chosenNow() : checks();
+    if (whyNot(model)) return whyNot(model);
     const r = runningT(project);
     if (r) return `${r.status.who} is answering in ${threadName(r)}. Wait until it ends, or press Stop there.`;
     const t = getT(project, GENERAL);
     if (t.busy || goingNext(project)) return "The conversation is busy. Try again in a moment.";
-    runTurn(t, CHECK_TEXT, CHECK, {}, { model: GEMINI, choice: pickOf(project), focus: null, auto: true }).finally(() => done(t.notice));
+    runTurn(t, CHECK_TEXT, CHECK, {}, { model, picked: null, choice: pickOf(project), once: null, focus: null, auto: true }).finally(() => done(t.notice));
     return "started";
   }
 
   /** A routine: the project's general conversation, a Do turn whose message is exactly "Run the routine <name>." */
   function runRoutineHere(name) {
-    if (!project || isPlat(project) || !claudeFound() || projectRunning(project) || goingNext(project)) return;
+    if (!project || isPlat(project) || !doerHere() && chosenNow() === null || projectRunning(project) || goingNext(project)) return;
     if ((openKey.get(project) || GENERAL) !== GENERAL) {
       leave();
       show(GENERAL);
@@ -1513,7 +1548,7 @@ export function mountPanel(el, shell) {
     if (!t || t.busy) return;
     t.mode = "do";
     updateControls();
-    runTurn(t, routineMessage(name), "do");
+    runTurn(t, routineMessage(name), "do", {}, asked(t, "do", chosenNow()));
   }
 
   /**
@@ -1534,14 +1569,14 @@ export function mountPanel(el, shell) {
   // ---- a waiting proposal
   function applyProposal() {
     const t = cur();
-    if (!t || !t.proposal || t.running || t.busy || !claudeFound() || projectRunning(t.project)) return;
+    if (!t || !t.proposal || t.running || t.busy || !doerHere() || projectRunning(t.project)) return;
     focusBox(); // the bar goes away under the button
     runTurn(t, APPLY_TEXT, "apply");
   }
 
   async function declineProposal() {
     const t = cur();
-    if (!t || !t.proposal || t.running || t.busy || !claudeFound() || projectRunning(t.project)) return;
+    if (!t || !t.proposal || t.running || t.busy || !doerHere() || projectRunning(t.project)) return;
     t.busy = true;
     t.notice = null;
     updateControls();
@@ -1644,7 +1679,7 @@ export function mountPanel(el, shell) {
   // ---- the thread's head
   async function newConversation() {
     const t = cur();
-    if (!t || t.busy || !(claudeFound() || geminiFound()) || projectRunning(t.project)) return;
+    if (!t || t.busy || choices().every((m) => whyNot(m)) || projectRunning(t.project)) return;
     t.busy = true;
     t.notice = null;
     updateControls();
@@ -1726,7 +1761,7 @@ export function mountPanel(el, shell) {
   }
 
   function prefill(text) {
-    if (!cur() || !(claudeFound() || geminiFound())) return;
+    if (!cur() || choices().every((m) => whyNot(m))) return;
     putText(text);
   }
 
@@ -1758,18 +1793,22 @@ export function mountPanel(el, shell) {
     }
     const t = cur();
     if (mode && MODES.some(([m]) => m === mode)) t.mode = mode;
+    const who = chosenNow(); // the one picked on the press itself
+    t.once = null;
     t.stay = stay; // the page they are on goes on with it: the screen does not move to what the turn changes
     updateControls();
     if (typeof text === "string" && text) {
-      if (sendNow && withClaude(t.project, text)) return void toast("That is asked already: it runs now, or goes next.", "info"); // a second press
-      if (sendNow && canAnswer(modelFor(t, t.mode)) && !t.busy && !goingNext(t.project)) {
+      const how = asked(t, t.mode, who);
+      if (sendNow && withClaude(t.project, text, who)) return void toast("That is asked already: it runs now, or goes next.", "info"); // a second press
+      if (sendNow && canAnswer(how.model) && !t.busy && !goingNext(t.project)) {
         const r = runningT(t.project);
         if (!r) {
-          send(text);
+          send(text, who);
           return true;
         }
-        if (!r.stopping && holdNext(t, text, false)) return true;
+        if (!r.stopping && holdNext(t, text, false, how)) return true;
       }
+      if (who !== null && able(who, t.mode)) t.once = who;
       putText(text);
       return false;
     }

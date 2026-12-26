@@ -111,6 +111,15 @@
 .ln-why { margin: 4px 0 0; padding-left: 16px; }
 .pf-top { align-items: center; gap: 10px; margin-bottom: 10px; }
 
+/* who answers on this PC, above the tools */
+.wa { margin-bottom: 32px; }
+.wa-lede { margin: 6px 0 12px; max-width: 68ch; }
+.wa-list { list-style: none; margin: 16px 0 0; padding: 0; }
+.wa-row { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) 96px; gap: 4px 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line-soft); }
+.wa-who { display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.wa-row .btn { justify-self: end; }
+@media (max-width: 700px) { .wa-row { grid-template-columns: minmax(0, 1fr) auto; } .wa-state { grid-column: 1; } .wa-row .btn { grid-area: 1 / 2 / span 2; } }
+
 /* the Health page: a row per tool, and under it what cannot run */
 .hp { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
 .hp th, .hp td { text-align: left; vertical-align: top; padding: 10px 16px 10px 0; font-weight: 400; overflow-wrap: anywhere; }

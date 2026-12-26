@@ -342,7 +342,7 @@ def bring(L, sc: dict, job: dict, a) -> dict:
         take["made_with"] = mw
         facts = said(u, pkg.get("h3") or {}) if u else "what it was made with is not in the file"
         fp.add_note(take, f"made by hand in ComfyUI: {facts}" + (f"; its prompt was changed there, {words.name}" if changed else ""),
-                    None, "claude")
+                    None, fp.writer())
         L.save(f"take {job['id']}/{take['n']} added, made by hand in ComfyUI (pending): {take['path']}")
     except BaseException:
         for f in (to, words):
@@ -361,7 +361,7 @@ def bring_own(L, job: dict, src: Path, a) -> dict:
     files.copy_new(src, to)
     try:
         take, _ = fp.add_take(job, to, L, usd=a.usd or 0, route=fp.OWN)
-        fp.add_note(take, f"the director's own video, {src.name}", None, "claude")
+        fp.add_note(take, f"the director's own video, {src.name}", None, fp.writer())
         L.save(f"take {job['id']}/{take['n']} added, the director's own video (pending): {take['path']}" + (f", {fp.money(a.usd)}" if a.usd else ""))
     except BaseException:
         to.unlink(missing_ok=True)

@@ -2,6 +2,7 @@
 // scene, shot, cast member, location, library entry, job. Every Save is one `set` op; vocabularies come from the
 // model's `vocab`; after a save the model is re-read and the forms take its values without dropping what was typed.
 
+import { whoSelect } from "./whopick.js";
 import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, gradePill, button, modal, confirmDialog, spinner, errorText, mediaThumb, field, toast } from "./ui.js";
@@ -12,6 +13,7 @@ import { KINDS } from "./schema.js";
 import { toastUndo } from "./activity.js";
 import { sourceFields } from "./sources.js";
 import { titleOf, shortTitle, inWords } from "./names.js";
+import { pressed } from "./models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 
@@ -886,8 +888,9 @@ export function openJobAdd(ctx, scene, onAdded, only) {
         at.out = new Set(); paintShots(); paintPictures(); };
       start();
       const own = (el, send) => ({ kind: "own", always: true, control: () => ({ el, get: () => null, set: () => {}, focus: () => {} }), send: () => ({ value: send() }) });
-      const fill = h("input", { type: "checkbox", checked: true });
-      const fillRow = h("label", { class: "fm-checkitem small" }, fill, " Have Claude write its prompt and choose its settings. Nothing is started.");
+      const fill = h("input", { type: "checkbox", checked: true, attrs: { "aria-label": "Have its prompt written and its settings chosen" } });
+      const by = whoSelect();
+      const fillRow = h("div", { class: "fm-checkitem small" }, h("label", {}, fill, " Have"), by.el, " write its prompt and choose its settings. Nothing is started.");
       const fields = [
         { key: "scene", label: "Scene", kind: "select", required: true, options: () => arr(data.model.scenes).map((s) => [s.sid, titleOf(`scene:${s.sid}`)]), onPick: (v) => { at.scene = v; start(); form.refresh(values()); } },
         { key: "name", kind: "text", hint: "Empty: it is called after its shots." },
@@ -905,7 +908,7 @@ export function openJobAdd(ctx, scene, onAdded, only) {
           added(res, jid && onAdded ? { go: () => onAdded(jid) } : {});
           await refreshAll(ctx).catch(() => {});
           if (jid && fill.checked && at.target !== "own") {
-            ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: fillMessage(jid, at.target) });
+            pressed(by.value(), () => ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: fillMessage(jid, at.target) }));
           }
         },
       });
