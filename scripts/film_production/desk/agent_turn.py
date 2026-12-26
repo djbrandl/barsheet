@@ -107,7 +107,7 @@ class Files:
         if not isinstance(said, str) or not said.strip() or "\0" in said:
             raise fp_mcp.Refused("give the path as text.")
         try:
-            p = files_.near_path(Path(os.path.normpath(self.home / said.strip())))
+            p = files_.near_path(self.meant(said.strip()))
             p = p.resolve() if p is not None else None
         except (OSError, ValueError, RuntimeError):
             p = None
@@ -115,7 +115,27 @@ class Files:
             raise fp_mcp.Refused(f"{said.strip()[:160]} is outside the folders this conversation may read.")
         if not folder and self.secret(p, Path(said.strip())):
             raise fp_mcp.Refused("that file's name reads as a key or a secret; a turn does not read those.")
+        if folder and not p.exists():
+            raise fp_mcp.Refused(f"there is no folder {said.strip()[:160]}. The folders this conversation may read: its own (.), "
+                                 f"{', '.join(r.as_posix() for r in self.roots[1:]) or 'and no other'}.")
         return p
+
+    def meant(self, said: str) -> Path:
+        """A path from the turn's folder; where nothing is there, a documentation folder's as the documents write it
+        (pipelines/film/01-premise/CONTEXT.md, from the folder that holds pipelines)."""
+        def there(root: Path, p: Path) -> bool:
+            to = files_.near_path(p) if files_.inside(root, p) else None
+            return to is not None and to.exists()
+
+        here = Path(os.path.normpath(self.home / said))
+        if Path(said).is_absolute() or there(self.home, here):
+            return here
+        for r in self.roots[1:]:
+            for above in r.parents:
+                p = Path(os.path.normpath(above / said))
+                if there(r, p):
+                    return p
+        return here
 
     def secret(self, *paths: Path) -> bool:
         if not any(fp.reads_as_secret(p.name) for p in paths):
@@ -303,6 +323,8 @@ def tools_for(which: str, writes: bool = True) -> list[tuple[str, str, dict]]:
 def words_list(args: dict) -> dict:
     """The arguments of a desk tool with its command line as the list it has to be: smaller models write it as one text."""
     x = args.get("args")
+    if isinstance(x, dict) and "args" in x:  # the whole call once more inside itself
+        args, x = {**args, **x}, x["args"]
     if isinstance(x, str):
         try:
             got = json.loads(x)

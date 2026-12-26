@@ -142,8 +142,13 @@ def test_the_allowlist_is_fps_own_parser(world):
     assert mcp.fp_commands() == tuple(sub.choices) and "status" in mcp.fp_commands()
     for bad in ("run", "h3_run", "exec", "--go", "python"):
         assert refused(cfg, "fp", [bad, "alpha"])
-    assert "help is not available" in refused(cfg, "fp", ["status", "alpha", "-h"])
-    assert "help is not available" in refused(cfg, "fp", ["--help"])
+    for ask in (["shot", "alpha", "s01", "set", "s01_sh010", "--help"], ["fp", "shot", "-h"]):  # what a command takes
+        said, failed = mcp.call(cfg, "fp", {"args": ask})
+        assert not failed and "--length" in said and "move along" in said
+    said, failed = mcp.call(cfg, "fp", {"args": ["--help"]})
+    assert not failed and "status" in said and "shot" in said
+    assert "--length" in refused(cfg, "fp", ["shot", "alpha", "s01", "set", "s01_sh010", "--dur", "2"])  # a wrong option names the right ones
+    assert mcp.fp_argv(cfg, ["art", "alpha", "scene:s01", "beats", "show", "v1"])[0][2] == "s01"  # a scope named as brief names it
     said = refused(cfg, "fp", ["status", "alpha", "--nope"]).splitlines()           # fp's own usage refusal
     assert said[0] == "Some of what was given is not understood here." and "--nope" in said[1]  # sentence, then hint
 

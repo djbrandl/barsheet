@@ -147,8 +147,6 @@ def check_args(args) -> list[str]:
     for a in args:
         if any(unicodedata.category(c) == "Cc" and c not in "\n\t" for c in a) or "\x00" in a:
             raise Refused("an argument holds a control character.")
-    if any(a in ("-h", "--help") for a in args):
-        raise Refused("help is not available here: the commands are documented in the pipeline's references.")
     return list(args)
 
 
@@ -226,6 +224,18 @@ def fp_commands() -> tuple[str, ...]:
     """fp's own subcommands, read from its parser."""
     sub = next(a for a in fp.build_parser()._actions if isinstance(a, argparse._SubParsersAction))
     return tuple(sub.choices)
+
+
+def fp_usage(cmd: str) -> str:
+    """What one fp command takes, in fp's own words; without one, the commands."""
+    if cmd not in fp_commands():
+        return f"The fp commands: {', '.join(fp_commands())}. What one takes: [\"shot\", \"--help\"]."
+    sub = next(a for a in fp.build_parser()._actions if isinstance(a, argparse._SubParsersAction))
+    return sub.choices[cmd].format_help().strip()
+
+
+def asks_help(args: list[str]) -> bool:
+    return any(a in ("-h", "--help") for a in args)
 
 
 def director_act(a) -> str | None:
@@ -352,12 +362,15 @@ def fp_argv(cfg: Config, args: list[str], words=None) -> tuple[list[str], str, b
         raise Refused("give the fp command after `fp`, e.g. status <project>.")
     if args[0] not in fp_commands():
         raise Refused(f"{args[0][:40]} is not an fp command.")
+    if args[0] == "art" and len(args) > 2 and args[2].startswith(("scene:", "shot:", "job:")):  # named as brief and history name it
+        args = [*args[:2], args[2].split(":", 1)[1], *args[3:]]
     try:
         with quiet():
             a = fp.build_parser().parse_args(args)
     except fp.UserError as exc:
         rows = str(exc).splitlines()[:2]  # fp's plain sentence, then its hint (the parser's own words): both help a turn
-        raise Refused(scrub(cfg, "\n".join(x[:300] for x in rows)) if rows else "fp did not accept those arguments.")
+        said = scrub(cfg, "\n".join(x[:300] for x in rows)) if rows else "fp did not accept those arguments."
+        raise Refused(f"{said}\n{fp_usage(args[0])}")  # and what the command does take, so the next try need not guess
     except SystemExit:
         raise Refused("fp did not accept those arguments.")
     if a.cmd == "symptoms":  # the symptom table: no project, nothing written
@@ -525,6 +538,8 @@ def call(cfg: Config, tool: str, arguments) -> tuple[str, bool]:
     args, text = (arguments.get("args"), arguments.get("text")) if isinstance(arguments, dict) else (None, None)
     try:
         if tool == "fp":
+            if asks_help(args := check_args(args)):
+                return fp_usage(args[1] if args[0] in ("fp", "fp.py") and len(args) > 1 else args[0]), False
             argv, _, words = fp_argv(cfg, args, text)
             said, failed = run(cfg, "fp.py", argv, words=words)
             if cfg.new_versions is not None and words is not None and not failed:

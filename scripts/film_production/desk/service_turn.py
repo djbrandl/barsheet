@@ -178,6 +178,7 @@ class Translator:
     def __init__(self, who: str, name_of_model: str, doing, thinking: str):
         self.who, self.model, self.doing, self.thinking = who, name_of_model, doing, thinking
         self.finished = False
+        self.at_it = False  # the page has been told that it thinks, and nothing else came since
 
     def ended(self, stderr: list[str]) -> str:
         return f"{assistants.name_of(self.who)} ended without an answer."
@@ -194,10 +195,11 @@ class Translator:
         except ValueError:
             return []
         kind = x.get("is") if isinstance(x, dict) else None
+        told, self.at_it = self.at_it, kind in ("thinking", "answered")
         if kind == "begun":
             return [{"type": "session", "id": None, "model": self.model}]
         if kind in ("thinking", "answered"):
-            return [{"type": "doing", "says": self.thinking}]
+            return [] if told else [{"type": "doing", "says": self.thinking}]  # a service says so for every word it thinks
         if kind == "text" and isinstance(x.get("delta"), str):
             return [{"type": "text", "delta": x["delta"]}]
         if kind in ("call", "denied"):

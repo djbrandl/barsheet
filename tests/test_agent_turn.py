@@ -55,6 +55,21 @@ def test_it_reads_the_turns_folders_and_nothing_else(world):
     assert "sk-" not in f.grep({"pattern": "sk-"}) and "token" not in f.glob({"pattern": "**/*"})
 
 
+def test_a_document_is_found_by_the_name_the_documents_give_it(world):
+    f, (home, docs, tmp) = files(world), world
+    assert f.read({"file_path": "docs/rules.md"}).startswith("1\tRule one")          # as from the folder that holds docs
+    assert "rules.md" in f.glob({"path": "docs", "pattern": "*.md"}) and "Rule two" in f.grep({"path": "docs", "pattern": "two", "output_mode": "content"})
+    (home / "docs").mkdir()
+    (home / "docs/rules.md").write_text("the world's own")
+    assert "the world's own" in f.read({"file_path": "docs/rules.md"})                 # the turn's own folder first
+    for p in ("outside.md", "docs/../outside.md", "projects/w2/x.md"):
+        (tmp / "projects/w2").mkdir(exist_ok=True)
+        (tmp / "projects/w2/x.md").write_text("another world")
+        assert "no file" in refused(f.read, file_path=p) or "outside the folders" in refused(f.read, file_path=p)
+    said = refused(f.glob, path="pipelines/none", pattern="*")
+    assert "no folder" in said and docs.as_posix() in said                             # never "(no file)" for a folder that is not there
+
+
 def test_a_link_out_of_the_folder_is_not_followed(world):
     home, _, tmp = world
     try:
@@ -98,6 +113,7 @@ def test_a_picture_is_shown_only_to_a_model_that_sees(world):
 
 def test_a_command_line_given_as_one_text_is_taken():
     assert at.words_list({"args": "note w s01 --text 'two words'"})["args"] == ["note", "w", "s01", "--text", "two words"]
+    assert at.words_list({"args": {"args": ["art", "w"], "text": "x"}}) == {"args": ["art", "w"], "text": "x"}
     assert at.words_list({"args": '["status", "w"]'})["args"] == ["status", "w"] and at.words_list({"args": ["take", 2]})["args"] == ["take", "2"]
 
 

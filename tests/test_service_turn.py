@@ -244,3 +244,11 @@ def test_words_for_this_pc_never_go_to_a_company_by_themselves(house):
     on = lambda expr: js(f"(setAssistants({json.dumps(service_turn.view(house.app))}), {expr})")  # noqa: E731
     assert on("[goesTo('other', ''), goesTo('other', 'opus'), goesTo('opus', 'other')]") == ["other", "other", "other"]
     assert "own machines" in on("costWords('ollama:Big:120B-Cloud')")
+
+
+def test_thinking_is_told_once_not_for_every_word():
+    t = service_turn.Translator("other", "other:m", lambda tool, given: "Reading", "Thinking")
+    said_ = [e for x in ({"is": "begun"}, *[{"is": "thinking"}] * 5, {"is": "call", "name": "fp", "input": {}}, {"is": "answered"},
+                         *[{"is": "thinking"}] * 5, {"is": "text", "delta": "Hi"}, {"is": "thinking"})
+             for e in t.feed(json.dumps(x).encode())]
+    assert [e["type"] for e in said_] == ["session", "doing", "tool", "doing", "text", "doing"]

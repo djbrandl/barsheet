@@ -1128,12 +1128,14 @@ export function mountPanel(el, shell) {
 
   const flagSource = (t) => Promise.all([api.affected(t.project), api.model(t.project)]);
 
-  /** What a turn did beside its change cards: the flags filed, how many entries are newly out of date. */
+  /** What a turn did beside its change cards: the flags filed, how many entries are newly out of date; and that one that was to make
+      changes made none, whatever its words say (`mode` and `tools` as the thread keeps them). */
   function doneSummary(t, ev, host, src) {
     const changes = Array.isArray(ev.changes) ? ev.changes.filter((c) => c && typeof c === "object") : [];
     const flags = Array.isArray(ev.flags) ? ev.flags.filter((x) => typeof x === "string") : [];
     const affected = typeof ev.affected === "number" ? ev.affected : null;
     if (!changes.length && !flags.length && !affected) {
+      if (ev.mode === "do" && ev.changed === false && !(ev.tools || []).some((x) => x === "Edit" || x === "Write")) host.appendChild(lineNode("quiet", "Nothing was changed."));
       if (ev.affected === null && ev.changed) host.appendChild(lineNode("quiet", "What is out of date could not be measured after this turn."));
       return;
     }
@@ -1200,6 +1202,7 @@ export function mountPanel(el, shell) {
     const extraRec = { at: null, node: changesBox };
     t.extras.push(extraRec);
     const made = new Map(); // item -> its change so far
+    const used = []; // the tools it took, by name
     const navMark = shell.navMark ? shell.navMark() : 0;
     let followed = !!t.stay;
     t.stay = false;
@@ -1258,6 +1261,7 @@ export function mountPanel(el, shell) {
         case "denied":
           // tool activity folds into the turn's one disclosure (a tool line is sent when it starts, so not "ran")
           run = null;
+          if (ev.type === "tool") used.push(ev.name);
           doing(ev.says);
           if (!steps.el.parentNode) add(steps.el);
           steps.add(ev.type, ev.summary || ev.name || "");
@@ -1321,7 +1325,7 @@ export function mountPanel(el, shell) {
       t.status.el.remove();
       t.status = null;
       if (doneEv && !isPlat(t.project)) {
-        doneSummary(t, doneEv, changesBox);
+        doneSummary(t, { ...doneEv, mode, tools: used }, changesBox);
         if (changesBox.firstChild && !changesBox.parentNode) addToList(t, changesBox);
       }
       if (!changesBox.firstChild) t.extras = t.extras.filter((x) => x !== extraRec);
