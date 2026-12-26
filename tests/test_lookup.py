@@ -55,6 +55,21 @@ def test_what_was_looked_up_is_kept_with_the_reply_and_with_the_text_written_fro
     assert len(made) == 1 and not made[0].exists()
 
 
+def test_the_beats_the_plan_and_a_prompt_keep_theirs_and_their_pages_are_given_them(desk, monkeypatch):  # noqa: F811
+    folder = lookup.begin(None, lookup.kept([{**FOUND_BY_CLAUDE, "text": "x"}]))
+    try:
+        cfg = fp_mcp.Config(desk.projects, "alpha", None, lookup=folder)
+        for scope, kind in (("s01", "beats"), ("s01", "plan"), ("j_a", "prompt")):
+            said, failed = fp_mcp.call(cfg, "fp", {"args": ["art", "alpha", scope, kind, "add", "-"], "text": "# One\n\nTrack: quick\n\n1. The shoe.\n"})
+            assert not failed, said
+    finally:
+        lookup.shutil.rmtree(folder)
+    L, base = desk.app.load("alpha")
+    scene = desk.app.story_scene(L, "alpha", base, next(s for s in L.data["scenes"] if s["id"] == "s01"))
+    job = next(j for j in desk.get("/api/projects/alpha/takes")[1]["jobs"] if j["id"] == "j_a")
+    assert [x["looked_up"] for x in (scene["rungs"]["beats"], scene["rungs"]["plan"], job["prompt"])] == [[FOUND_BY_CLAUDE]] * 3
+
+
 def test_a_searcher_has_the_question_and_nothing_else(desk):  # noqa: F811
     look(desk)
     (run,) = searches(desk)

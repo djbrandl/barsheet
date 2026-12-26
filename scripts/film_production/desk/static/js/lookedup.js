@@ -19,11 +19,12 @@ function answerOf(x) {
 /** The questions and their pages. */
 export const lookedUpList = (rows) => h("div", { class: "lk-list" }, rows.map(answerOf));
 
-/** Under a reply: one closed line that says how much was found, or that nothing was. */
+/** Under a reply, and with a text that has little room for it (undefined: it rests on nothing looked up): one closed line that says how much was found, or that nothing was. */
 export function lookedUp(rows) {
   if (!Array.isArray(rows)) return null;
   if (!rows.length) return h("div", { class: "rev-cl-line quiet" }, "Nothing was looked up online for this.");
   const pages = new Set(rows.flatMap((x) => (x.sources || []).map((s) => s.url))).size;
   const failed = rows.every((x) => x.why);
-  return h("details", { class: "lk", open: failed }, h("summary", {}, icon("world"), failed ? "Nothing was found online" : `Looked up online by ${rows[0].by}: ${pages} ${pages === 1 ? "page" : "pages"}`), lookedUpList(rows));
+  const by = [...new Set(rows.map((x) => x.by))].join(" and ");
+  return h("details", { class: "lk", open: failed }, h("summary", {}, icon("world"), failed ? "Nothing was found online" : `Looked up online by ${by}: ${pages} ${pages === 1 ? "page" : "pages"}`), lookedUpList(rows));
 }

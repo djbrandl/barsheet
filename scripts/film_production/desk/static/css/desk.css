@@ -246,6 +246,7 @@ del.old { color: var(--faint); }
 .own-video { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
 .own-cost { display: flex; align-items: center; gap: 6px; }
 .prompt-head { margin-bottom: 8px; }
+.prompt-head + .lk { margin: 0 0 12px; }
 .col-p .prompt-head h2 { margin: 0; }
 .prompt-head .by.ai { height: 24px; }
 .prompt-diff { padding: 12px; border: 1px solid var(--line-soft); border-radius: var(--radius); line-height: 1.55; overflow-wrap: anywhere; }

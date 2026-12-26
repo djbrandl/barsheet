@@ -25,6 +25,7 @@ import { openByHand } from "../byhand.js";
 import { ownVideo, openOwnVideo } from "../ownvideo.js";
 import { loraStack, sendLoras } from "../looks.js";
 import { tipsOf, dropTips, onTips } from "../tips.js";
+import { lookedUp } from "../lookedup.js";
 import { titleOf, shortTitle, inWords, known, say, nameOf } from "../names.js";
 import { MODELS } from "../words.js";
 import { ai } from "../models.js";
@@ -418,7 +419,7 @@ async function paintPrompt(job) {
     prev ? P.look = button(act("compare", "What changed"), { small: true, kind: "ghost", title: `Against ${prev}, the version before it`, onClick: () => showChanges(job, prev, P.changes.hidden) }) : null,
     P.look2 = button(byAi(act("check", "Review my prompt")), { small: true, kind: "ghost", title: `${ai()} reads it against the model's guide and your shots, and suggests changes. You apply the ones you want.`, onClick: () => reviewPrompt(currentJob()) }),
     h("span", { class: "small faint" }, p ? "Type to change it." : null),
-    madeBy(S.ctx, thread(job), "prompt", (job.made || {}).prompt)));
+    madeBy(S.ctx, thread(job), "prompt", (job.made || {}).prompt)), p ? lookedUp(p.looked_up) : null);
   P.changes.hidden = true;
   P.area.hidden = false;
   let text = "";

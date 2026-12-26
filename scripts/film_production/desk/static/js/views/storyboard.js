@@ -6,6 +6,7 @@
 import { LINKS } from "../schema.js";
 import { held, hold, letGo } from "../kept.js";
 import { act, sign, wordsOf, byAi } from "../icons.js";
+import { lookedUp } from "../lookedup.js";
 import { api } from "../api.js";
 import { h, clear, fmt, button, errorText, attempt, openFile, lightbox, spinner, moreMenu } from "../ui.js";
 import { activityItem, undoItem } from "../activity.js";
@@ -334,7 +335,7 @@ function textsOf(L, sc) {
     const file = v && v.file;
     const write = words ? button(act("write", v ? "Edit" : "Write it"), { small: true, onClick: () => openTextForm(L.ctx, sc.id, kind, { start: (sc.starts || {})[kind], textUrl: file ? file.text_url : null, version: v ? `${label.toLowerCase()} ${v.v}` : null }) }) : null;
     if (!v && !words) return null;
-    return h("tr", {}, h("td", {}, h("div", {}, label), h("div", { class: "small muted" }, v ? [v.date ? fmt.date(v.date) : "", file && !file.exists ? "its file is gone" : ""].filter(Boolean).join(", ") : "not written yet")),
+    return h("tr", {}, h("td", {}, h("div", {}, label), h("div", { class: "small muted" }, v ? [v.date ? fmt.date(v.date) : "", file && !file.exists ? "its file is gone" : ""].filter(Boolean).join(", ") : "not written yet"), v ? lookedUp(v.looked_up) : null),
       h("td", {}, h("div", { class: "row wrap" },
         file && file.exists ? button(act("open", words ? "Read" : "Open"), { small: true, onClick: () => openFile(file, L.project) }) : null, write,
         v ? versionMenu(L.project, { scope: sc.id, kind, text: words, what }, v, () => again(L)) : null,
