@@ -167,15 +167,15 @@ function quoteView(kind, q) {
       toolLines([...detail, ...arr(q.lines).map(String)]),
     ];
   }
-  if (kind === "still" && q.paid) {
+  if (kind === "still" && q.maker) {
     const each = q.n > 1 ? `, ${cents(q.usd_each)} each` : "";
     return [
       facts([
         ["Picture", [q.choose ? (q.n > 1 ? `${q.n} pictures to choose from, for ` : "one picture to choose from, for ") : "", q.about || q.entry, q.changed ? h("div", { class: "warn" }, "What would be sent changed since the page was read. This is what it is now.") : null]],
-        ["Cost", q.bring ? `nothing: ${q.bring === 1 ? "it was" : `${q.bring} pictures were`} paid for already and did not arrive` : `${cents(q.usd)}${each}, by the prices of ${fmt.date(`${q.rates_date}T12:00:00`)}`],
+        ["Cost", !q.paid ? `none: ${q.where}, within its limits` : q.bring ? `nothing: ${q.bring === 1 ? "it was" : `${q.bring} pictures were`} paid for already and did not arrive` : `${cents(q.usd)}${each}, by the prices of ${fmt.date(`${q.rates_date}T12:00:00`)}`],
         ["Made with", `${q.maker}, over ${q.provider}`],
         q.bring ? null : timeRow(q.time),
-        q.bring ? null : ["Size", `${q.width} x ${q.height} (${q.size}, ${q.aspect})`],
+        q.bring ? null : ["Size", `${q.paid ? "" : "about "}${q.width} x ${q.height} (${q.size}, ${q.aspect})`],
         q.bring ? null : ["Prompt, as sent", h("div", { class: "as-madewords" }, q.prompt || "")],
         q.bring ? null : ["Pictures sent", listOr(arr(q.references).map((x) => `${x.what}: ${x.path.split("/").pop()}`), "none: only the words are sent")],
       ]),
@@ -273,7 +273,7 @@ export function runPanel(ctx, it) {
         it.kind === "still" ? [S.run.n > 1 ? ` The pictures are being made, ${S.run.made || 0} of ${S.run.n} so far` : " The picture is being made", since ? [": ", S.elapsedEl] : "."]
           : since ? [` The ${RUN_WORDS[it.kind]} is going: `, S.elapsedEl, " elapsed."] : ` The ${RUN_WORDS[it.kind]} is going.`),
         h("p", { class: "small muted" }, it.kind === "still" ? "It goes on when you close this." : "Closing this panel does not stop the run."),
-        K.stop && !(S.run.paid && !(S.run.n > 1)) ? h("div", { class: "row" }, stopButton()) : null); // one that is asked for is paid
+        K.stop && !(S.run.away && !(S.run.n > 1)) ? h("div", { class: "row" }, stopButton()) : null); // one that is asked for is on its way
       if (S.error) refusal(body, S.error);
     } else if (S.phase === "ended" && S.run) {
       const r = S.run;
@@ -344,7 +344,7 @@ export function runPanel(ctx, it) {
   }
 
   function stopButton() {
-    const b = button(act("stop", S.stopping ? "Stopping..." : "Stop"), { small: true, title: S.run && S.run.paid ? "Asks for no more pictures. The one that was asked for is paid, so it is waited for" : "Takes this render out of ComfyUI; anything else there goes on", onClick: halt });
+    const b = button(act("stop", S.stopping ? "Stopping..." : "Stop"), { small: true, title: S.run && S.run.away ? "Asks for no more pictures. The one that was asked for is waited for" : "Takes this render out of ComfyUI; anything else there goes on", onClick: halt });
     b.dataset.rn = "stop";
     if (S.stopping) b.setAttribute("aria-disabled", "true");
     return b;

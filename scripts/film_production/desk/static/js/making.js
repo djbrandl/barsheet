@@ -14,7 +14,11 @@ import { toastUndo } from "./activity.js";
 const arr = (x) => (Array.isArray(x) ? x : []);
 const MANY = 4;
 const ONE = "Makes it now, on this PC. You can stop it while it runs.";
+const PLAN = "Sends the words and the reference pictures to Google and brings the picture back, on your Google plan. No charge.";
 const PAID = "Shows what is sent and what it costs. Nothing goes out until you press the price.";
+const SAYS = { sent: PAID, plan: PLAN };
+/** The press that makes a by-hand picture on the plan can go: nothing stands against it. */
+const goes = (x) => !!x && !arr(x.blocked).length;
 const routeOf = (model, how) => (firstMaker(model, how) || {}).route;
 const num = (id) => `no. ${parseInt(String(id).slice(1), 10)}`; // c02 as the page says it
 const itemOf = (res) => ((res && res.change && res.change.item) || "").replace(/^library:/, "");
@@ -43,7 +47,7 @@ async function openByHand(ctx, id, prompt) {
   }
 }
 
-/** Every press that makes pictures here: on this PC, or with a paid model, which shows its price first. `mark`: the server's mark of what the page showed of it; when it would make
+/** Every press that makes pictures here: on this PC, on a plan, or with a paid model, which shows its price first. `mark`: the server's mark of what the page showed of it; when it would make
     something else by now, what that is is shown first. The dialog closes by itself when all is made, and a line says so. */
 export const start = (ctx, id, label, mark, more = {}) => openRun(ctx, { kind: "still", item: id, press: true, label, mark, ...more,
   told: (run) => {
@@ -61,31 +65,35 @@ function thenTo(ctx, to) {
 /**
  * What makes the picture a cast member (kind cast) or place (location) has none of: {label, title, by_hand, press(more)},
  * for the bar. It makes the wanted entry with the prompt its own words give, and then the picture; a real design is made
- * by hand. Null when nothing is written about it, or it is locked.
+ * on the plan or by hand, for its source pictures have to go along. `hand`: the by-hand press, beside one on the plan. Null when
+ * nothing is written about it, or it is locked.
  */
 export function makeMissing(ctx, kind, x, { model, out, href }) {
   const m = x.make;
   if (!m || !m.prompt || x.state === "locked") return null;
   let busy = false;
-  const press = (more) => async () => {
+  const press = (more, byHand = false) => async () => {
     if (busy) return;
     busy = true;
-    if (m.by_hand) await copied(m.prompt); // while the press still counts for the browser
-    if (m.move && !(await runOp(ctx.project, { op: "picture.make", id: m.entry, route: routeOf(model, "hand") }, { host: out, model }))) return void (busy = false);
+    if (byHand) await copied(m.prompt); // while the press still counts for the browser
     let id = m.entry;
     if (!id) {
       const res = await runOp(ctx.project, { op: `${kind}.want`, name: x.name }, { host: out, model });
       id = res && madeOf(res.lines);
       if (id) clear(out);
     }
+    const route = byHand ? (m.move ? routeOf(model, "hand") : null) : m.by_hand ? m.on_plan.route : null;
+    if (id && route && !(await runOp(ctx.project, { op: "picture.make", id, route }, { host: out, model }))) id = null;
     busy = false;
     if (!id) return;
-    if (m.by_hand) await openByHand(ctx, id, m.prompt);
-    else start(ctx, id, `${x.name}'s picture`, m.mark, more.n ? { ...more, closed: thenTo(ctx, href("assets", `library:${id}`)) } : more);
+    if (byHand) await openByHand(ctx, id, m.prompt);
+    else start(ctx, id, `${x.name}'s picture`, m.by_hand ? m.on_plan.mark : m.mark, more.n ? { ...more, closed: thenTo(ctx, href("assets", `library:${id}`)) } : more);
     ctx.refreshAll().catch(() => {});
   };
-  return { by_hand: !!m.by_hand, press, label: m.by_hand ? "Make it by hand" : "Make its picture",
-    title: m.by_hand ? "Copies the prompt, and opens a folder with its reference pictures when there are any. Nothing is sent." : m.paid ? PAID : ONE };
+  const hand = { label: "Make it by hand", title: "Copies the prompt, and opens a folder with its reference pictures when there are any. Nothing is sent.", press: press({}, true) };
+  if (m.by_hand && !goes(m.on_plan)) return { by_hand: true, label: hand.label, title: hand.title, press: () => hand.press };
+  if (m.by_hand) return { by_hand: false, press, label: `Make it with ${m.on_plan.name}`, title: PLAN, hand };
+  return { by_hand: false, press, label: "Make its picture", title: SAYS[m.how] || ONE };
 }
 
 /** The words a missing sheet or plate would be made from, folded. */
@@ -100,21 +108,23 @@ async function ready(ctx, e, route, { out, model }) {
   return !!res;
 }
 
-/** What makes a wanted picture on this PC or with a paid model: {can, title, press(more)}, for the bar. */
+/** What makes a wanted picture on this PC, on a plan or with a paid model: {can, title, label, press(more)}, for the bar; null for one that
+    can only be made by hand. */
 export function makeWanted(ctx, e, { out, model }) {
   const words = e.prompt || e.own_words;
-  const paid = e.how === "sent";
-  const route = paid ? e.route : routeOf(model, "local");
+  const plan = e.on_plan;
+  if (plan ? !goes(plan) : !(e.how in SAYS || e.how === "local")) return null;
+  const route = plan ? plan.route : e.how === "local" ? routeOf(model, "local") : e.route;
   let busy = false;
   const press = (more) => async () => {
     if (busy) return;
     busy = true;
     const ok = await ready(ctx, e, route, { out, model });
     busy = false;
-    if (ok) start(ctx, e.id, e.about || e.id, e.mark, more);
+    if (ok) start(ctx, e.id, e.about || e.id, plan ? plan.mark : e.mark, more);
     if (ok && !(e.prompt && e.route === route)) ctx.refreshAll().catch(() => {});
   };
-  return { can: !!words, title: words ? (paid ? PAID : ONE) : "Nothing is written about it yet", press };
+  return { can: !!words, label: plan ? `Make it with ${plan.name}` : "Make it", title: words ? (plan ? PLAN : SAYS[e.how] || ONE) : "Nothing is written about it yet", press };
 }
 
 /** The by-hand press for an entry without a prompt: the words it copies are written on it first. */
@@ -131,6 +141,9 @@ export function handOwn(ctx, e, { out, model }) {
     busy = false;
   } });
 }
+
+/** Why a picture that is made by hand cannot be made on the plan as it stands. */
+const whyNot = (e) => (e.on_plan && !goes(e.on_plan) && (e.prompt || e.own_words) ? h("div", { class: "small muted" }, `Not ${e.on_plan.where} as it stands: ${e.on_plan.blocked[0]}`) : null);
 
 /** What a wanted picture is made with, to choose; for a paid model its size and shape too, and what one costs. */
 export function madeWith(ctx, e, { out, model }) {
@@ -153,12 +166,12 @@ export function madeWith(ctx, e, { out, model }) {
   const known = makersOf(model).map((m) => [m.route, m.label]);
   const rows = [menu("route", "Made with", e.route || "", [...(e.route ? [] : [["", "not chosen"]]), ...known, ...(e.route && !now ? [[e.route, routeWords(model, e.route)]] : [])])];
   const s = e.sending;
-  if (!s || !now || now.how !== "sent") return h("div", { class: "row wrap" }, rows);
+  if (!s || !now || !(now.how in SAYS)) return h("div", { class: "row wrap" }, [...rows, whyNot(e)]);
   const own = s.own || {};
   return h("div", {}, h("div", { class: "row wrap" }, rows,
-    menu("size", "Size", s.size, now.sizes),
+    now.sizes.length > 1 ? menu("size", "Size", s.size, now.sizes) : null,
     menu("aspect", "Shape", own.aspect || "", [["", own.aspect ? "the usual shape" : `${s.aspect} (the usual)`], ...now.aspects.map((x) => [x, x])])),
-  h("div", { class: "small muted" }, `${s.width} x ${s.height}, ${cents(s.usd)} for one${s.references.length ? `, with ${s.references.length === 1 ? "1 picture" : `${s.references.length} pictures`} sent along` : ""}`),
+  h("div", { class: "small muted" }, `${s.about ? "about " : ""}${s.width} x ${s.height}, ${now.how === "plan" ? "no charge" : `${cents(s.usd)} for one`}${s.references.length ? `, with ${s.references.length === 1 ? "1 picture" : `${s.references.length} pictures`} sent along` : ""}`),
   s.blocked.map((x) => h("div", { class: "small warn" }, x)));
 }
 
@@ -275,7 +288,7 @@ export function openNewLook(ctx, of, label, file, { href }) {
         fixed: { [cast ? "name" : "id"]: of.slice(of.indexOf(":") + 1), ...(file && file.path ? { seen: file.path } : {}) },
         fields: [
           { key: "change", label: "What is different", kind: "area", rows: 3, required: true, hint: "Only what changes, as \"a grey wool coat, hood up\". The rest is to stay the same." },
-          { key: "route", label: "Made with", kind: "select", options: makersOf(data.model).map((m) => [m.route, m.label]), hint: "By hand: the prompt is copied and a folder opens with the picture. Paid: its price is shown before anything is sent." }],
+          { key: "route", label: "Made with", kind: "select", options: makersOf(data.model).map((m) => [m.route, m.label]), hint: "On your Google plan: the picture and the words go to Google. By hand: the prompt is copied and a folder opens with the picture. Paid: its price is shown before anything is sent." }],
         values: { change: "", route: (worldMaker(data.model) || {}).route },
         onSaved: async (res, sent) => {
           added({ ...res, affected: [] }, { said: "The new version is listed under Not made yet." });

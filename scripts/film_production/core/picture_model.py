@@ -1,17 +1,20 @@
 """The contract of a picture model: what every way of making a picture says about itself, once, in its own file (core/krea2.py,
 core/nano_banana.py, core/seedream.py). core/stills.py lists them; the ledger tool, the desk and its pages read a model through
-this and name none of them. There are three ways to make one: here, on this PC's ComfyUI (LOCAL); by the director's hand, in the
-model's own app (HAND); and sent to a provider for money (SENT), which is the only kind that a key and a price belong to. A
-provider is sends.Provider, the same one a video model goes through. Stdlib only, no network."""
+this and name none of them. There are four ways to make one: here, on this PC's ComfyUI (LOCAL); by the director's hand, in the
+model's own app (HAND); sent to a provider for money (SENT), which is the only kind that a key and a price belong to; and sent by a
+program the director is signed in to, on the plan they have with its maker (PLAN). A provider is sends.Provider, the same one a
+video model goes through. Stdlib only, no network."""
 from __future__ import annotations
 
 import math
 import re
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from pathlib import Path
 
 from .paid_model import Way
 
-LOCAL, HAND, SENT = "local", "hand", "sent"
+LOCAL, HAND, SENT, PLAN = "local", "hand", "sent", "plan"
 
 
 def dollars(usd: float) -> str:
@@ -23,7 +26,7 @@ def dollars(usd: float) -> str:
 class PictureModel(ABC):
     route: str  # a library picture's `route`, and a world's `route.stills`
     name: str  # as the pages say it
-    how: str  # LOCAL | HAND | SENT
+    how: str  # LOCAL | HAND | SENT | PLAN
     where: str  # "on this PC", as the pages offer it
     guides: tuple[str, ...]  # how its prompts are written, its own guide first
     takes_pictures: bool  # reference pictures go along; else words alone, which would make up a real design
@@ -37,41 +40,31 @@ class PictureModel(ABC):
         return {"route": self.route, "name": self.name, "label": self.label(), "how": self.how, "pictures": self.takes_pictures}
 
 
-class SentPicture(PictureModel):
-    """One that a provider makes for money. picture_send.py runs all of them."""
-    how, takes_pictures, runner = SENT, True, "picture_send.py"
-    way: Way  # rates: size -> dollars a picture
-    rates_date: str
+class AwayPicture(PictureModel):
+    """One that is made elsewhere from what a press here sends. picture_send.py runs all of them."""
+    takes_pictures, runner = True, "picture_send.py"
     sizes: dict[str, int]  # size -> the pixels it asks for, the smallest first
     size: str  # a picture's until it says another
     aspects: tuple[str, ...] = ("16:9", "9:16", "1:1", "21:9", "4:3", "3:4")
     most_pictures: int  # reference pictures
     picture_exts: tuple[str, ...] = (".png", ".jpg", ".jpeg", ".webp")
-    picture_usd: float = 0.0  # what each reference picture adds to a picture's price
     prompt_max: int | None = None
     step: int = 16  # each side is a multiple of it
     ratios: tuple[float, float] = (1 / 16, 16)  # the narrowest and the widest shape
 
-    # ---- what each one has to answer
-    @abstractmethod
-    def body(self, prompt: str, urls: list[str], width: int, height: int) -> dict:
-        """The request for one picture, in the provider's own field names. urls: the uploaded reference pictures, in order."""
-
-    @abstractmethod
-    def endpoint(self, pictures: bool) -> str:
-        """The provider's path that makes it. pictures: some go along."""
-
-    # ---- the same for all, unless one says otherwise
-    @property
-    def where(self) -> str:
-        return f"paid, from {dollars(min(self.way.rates.values()))} a picture"
-
     def row(self):
-        return {**super().row(), "sizes": [[k, f"{k}: {dollars(self.way.rates[k])} a picture"] for k in self.sizes], "size": self.size, "aspects": list(self.aspects)}
+        return {**super().row(), "sizes": [[k, self.size_said(k)] for k in self.sizes], "size": self.size, "aspects": list(self.aspects)}
+
+    def size_said(self, size: str) -> str:
+        return size
 
     def price(self, size: str, pictures: int) -> float:
         """Dollars of one picture made with so many reference pictures."""
-        return round(self.way.rates[size] + pictures * self.picture_usd, 4)
+        return 0.0
+
+    def shape(self, asked: str, shape: float) -> tuple[str, float]:
+        """(what the page says of the shape, width over height) of a picture that is asked for in a shape."""
+        return asked, shape
 
     def frame(self, size: str, shape: float) -> tuple[int, int]:
         """Width and height for a size and a shape (width / height), never more pixels than the size has."""
@@ -87,3 +80,69 @@ class SentPicture(PictureModel):
 
     def picture_name(self, n: int) -> str:
         return f"Image {n}"
+
+
+class SentPicture(AwayPicture):
+    """One that a provider makes for money."""
+    how = SENT
+    way: Way  # rates: size -> dollars a picture
+    rates_date: str
+    picture_usd: float = 0.0  # what each reference picture adds to a picture's price
+
+    # ---- what each one has to answer
+    @abstractmethod
+    def body(self, prompt: str, urls: list[str], width: int, height: int) -> dict:
+        """The request for one picture, in the provider's own field names. urls: the uploaded reference pictures, in order."""
+
+    @abstractmethod
+    def endpoint(self, pictures: bool) -> str:
+        """The provider's path that makes it. pictures: some go along."""
+
+    # ---- the same for all, unless one says otherwise
+    @property
+    def where(self) -> str:
+        return f"paid, from {dollars(min(self.way.rates.values()))} a picture"
+
+    def size_said(self, size):
+        return f"{size}: {dollars(self.way.rates[size])} a picture"
+
+    def price(self, size, pictures):
+        return round(self.way.rates[size] + pictures * self.picture_usd, 4)
+
+
+@dataclass(frozen=True)
+class Made:
+    """A picture that came back on a plan: its bytes, and how it was really asked for, by the program's own record."""
+    data: bytes
+    prompt: str
+    model: str
+    warns: tuple[str, ...] = ()  # what the director has to know of it, in sentences
+    last: bool = False  # nothing more is to be asked for by this run
+
+
+class NotMade(Exception):
+    """No picture came of it; its words are the director's."""
+
+
+class PlanPicture(AwayPicture):
+    """One that a program makes on the plan the director is signed in to it with: no key, no price. It asks for a shape by name."""
+    how = PLAN
+    provider: str  # who gets what is sent, as the pages say it
+
+    @abstractmethod
+    def not_now(self, tool: str | None) -> list[str]:
+        """Why the program cannot be started now, in sentences. tool: the one to use in place of the PC's own."""
+
+    @abstractmethod
+    def make(self, tool: str | None, prompt: str, files: list[tuple[Path, bytes]], aspect: str) -> Made:
+        """One picture, asked for once. files: the reference pictures in the prompt's order. Raises NotMade."""
+
+    def shape(self, asked, shape):
+        ratio = lambda x: int(x.split(":")[0]) / int(x.split(":")[1])  # noqa: E731
+        near = min(self.aspects, key=lambda x: abs(math.log(ratio(x) / shape)))
+        same = abs(ratio(near) / shape - 1) < 0.01
+        return near if asked == near or same and ":" in asked else f"{near}, the closest it makes to {asked}" if ":" in asked else f"{near}, {asked}", ratio(near)
+
+    def aspect_of(self, said: str) -> str:
+        """The name it asks with, from what shape() said."""
+        return said.split(",")[0]

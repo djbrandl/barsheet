@@ -265,7 +265,7 @@ def gemini(app) -> dict:
     held = gemini_tool.not_now()
     program = review_run.find_tool(app.paid.reviewer_tool or os.environ.get("FILM_REVIEW_TOOL")) if ok else None
     return {"build": gemini_tool.new_build(program), "plan": plan_meter(app.root)} | row(
-               "gemini", "Gemini", "Reviews of pictures and video; writes and answers in a conversation", wired,
+               "gemini", "Gemini", "Reviews of pictures and video; makes pictures with Nano Banana 3; writes and answers in a conversation", wired,
                here(ok, "Google is not asked; whether it is signed in shows only when it runs." if wired == "live" else ""),
                said("none", "none needed", "it uses the plan's login"),
                stops("a review with Gemini", None if ok else "The agy program was not found on this PC.", held and f"{held}."))

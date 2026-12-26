@@ -1,15 +1,23 @@
-# Craft: stills with Nano Banana 3, made by hand
+# Craft: stills with Nano Banana 3, on the Google plan or by hand
 
-A second stills route beside Krea 2 (the director's ruling, 2026-12-21). It replaces nothing: video stays on the video model and Krea 2 stays the local route. The route is set for a world (`route.stills`) or for one picture (its `route`).
+Two stills routes beside Krea 2 (the director's rulings, 2026-12-21 and 2026-12-26): `nano-banana-3-plan`, one press on the desk, and `nano-banana-3`, by hand in Google's app. Both are the same model under the same subscription. They replace nothing: video stays on the video model and Krea 2 stays the local route. The route is set for a world (`route.stills`) or for one picture (its `route`).
 
 ## How the route runs
 
+| | On the plan | By hand |
+|---|---|---|
+| Reference pictures | up to 3 | up to 14 |
+| Size | about a megapixel, no choice | 1K or 2K |
+| Shapes | 1:1, 2:3, 3:2, 3:4, 4:3, 9:16, 16:9 | the app's own list |
+
+On the plan the director presses "Make it": Google's command-line tool (`agy`) makes the picture under their sign-in and the desk brings it in. No key, no charge; it counts against the plan's limits. What is written below for the prompt holds for both. By hand:
+
 1. Claude writes the prompt and the list of references to attach, each with what to take and what to leave, on a wanted picture: `fp ref <p> want --kind image --route nano-banana-3 --about "..." --prompt-file F`. Name each cast member and place it shows (`--cast`, `--location`): their faces, sheets and plates are the references that go along. The whole set for one of them: `reference-set.md`. An art style in use (`style-words.md`) is added by the desk, with its example pictures as the last references. It stands under Wanted on Pictures, in Assets.
-2. The director presses "Copy prompt and open references" there: the prompt is on the clipboard and a folder opens with the references, numbered in the order the prompt names them. They run it in Google's own app, under the subscription. Nothing in barsheet calls Google for a picture.
+2. The director presses "Copy prompt and open references" there: the prompt is on the clipboard and a folder opens with the references, numbered in the order the prompt names them. They run it in Google's own app, under the subscription. The desk sends nothing for these.
 3. The director drops the result on the same wanted picture, which keeps the prompt and references as laid out (`fp ref <p> fill <id> <file> --surface "<where it was made>" --uses N`). The surface and the number of generations are recorded: limits differ by surface, and the subscription's quota is finite.
 4. The picture starts as `draft`. It is `tested` once a take has used it; only the director locks it.
 
-A scripted batch through the command-line extension is a different thing: it signs in with an API key and bills per picture, apart from the subscription. That is a paid service (`_shared/house-rules/process.md`) and needs the director's go for the spend. It is not built.
+The command-line extension with an API key is a different thing: it bills per picture, apart from the subscription. That is a paid service (`_shared/house-rules/process.md`) and needs the director's go for the spend. It is not built.
 
 ## Writing for it
 
@@ -49,7 +57,8 @@ Checked on the web 2026-12-21. Google's own pages gave the sizes; the rest is fr
 | Sizes | 1K and 2K native; upscale to 2K, 4K or 8K | Google's developer guide |
 | Aspects in the Gemini app | 16:9, 4:3, 1:1, 3:4, 9:16 | one press report |
 | Aspects through the API | includes 21:9 | the model before it (Nano Banana Pro); not found for 3 |
-| Reference pictures per generation | up to 14 | Nano Banana Pro; no figure found for 3 |
+| Google's command-line tool (`agy` 1.6.4) | Nano Banana 3; up to 3 reference pictures; seven shapes; 1344 x 756 and 864 x 1152 came back; about 17 s each | two trials with made-up pictures, 2026-12-26 |
+| Reference pictures per generation, by hand | up to 14 | Nano Banana Pro; no figure found for 3 |
 | Marks on every output | a hidden watermark and content credentials; say so when a platform or a client cares | the adapted notes |
 | Covered by the subscription | the Gemini app and AI Studio | the adapted notes |
 | API price per picture | about $0.034 at 1K, $0.050 at 2K, $0.113 at 4K, $0.34 at 8K; paid tier only | secondary reports citing Google's price page |

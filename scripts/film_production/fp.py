@@ -6483,10 +6483,10 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
         value = getattr(a, key)
         if value is None:
             continue
-        m = stills.sent(entry.get("route"))
+        m = stills.away(entry.get("route"))
         if value and (m is None or value not in getattr(m, what)):
             raise refusal(f"The {key} '{value}' is not one of {m.name}'s: {', '.join(getattr(m, what))}." if m else
-                          f"A {key} is chosen for a picture that a paid model makes. Set its route first.")
+                          f"A {key} is chosen for a picture that is sent to a model. Set its route first.")
         chosen = {k: v for k, v in {**(entry.get("sent_as") or {}), key: value}.items() if v}
         entry.pop("sent_as", None)
         if chosen:

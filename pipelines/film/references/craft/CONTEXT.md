@@ -11,7 +11,7 @@ All files are in `pipelines/film/references/craft/`.
 | Storyboard, Assets | Design a character, creature or prop; lock it | `design-method.md` |
 | Assets | Which pictures a cast member or place needs, and their prompts | `reference-set.md` |
 | Assets | An art style in words, for every picture and the video prompts | `style-words.md` |
-| Assets | Stills made by hand with Nano Banana 3 | `stills-nano-banana.md` |
+| Assets | Stills with Nano Banana 3, on the Google plan or by hand | `stills-nano-banana.md` |
 | Assets | Stills sent to Seedream 5.5 (paid) | `stills-seedream.md` |
 | Storyboard, Assets | Lens and lighting plates, their text locks | `look-plates.md` |
 | Shoot | Performance lines; notes after a take | `performance-direction.md` |

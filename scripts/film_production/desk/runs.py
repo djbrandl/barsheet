@@ -848,6 +848,8 @@ class RunManager:
             still.update(n=going["_m"]["n"], made=self._made(going["_log"]))
         if still and going["_m"].get("paid"):
             still["paid"] = True
+        if still and going["_m"].get("away"):
+            still["away"] = True
         fetch = {"fetch_time": self.time_said("fetch", FETCHED)} if unfinished else {}
         return {"runner": self.runner, "run": run, "busy": busy, "unfinished": unfinished, "unanswered": open_, **fetch,
                 "local": {"run": local, "busy": slot},
@@ -2457,8 +2459,8 @@ class RunManager:
             self._refuse_if_busy()
         rev = sha1(pdir / fp.LEDGER)
         x = next((x for x in fp.library_of(self._ledger(pdir).data) if x.get("id") == entry), None)
-        if x and stills.sent(x.get("route")):
-            return self._sent_prepare(pdir, entry, mark, many, like, rev)
+        if x and stills.away(x.get("route")):
+            return self._sent_prepare(pdir, entry, x["route"], mark, many, like, rev)
         args = [str(pdir), entry, *([f"--comfy={self.comfy}"] if self.comfy else []),
                 *([f"--n={many}"] if many else []), *([f"--like={like}"] if like else [])]
         code, text = self._dry("still_run.py", args)
@@ -2488,13 +2490,15 @@ class RunManager:
                 "time": self.time_said("still", size, self.still_kind()) + (
                     f"; {facts['n']} of them at most {run_times.words(took * facts['n'])}" if took and facts["n"] > 1 else "")}
 
-    def _sent_prepare(self, pdir: Path, entry: str, mark, many, like, rev) -> dict:
-        """The same for a picture that a provider makes for money (picture_send.py). One press never starts it: its price and what is
-        sent are shown first, and Start is the go for them."""
+    def _sent_prepare(self, pdir: Path, entry: str, route: str, mark, many, like, rev) -> dict:
+        """The same for a picture that is made elsewhere (picture_send.py). One that costs money is never started by one press: its price
+        and what is sent are shown first, and Start is the go for them. One on a plan is, as one on this PC."""
         if like is not None:
             raise RunError(409, "A variation of a picture is made on this PC only.")
-        script = self.picture_runner or "picture_send.py"
-        args = [str(pdir), entry, *([f"--n={many}"] if many else [])]
+        plan = stills.away(route).how == stills.PLAN
+        script = "picture_send.py" if plan else self.picture_runner or "picture_send.py"
+        kind = self.reviewer_kind() if plan else self.sent_kind()  # a plan's program is the reviewer's
+        args = [str(pdir), entry, *([f"--n={many}"] if many else []), *([f"--tool={self.reviewer_tool}"] if plan and self.reviewer_tool else [])]
         code, text = self._dry(script, args)
         clean = Cleaner(pdir).text(text)
         if code != 0:
@@ -2502,17 +2506,19 @@ class RunManager:
         problems = [x.strip()[len("blocked: "):] for x in clean if x.startswith("  blocked: ")]
         if problems:
             raise RunError(409, problems[0], problems[1:])
-        if self.sent_kind() == "none":
+        if not plan and kind == "none":
             raise RunError(409, "This desk is set up to make nothing that costs money.")
         facts = json.loads(next(x for x in text.split("\n") if x.startswith("facts: "))[len("facts: "):])
         size = f"{facts['maker']}, {facts['size']}, {len(facts['references'])} pictures sent"
-        q = {"id": secrets.token_urlsafe(24), "entry": entry, "rev": rev, "size": size, "script": script, "n": facts["n"] if facts["choose"] else None,
+        q = {"id": secrets.token_urlsafe(24), "entry": entry, "rev": rev, "size": size, "script": script, "kind": kind, "paid": facts["paid"], "n": facts["n"] if facts["choose"] else None,
              "args": [*args, f"--sends={facts['sends']}"], "expires": time.monotonic() + LOCAL_QUOTE_S}
         if not facts["open"] or facts["bring"]:
             with self._guard:
                 self._still_quotes[pdir.name] = q
+        took = run_times.longest(self.times(), "still", kind, size)
         return {"quote": q["id"], "expires_s": LOCAL_QUOTE_S, "entry": entry, **facts, **writes_fields(pdir, text, "picture"), "problems": [],
-                "changed": mark is not None and mark != facts["mark"], "one_press": False, "time": self.time_said("still", size, self.sent_kind())}
+                "changed": mark is not None and mark != facts["mark"], "one_press": plan and one_press(mark == facts["mark"], [], took and took * facts["n"]),
+                "time": self.time_said("still", size, kind)}
 
     def still_not_made(self, project: str, entry, take) -> dict:
         """The director looked at the provider's page: this picture was not made. Its request is closed, and another can be asked for."""
@@ -2552,9 +2558,9 @@ class RunManager:
             self._use_quote(self._still_quotes, key, q, gone)
             with self._lock_for(key):
                 m = self._tool_marker(pdir, "still", key=f"library:{q['entry']}", size=q["size"], n=q["n"],
-                                      runner=self.sent_kind() if sent else None)
+                                      runner=q["kind"] if sent else None)
                 if sent:
-                    m["paid"] = True
+                    m["away"], m["paid"] = True, q["paid"]
                 self._reserve(pdir, m)  # the render slot: one GPU, and one thing that is paid for at a time
                 run = self._launch_tool(pdir, m, q["script"] if sent else "still_run.py", [
                     *q["args"], f"--rev={q['rev']}", f"--stop-file={stop_path(pdir, m)}", "--go"])

@@ -630,8 +630,8 @@ const isFace = (e, name) => e.kind === "image" && arr(e.tags).includes("face") &
 /** The faces still to be made that this picture is matched to. */
 const faceFirst = (e) => (arr(e.tags).includes("face") ? [] : arr(live.data.assets.library).filter((f) => f.wanted && f.id !== e.id && arr(e.cast).some((n) => isFace(f, n))));
 
-/** Whether a press here makes it, on this PC or with a paid model: its row then keeps the drop box folded under "Made elsewhere". */
-const makesHere = (e) => e.kind === "image" && (e.how === "local" || e.how === "sent") && !e.by_hand_only;
+/** Whether a press here makes it, on this PC, on a plan or with a paid model: its row then keeps the drop box folded under "Made elsewhere". */
+const makesHere = (e) => e.kind === "image" && ["local", "sent", "plan"].includes(e.how) && !e.by_hand_only;
 
 function wantedBody(e, model) {
   const L = live;
@@ -648,7 +648,7 @@ function wantedBody(e, model) {
   return [
     facts([
       ["made with", e.kind === "image" ? madeWith(formCtx(), e, { out, model }) : e.route ? routeWords(model, e.route) : h("span", { class: "faint" }, "not chosen")],
-      ["sent along", e.how !== "sent" || !attach.length ? null : attach.map((a, i) => [i ? ", " : "", h("a", { href: a.file.url, target: "_blank", rel: "noopener" }, a.what)])],
+      ["sent along", !["sent", "plan"].includes(e.how) || !attach.length ? null : attach.map((a, i) => [i ? ", " : "", h("a", { href: a.file.url, target: "_blank", rel: "noopener" }, a.what)])],
       ["for", [arr(e.cast).join(", "), arr(e.locations).join(", "), arr(e.scenes).join(", ")].filter(Boolean).join("; ")],
       ["tags", arr(e.tags).join(", ")],
     ]),
@@ -1125,7 +1125,7 @@ function personBar(kind, x) {
   setBar({
     state: locked ? "Locked. It cannot change until you unlock it." : redo ? `The newest take of ${old.length === 1 ? sceneOf(`job:${old[0].id}`) : `${old.length} runs`} was made with an earlier picture.` : there ? "" : x.about ? "No picture yet." : "Nothing is written about it yet.",
     others: redo ? [own, main] : main ? [own] : [], main: redo || main || { ...own, label: act("upload", "Use my own picture") }, what: x.name,
-    more: [make && !make.by_hand ? [act("start", "Make 4 to choose from"), make.press({ n: 4 })] : null,
+    more: [make && !make.by_hand ? [act("start", "Make 4 to choose from"), make.press({ n: 4 })] : null, make && make.hand ? [act("by_hand", make.hand.label), make.hand.press] : null,
       planItem(kind, x), designItem(kind, x),
       there ? reviewItem(live.ctx, keyOf(kind, x), `${x.name}'s picture`) : null,
       there && file.kind === "image" ? describeItem(live.ctx, kind, x.name) : null,
@@ -1209,9 +1209,9 @@ function libraryBar(e) {
     removeItem(L.ctx, e.kind === "image" ? "picture" : "file", `library:${e.id}`, { op: "ref.remove", id: e.id }, href("assets"), e.wanted ? "" : " Its file stays on disk.")];
   if (e.wanted) {
     const own = { label: act("upload", e.kind === "audio" ? "Use my own sound" : e.kind === "video" ? "Use my own video" : "Use my own picture"), onClick: () => pickFile(e.kind, (f) => ownFill(e, f, out)) };
-    const make = makesHere(e) ? makeWanted(formCtx(), e, { out, model }) : null;
+    const make = e.kind === "image" ? makeWanted(formCtx(), e, { out, model }) : null;
     setBar({ state: arr(e.candidates).some((c) => !c.removed) ? h("span", { class: "you" }, "Choose the one to use.") : make && !make.can ? "Write what it shows first." : "", what: "this picture",
-      main: make ? { label: act("start", "Make it"), disabled: !make.can, title: make.title, onClick: make.press({}) } : own, others: make ? [own] : [],
+      main: make ? { label: act("start", make.label), disabled: !make.can, title: make.title, onClick: make.press({}) } : own, others: make ? [own] : [],
       more: [make && make.can ? [act("start", "Make 4 to choose from"), make.press({ n: 4 })] : null, ...more] });
     return;
   }

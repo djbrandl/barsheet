@@ -172,9 +172,9 @@ def style_of(fp, data, entry) -> tuple[dict | None, str, str | None]:
 
 
 def sent_words(fp, L, entry) -> str:
-    """An entry's prompt as it goes out: with the style in use, and its example pictures named when they go along. A model that a
-    provider runs is told what each picture is too: nobody is there to attach them."""
-    style, m = style_of(fp, L.data, entry)[0], stills.sent(entry.get("route"))
+    """An entry's prompt as it goes out: with the style in use, and its example pictures named when they go along. A model that it is
+    sent to is told what each picture is too: nobody is there to attach them."""
+    style, m = style_of(fp, L.data, entry)[0], stills.away(entry.get("route"))
     refs = [what for what, _ in fp.hand_references(L, entry)] if m or (
         fp.styles.refs(style) and stills.takes_pictures(entry.get("route"))) else []
     said = fp.styles.applied(fp.krea_prompt.words_of(entry).strip(), style, sum(x.startswith(fp.STYLE_ONLY) for x in refs))
@@ -247,10 +247,10 @@ def mark(fp, planned: tuple) -> str:
 def page_mark(fp, L, entry) -> str:
     """mark() of a wanted picture as its press would make it, whichever model that is."""
     entry = ready(fp, L.data, entry)
-    return sending_mark(sending(fp, L, entry)) if stills.sent(entry["route"]) else mark(fp, plan(fp, L, entry))
+    return sending_mark(sending(fp, L, entry)) if stills.away(entry["route"]) else mark(fp, plan(fp, L, entry))
 
 
-# ----------------------------------------------------------------------------- one that a provider makes (picture_send.py)
+# ----------------------------------------------------------------------------- one that is sent away (picture_send.py)
 def shape_of(text) -> float | None:
     """16:9 as width over height."""
     m = re.fullmatch(r"([1-9]\d*):([1-9]\d*)", str(text or ""))
@@ -258,9 +258,9 @@ def shape_of(text) -> float | None:
 
 
 def sending(fp, L, entry) -> dict:
-    """What would be sent for a picture that a provider makes: {route, prompt, references: [{what, path}], size, aspect, width,
+    """What would be sent for a picture that is made elsewhere: {route, prompt, references: [{what, path}], size, aspect, width,
     height, usd}. Its shape is its own choice, else that of the picture it changes, else the world's."""
-    m, own = stills.sent(entry["route"]), entry.get("sent_as") or {}
+    m, own = stills.away(entry["route"]), entry.get("sent_as") or {}
     refs = fp.hand_references(L, entry)
     size, aspect = own.get("size") if own.get("size") in m.sizes else m.size, own.get("aspect") if own.get("aspect") in m.aspects else None
     shape = shape_of(aspect)
@@ -274,6 +274,7 @@ def sending(fp, L, entry) -> dict:
     if shape is None:
         aspect = (L.data.get("format") or {}).get("aspect") or "16:9"
         shape = shape_of(aspect) or 16 / 9
+    aspect, shape = m.shape(aspect, shape)
     w, h = m.frame(size, shape)
     return {"route": m.route, "prompt": sent_words(fp, L, entry), "references": [{"what": what, "path": fp.store_path(L, f)} for what, f in refs],
             "size": size, "aspect": aspect, "width": w, "height": h, "usd": m.price(size, len(refs))}
@@ -284,8 +285,8 @@ def sending_mark(x: dict) -> str:
 
 
 def sending_blocked(fp, L, entry, x: dict) -> list[str]:
-    """Why a provider's picture cannot be asked for as it stands."""
-    m, out = stills.sent(entry["route"]), []
+    """Why a picture that is sent away cannot be asked for as it stands."""
+    m, out = stills.away(entry["route"]), []
     if not x["prompt"].strip():
         out.append(f"Library {entry['id']} has no prompt yet. Write one first.")
     if m.prompt_max and len(x["prompt"]) > m.prompt_max:
@@ -295,10 +296,21 @@ def sending_blocked(fp, L, entry, x: dict) -> list[str]:
     if parent(entry) and [y["what"] for y in x["references"]][:1] != ["the picture to change"]:
         out.append(f"The picture it starts from, {parent(entry)['path']}, is not there any more, or is no picture.")
     if len(x["references"]) > m.most_pictures:
-        out.append(f"{len(x['references'])} reference pictures go along, and {m.name} takes at most {m.most_pictures}. Take a cast member or a place off it.")
+        out.append(f"{len(x['references'])} reference pictures go along, and {m.name} takes at most {m.most_pictures}. Take a cast member or a place off it, or make it another way.")
     out += [f"{m.name} does not take {y['path']}: it reads {', '.join(e[1:] for e in m.picture_exts)}." for y in x["references"]
             if not y["path"].lower().endswith(m.picture_exts)]
     return out
+
+
+def on_plan(fp, L, entry) -> dict | None:
+    """For a picture that would be made by hand: the press that has a model make it on the director's plan instead, {route, name, where, mark,
+    blocked: why not}; None when no model does."""
+    m = stills.on_plan()
+    if m is None:
+        return None
+    to = ready(fp, L.data, {**entry, "route": m.route})
+    x = sending(fp, L, to)
+    return {"route": m.route, "name": m.name, "where": m.where, "mark": sending_mark(x), "blocked": sending_blocked(fp, L, to, x)}
 
 
 def maker_said(made: dict) -> str:
@@ -355,7 +367,7 @@ def write(fp, data, entry) -> bool:
 def ready(fp, data, entry) -> dict:
     """A copy of a wanted entry as the press that makes it does: on this PC, or by the provider's model it is on; with a prompt from
     its words if it has none."""
-    out = {**entry, "route": entry["route"] if stills.sent(entry.get("route")) else fp.looks.ROUTE}
+    out = {**entry, "route": entry["route"] if stills.away(entry.get("route")) else fp.looks.ROUTE}
     write(fp, data, out)
     return out
 
@@ -536,7 +548,7 @@ def view(fp, L, entry, file_of) -> dict:
         out["stays"] = fp.run_used(L).get(("library", entry["id"]))  # the job whose take ran with it
     if entry.get("kind") == "image":
         out["how"] = stills.how(entry.get("route"))
-        out["by_hand_only"] = None if stills.sent(entry.get("route")) else words_alone(fp, data, entry)
+        out["by_hand_only"] = None if stills.away(entry.get("route")) else words_alone(fp, data, entry)
     made = fp.looks.made_with(entry)
     if made and parent(entry) and not entry.get("wanted"):  # another like it starts from the same picture
         again = {**entry, "route": fp.looks.ROUTE, "prompt": made.get("prompt") or entry.get("prompt")}
@@ -547,10 +559,13 @@ def view(fp, L, entry, file_of) -> dict:
             out.update(write=None, look_now={**{k: look[k] for k in ("id", "title", "source", "of")},
                                              "settings": fp.looks.facts(look["recipe"]), "negative": ""})
         out["mark"] = page_mark(fp, L, entry)
-        if stills.sent(entry.get("route")):
+        if stills.away(entry.get("route")):
             x = sending(fp, L, ready(fp, data, entry))
-            out["sending"] = {**{k: x[k] for k in ("size", "aspect", "width", "height", "usd")}, "own": entry.get("sent_as") or {},
+            out["sending"] = {"about": stills.of(entry["route"]).how == stills.PLAN, 
+                              **{k: x[k] for k in ("size", "aspect", "width", "height", "usd")}, "own": entry.get("sent_as") or {},
                               "references": [y["what"] for y in x["references"]], "blocked": sending_blocked(fp, L, entry, x) if x["prompt"] else []}
+        if out["by_hand_only"] or out["how"] == stills.HAND:
+            out["on_plan"] = on_plan(fp, L, entry)
         goes = {**entry, "route": fp.HAND_ROUTES[0]} if out["by_hand_only"] and entry.get("route") not in fp.HAND_ROUTES else entry
         what = fills(entry)
         one = (data["bible"].get(BOOKS[what[0]][0]) or {}).get(what[1]) if what else None
@@ -575,12 +590,13 @@ def make_view(fp, L, kind: str, name: str, one: dict) -> dict | None:
         hand = at.get("route") in fp.HAND_ROUTES
         alone = None if stills.takes_pictures(at.get("route")) else words_alone(fp, L.data, at)
         return {"entry": at["id"], "prompt": sent_words(fp, L, {**at, "route": fp.HAND_ROUTES[0]} if alone else at), "by_hand": hand or bool(alone),
-                "move": bool(alone), "paid": bool(stills.sent(at.get("route"))), "mark": page_mark(fp, L, at)}  # move: its route is not that yet
+                "move": bool(alone), "how": stills.how(at.get("route")), "mark": page_mark(fp, L, at),  # move: its route is not that yet
+                "on_plan": on_plan(fp, L, at) if hand or alone else None}
     if not said_of(fp, L.data, kind, name):
         return {"entry": None, "prompt": None, "by_hand": bool(fp.real_designs.source(one))}
     new = entry_for(fp, L.data, kind, name)
-    return {"entry": None, "prompt": new.get("prompt") and sent_words(fp, L, new), "by_hand": new["route"] in fp.HAND_ROUTES, "paid": bool(stills.sent(new["route"])),
-            "mark": page_mark(fp, L, new)}
+    return {"entry": None, "prompt": new.get("prompt") and sent_words(fp, L, new), "by_hand": (hand := new["route"] in fp.HAND_ROUTES), "how": stills.how(new["route"]),
+            "mark": page_mark(fp, L, new), "on_plan": on_plan(fp, L, new) if hand else None}
 
 
 # ----------------------------------------------------------------------------- the command

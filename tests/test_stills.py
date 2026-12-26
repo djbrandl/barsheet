@@ -19,7 +19,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 from film_production import fp  # noqa: E402
 from film_production.core import guides, paid, requests_store as store, sends, stills  # noqa: E402
-from film_production.core.picture_model import HAND, LOCAL, SENT, PictureModel, SentPicture  # noqa: E402
+from film_production.core.picture_model import HAND, LOCAL, PLAN, SENT, PictureModel, SentPicture  # noqa: E402
 from test_film_desk_runs import FAKE, TOOLS, refused, runs, tool_done  # noqa: E402
 import tool_health  # noqa: E402  (the desk's folder is on the path by now)
 from test_making import edit, entry, fp_run, ledger, png  # noqa: E402
@@ -32,7 +32,7 @@ pictures = fp.pictures
 # --------------------------------------------------------------------------- the contract
 @pytest.mark.parametrize("m", stills.STILLS.values(), ids=list(stills.STILLS))
 def test_a_picture_model_says_all_of_itself(m):
-    assert isinstance(m, PictureModel) and m.how in (LOCAL, HAND, SENT) and stills.how(m.route) == m.how
+    assert isinstance(m, PictureModel) and m.how in (LOCAL, HAND, SENT, PLAN) and stills.how(m.route) == m.how
     assert m.route in fp.LIB_ROUTES and m.route in fp.STILLS_ROUTES and (m.route in fp.HAND_ROUTES) == (m.how == HAND)
     assert guides.for_item("library", entry={"route": m.route}) == m.guides and m.guides
     assert all((REPO / g).is_file() for g in m.guides if g.startswith("pipelines/"))

@@ -68,7 +68,7 @@ export function madeBlock(ctx, e, { href, model }) {
       ["seed", m.seed === null || m.seed === undefined ? none() : h("span", { class: "mono" }, String(m.seed))]]),
     ["made with", m.route ? routeWords(model, m.route) : none()],
     m.sent ? ["size", m.size] : null,
-    m.sent ? ["cost", cents(m.usd)] : null,
+    m.sent ? ["cost", m.plan ? "none, on your plan" : cents(m.usd)] : null,
     ["references", m.references ? (m.references.length ? `${m.references.join(", ")}${m.by_hand ? " (as laid out for it)" : ""}` : m.by_hand ? "none laid out" : "none sent") : none()],
     m.style ? ["style", m.style] : null,
     m.by_run ? ["ComfyUI", m.graph && e.file && e.file.url
@@ -83,7 +83,7 @@ export function madeBlock(ctx, e, { href, model }) {
     h("div", { class: "fm-sub" }, "What made it"),
     h("dl", { class: "kv small" }, rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
     h("div", { class: "row wrap" },
-      button(act("copy", "Another like this"), { small: true, title: m.sent ? "Shows what is sent and what it costs first" : m.by_run ? "Makes one more with the same words and look and a new seed"
+      button(act("copy", "Another like this"), { small: true, title: m.plan ? "Asks for one more with the same words, on your plan" : m.sent ? "Shows what is sent and what it costs first" : m.by_run ? "Makes one more with the same words and look and a new seed"
         : `Adds a wanted picture with the same description${m.prompt ? " and prompt" : "; its prompt was not recorded"}. It has no look on record, so the look is the one chosen now${here ? "" : ". Nothing is made yet"}`, onClick: () => another() }),
       own ? button(act("new", "Same look, different subject"), { small: true, title: "Adds a wanted picture with this look and your subject", onClick: () => openSameLook(ctx, e, (item) => ctx.navigate(href("assets", item))) }) : null,
       m.by_run || m.sent ? null : h("span", { class: "small faint" }, m.by_hand ? "Made by hand, so it has no look." : "Its look was not recorded.")),
