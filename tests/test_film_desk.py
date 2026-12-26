@@ -3831,9 +3831,10 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
              ("review/cancel", {"quote": "q2"}, 200, ("review_cancel", ("beta", "q2"))),
              ("voice/prepare", {"scene": "s01", "lines": ["l01"]}, 200, ("voice_prepare", ("beta", "s01", ["l01"], None))),
              ("voice/start", {"quote": "q3", "confirm_chars": 40}, 202, ("voice_start", ("beta", "q3", 40))),
-             ("still/prepare", {"id": "r001"}, 200, ("still_prepare", ("beta", "r001", None, None, None))),
+             ("still/prepare", {"id": "r001"}, 200, ("still_prepare", ("beta", "r001", None, None, None, None))),
+             ("still/prepare", {"id": "all", "mark": "m1", "film": "f01"}, 200, ("still_prepare", ("beta", "all", "m1", None, None, "f01"))),
              ("still/prepare", {"id": "r001", "mark": "m1", "n": 4, "like": "c02"}, 200,
-              ("still_prepare", ("beta", "r001", "m1", 4, "c02"))),
+              ("still_prepare", ("beta", "r001", "m1", 4, "c02", None))),
              ("still/start", {"quote": "q4", "confirm": "r001"}, 202, ("still_start", ("beta", "q4", "r001"))),
              ("still/stop", {"id": "r001"}, 202, ("still_stop", ("beta", "r001"))),
              ("local/stop", {"job": "j_b"}, 202, ("local_stop", ("beta", "j_b"))),
@@ -4092,7 +4093,7 @@ def test_the_assets_read_locks_states_and_a_wanted_picture_filled_through_the_up
                  "prompt": "a subway car at night, two passengers"})
     assert out["change"]["item"] == "library:r001"
     a = d.get("/api/projects/beta/assets")[1]
-    assert set(a) == {"film", "counts", "cast", "places", "locks", "library", "looks", "look_use", "styles", "style_use", "voices", "readiness", "guides", "vocab"}
+    assert set(a) == {"film", "counts", "make_all", "cast", "places", "locks", "library", "looks", "look_use", "styles", "style_use", "voices", "readiness", "guides", "vocab"}
     (bron,) = a["cast"]
     assert (bron["name"], bron["state"], bron["locks"]) == ("Bronson", "tested", ["K001"])
     assert bron["state_log"][-1]["evidence"] == "j_b/2"
