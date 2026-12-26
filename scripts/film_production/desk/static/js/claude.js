@@ -8,6 +8,7 @@
 // as the next one (nextmessage.js).
 
 import { anotherModel } from "./whopick.js";
+import { setUp } from "./assistants.js";
 import { api } from "./api.js";
 import { h, add, clear, button, spinner, errorText, fmt, modal, toast } from "./ui.js";
 import { act, sign, icon, relabel, byAi } from "./icons.js";
@@ -17,7 +18,7 @@ import { openRoutines, routineMessage } from "./routines.js";
 import { stepHref, modelsHref, STEP_LABELS } from "./nav.js";
 import { notice } from "./notices.js";
 import { tipsOf, setTips, dropTips } from "./tips.js";
-import { ai, setDoer, isWriter, CLAUDE, READS, assistantOf, whyNot, destination, choices, isModel, otherThan, checks, costWords, stepOf, answering, goesTo, switched, whoOf, modelName, chosenNow, thisPc } from "./models.js";
+import { ai, setDoer, isWriter, CLAUDE, READS, assistantOf, whyNot, destination, choices, assistants, isModel, otherThan, checks, costWords, stepOf, answering, goesTo, switched, whoOf, modelName, chosenNow, thisPc } from "./models.js";
 import { nextMessages, WHY } from "./nextmessage.js";
 import { renderRich } from "./markdown.js";
 import { known, named, titleOf, told } from "./names.js";
@@ -27,6 +28,7 @@ const FOLLOW_KEY = "film-desk.follow";
 const MODEL_KEY = "film-desk.model."; // + the world: the model the director picked there
 const STEP_CHOICE = "step"; // the choice "the step's default" in the model list
 const ANOTHER = "another"; // and the one that asks for a name
+const SET_UP = "set up:"; // and, before its id, one that is not set up on this PC yet
 const GENERAL = "project";
 /** Why a turn ended with an error, as far as the desk knows, and what mends it. `x`: the turn or its done event. */
 const errorWords = (x) => (x.why === "signed_out" ? `Claude is signed out on this PC. Open a terminal, run: claude auth login, then ask again.` : x.problem || "The turn ended with an error.");
@@ -211,10 +213,20 @@ export function mountPanel(el, shell) {
   }
 
   // who answers the shown conversation: the step's default, or the pick
-  const modelSel = h("select", { class: "select rev-cl-model", attrs: { "aria-label": "Answered by" } });
+  const modelSel = h("select", { class: "select rev-cl-model", title: "Who answers", attrs: { "aria-label": "Answered by" } });
   modelSel.addEventListener("change", () => {
     const t = cur();
     if (!t) return;
+    if (modelSel.value.startsWith(SET_UP)) {
+      const a = assistants().find((x) => x.id === modelSel.value.slice(SET_UP.length));
+      updateControls();
+      if (a.how !== "service") return void (location.hash = "#/health"); // a program is installed outside the desk; the page says how
+      return void setUp(a, async () => {
+        await shell.refreshHealth();
+        if (cur() === t && !whyNot(a.id)) { t.once = null; setPick(t.project, thisPc().answers === a.id ? null : a.id); typedNow(t); }
+        updateControls();
+      });
+    }
     if (modelSel.value === ANOTHER) {
       updateControls(); // the list shows what is chosen until another is named
       return void anotherModel((m) => { t.once = null; setPick(t.project, m); typedNow(t); updateControls(); }, { reads: READS.includes(t.mode) });
@@ -224,8 +236,7 @@ export function mountPanel(el, shell) {
     typedNow(t);
     updateControls();
   });
-  const modelsLink = h("a", { class: "small", title: "The model each step starts with, on the world's page" }, "Defaults");
-  const setupLink = h("a", { class: "small", href: "#/health", title: "Use GPT, Gemini, a model on this PC or another" }, "Set up another");
+  const modelsLink = h("a", { class: "small", title: "The model each step starts with, on the world's page" }, "Who answers each step");
   const hideBtn = button(act("hide_chat", "Hide the conversation"), { kind: "ghost small", title: "The / key opens it again", onClick: () => { closeMore(); if (shell.setDock) shell.setDock(false); } });
 
   // Follow: the screen moves to the item of a turn's first change (default on, remembered)
@@ -349,7 +360,7 @@ export function mountPanel(el, shell) {
   const modeBtns = MODES.map(([id, label]) =>
     h("button", { class: "btn small rev-cl-chip", type: "button", dataset: { mode: id }, attrs: { "aria-pressed": "false" }, on: { click: () => setMode(id) } }, label));
   const modeLine = h("div", { class: "rev-cl-modeline" });
-  const setWords = h("summary", {}); // who answers and what it may do, in one line; the choices are under it
+  const setWords = h("summary", {}); // what it may do, in one line; the choices are under it
 
   const switchLine = h("div", { class: "rev-cl-switched warn", hidden: true, attrs: { role: "status" } }); // who answers changed under typed words
 
@@ -373,12 +384,11 @@ export function mountPanel(el, shell) {
     nextBar,
     switchLine,
     about,
-    h("div", { class: "rev-cl-input" }, box, sendBtn),
+    h("div", { class: "rev-cl-input" }, box, h("div", { class: "rev-cl-by" }, modelSel, sendBtn)),
     h("details", { class: "rev-cl-modes" }, setWords,
-      h("div", { class: "rev-cl-by" }, h("label", { class: "rev-cl-by-field" }, h("span", { class: "small muted nowrap" }, "Answered by"), modelSel), modelsLink, setupLink),
       h("div", { class: "rev-cl-chips", attrs: { role: "group", "aria-label": "What it may do" } }, modeBtns),
       modeLine,
-      h("span", { class: "rev-cl-opts" }, followLabel)));
+      h("span", { class: "rev-cl-opts" }, followLabel, modelsLink)));
   el.appendChild(root);
 
   // ---- the server, by space: a project's threads, or the platform's one thread
@@ -638,17 +648,19 @@ export function mountPanel(el, shell) {
     return box.value.trim() ? switched(t.typedFor, modelFor(t, t.mode), step && STEP_LABELS[step]) : "";
   }
 
-  /** The choice under the chips: the step's default first, then every model. -> [whose choice it was, the model] when that cannot answer now, or null */
+  /** The choice beside Send: the step's default first, then every model, then what is not set up yet. -> [whose choice it was, the model] when that cannot answer now, or null */
   function paintModels(t, plat) {
     const step = stepFor(t);
     const preset = (step && defaultsOf(t.project)[step]) || "";
     const rows = [[STEP_CHOICE, step && preset ? `${STEP_LABELS[step]}'s default: ${modelName(preset)}` : modelName("")],
       ...choices(choiceOf(t) || "").filter((m) => m || preset).map((m) => [m, `${modelName(m)}${whyNot(m) ? " (not set up here)" : ""}`]),
       [ANOTHER, "Another model..."]];
-    const said = JSON.stringify(rows);
+    const lacking = assistants().filter((a) => a.why);
+    const said = JSON.stringify([rows, lacking.map((a) => a.id)]);
     if (modelSel.dataset.rows !== said) { // an open list is left alone while nothing in it differs
       modelSel.dataset.rows = said;
-      clear(modelSel).append(...rows.map(([value, words]) => h("option", { value, disabled: ![STEP_CHOICE, ANOTHER].includes(value) && !!whyNot(value) }, words)));
+      clear(modelSel).append(...rows.map(([value, words]) => h("option", { value, disabled: ![STEP_CHOICE, ANOTHER].includes(value) && !!whyNot(value) }, words)),
+        lacking.length ? h("optgroup", { label: "Set up on this PC" }, lacking.map((a) => h("option", { value: SET_UP + a.id }, `${a.title}...`))) : "");
     }
     const pick = choiceOf(t);
     modelSel.value = pick === null || (pick === "" && !preset) ? STEP_CHOICE : pick;
@@ -721,7 +733,7 @@ export function mountPanel(el, shell) {
     }
     for (const b of modeBtns) b.setAttribute("aria-pressed", b.dataset.mode === t.mode ? "true" : "false");
     const m = MODES.find(([id]) => id === t.mode);
-    setWords.textContent = `${modelName(model)} · ${t.mode === "do" ? "makes the changes you ask for" : t.mode === "revise" ? "suggests changes" : "only answers"}`;
+    setWords.textContent = t.mode === "do" ? "Makes the changes you ask for" : t.mode === "revise" ? "Suggests changes" : "Only answers";
     const took = (mode) => (t.times && t.times[mode] ? ` Time: ${t.times[mode]}.` : "");
     const by = assistantOf(model).id;
     const instead = passed && !changedTo ? `${passed[0]} is ${modelName(passed[1])}, which is not set up on this PC: ${who} answers this. ` : "";

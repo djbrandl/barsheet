@@ -53,7 +53,8 @@ function row(a, changed) {
     opens ? button(act("settings", a.why ? "Set up" : "Change"), { small: true, onClick: () => setUp(a, changed) }) : h("span", {}));
 }
 
-function setUp(a, changed) {
+/** The dialog that sets `a` up; `changed` when it closes. */
+export function setUp(a, changed) {
   const service = a.how === "service";
   const problem = h("p", { class: "small red", attrs: { role: "alert" } });
   const key = h("input", { class: "input", type: "password", autocomplete: "off", placeholder: a.key ? "One is in place. Type another to replace it" : "", dataset: { asks: "" } });

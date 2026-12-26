@@ -1027,7 +1027,7 @@ async function start() {
     return;
   }
   mountDockEdge();
-  panel = mountPanel(els.dock, { health: state.health, onTurnDone, refreshThreads, threads: threadList, setDock, panelShown, navMark, follow: followTo, changed, turnBegan: () => { if (state.tab === "shoot") updateView(); }, viewCtx: () => ctx(), renamed: () => { renderTop(); renderHead(); updateView(); }, buildEnded: () => { updateView(); } });
+  panel = mountPanel(els.dock, { health: state.health, refreshHealth, onTurnDone, refreshThreads, threads: threadList, setDock, panelShown, navMark, follow: followTo, changed, turnBegan: () => { if (state.tab === "shoot") updateView(); }, viewCtx: () => ctx(), renamed: () => { renderTop(); renderHead(); updateView(); }, buildEnded: () => { updateView(); } });
   onChosenGone(() => { renderTop(); renderHead(); updateView(); });
   setReviewStarter((change) => panel.review({ change })); // a save pressed with "agent review"
   bindKeys({ root: els.main, dock: els.dock, view: () => state.view, jump });

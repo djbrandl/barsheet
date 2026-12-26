@@ -82,8 +82,7 @@
 .rev-cl-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; display: flex; flex-direction: column; align-items: stretch; gap: 2px; min-width: 220px; padding: 6px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-s); box-shadow: 0 10px 30px rgba(0, 0, 0, .45); animation: rise var(--t) var(--ease); }
 .rev-cl-menu .btn { justify-content: flex-start; }
 .rev-cl-by { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.rev-cl-by-field { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
-.rev-cl-model { flex: 1; min-width: 0; width: auto; padding: 3px 6px; font-size: 13px; }
+.rev-cl-model { flex: 1; min-width: 0; width: auto; font-size: 13px; }
 
 .rev-cl-switched { padding: 6px 14px 0; font-size: 13px; }
 .rev-cl-msgs > .rev-cl-msg:has(~ .rev-cl-msg) > .rev-cl-opinion-foot { display: none; } /* only the last reply asks for one */
