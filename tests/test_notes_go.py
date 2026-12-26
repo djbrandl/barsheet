@@ -67,22 +67,23 @@ def whole(d, text: str) -> None:
     assert OF_NOTES not in text and "Kept to myself" not in text and "my campaign" not in text and "notes.md" not in text
 
 
-def test_a_gemini_turn_gets_what_was_made_from_the_notes_in_its_own_words_and_not_the_notes(d):
-    listed = d.get("/api/projects/alpha/gemini-sends?key=project&film=f02")[1]
-    assert "the background of f02" in listed["sent"] and not [x for x in listed["sent"] + listed["left_out"] if "notes" in x]
+def test_the_text_for_a_model_with_no_tools_holds_what_was_made_from_the_notes_and_not_the_notes(d):
+    p = d.app.packet("alpha", d.app.thread_item("alpha", "project"), {"film": "f02"}, [], None)
+    assert "the background of f02" in p.sent and not [x for x in p.sent + p.left_out if "notes" in x]
+    whole(d, p.text("ask", "q"))
+
+
+def test_gemini_is_told_what_was_said_with_the_notes_before_it(d):
     d.sse({"project": "alpha", "thread": "project", "mode": "ask", "message": "what happened?", "focus": {"film": "f02"}})
     assert ask(d, "Is The Ferryman's Price too long?", focus={"film": "f02"})[0] == 200
     (call,) = d.calls()
-    whole(d, call["text"])
-    assert "Is The Ferryman's Price too long?" in call["text"]
+    assert OF_NOTES not in call["text"] and "Is The Ferryman's Price too long?" in call["text"]
     assert "They crossed the salt marsh at low water." in call["text"]  # what Claude said with the notes before it
 
 
 def test_a_second_opinion_on_a_reply_that_had_the_notes_goes_whole(d):
     d.sse({"project": "alpha", "thread": "project", "mode": "do", "message": 'Draft the change to the campaign file from the session notes "Night one".', "focus": {"film": "f02"}})
     at = thread(d)["turns"][-1]["at"]
-    status, out, _ = d.get(f"/api/projects/alpha/gemini-sends?key=project&film=f02&of={at}")
-    assert status == 200 and "Claude's reply" in out["sent"]
     assert d.sse({"project": "alpha", "thread": "project", "mode": "opinion", "of": at})[0] == 200
     assert "They crossed the salt marsh at low water." in d.calls()[-1]["text"]
 
@@ -109,7 +110,6 @@ def test_a_ledger_and_a_conversation_with_the_marks_of_an_earlier_desk_open(d):
     assert d.get("/api/projects/alpha")[0] == 200 and d.get("/api/projects/alpha/assets")[0] == 200
     assert thread(d)["turns"][-1]["text"] == "They crossed the salt marsh at low water."
     put(d, op="film.set", fid="f02", about="By hand.")
-    assert ask(d, "and now?", focus={"film": "f02"})[0] == 200
-    whole(d, d.calls()[-1]["text"])
+    assert ask(d, "and now?", focus={"film": "f02"})[0] == 200 and "They crossed the salt marsh at low water." in d.calls()[-1]["text"]
     n = max(x["n"] for x in fp.history(ledger(d)))
     assert fp.main(["revert", str(d.projects / "alpha"), str(n)]) in (0, None) and ledger(d)["films"][-1]["about"] == film["about"]

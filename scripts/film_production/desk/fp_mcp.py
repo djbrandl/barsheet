@@ -137,6 +137,13 @@ class Config:
         """What a path argument must stay inside: the turn's project, or the projects folder for the platform."""
         return self.projects / self.project if self.project else self.projects
 
+    def listed(self) -> list[dict]:
+        return tools_list()
+
+    def called(self, name, args) -> tuple[list[dict], bool]:
+        text, failed = call(self, name, args)
+        return [{"type": "text", "text": text}], failed
+
 
 # --------------------------------------------------------------------------- checks shared by the tools
 def check_args(args) -> list[str]:
@@ -569,8 +576,8 @@ def tools_list() -> list[dict]:
 
 
 # --------------------------------------------------------------------------- the protocol
-def answer(cfg: Config, msg) -> dict | None:
-    """The response to one JSON-RPC message (None for a notification)."""
+def answer(tools, msg) -> dict | None:
+    """The response to one JSON-RPC message (None for a notification). tools: a Config, or another that has `listed` and `called`."""
     if not isinstance(msg, dict):
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
     mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
@@ -584,18 +591,18 @@ def answer(cfg: Config, msg) -> dict | None:
     elif method == "ping":
         result = {}
     elif method == "tools/list":
-        result = {"tools": tools_list()}
+        result = {"tools": tools.listed()}
     elif method == "tools/call":
         if not isinstance(params, dict):
             return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "Invalid params"}}
-        text, is_error = call(cfg, params.get("name"), params.get("arguments"))
-        result = {"content": [{"type": "text", "text": text}], "isError": is_error}
+        content, is_error = tools.called(params.get("name"), params.get("arguments"))
+        result = {"content": content, "isError": is_error}
     else:
         return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found"}}
     return {"jsonrpc": "2.0", "id": mid, "result": result}
 
 
-def serve(cfg: Config, rfile, wfile) -> None:
+def serve(tools, rfile, wfile) -> None:
     for raw in iter(rfile.readline, b""):
         line = raw.strip()
         if not line:
@@ -605,7 +612,7 @@ def serve(cfg: Config, rfile, wfile) -> None:
         except (UnicodeDecodeError, ValueError):
             reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
         else:
-            reply = answer(cfg, msg)
+            reply = answer(tools, msg)
         if reply is not None:
             wfile.write(json.dumps(reply, ensure_ascii=False).encode("utf-8") + b"\n")
             wfile.flush()

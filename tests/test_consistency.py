@@ -16,6 +16,12 @@ from test_gemini_turn import END, INIT, SAME, desk, said, step, thread  # noqa: 
 import consistency as C
 import fp
 import gemini_turn as G
+import service_turn
+
+
+def reading(texts, missing):
+    """What reads a turn of Gemini's for the list, as server.py puts it together."""
+    return C.Listed(service_turn.Translator("gemini", "gemini", lambda *a: "", "", G.Reader()), texts, missing)
 
 
 def add_script(d, text="Ann is ten.\nShe opens the door.", film="f01"):
@@ -133,7 +139,7 @@ def test_what_does_not_fit_is_named():
     long = [{"item": f"film:f0{i}/script", "label": f"Script {i}", "text": "x" * 200_000, "script": True} for i in (1, 2, 3)]
     p = C.packet(long)
     assert [len(s["sent"]) for s in long] == [200_000, 100_000, 0] and p.left_out == ["Script 3"]
-    t = C.Translator(long, ["Script of X: not written yet"])
+    t = reading(long, ["Script of X: not written yet"])
     events = [e for x in (INIT, {**END, "result": {**END["result"], "response": '{"contradictions": []}'}})
               for e in t.feed(json.dumps(x).encode())]
     kept = events[-1]["check"]
@@ -257,7 +263,7 @@ def test_an_answer_that_is_not_the_list_keeps_nothing_and_the_one_before_stays(d
     first = view(desk)["last"]
     touch(desk.projects.parent / "tools/list.json", "I found nothing worth naming.")
     events = check(desk)[1]
-    assert events[-1] == {"type": "error", "message": C.UNREAD} and said(events) == ""
+    assert events[-1]["problem"] == C.UNREAD and not events[-1]["ok"] and said(events) == ""
     after = view(desk)
     assert after["last"] == first and after["ended"] == "error" and first["rows"]
 
@@ -270,10 +276,10 @@ def test_none_named_is_an_answer(desk):
 
 
 def test_a_tool_that_ran_gives_no_list():
-    t = C.Translator(given("the red door", "the blue door"), [])
+    t = reading(given("the red door", "the blue door"), [])
     ran = step("tool", tool_name="command", tool_info={"name": "command", "output": "x"})
     events = [e for x in (INIT, ran) for e in t.feed(json.dumps(x).encode())]
-    assert events[-1] == {"type": "error", "message": G.USED_A_TOOL} and t.finished
+    assert (events[-1]["ok"], events[-1]["problem"], t.finished) == (False, G.USED_A_TOOL, True)
 
 
 # --------------------------------------------------------------------------- what waits, and what is kept

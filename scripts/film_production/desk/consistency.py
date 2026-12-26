@@ -210,27 +210,9 @@ def found(answer: str, given: list[dict], missing: list[str]) -> dict | None:
                                      for s in given]}
 
 
-class Translator(gemini_turn.Translator):
-    """A Gemini turn whose answer is the list: the checked rows in words take the answer's place. The done event carries
-    `check`, what is kept on the turn's line."""
-
-    def __init__(self, given: list[dict], missing: list[str], notices: list[str] | None = None):
-        super().__init__(notices)
-        self.given, self.missing = given, missing
-
-    def feed(self, line: bytes) -> list[dict]:
-        events = super().feed(line)
-        if not events or events[-1]["type"] != "done":
-            return events
-        rows = found("".join(e["delta"] for e in events if e["type"] == "text"), self.given, self.missing)
-        if rows is None:
-            return self.stop(UNREAD, "an answer that is not the list")
-        events[-1]["check"] = rows
-        return [{"type": "text", "delta": in_words(rows)}, events[-1]]
-
-
 class Listed:
-    """The same over any other assistant's translator."""
+    """An assistant's translator for a turn whose answer is the list: the checked rows in words take the answer's place. The done event
+    carries `check`, what is kept on the turn's line."""
 
     def __init__(self, inner, given: list[dict], missing: list[str]):
         self.inner, self.given, self.missing, self.parts = inner, given, missing, []

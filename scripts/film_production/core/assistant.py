@@ -20,7 +20,6 @@ class Assistant:
     title: str  # as a list offers it
     maker: str | None  # who gets the words; None: they stay on this PC
     how: str  # PROGRAM or SERVICE
-    acts: bool = True  # it can take a turn that changes something; else it is given text and only answers
     # ---- a service
     wire: str = ""  # a key of wires.WIRES
     url: str = ""  # its address; "": the setting says it

@@ -19,7 +19,8 @@ Open **Settings, Tools and keys**. "Who answers" lists what the desk can work wi
 | Claude, with your Claude plan | Claude Code on this computer, signed in | Anthropic | within your plan |
 | Claude, with an Anthropic key | a key | Anthropic | per message |
 | GPT | an OpenAI key | OpenAI | per message |
-| Gemini | a Google AI key | Google | per message, or Google's free allowance |
+| Gemini, with your Google plan | Google's Antigravity CLI on this computer, signed in (`agy login`) | Google | within your plan |
+| Gemini, with a key | a Google AI key | Google | per message, or Google's free allowance |
 | OpenRouter | its key: many makers' models with one | OpenRouter and the model's maker | per message |
 | Ollama, LM Studio | the program, running, with a model in it | nowhere: it stays on your computer | nothing |
 | Another server | an address that speaks like OpenAI's (llama.cpp, vLLM and others) | that server | its own |

@@ -5,10 +5,10 @@
 import { act, face } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, field, modal, errorText, setWhoPicker } from "./ui.js";
-import { assistants, assistantOf, choices, costWords, doing, modelName, pressed, remember, whyNot } from "./models.js";
+import { CLAUDE, assistants, assistantOf, choices, costWords, doing, modelName, pressed, remember, whyNot } from "./models.js";
 
-/** What can take a press: `reads`: it changes nothing, so one that only answers can too; `not`: the assistant it is about. */
-const able = (asks) => choices().filter((m) => !whyNot(m) && (asks.reads || assistantOf(m).acts) && assistantOf(m).id !== asks.not);
+/** What can take a press. `not`: the assistant it is about. */
+const able = (asks) => choices().filter((m) => !whyNot(m) && assistantOf(m).id !== asks.not);
 
 let shut = null; // closes the open list
 
@@ -56,7 +56,7 @@ function openWho(at, asks, run) {
 }
 
 /** The assistants whose models are chosen by name. */
-const services = () => assistants().filter((a) => a.how === "service" && !a.why_named);
+const services = () => assistants().filter((a) => a.id !== CLAUDE && !a.why_named);
 
 /** Name any model of an assistant that is set up; done("<assistant>:<model>"). It stays in every list of this browser. */
 export function anotherModel(done, asks = {}) {

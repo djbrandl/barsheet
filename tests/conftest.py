@@ -14,3 +14,6 @@ os.environ["USERPROFILE"] = os.environ["HOME"] = _home
 
 # nor who answers on this PC (core/assistants.py)
 os.environ["BARSHEET_LOCAL"] = os.path.join(_home, "barsheet.local.json")
+
+# nor is the real one ever started: a desk with no Claude turns to Gemini, whose program would be found on this PC
+os.environ["FILM_REVIEW_TOOL"] = os.path.join(_home, "no Gemini here")

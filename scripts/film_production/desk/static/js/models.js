@@ -2,14 +2,14 @@
 
 import { KIND_STEP, RUNG_STEP } from "./schema.js";
 
-export const GEMINI = "gemini"; // Google's own program: it is given text, and only answers
+export const GEMINI = "gemini"; // Google's own program, on the plan it is signed in with
 export const CLAUDE = "claude";
-/** The modes that change nothing: all that one without tools takes (the server refuses it in any other). */
+/** The modes that change nothing: all that a model without tools takes (the server refuses it in any other). */
 export const READS = ["ask", "review"];
 
 // ---- the assistants of this PC, as the server lists them (GET /api/health and /api/assistants)
-const FIRST = { assistants: [{ id: CLAUDE, name: "Claude", how: "program", acts: true, why: null, why_named: null, model: "", goes_to: "Anthropic", cost: "" },
-  { id: GEMINI, name: "Gemini", how: "program", acts: false, why: null, why_named: null, model: "", goes_to: "Google", cost: "" }],
+const FIRST = { assistants: [{ id: CLAUDE, name: "Claude", how: "program", why: null, why_named: null, model: "", goes_to: "Anthropic", cost: "" },
+  { id: GEMINI, name: "Gemini", how: "program", why: null, why_named: null, model: "", goes_to: "Google", cost: "" }],
 default: "", answers: CLAUDE, checks: GEMINI, claude_models: ["fable", "opus", "sonnet", "haiku"] };
 let here = FIRST;
 export function setAssistants(d) {
@@ -79,28 +79,25 @@ export function stepOf(key, page) {
 
 /**
  * The model that answers. `choice`: the director's own for this world, null for the step's default; `models`: the
- * world's defaults by step. What cannot answer here, or not in this mode, leaves it to this PC's own ("").
+ * world's defaults by step. What cannot answer here leaves it to this PC's own ("").
  */
-export function answering({ choice, models, step, mode }) {
+export function answering({ choice, models, step }) {
   const wanted = choice !== null && choice !== undefined ? choice : (models && step && models[step]) || "";
-  return !wanted || whyNot(wanted) || (!assistantOf(wanted).acts && !READS.includes(mode)) ? "" : wanted;
+  return !wanted || whyNot(wanted) ? "" : wanted;
 }
 
-/** Said wherever Gemini's own program can be chosen. */
-export const ALLOWANCE = "It uses the same Pro plan allowance as picture and video reviews: no charge per turn.";
-export const UNPROVEN = "Read only is not yet proven on this PC: the check with the real tool has not passed here.";
 /** What a message to `model` costs and where it goes. */
 export const costWords = (model) => {
   const a = assistantOf(model);
-  if (a.id === GEMINI) return ALLOWANCE;
+  if (a.id === GEMINI) return "Uses the Google plan, the same allowance as picture and video reviews: no charge per turn.";
   if (a.id === CLAUDE) return "Uses the Claude plan: no charge per turn.";
   const to = destination(model);
   return to && !a.goes_to ? `Your words go to ${to}.` : a.cost; // a model of Ollama's cloud beside one of this PC
 };
 
 /** Who gets the words in the box: what answers now (`now`), but words begun for one (`was`) never go to another company because the
- *  page under them changed. Google's program is the one exception: it takes no turn that changes something, so those go on to this PC's own. */
-export const goesTo = (was, now) => (was !== null && was !== undefined && destination(now) && destination(now) !== destination(was) && !(was === GEMINI && now === "") ? was : now);
+ *  page under them changed. */
+export const goesTo = (was, now) => (was !== null && was !== undefined && destination(now) && destination(now) !== destination(was) ? was : now);
 
 /** Said beside Send when what answers here is no longer what the typed words were begun for; "" when it is. */
 export function switched(was, now, step) {

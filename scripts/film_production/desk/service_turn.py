@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -30,6 +31,7 @@ KNOWN_S = 300  # what a service said of a model is asked again after this
 LINE = ("You are {name}, the assistant of this desk. Where a rule or a guide here says Claude, it means you. The tools you have are the ones "
         "you are given with this request, and no others: a skill or a guide is a file, which you read. Use a tool when the answer needs it; "
         "several that do not wait for each other can go in one step. When the work is done, answer the director in words.")
+CUT = {"stopped": "(The director stopped this turn.)", "error": "(This turn ended in an error.)"}  # a turn's line that says how it ended
 TOLD = "Answer the director from the text you are given."
 NO_TOOLS = "{model} cannot use tools, so it answers Ask and Check only. Choose another model for the rest."
 HOLDS_KEY = "Your message holds what reads as a key, and it would go to {to}. Take it out, then send again."
@@ -41,7 +43,7 @@ def why_not(app, c: assistants.Choice) -> str | None:
     if c.id == assistants.CLAUDE:
         return None if app.claude_cmd else "Claude Code was not found on this PC. Install it and sign in, then start the desk again."
     if c.id == assistants.GEMINI:
-        return None if gemini_turn.tool(app.paid) else f"{gemini_turn.NOT_FOUND}."
+        return None if gemini_turn.tool(app.paid) else f"{gemini_turn.NOT_FOUND}. Install Google's Antigravity CLI and run agy login, then start the desk again."
     if why := assistants.missing(c.assistant, c.model):
         return f"{assistants.name_of(c.id)} is not set up on this PC: {why[0].lower()}{why[1:]}"
     return None
@@ -51,7 +53,7 @@ def chosen(app) -> assistants.Choice:
     """Who answers when nobody is named: the one this PC's setting names, else Claude Code, else the first that is set up."""
     if c := assistants.default():
         return c
-    all_ = [assistants.Choice(a) for a in assistants.ASSISTANTS.values() if a.acts]
+    all_ = [assistants.Choice(a) for a in assistants.ASSISTANTS.values()]
     return next((c for c in all_ if why_not(app, c) is None), all_[0])
 
 
@@ -72,9 +74,9 @@ def rows(app) -> list[dict]:
     out = []
     for a in assistants.ASSISTANTS.values():
         c = assistants.Choice(a)
-        own = assistants.setting(a.id) if a.how == assistants.SERVICE else {}
+        own = assistants.setting(a.id) if a.id != assistants.CLAUDE else {}
         model = own.get("model", "")
-        out.append({"id": a.id, "name": assistants.said_name(a), "title": a.title, "how": a.how, "acts": a.acts, "why": why_not(app, c),
+        out.append({"id": a.id, "name": assistants.said_name(a), "title": a.title, "how": a.how, "why": why_not(app, c),
                     "why_named": why_not(app, assistants.Choice(a, "x")),  # for one of its models by name
                     "model": model, "goes_to": assistants.goes_to(c), "cost": assistants.cost_words(c), "paid": a.paid,
                     **({"url": assistants.url_of(a), "moves": a.moves, "needs_key": a.needs_key, "key": assistants.key_there(a),
@@ -92,9 +94,14 @@ _known: dict[tuple, tuple[float, Model]] = {}
 _lock = threading.Lock()
 
 
-def models(who: str) -> list[dict]:
-    """The models of a service, as it lists them. wires.Trouble when it does not."""
+def models(app, who: str) -> list[dict]:
+    """The models of a service, or of Gemini's own program, as it lists them. wires.Trouble when it does not."""
     a = assistants.ASSISTANTS[who]
+    if who == assistants.GEMINI:
+        try:
+            return [{"id": i, "name": n, "context": None, "tools": True, "sees": True} for i, n in gemini_turn.models(gemini_turn.tool(app.paid) or [])]
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError) as e:
+            raise wires.Trouble("away", "Gemini's tool did not list its models. Run agy login once in a terminal, then try again.", str(e)) from None
     return [{"id": m.id, "name": m.name, "context": m.context, "tools": m.tools, "sees": m.sees} for m in agent_turn.wire_to(a).models()]
 
 
@@ -102,7 +109,7 @@ def about(c: assistants.Choice, model: str) -> Model:
     """What is known of a model before it is asked. The makers' own services say nothing of tools and pictures: theirs take both.
     One on this PC, and one of many makers, is looked up, so a turn that it cannot take is refused before it begins."""
     a = c.assistant
-    if a.wire not in ("ollama", "lmstudio") and a.id != "openrouter":
+    if a.how == assistants.PROGRAM or a.wire not in ("ollama", "lmstudio") and a.id != "openrouter":
         return Model(model, tools=True, sees=a.id != "other")
     at = (a.id, assistants.url_of(a), model)
     with _lock:
@@ -125,6 +132,8 @@ def talk(turns: list[dict], message: str, away: bool = False) -> list[dict]:
     kept, size = [], 0
     for x in reversed(turns[-gemini_turn.TALK_TURNS:]):
         words = x.get("text") if isinstance(x.get("text"), str) else ""
+        if x.get("role") != "director" and x.get("ended") in CUT:  # else what was asked and stopped reads as still to be done
+            words = f"{words.strip()}\n{CUT[x['ended']]}"
         if not words.strip():
             continue
         most = gemini_turn.TALK_EACH if any(role == "assistant" for role, _ in kept) or x.get("role") == "director" else gemini_turn.TALK_MAX
@@ -173,15 +182,16 @@ def launch(app, given: dict) -> tuple:
 
 
 class Translator:
-    """agent_turn's lines -> the desk's events. doing: fn(tool, its input) -> what it does, in words."""
+    """agent_turn's lines -> the desk's events. doing: fn(tool, its input) -> what it does, in words. reader: makes such lines of a
+    program's own (gemini_turn.Reader)."""
 
-    def __init__(self, who: str, name_of_model: str, doing, thinking: str):
-        self.who, self.model, self.doing, self.thinking = who, name_of_model, doing, thinking
+    def __init__(self, who: str, name_of_model: str, doing, thinking: str, reader=None):
+        self.who, self.model, self.doing, self.thinking, self.reader = who, name_of_model, doing, thinking, reader
         self.finished = False
         self.at_it = False  # the page has been told that it thinks, and nothing else came since
 
     def ended(self, stderr: list[str]) -> str:
-        return f"{assistants.name_of(self.who)} ended without an answer."
+        return self.reader.ended(stderr) if self.reader else f"{assistants.name_of(self.who)} ended without an answer."
 
     @staticmethod
     def called(x: dict) -> str:
@@ -190,10 +200,14 @@ class Translator:
         return f"mcp__desk__{name}" if name in agent_turn.fp_mcp.TOOL_DOCS else name
 
     def feed(self, line: bytes) -> list[dict]:
+        if self.reader:
+            return [e for x in self.reader(line) for e in self.told(x)]
         try:
-            x = json.loads(line.decode("utf-8", "replace"))
+            return self.told(json.loads(line.decode("utf-8", "replace")))
         except ValueError:
             return []
+
+    def told(self, x) -> list[dict]:
         kind = x.get("is") if isinstance(x, dict) else None
         told, self.at_it = self.at_it, kind in ("thinking", "answered")
         if kind == "begun":

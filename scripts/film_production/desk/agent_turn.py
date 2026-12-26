@@ -8,6 +8,7 @@ The model gets no more than a Claude turn gets, and here that is held by this pr
   fp, learnings, beats_check   the desk's own tools, through fp_mcp.call: the same checks, the director's acts refused
 There is no tool that runs a command or opens a connection. The one connection is to the service's address; its key is read here,
 from the environment or its file, and is in no message, event or log.
+A maker's own program that has the model (Google's agy, desk/gemini_turn.py) is given the same tools by the same code: --serve.
 
 stdin: one JSON object (Job). stdout: one JSON object per line, each {"is": ...}: begun {model}, thinking, text {delta},
 call {id, name, input, denied?}, answered {id}, ended {ok, ms, why, kind}. Stdlib only."""
@@ -338,11 +339,13 @@ def words_list(args: dict) -> dict:
 
 
 # --------------------------------------------------------------------------- the turn
-class Loop:
-    def __init__(self, job: Job, wire: wires.Wire, say):
-        self.job, self.wire, self.say = job, wire, say
+class Tools:
+    """The tools of one turn, and what comes of a call. context: tokens the model has to work in, 0 when nobody says."""
+
+    def __init__(self, job: Job, context: int = 0):
+        self.job = job
         # one answer takes at most a quarter of the room there is
-        room = int(wire.context * wires.CHARS / 4) if wire.context else READ_MAX
+        room = int(context * wires.CHARS / 4) if context else READ_MAX
         self.files = Files(job, max(4000, min(READ_MAX, room)))
         self.room = max(4000, room)
         self.offered = {t[0]: t[2] for t in tools_for(job.tools, bool(job.edits))}
@@ -370,6 +373,22 @@ class Loop:
         except (OSError, ValueError, RuntimeError):
             log.exception("%s failed", call.name)
             return GENERIC, True, False
+
+    # as a tool server answers for them (fp_mcp.serve)
+    def listed(self) -> list[dict]:
+        return [{"name": name, "description": said, "inputSchema": takes}
+                for name, said, takes in tools_for(self.job.tools, bool(self.job.edits))]
+
+    def called(self, name, args) -> tuple[list[dict], bool]:
+        said, failed, _ = self.carry_out(wires.Call("", str(name), args if isinstance(args, dict) else None))
+        pictures, self.files.pictures = self.files.pictures, []
+        return [{"type": "text", "text": said}, *({"type": "image", "mimeType": kind, "data": data} for kind, data in pictures)], failed
+
+
+class Loop(Tools):
+    def __init__(self, job: Job, wire: wires.Wire, say):
+        super().__init__(job, wire.context)
+        self.wire, self.say = wire, say
 
     def run(self) -> None:
         for _ in range(STEPS):
@@ -434,10 +453,19 @@ def answer(job: Job, say) -> None:
     say("ended", ok=ok, ms=int((time.monotonic() - began) * 1000), why=why, kind=kind)
 
 
-def main() -> int:
+def job_of(raw: bytes) -> Job:
+    given = json.loads(raw.decode("utf-8"))
+    return Job(**{f.name: given[f.name] for f in fields(Job) if f.name in given})
+
+
+def main(argv=None) -> int:
+    """With no argument one turn, its job on stdin. --serve <job file>: that job's tools alone, as an MCP server over stdio."""
+    argv = sys.argv[1:] if argv is None else argv
     logging.basicConfig(level=logging.INFO, format="agent-turn %(levelname)s %(message)s", stream=sys.stderr)
-    given = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-    job = Job(**{f.name: given[f.name] for f in fields(Job) if f.name in given})
+    if argv[:1] == ["--serve"]:
+        fp_mcp.serve(Tools(job_of(Path(argv[1]).read_bytes())), sys.stdin.buffer, sys.stdout.buffer)
+        return 0
+    job = job_of(sys.stdin.buffer.read())
     out = sys.stdout.buffer
 
     def say(what: str, **more) -> None:

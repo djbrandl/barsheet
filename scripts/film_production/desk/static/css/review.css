@@ -84,8 +84,7 @@
 .rev-cl-by { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .rev-cl-by-field { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 .rev-cl-model { flex: 1; min-width: 0; width: auto; padding: 3px 6px; font-size: 13px; }
-.rev-cl-sends { font-size: 13px; color: var(--muted); }
-.rev-cl-sends ul { max-height: 160px; margin: 4px 0 0; padding-left: 18px; overflow-y: auto; overflow-wrap: anywhere; }
+
 .rev-cl-switched { padding: 6px 14px 0; font-size: 13px; }
 .rev-cl-msgs > .rev-cl-msg:has(~ .rev-cl-msg) > .rev-cl-opinion-foot { display: none; } /* only the last reply asks for one */
 /* a second opinion, under the reply it is about */

@@ -17,7 +17,7 @@ import { openRoutines, routineMessage } from "./routines.js";
 import { stepHref, modelsHref, STEP_LABELS } from "./nav.js";
 import { notice } from "./notices.js";
 import { tipsOf, setTips, dropTips } from "./tips.js";
-import { ai, setDoer, isWriter, GEMINI, CLAUDE, READS, UNPROVEN, assistantOf, whyNot, destination, choices, isModel, otherThan, checks, costWords, stepOf, answering, goesTo, switched, whoOf, modelName, chosenNow, thisPc } from "./models.js";
+import { ai, setDoer, isWriter, CLAUDE, READS, assistantOf, whyNot, destination, choices, isModel, otherThan, checks, costWords, stepOf, answering, goesTo, switched, whoOf, modelName, chosenNow, thisPc } from "./models.js";
 import { nextMessages, WHY } from "./nextmessage.js";
 import { renderRich } from "./markdown.js";
 import { known, named, titleOf, told } from "./names.js";
@@ -129,7 +129,7 @@ function editsRow(project, edits) {
 }
 
 function whoNode(role, model, opinion) {
-  return h("div", { class: "rev-cl-who" }, role === GEMINI || !model ? whoOf(role) : modelName(model), opinion ? h("span", { class: "rev-cl-mode" }, "Second opinion") : null);
+  return h("div", { class: "rev-cl-who" }, !model || (role !== CLAUDE && assistantOf(model).id !== role) ? whoOf(role) : modelName(model), opinion ? h("span", { class: "rev-cl-mode" }, "Second opinion") : null);
 }
 
 /** A stored reply: its text, the tools it used and was refused, and how it ended when that was not "done". */
@@ -189,7 +189,6 @@ export function mountPanel(el, shell) {
 
   /** The one who takes a turn that changes something, when nothing is chosen, is set up on this PC. */
   const doerHere = () => !whyNot("");
-  const geminiProven = () => !!((shell.viewCtx && shell.viewCtx().health) || shell.health || {}).gemini?.proven;
   /** The one that answers with `model` is on this PC. */
   const canAnswer = (model) => !whyNot(model);
   const tid = (p, key) => `${p}\n${key}`;
@@ -222,7 +221,6 @@ export function mountPanel(el, shell) {
     }
     t.once = null;
     setPick(t.project, modelSel.value === STEP_CHOICE ? null : modelSel.value);
-    if (modelSel.value !== STEP_CHOICE && !assistantOf(modelSel.value).acts && !READS.includes(t.mode)) t.mode = "ask"; // it takes no turn that can change something
     typedNow(t);
     updateControls();
   });
@@ -352,10 +350,9 @@ export function mountPanel(el, shell) {
     h("button", { class: "btn small rev-cl-chip", type: "button", dataset: { mode: id }, attrs: { "aria-pressed": "false" }, on: { click: () => setMode(id) } }, label));
   const modeLine = h("div", { class: "rev-cl-modeline" });
   const setWords = h("summary", {}); // who answers and what it may do, in one line; the choices are under it
-  const unproven = h("div", { class: "rev-cl-modeline warn", hidden: true }, UNPROVEN);
+
   const switchLine = h("div", { class: "rev-cl-switched warn", hidden: true, attrs: { role: "status" } }); // who answers changed under typed words
-  let sendsFor = ""; // what the list under the choice was read for
-  const sends = sendsBox(() => { const t = cur(); return t && { t }; });
+
 
   const quickBtns = QUICK_PROMPTS.map((q) => button(q, { kind: "small", onClick: () => prefill(q) }));
   const quick = h("div", { class: "rev-cl-quick" }, quickBtns);
@@ -381,8 +378,6 @@ export function mountPanel(el, shell) {
       h("div", { class: "rev-cl-by" }, h("label", { class: "rev-cl-by-field" }, h("span", { class: "small muted nowrap" }, "Answered by"), modelSel), modelsLink, setupLink),
       h("div", { class: "rev-cl-chips", attrs: { role: "group", "aria-label": "What it may do" } }, modeBtns),
       modeLine,
-      unproven,
-      sends.el,
       h("span", { class: "rev-cl-opts" }, followLabel)));
   el.appendChild(root);
 
@@ -409,7 +404,7 @@ export function mountPanel(el, shell) {
       project: p,
       key,
       label: label || (isPlat(p) ? PLATFORM_LABEL : general ? GENERAL_LABEL : key),
-      mode: pickOf(p) !== GEMINI ? "do" : "ask",
+      mode: "do",
       by: null, // the assistant that spoke last
       once: null, // the model a press chose for the message it put in the box
       picked: null, // the model a press chose for the last turn: an answer to its question goes to the same
@@ -621,21 +616,17 @@ export function mountPanel(el, shell) {
   }
 
   /** The model that answers `t` in `mode`, as chosen now. */
-  const modelFor = (t, mode) => answering({ choice: choiceOf(t), models: defaultsOf(t.project), step: stepFor(t), mode });
-
-  /** Whether a model chosen for one press can take a turn in `mode`. */
-  const able = (model, mode) => !whyNot(model) && (assistantOf(model).acts || [...READS, OPINION, CHECK].includes(mode));
+  const modelFor = (t, mode) => answering({ choice: choiceOf(t), models: defaultsOf(t.project), step: stepFor(t) });
 
   /** What answers now is what the typed words are meant for: they were typed, or the way to ask was chosen, just now. */
   function typedNow(t) {
     t.typedFor = modelFor(t, t.mode);
   }
 
-  /** Put words that were for `model` into the box of `t`. Among others already there, one part meant for another than Google keeps it all there. */
+  /** Put words that were for `model` into the box of `t`. */
   function meant(t, model, put) {
-    const empty = !box.value.trim();
     put();
-    if (empty || model !== GEMINI) t.typedFor = model;
+    t.typedFor = model;
   }
 
   /** Who gets what is in the box of the open conversation `t`. */
@@ -647,48 +638,12 @@ export function mountPanel(el, shell) {
     return box.value.trim() ? switched(t.typedFor, modelFor(t, t.mode), step && STEP_LABELS[step]) : "";
   }
 
-  /** What a Gemini turn asked now would be sent, by name, folded: read as it opens. `of()` -> {t, reply} | null. */
-  function sendsBox(of) {
-    const sum = h("summary", {}, "What is sent");
-    const list = h("ul", {});
-    let seq = 0;
-    async function read() {
-      const q = of();
-      if (!q) return;
-      const mine = ++seq;
-      const page = q.t.project === project && focus ? focus.film : "";
-      try {
-        const got = await api.geminiSends(isPlat(q.t.project) ? null : q.t.project, { key: q.t.key, film: page || "", of: q.reply || "" });
-        if (mine !== seq) return;
-        sum.textContent = `What is sent to Google (${got.sent.length + 1})`;
-        clear(list).append(h("li", {}, q.reply ? "the desk's question for a second opinion" : "your message"), ...got.sent.map((s) => h("li", {}, s)), ...got.left_out.map((s) => h("li", { class: "warn" }, `not sent: ${s}`)));
-      } catch (e) {
-        if (mine !== seq) return;
-        sum.textContent = "What is sent";
-        clear(list).append(h("li", { class: "red" }, `The list could not be read: ${errorText(e)}`));
-      }
-    }
-    const el = h("details", { class: "rev-cl-sends", on: { toggle: () => { if (el.open) read(); } } }, sum, list);
-    return { el, read };
-  }
-
-  /** The list under the choice, when Gemini would answer: read again when what it is about has changed. */
-  function paintSends(t, on) {
-    sends.el.hidden = !on;
-    unproven.hidden = !on || geminiProven();
-    const v = shell.viewCtx ? shell.viewCtx() : null;
-    const now = on ? JSON.stringify([t.project, t.key, focus && focus.film, t.loadSeq, v && v.data && v.data.rev]) : "";
-    if (now === sendsFor) return;
-    sendsFor = now;
-    if (on) sends.read();
-  }
-
   /** The choice under the chips: the step's default first, then every model. -> [whose choice it was, the model] when that cannot answer now, or null */
   function paintModels(t, plat) {
     const step = stepFor(t);
     const preset = (step && defaultsOf(t.project)[step]) || "";
     const rows = [[STEP_CHOICE, step && preset ? `${STEP_LABELS[step]}'s default: ${modelName(preset)}` : modelName("")],
-      ...choices(choiceOf(t) || "").filter((m) => m || preset).map((m) => [m, `${modelName(m)}${assistantOf(m).acts ? "" : ", Ask and Check only"}${whyNot(m) ? " (not set up here)" : ""}`]),
+      ...choices(choiceOf(t) || "").filter((m) => m || preset).map((m) => [m, `${modelName(m)}${whyNot(m) ? " (not set up here)" : ""}`]),
       [ANOTHER, "Another model..."]];
     const said = JSON.stringify(rows);
     if (modelSel.dataset.rows !== said) { // an open list is left alone while nothing in it differs
@@ -711,9 +666,8 @@ export function mountPanel(el, shell) {
     paintNext(t);
     const plat = isPlat(t.project);
     const passed = paintModels(t, plat);
-    if (t.project === project && setDoer(answering({ choice: pickOf(t.project), models: defaultsOf(t.project), step: stepFor(t), mode: "do" })) && shell.renamed) shell.renamed();
+    if (t.project === project && setDoer(answering({ choice: pickOf(t.project), models: defaultsOf(t.project), step: stepFor(t) })) && shell.renamed) shell.renamed();
     const model = boxGoesTo(t);
-    paintSends(t, model === GEMINI);
     const changedTo = switchedWords(t);
     switchLine.hidden = !changedTo;
     if (switchLine.textContent !== changedTo) switchLine.textContent = changedTo;
@@ -770,13 +724,13 @@ export function mountPanel(el, shell) {
     setWords.textContent = `${modelName(model)} · ${t.mode === "do" ? "makes the changes you ask for" : t.mode === "revise" ? "suggests changes" : "only answers"}`;
     const took = (mode) => (t.times && t.times[mode] ? ` Time: ${t.times[mode]}.` : "");
     const by = assistantOf(model).id;
-    const instead = passed && !changedTo ? `${passed[0]} is ${modelName(passed[1])}, which ${whyNot(passed[1]) ? "is not set up on this PC" : "takes Ask and Check only"}: ${who} answers this. ` : "";
-    modeLine.textContent = !m ? "" : `${instead}${m[2]}${took(by === CLAUDE ? t.mode : `${t.mode}-${by}`)} ${by === GEMINI ? "Sends the text listed below to Google. " : ""}${costWords(model)}`;
+    const instead = passed && !changedTo ? `${passed[0]} is ${modelName(passed[1])}, which is not set up on this PC: ${who} answers this. ` : "";
+    modeLine.textContent = !m ? "" : `${instead}${m[2]}${took(by === CLAUDE ? t.mode : `${t.mode}-${by}`)} ${costWords(model)}`;
     for (const b of t.msgs.querySelectorAll("button.rev-cl-opinion-ask")) {
       const other = b.dataset.who;
       b.hidden = !canAnswer(other);
       b.disabled = busyHere || t.busy;
-      b.title = busyHere ? BUSY_OTHER : `A second opinion from ${whoOf(other)}, under this reply. It changes nothing.${took(`${OPINION}-${other}`)} ${costWords(other)}${other === GEMINI && !geminiProven() ? ` ${UNPROVEN}` : ""}`;
+      b.title = busyHere ? BUSY_OTHER : `A second opinion from ${whoOf(other)}, under this reply. It changes nothing.${took(`${OPINION}-${other}`)} ${costWords(other)}`;
     }
     proposalBar.hidden = !(t.proposal && !t.running);
     applyBtn.disabled = declineBtn.disabled = !doerHere() || busyHere || t.busy;
@@ -1009,7 +963,7 @@ export function mountPanel(el, shell) {
 
   /** How a message of `t` is asked in `mode`, as chosen now: the mode, the model (`who`: the one chosen for this press alone) and the
    *  page they look at. */
-  const asked = (t, mode = t.mode, who = null) => ({ mode, model: who !== null && able(who, mode) ? who : answering({ choice: pickOf(t.project), models: defaultsOf(t.project), step: stepFor(t), mode }), picked: who,
+  const asked = (t, mode = t.mode, who = null) => ({ mode, model: who !== null && !whyNot(who) ? who : answering({ choice: pickOf(t.project), models: defaultsOf(t.project), step: stepFor(t) }), picked: who,
     choice: pickOf(t.project), once: t.once, focus: t.project === project && !isPlat(t.project) ? focus : null });
 
   /** Send the held message now: his press, whatever it was waiting for. */
@@ -1169,7 +1123,7 @@ export function mountPanel(el, shell) {
     t.notice = null;
     t.loadSeq++; // a read still out would draw over this turn: drop it
     if (!opinion && mode !== CHECK) t.proposal = false; // any director turn closes a waiting proposal
-    if (mode !== "ramify" && mode !== "polish" && assistantOf(how.model).acts && !opinion) t.learning = null; // a later turn by one that acts replaces a waiting learning
+    if (mode !== "ramify" && mode !== "polish" && !opinion) t.learning = null; // a later turn replaces a waiting learning
     if (t.readNote) {
       t.readNote.remove();
       t.readNote = null;
@@ -1237,7 +1191,7 @@ export function mountPanel(el, shell) {
       switch (ev.type) {
         case "session":
           doing("Thinking"); // the server keeps the session itself
-          if (typeof ev.model === "string" && ev.model && assistantOf(how.model).acts) {
+          if (typeof ev.model === "string" && ev.model) {
             const named = whoNode(assistantOf(how.model).id, ev.model, opinion);
             whoEl.replaceWith(named);
             whoEl = named;
@@ -1812,7 +1766,7 @@ export function mountPanel(el, shell) {
         }
         if (!r.stopping && holdNext(t, text, false, how)) return true;
       }
-      if (who !== null && able(who, t.mode)) t.once = who;
+      if (who !== null && !whyNot(who)) t.once = who;
       putText(text);
       return false;
     }

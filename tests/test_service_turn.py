@@ -76,6 +76,12 @@ def test_no_two_of_one_side_stand_in_a_row():
     assert service_turn.talk(turns, "e") == [{"role": "user", "text": "a\n\nb"}, {"role": "assistant", "text": "c\n\nd"}, {"role": "user", "text": "e"}]
 
 
+def test_what_was_asked_and_stopped_is_not_asked_again():
+    turns = [{"role": "director", "text": "a", "type": "turn"}, {"role": "gemini", "text": "", "ended": "stopped", "type": "turn"},
+             {"role": "director", "text": "b", "type": "turn"}, {"role": "gemini", "text": "half", "ended": "error", "type": "turn"}]
+    assert [x["text"] for x in service_turn.talk(turns, "c")] == ["a", service_turn.CUT["stopped"], "b", f"half\n{service_turn.CUT['error']}", "c"]
+
+
 def test_a_refusal_is_said_in_a_sentence_and_kept(house):
     house.service.answers = [(401, '{"error": {"message": "bad key sk-abc"}}')]
     status, events = talk(house)
@@ -87,7 +93,7 @@ def test_a_refusal_is_said_in_a_sentence_and_kept(house):
 def test_one_that_is_not_set_up_is_refused_before_a_line_is_written(house):
     status, (e,) = talk(house, model="openai")
     assert status == 503 and e["error"] == "GPT is not set up on this PC: it needs a key." and thread(house)["turns"] == []
-    assert talk(house, model="nobody")[0] == 400 and talk(house, model="gemini:x")[0] == 400
+    assert talk(house, model="nobody")[0] == 400 and talk(house, model="claude:x")[0] == 400
 
 
 def test_a_model_without_tools_answers_from_text_and_does_nothing_else(house):
@@ -170,7 +176,7 @@ def test_who_answers_is_set_on_the_page_and_a_key_is_never_said_back(house, tmp_
 
 
 @pytest.mark.parametrize("what,body,status", [
-    ("default", {"model": "nobody"}, 400), ("default", {"model": "gemini"}, 400), ("set", {"who": "openai", "url": "https://evil.example"}, 400),
+    ("default", {"model": "nobody"}, 400), ("default", {"model": "gemini:--x"}, 400), ("set", {"who": "openai", "url": "https://evil.example"}, 400),
     ("set", {"who": "other", "url": "http://evil.example"}, 400), ("set", {"who": "nobody", "model": "x"}, 400), ("set", {"who": "other", "key": "x"}, 400),
     ("key", {"who": "claude", "key": "abcdefghijk"}, 400), ("key", {"who": "openai", "key": "two words here"}, 400), ("key", {"who": "openai"}, 404), ("x", {}, 404)])
 def test_a_setting_that_cannot_be_is_refused(house, what, body, status):
@@ -201,15 +207,15 @@ def test_the_page_offers_what_is_set_up_and_names_who_answers(house):
     assert on("choices('openai:gpt-x').at(-1)") == "openai:gpt-x"
     assert on("[ai(), modelName(''), whoOf('claude-opus-5-6'), modelName('claude')]") == ["House", "House (m-1)", "Claude", "Claude, account default"]
     assert on("[destination(''), destination('opus'), destination('ollama:gpt-oss:120b-cloud')]") == [None, "Anthropic", "Ollama's own machines"]
-    asks = lambda **k: on(f"answering({json.dumps({'choice': None, 'models': {'script': 'openai', 'shoot': 'opus'}, 'step': 'script', 'mode': 'do', **k})})")  # noqa: E731
-    assert (asks(), asks(step="shoot"), asks(choice="gemini"), asks(choice="gemini", mode="ask")) == ("", "opus", "", "gemini")
+    asks = lambda **k: on(f"answering({json.dumps({'choice': None, 'models': {'script': 'openai', 'shoot': 'opus'}, 'step': 'script', **k})})")  # noqa: E731
+    assert (asks(), asks(step="shoot"), asks(choice="gemini")) == ("", "opus", "gemini")
     assert on("[otherThan('claude'), otherThan('other'), writerOf('other'), writerOf('director'), writerOf('x')]") == ["other", "claude", "House", "You", ""]
 
 
 @needs_node
 def test_words_begun_for_one_company_do_not_go_to_another_because_the_page_changed():
     assert js("[goesTo('', 'gemini'), goesTo('gemini', ''), goesTo('opus', 'fable'), goesTo(null, 'gemini'), goesTo('gemini', 'gemini')]") == [
-        "", "", "fable", "gemini", "gemini"]
+        "", "gemini", "fable", "gemini", "gemini"]
     assert js("switched('', 'gemini', 'Script')").endswith("choose Gemini in the list to send it to Google.")
 
 

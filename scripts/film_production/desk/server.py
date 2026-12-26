@@ -13,7 +13,7 @@ here and answered generically.
 GET  /                              the page            GET /static/<path>      files under desk/static
 GET  /media/<p>/<rel>               a media file in the project (image, video, audio; byte ranges)
 GET  /media-root/<rel>              a media file under the workspace root (never _archive or a dot folder)
-GET  /api/health                    {ok, app, claude: {found}, gemini: {found, proven}, rates_date, caps, runner: live|test|none, + GET /api/assistants}
+GET  /api/health                    {ok, app, claude: {found}, gemini: {found}, rates_date, caps, runner: live|test|none, + GET /api/assistants}
 GET  /api/assistants                {assistants: [{id, name, title, how: program|service, acts, why: what is missing|null, model, goes_to, cost, paid,
                                     of a service also url, moves, needs_key, key: whether there is one, key_page, context}], default: this PC's setting,
                                     answers: who answers when none is named, checks: who reads a world for contradictions, claude_models} (core/assistants.py, desk/service_turn.py)
@@ -184,8 +184,6 @@ GET  /api/projects/<p>/threads      {threads: [{key, kind, id, label, turns, las
 GET  /api/projects/<p>/thread?key=  {key, kind, id, label, exists, turns (the last 200 after the last reset),
                                     earlier (every turn before those), proposal, learning: {text}|null, contracts,
                                     times: {mode: what the last turns in it took}}
-GET  /api/projects/<p>/gemini-sends?key=&film=&of=   {sent, left_out}: by name, what a Gemini turn asked now would be given
-                                    (of: a second opinion on that reply); /api/platform/gemini-sends?of= the platform's
 GET  /api/projects/<p>/consistency  {running, ready, missing, sends (whole), cut (not, or not whole), ended, time, last: {at,
                                     rows: [{n, what, flag, a, b: {item, label, quote, line, found, link, changed}}], left_out,
                                     over, missing, read, changed}|null}:
@@ -199,8 +197,7 @@ POST /api/platform/thread/reset     (no body)
 POST /api/platform/thread/learning  {action: platform|drop} -> learnings.py add --by claude; same-origin
 POST /api/claude                    {project, message, thread?, mode?, model?, focus?}: a server-sent event stream of
                                     session, doing, text, tool, denied, change, done and error events from one
-                                    turn of the assistant `model` names (core/assistants.py; none: this PC's own; "gemini": ask,
-                                    review, opinion and check only), in one thread (`project`, `story`, `script`, `song` or `<kind>:<id>`, see
+                                    turn of the assistant `model` names (core/assistants.py; none: this PC's own), in one thread (`project`, `story`, `script`, `song` or `<kind>:<id>`, see
                                     THREAD_KINDS) and mode (do, ask, review, revise, apply, ramify, polish; decline answers {ok}
                                     as JSON and runs no Claude). The platform thread: {thread: "platform", message} with
                                     no project. Ramify (the review after a save): {project, thread, mode: "ramify", changes:
@@ -236,8 +233,8 @@ deny, with precedence, as a second layer, the ledger, take log, runs, reviews, d
 code and JSON, and key-like names. Its only other tools are desk/fp_mcp.py's fp, learnings and
 beats_check (each one program with a checked argument list, never a verdict, final, ruling or run). The child, its tool
 server and every program they start sit in a Job Object that dies with the turn (a turn that cannot get one does not
-start). A Gemini turn has no tool at all: it is given text on its stdin, in an empty folder, with every action denied
-(desk/gemini_turn.py). A turn child left by an earlier desk that ended without cleaning up is killed before this one listens.
+start). A turn by any other assistant has the same tools and folders, held by desk/agent_turn.py; Gemini's own program is
+given those and none of its own (desk/gemini_turn.py). A turn child left by an earlier desk that ended without cleaning up is killed before this one listens.
 
 Requests: a GET with `Sec-Fetch-Site: cross-site` is refused; a client path is refused before the file system is
 touched when it holds a drive, a root, a colon or a dot-led or `_archive` part; a body with text that cannot be saved
@@ -639,8 +636,8 @@ class Turn:
         self.model = "" if model == CLAUDE else model  # as asked for, then as the tool names it
         self.reply = reply  # the reply a second opinion is about (App.find_reply)
         self.sent: list[str] = []  # an assistant with no tools: what the desk gave it, by name
-        self.told = not self.choice.assistant.acts  # it has no tools: all it knows is the text it is given
-        self.facts = None  # a service's model, as far as it is known (App.look_up)
+        self.told = False  # its model has no tools: all it knows is the text it is given
+        self.facts = None  # its model, as far as it is known (App.look_up); not Claude Code's
         self.check: tuple | None = None  # a consistency read: what it is given, and what is not there to read
         self.began = time.monotonic()
         self.limits = 1  # how many times the turn's time limit it may run
@@ -679,14 +676,9 @@ class Turn:
             self.extras |= {k: ev[k] for k in ("why", "problem") if ev.get(k)}
 
     @property
-    def service(self) -> bool:
-        """Whether barsheet speaks to the model itself (desk/agent_turn.py)."""
-        return self.choice.assistant.how == assistants.SERVICE
-
-    @property
     def hands_over(self) -> bool:
         """Whether the reply may open anything: a run button. One from an assistant with no tools and a second opinion never do."""
-        return self.choice.assistant.acts and not self.told and self.reply is None
+        return not self.told and self.reply is None
 
     @property
     def timed(self) -> str:
@@ -696,11 +688,6 @@ class Turn:
     @property
     def text(self) -> str:
         return "".join(self.parts)[:MAX_STORED]
-
-
-def acts(who) -> bool:
-    """Whether `who`, a line's author, is an assistant that can carry something out: what it proposes can be accepted."""
-    return who in assistants.ASSISTANTS and assistants.ASSISTANTS[who].acts
 
 
 def stamp() -> str:
@@ -780,7 +767,7 @@ def thread_state(lines, keep: int = MAX_SHOWN) -> SimpleNamespace:
             since.append(x)
             continue
         last_turn = x
-        if acts(x["role"]):
+        if assistants.is_one(x["role"]):
             learning = proposed_learning(x)
         if x["role"] == CLAUDE:
             # a turn that never got a session read nothing; an apply turn read its own line and is told of nothing else
@@ -795,7 +782,7 @@ def thread_state(lines, keep: int = MAX_SHOWN) -> SimpleNamespace:
             session = s
     turns = list(after)
     lt = last_turn
-    proposal = bool(lt and acts(lt["role"]) and lt.get("ended") == "done"
+    proposal = bool(lt and assistants.is_one(lt["role"]) and lt.get("ended") == "done"
                     and (lt.get("mode") or "do") in PROPOSAL_MODES and isinstance(lt.get("text"), str)
                     and any(ln.strip() == PROPOSAL_LINE for ln in lt["text"].splitlines()))
     return SimpleNamespace(head=head, turns=turns, count=count, earlier=total - len(turns), session=session,
@@ -1927,8 +1914,8 @@ if os.name == "nt":
     _k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     _k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
     _k32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
-    _k32.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID]
-    _k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+
+
     _k32.CloseHandle.argtypes = [wintypes.HANDLE]
 
     class _BasicLimits(ctypes.Structure):
@@ -1979,17 +1966,13 @@ def attach_job(proc: subprocess.Popen) -> int | None:
         raise
 
 
-LATE_S = 10  # how long Gemini's tool may take to go once it has given its closing line
-HELPERS_S = 2  # and then, for the programs it started to go too
-
-
 class ClaudeRun:
     """One running turn for a project: a `claude -p` child, or Gemini's."""
 
     def __init__(self, who: str = CLAUDE):
         self.who = who
         self.mode = ""  # the turn's, once it started
-        self.folder: Path | None = None  # a temp folder removed with the turn: Gemini's empty one, or Claude's settings
+        self.folder: Path | None = None  # a temp folder removed with the turn: it holds what the assistant's program reads there
         self.proc: subprocess.Popen | None = None
         self.created: int | None = None  # the child's creation time (the turn marker's check against pid reuse)
         self.job: int | None = None
@@ -1999,50 +1982,6 @@ class ClaudeRun:
         self.timed_out = False
         self.stderr: list[str] = []
         self.stderr_read: threading.Thread | None = None  # fills it, and ends with the child
-
-
-def job_programs(run: ClaudeRun) -> list[str]:
-    """The programs of a turn that still run, by file name."""
-    if os.name != "nt":
-        try:
-            os.killpg(run.proc.pid, 0)  # the turn's own process group
-            return ["a program"]
-        except OSError:
-            return []
-
-    class Pids(ctypes.Structure):
-        _fields_ = [("assigned", wintypes.DWORD), ("listed", wintypes.DWORD), ("pids", ctypes.c_size_t * 256)]
-    found, names = Pids(), []
-    with run.lock:
-        if run.job is None or not _k32.QueryInformationJobObject(run.job, 3, ctypes.byref(found), ctypes.sizeof(found), None):
-            return [] if run.job is None else ["a program that could not be looked up"]
-    for pid in found.pids[:found.listed]:
-        handle = _k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        size, text = wintypes.DWORD(1024), ctypes.create_unicode_buffer(1024)
-        known = handle and _k32.QueryFullProcessImageNameW(handle, 0, text, ctypes.byref(size))
-        if handle:
-            _k32.CloseHandle(handle)
-        names.append(PureWindowsPath(text.value).name if known else "a program")
-    return names
-
-
-def left_by(run: ClaudeRun) -> dict:
-    """What Gemini's tool left once it has nothing more to say (gemini_turn.Translator.settled), then the end of all of it. A
-    tool that does not go by itself has no exit code; its helpers get a moment to go."""
-    try:
-        code = run.proc.wait(timeout=1)
-    except subprocess.TimeoutExpired:
-        code = None
-    until = time.monotonic() + HELPERS_S
-    while (programs := job_programs(run)) and code is not None and time.monotonic() < until:
-        time.sleep(0.05)
-    try:
-        files = sorted(os.listdir(run.folder))
-    except OSError:
-        files = ["a folder that does not read"]
-    kill_run(run)
-    run.stderr_read.join(2)
-    return {"code": code, "files": files, "programs": programs if code is not None else []}  # else the tool itself is one
 
 
 def kill_run(run: ClaudeRun) -> None:
@@ -5517,9 +5456,8 @@ class App:
         env[platform_learnings.ENV_FILE] = str(self.platform_inbox)  # a turn's learnings go to this desk's inbox
         return env
 
-    def gemini_packet(self, name: str, item: Item, focus: dict, talk: list, reply: dict | None) -> gemini_turn.Packet:
-        """Everything of this project a Gemini turn is given, each part by name: what the page lists before the press and
-        what goes are the same. `reply`: the one a second opinion is about."""
+    def packet(self, name: str, item: Item, focus: dict, talk: list, reply: dict | None) -> gemini_turn.Packet:
+        """Everything of this project that a model with no tools is given, each part by name. `reply`: the one a second opinion is about."""
         p = gemini_turn.Packet()
         if reply:
             p.add("The director's question, asked before", reply["question"], "your question")
@@ -5532,24 +5470,6 @@ class App:
         for who, words in talk:
             p.add(f"The conversation so far. {who}", words, "this conversation's last turns")
         return p
-
-    def gemini_sends(self, name: str, key: str, film: str, of: str) -> dict:
-        """What a Gemini turn asked now would be given, by name: the conversation `key`, seen from `film`; `of`: a second
-        opinion on that reply. Nothing is sent and nothing is started."""
-        item = self.thread_item(name, key)
-        reply = self.find_reply(name, item, of) if of else None
-        st = self.read_thread(name, item.key, keep=gemini_turn.TALK_TURNS) or thread_state([])
-        p = self.gemini_packet(name, item, {"film": film}, gemini_turn.talk(talk_turns(st)), reply)
-        return {"sent": [*gemini_tool.own_ways()[1], *p.sent], "left_out": p.left_out}
-
-    @staticmethod
-    def gemini_launch(tool: list[str], turn: Turn, p: gemini_turn.Packet, ask: str, message: str,
-                      intro: str = gemini_turn.INTRO) -> tuple:
-        """What start_claude needs for a Gemini turn: the tool's command, a new empty folder, a bare environment, and the
-        whole text on its stdin. turn.sent names what went, for the page and the thread."""
-        turn.sent = [f"sent {x}" for x in (*gemini_tool.own_ways()[1], *p.sent)] + [f"not sent: {x}" for x in p.left_out]
-        data = gemini_turn.stdin(p.text(ask, message, intro))
-        return gemini_turn.command(tool), Path(tempfile.mkdtemp(prefix="desk_gemini_")), gemini_turn.environment(os.environ), data
 
     # ---- turn children left by an earlier desk
     def marks_file(self) -> Path:
@@ -5614,7 +5534,7 @@ class App:
         try:
             for line in iter(run.proc.stderr.readline, b""):
                 said = line.decode("utf-8", "replace").rstrip()
-                if len(run.stderr) < 200 or len(run.stderr) < 2000 and (gemini_tool.CREDIT.search(said) or gemini_turn.says_a_tool_ran([said])):
+                if len(run.stderr) < 200 or len(run.stderr) < 2000 and gemini_tool.CREDIT.search(said):
                     run.stderr.append(said)
         except (OSError, ValueError):
             pass
@@ -6541,9 +6461,9 @@ class App:
                 "learning": {"text": st.learning} if st.learning else None, "contracts": item.contracts,
                 "times": self.turn_times(),
                 "question": question_of(st.last_turn.get("text"))
-                if st.last_turn and acts(st.last_turn.get("role")) and st.last_turn.get("ended") == "done" and st.turns[-1] is st.last_turn else None,
+                if st.last_turn and assistants.is_one(st.last_turn.get("role")) and st.last_turn.get("ended") == "done" and st.turns[-1] is st.last_turn else None,
                 "ready": self.ready_of(name, st.last_turn.get("text"))
-                if st.last_turn and acts(st.last_turn.get("role")) and st.last_turn.get("ended") == "done" else []}
+                if st.last_turn and assistants.is_one(st.last_turn.get("role")) and st.last_turn.get("ended") == "done" else []}
 
     def turn_times(self) -> dict:
         """What the last turns in each mode took, in every world's conversations, for each assistant that can answer here: {mode, or
@@ -6553,7 +6473,7 @@ class App:
             if service_turn.why_not(self, assistants.Choice(a)):
                 continue
             wired = self.wired(a.id)
-            for m in (*((x for x in MODES if x != "decline") if a.acts else gemini_turn.MODES), OPINION):
+            for m in (*(x for x in MODES if x != "decline"), OPINION):
                 size = m if a.id == CLAUDE and m != OPINION else f"{m}-{a.id}"
                 out[size] = film_runs.run_times.last_said(rows, "turn", wired, size, "turn")
         return out
@@ -6623,15 +6543,10 @@ class App:
         line, note the ledger as the turn finds it (a project's) and pick the session to resume (the server's, never
         the client's). `send`, when given, is what Claude is sent instead of the stored line (a ramify turn's data).
         `reply`: the reply a second opinion is about; such a turn writes no director line, resumes no session, reads
-        only, and closes nothing that waits. Gemini has no session: it is given the conversation's last turns."""
+        only, and closes nothing that waits. Only Claude has a session: another is given the conversation's last turns."""
         turn = Turn(item, mode, model, reply)
-        tool = gemini_turn.tool(self.paid) if turn.who == GEMINI else None
-        if turn.service:
+        if turn.who != CLAUDE:
             self.look_up(turn, message)
-        if turn.who == GEMINI and fp.holds_key(message):
-            raise bad(gemini_turn.HOLDS_KEY)
-        if turn.who == GEMINI and tool is None:  # before the director's line is written
-            raise HttpError(503, gemini_turn.NOT_FOUND)
         why = gemini_tool.not_now() if turn.who == GEMINI else None
         if why:
             raise HttpError(409, why)
@@ -6663,7 +6578,7 @@ class App:
                 if turn.told or turn.check:
                     # before the director's line: a world that does not read refuses the turn, and the page puts the words
                     # back in the box, so they must not stand in the conversation too
-                    said.packet = consistency.packet(turn.check[0]) if turn.check else self.gemini_packet(name, item, focus, gemini_turn.talk(talk_turns(st)), reply)
+                    said.packet = consistency.packet(turn.check[0]) if turn.check else self.packet(name, item, focus, gemini_turn.talk(talk_turns(st)), reply)
                 if reply:
                     return None
                 if mode == "apply" and not st.proposal:
@@ -6686,12 +6601,10 @@ class App:
 
         def launch(session):
             given = (consistency.ASK, message, consistency.INTRO) if turn.check else (ask, send or message)
-            if turn.who == GEMINI:
-                return self.gemini_launch(tool, turn, said.packet, *given)
             if said.packet:
                 turn.sent = [f"sent {x}" for x in said.packet.sent] + [f"not sent: {x}" for x in said.packet.left_out]
-            if turn.service:
-                return self.service_launch(name, turn, focus, said, send or message, given, bool(reply))
+            if turn.who != CLAUDE:
+                return self.other_launch(name, turn, focus, said, send or message, given, bool(reply))
             if turn.check:  # Claude reads the text it is given, and has no tool that changes anything
                 return (self.claude_command(name, None, turn.choice.model, focus, read_only=True), self.turn_cwd(name), self.turn_env(),
                         said.packet.text(*given).encode("utf-8", "replace"))
@@ -6709,12 +6622,11 @@ class App:
         return run, turn
 
     def assistant_models(self, who: str) -> dict:
-        """The models of a service, asked now; {models: [], why: the sentence} when it does not answer."""
-        a = assistants.ASSISTANTS.get(who)
-        if a is None or a.how != assistants.SERVICE:
+        """The models of an assistant that has them by name, asked now; {models: [], why: the sentence} when it does not answer."""
+        if who not in assistants.ASSISTANTS or who == CLAUDE:
             raise HttpError(404, "no such assistant")
         try:
-            return {"models": service_turn.models(who), "why": None}
+            return {"models": service_turn.models(self, who), "why": None}
         except wires.Trouble as e:
             log.error("%s: %s", e, e.raw)
             return {"models": [], "why": str(e)}
@@ -6740,13 +6652,13 @@ class App:
         return service_turn.view(self)
 
     def look_up(self, turn: Turn, message: str) -> None:
-        """Before a line is written: whether a service's model can take this turn, else HttpError with the sentence."""
+        """Before a line is written: whether another than Claude can take this turn, else HttpError with the sentence."""
         c = turn.choice
-        turn.model = f"{c.id}:{assistants.model_of(c)}"
+        turn.model = f"{c.id}:{model}" if (model := assistants.model_of(c)) else c.id
         if (to := assistants.goes_to(c)) and fp.holds_key(message):
             raise bad(service_turn.HOLDS_KEY.format(to=to))
         try:
-            turn.facts = service_turn.about(c, assistants.model_of(c))
+            turn.facts = service_turn.about(c, model)
         except wires.Trouble as e:
             log.error("%s: %s", e, e.raw)
             raise HttpError(503, str(e))
@@ -6756,15 +6668,15 @@ class App:
         if turn.told and turn.mode not in (*gemini_turn.MODES, OPINION, CHECK):
             raise HttpError(409, service_turn.NO_TOOLS.format(model=assistants.model_of(c)))
 
-    def service_launch(self, name: str, turn: Turn, focus: dict, said: SimpleNamespace, message: str, given: tuple, opinion: bool) -> tuple:
-        """What start_claude needs for a turn by a service: the text alone for one that has no tools, else what a Claude turn has."""
+    def other_launch(self, name: str, turn: Turn, focus: dict, said: SimpleNamespace, message: str, given: tuple, opinion: bool) -> tuple:
+        """What start_claude needs for a turn by another than Claude: the text alone for one that has no tools, else what a Claude turn has."""
         if turn.told or turn.check:
             job = service_turn.job(self, name, turn, service_turn.TOLD, [{"role": "user", "text": said.packet.text(*given)}], service_turn.agent_turn.NONE)
         else:
             system = f"{self.turn_prompt(name, focus, said.extra)}\n\n{service_turn.LINE.format(name=assistants.name_of(turn.who))}"
             job = service_turn.job(self, name, turn, system, service_turn.talk([] if opinion else said.talk, message, assistants.goes_to(turn.choice) is not None),
                                    "read" if opinion else service_turn.agent_turn.ALL, said.only)
-        return service_turn.launch(self, job)
+        return gemini_turn.launch(gemini_turn.tool(self.paid), job, self.turn_env()) if turn.who == GEMINI else service_turn.launch(self, job)
 
     # ---- the world consistency read
     def past_checks(self, name: str) -> tuple[list[dict], str | None]:
@@ -7185,8 +7097,7 @@ def make_handler(app: App):
         def _api_get(self, path: str, q: dict) -> None:
             if path == "/api/health":
                 return self._json(200, {"ok": True, "app": "film-desk", "claude": {"found": bool(app.claude_cmd)},
-                                        "gemini": {"found": gemini_turn.tool(app.paid) is not None,
-                                                   "proven": gemini_turn.proven(app.paid)},
+                                        "gemini": {"found": gemini_turn.tool(app.paid) is not None},
                                         "rates_date": takes.RATES_DATE,
                                         "caps": {"takes": takes.CAP_TAKES, "note_at": takes.NOTE_AT_TAKES},
                                         **service_turn.view(app), "makers": {t: m.name for t, m in paid.PAID.items()},  # the paid video models, and whom each route pays
@@ -7209,8 +7120,6 @@ def make_handler(app: App):
                 return self._json(200, app.price(q))
             if path == "/api/platform":
                 return self._json(200, app.platform())
-            if path == "/api/platform/gemini-sends":
-                return self._json(200, app.gemini_sends(PLATFORM, PLATFORM_KEY, "", (q.get("of") or [""])[0]))
             if path == "/api/platform/thread":
                 return self._json(200, app.thread(PLATFORM, PLATFORM_KEY))
             if path == "/api/routines":
@@ -7277,7 +7186,6 @@ def make_handler(app: App):
                      "out-of-date": lambda: app.out_of_date(name, film),
                      "genesis": lambda: app.genesis_view(name, film, (q.get("to") or [None])[0]),
                      "consistency": lambda: app.consistency_view(name),
-                     "gemini-sends": lambda: app.gemini_sends(name, *((q.get(k) or [""])[0] for k in ("key", "film", "of"))),
                      "backups": lambda: app.world_backups(name, "measure" in q), "edit-list": lambda: app.edit_list(name, film),
                      "cut-times": lambda: app.cut_times(name, film), "film-file": lambda: app.film_file(name, film),
                      "reviews": lambda: app.reviews(name, (q.get("key") or [""])[0]),
@@ -7420,8 +7328,6 @@ def make_handler(app: App):
             if model and choice is None:
                 raise bad(f"model must be an assistant: {fp.TURN_MODELS}")
             choice = choice or (service_turn.checker(app) if mode == CHECK else service_turn.chosen(app))
-            if choice.id == GEMINI and mode not in (*gemini_turn.MODES, OPINION, CHECK):
-                raise bad(gemini_turn.ONLY_READS)
             focus = body.get("focus") if isinstance(body.get("focus"), dict) else {}
             item = app.thread_item(name, key)
             if mode == "decline":  # no Claude run: the director's line only
@@ -7436,7 +7342,7 @@ def make_handler(app: App):
                 choice = service_turn.other(app, reply["who"])
                 if choice is None:
                     raise HttpError(409, "No other assistant is set up on this PC. Add one in Settings.")
-            if choice.id not in (CLAUDE, GEMINI) and (why := service_turn.why_not(app, choice)):  # those two say it in their own words
+            if choice.id != CLAUDE and (why := service_turn.why_not(app, choice)):  # Claude's is said as its turn starts
                 raise HttpError(503, why)
             run, turn = app.begin_turn(name, item, mode, message, str(choice), focus, send, reply)
             turn.prompt, timer = prompt, None
@@ -7506,13 +7412,10 @@ def make_handler(app: App):
         def _pump(self, run: ClaudeRun, turn: Turn, name: str) -> None:
             """Relay the child's lines as events (each one also recorded on the turn). While it is silent, send a
             comment line every few seconds: the write fails once the browser has gone, which stops the child."""
-            if turn.who == GEMINI:
-                tr = consistency.Translator(*turn.check, run.stderr) if turn.check else gemini_turn.Translator(run.stderr)
-            else:
-                home = app.turn_cwd(name)
-                tr = (service_turn.Translator(turn.who, turn.model, lambda tool, given: doing_words(tool, given, home), THINKING) if turn.service
-                      else Translator(home))
-                tr = consistency.Listed(tr, *turn.check) if turn.check else tr
+            home = app.turn_cwd(name)
+            tr = Translator(home) if turn.who == CLAUDE else service_turn.Translator(
+                turn.who, turn.model, lambda tool, given: doing_words(tool, given, home), THINKING, gemini_turn.Reader(run.stderr) if turn.who == GEMINI else None)
+            tr = consistency.Listed(tr, *turn.check) if turn.check else tr
             lines: queue.Queue = queue.Queue()
 
             def read() -> None:
@@ -7522,15 +7425,6 @@ def make_handler(app: App):
                 except (OSError, ValueError):
                     pass
                 lines.put(None)
-
-            def rest():
-                """What the tool writes after its closing line, until it ends; LATE_S at most."""
-                until = time.monotonic() + LATE_S
-                try:
-                    while (line := lines.get(timeout=max(0.01, until - time.monotonic()))) is not None:
-                        yield line
-                except queue.Empty:
-                    pass  # left_by ends it
 
             threading.Thread(target=read, daemon=True).start()
             try:
@@ -7550,11 +7444,6 @@ def make_handler(app: App):
                     if line is None:
                         break
                     events = tr.feed(line)
-                    if turn.who == GEMINI and tr.finished:
-                        events = tr.settled(events, rest(), lambda: left_by(run))
-                        if run.stopped or run.timed_out:  # Stop after the closing line, before it was shown
-                            tr.finished = False
-                            break
                     self._watch(name, turn, events)
                     for event in events:
                         turn.see(event)

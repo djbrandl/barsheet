@@ -31,7 +31,7 @@ ACTIONS = ("read_file", "write_file", "command", "escalate_admin", "read_url", "
 NO_RULE = ("unsandboxed", "custom")
 # the programs these lists were compared with (tests/test_gemini_tool.py), by the sha1 of agy.exe. The tool replaces itself without
 # asking; another one is held to the same and is named on the Health page
-CHECKED = {"09ca60282b3425955ff01d05eb949e01748e6ac5": "1.6.2"}
+CHECKED = {"09ca60282b3425955ff01d05eb949e01748e6ac5": "1.6.2", "a7cfc28d8608c8a289d1da82b29ae56e500aeaed": "1.6.4"}
 # Held for every session (`--settings`, never saved). `modelProvider` "gemini" would bill an API key in place of the plan's
 # login; a shared server would run on its own settings.
 PINNED = {"useG1Credits": False, "modelProvider": "", "sharedServer": "off", "agentMode": "", "allowNonWorkspaceAccess": False,
@@ -291,19 +291,19 @@ def new_build(program) -> str | None:
     if got is None or got[0] in CHECKED:
         return None
     more = sorted((got[1] or set()) - {*ACTIONS, *NO_RULE})
-    return ("Gemini's tool has updated itself to a version this desk was not checked with. It is still held to reading the files it is given: "
+    return ("Gemini's tool has updated itself to a version this desk was not checked with. It is still held to what barsheet gives it: "
             + ("which actions this version knows could not be read, so only the known ones are refused by name, and any other is "
                "refused for want of someone to ask." if got[1] is None else
                f"what is new in it is refused too ({', '.join(more)})." if more else "it knows no action that is not refused."))
 
 
-def denied(but: tuple = (), program=None) -> dict:
-    """The permissions that deny every action except those named; nothing is allowed ahead of time. program: the one that is
+def denied(but: tuple = (), program=None, allow: tuple = ()) -> dict:
+    """The permissions that deny every action except those named; nothing is allowed ahead of time but the rules in `allow`. program: the one that is
     started, whose own list is read, so that an action a later version brings is denied by name before anyone here knew of it."""
     if set(but) - set(ACTIONS):
         raise ValueError("no such action")
     more = sorted(((build(program) or ("", None))[1] or set()) - {*ACTIONS, *NO_RULE})
-    return {"allow": [], "ask": [], "deny": [f"{a}(*)" for a in (*ACTIONS, *more) if a not in but]}
+    return {"allow": list(allow), "ask": [], "deny": [f"{a}(*)" for a in (*ACTIONS, *more) if a not in but]}
 
 
 def arguments(session: dict) -> list[str]:

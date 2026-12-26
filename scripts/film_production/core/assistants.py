@@ -22,6 +22,7 @@ CLAUDE, GEMINI = "claude", "gemini"  # the two that are a program of their maker
 
 ASSISTANTS: dict[str, Assistant] = {a.id: a for a in (
     Assistant(CLAUDE, "Claude", "Claude, with your Claude plan", "Anthropic", PROGRAM),
+    Assistant(GEMINI, "Gemini", "Gemini, with your Google plan", "Google", PROGRAM),
     Assistant("openai", "GPT", "GPT, with an OpenAI key", "OpenAI", SERVICE, wire="responses", url="https://api.openai.com/v1",
               key_env="OPENAI_API_KEY", needs_key=True, key_page="https://platform.openai.com/api-keys", paid=True),
     Assistant("google", "Gemini", "Gemini, with a Google AI key", "Google", SERVICE, wire="chat",
@@ -39,13 +40,12 @@ ASSISTANTS: dict[str, Assistant] = {a.id: a for a in (
               paid=True),
     Assistant("other", "Your model server", "Another server that speaks like OpenAI's", "the server you name", SERVICE, wire="chat",
               moves=True, key_env="BARSHEET_MODEL_KEY", context=32768),
-    Assistant(GEMINI, "Gemini", "Gemini, with your Google plan (Ask and Check only)", "Google", PROGRAM, acts=False),
 )}
 CLAUDE_MODELS = ("fable", "opus", "sonnet", "haiku")  # Claude Code's own names for its newest of each kind
 MODEL_NAME = re.compile(r"[A-Za-z0-9][\w./:@+ -]{0,158}")
 LOCAL = Path(__file__).resolve().parents[3] / "barsheet.local.json"
 CONTEXTS = (4096, 2_000_000)
-FIELDS = ("model", "url", "context", "name")  # what the setting of a service can hold
+FIELDS = ("model", "url", "context", "name")  # what the setting of a service can hold; Gemini's own program: a model
 
 
 @dataclass(frozen=True)
@@ -73,7 +73,7 @@ def named(words) -> Choice | None:
         return Choice(ASSISTANTS[CLAUDE], words)
     who, colon, model = words.partition(":")
     a = ASSISTANTS.get(who)
-    if a is None or colon and (a.how == PROGRAM or not MODEL_NAME.fullmatch(model)):
+    if a is None or colon and (a.id == CLAUDE or not MODEL_NAME.fullmatch(model)):
         return None
     return Choice(a, model)
 
@@ -126,7 +126,7 @@ def url_of(a: Assistant) -> str:
 
 
 def model_of(c: Choice) -> str:
-    return c.model or (setting(c.id).get("model", "") if c.assistant.how == SERVICE else "")
+    return c.model or ("" if c.id == CLAUDE else setting(c.id).get("model", ""))
 
 
 def goes_to(c: Choice) -> str | None:
@@ -192,8 +192,6 @@ def set_default(words: str) -> None:
     """Who answers when nothing else is named; "": back to the first that is set up."""
     if words and named(words) is None:
         raise ValueError("That is no assistant barsheet knows.")
-    if words and not named(words).assistant.acts:
-        raise ValueError(f"{named(words).assistant.name} here only answers, so it cannot be the one that does the work.")
 
     def change(now: dict) -> None:
         now.pop("assistant", None)
@@ -203,9 +201,10 @@ def set_default(words: str) -> None:
 
 
 def set_up(who: str, given: dict) -> None:
-    """Fields of one service's setting; "" or None takes one away. ValueError with the sentence for the page."""
+    """Fields of one assistant's setting; "" or None takes one away: a service's, or the model of a maker's program. ValueError with the
+    sentence for the page."""
     a = ASSISTANTS.get(who)
-    if a is None or a.how != SERVICE or set(given) - set(FIELDS):
+    if a is None or a.id == CLAUDE or set(given) - set(FIELDS if a.how == SERVICE else ("model",)):
         raise ValueError("That is no setting barsheet knows.")
     kept = {k: v.strip() if isinstance(v, str) else v for k, v in given.items()}
     if kept.get("url") and not a.moves:

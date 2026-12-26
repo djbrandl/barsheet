@@ -131,8 +131,7 @@ export const api = {
   sessions: (p) => request("GET", pUrl(p, "/sessions")),
   /** The last world consistency read, and what the next one would send. */
   consistency: (p) => request("GET", pUrl(p, "/consistency")),
-  /** By name, what a Gemini turn asked now would be given. `p` null: the platform's conversation. */
-  geminiSends: (p, q) => request("GET", `${p === null ? "/api/platform/gemini-sends" : pUrl(p, "/gemini-sends")}?${new URLSearchParams(q)}`),
+
   runPrepare: (p, body) => request("POST", pUrl(p, "/run/prepare"), body),
   /** What a paid take of a job would send, read offline: {job, route, uploads, upload_count, upload_bytes, sends, gate, notices}. */
   checkFacts: (p, job) => request("GET", pUrl(p, "/takes/check-facts?" + query({ job }))),

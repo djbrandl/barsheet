@@ -5,7 +5,7 @@
 import { act, byAi } from "../icons.js";
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, spinner, errorText, toast } from "../ui.js";
-import { UNPROVEN, GEMINI, checks, whyNot, whoOf, assistantOf, costWords, destination } from "../models.js";
+import { checks, whyNot, whoOf, costWords, destination } from "../models.js";
 
 const POLL_MS = 1500;
 const ENDED = { stopped: "was stopped", timeout: "ran out of time", error: "ended with an error" };
@@ -69,7 +69,6 @@ export function consistencyBody(ctx) {
   }
 
   function draw(d) {
-    const gemini = (ctx().health && ctx().health.gemini) || {};
     const reader = checks();
     const to = destination(reader);
     const why = whyNot(reader) ? whyNot(reader) : !d.ready ? "No film of this world has a script that can be read yet." : "";
@@ -86,7 +85,6 @@ export function consistencyBody(ctx) {
     clear(el);
     add(el,
       h("p", { class: "small muted wd-note" }, `${whoOf(reader)} reads every script, the cast list, the places, the locks and the backgrounds in one pass, words only. Time: ${d.time}. ${costWords(reader)}`),
-      assistantOf(reader).id === GEMINI && !gemini.proven ? h("p", { class: "small warn wd-note" }, UNPROVEN) : null,
       h("div", { class: "row wrap" }, press,
         d.running ? h("span", { class: "small muted" }, spinner(), " Reading. The conversation shows it, with Stop.") : why ? h("span", { class: "small muted" }, why) : null),
       problem,

@@ -4,7 +4,7 @@
 import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, clear, button, field, modal, errorText, toast, confirmDialog, spinner } from "./ui.js";
-import { thisPc, assistants, assistantOf, choices, modelName, whyNot } from "./models.js";
+import { GEMINI, thisPc, assistants, choices, modelName, whyNot } from "./models.js";
 
 const tokens = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)} million` : n.toLocaleString("en-US"));
 
@@ -18,7 +18,7 @@ function modelWords(m) {
 export function whoAnswers(changed) {
   const set = thisPc().default;
   const problem = h("p", { class: "small red", attrs: { role: "alert" } });
-  const can = choices(set).filter((m) => m && assistantOf(m).acts);
+  const can = choices(set).filter((m) => m);
   if (!can.includes(thisPc().answers)) can.unshift(thisPc().answers);
   const pick = h("select", { class: "select", attrs: { "aria-label": "Who answers" } },
     h("option", { value: "" }, "The first that is set up"),
@@ -46,13 +46,15 @@ export function whoAnswers(changed) {
 
 function row(a, changed) {
   const service = a.how === "service";
+  const opens = service || (a.id === GEMINI && !a.why); // a program that is not here is set up outside the desk
   return h("li", { class: "wa-row" },
     h("div", { class: "wa-who" }, h("b", {}, a.title), a.model ? h("span", { class: "small muted" }, a.model) : null),
     h("div", { class: "small wa-state" }, a.why ? h("span", { class: "muted" }, service ? "Not set up" : a.why) : h("span", {}, "Ready"), h("div", { class: "muted" }, a.cost)),
-    service ? button(act("settings", a.why ? "Set up" : "Change"), { small: true, onClick: () => setUp(a, changed) }) : h("span", {}));
+    opens ? button(act("settings", a.why ? "Set up" : "Change"), { small: true, onClick: () => setUp(a, changed) }) : h("span", {}));
 }
 
 function setUp(a, changed) {
+  const service = a.how === "service";
   const problem = h("p", { class: "small red", attrs: { role: "alert" } });
   const key = h("input", { class: "input", type: "password", autocomplete: "off", placeholder: a.key ? "One is in place. Type another to replace it" : "", dataset: { asks: "" } });
   const url = h("input", { class: "input", type: "text", placeholder: a.url || "http://127.0.0.1:8080/v1" });
@@ -135,7 +137,7 @@ function setUp(a, changed) {
       a.needs_key || a.moves ? field(a.needs_key ? "Key" : "Key, if it asks for one", key, h("span", {}, "Kept in a file of its own on this PC, never in a world or a backup. ",
         a.key_page ? h("a", { href: a.key_page, target: "_blank", rel: "noopener noreferrer" }, "Get a key") : null)) : null,
       h("div", {}, button(act("refresh", "Find its models"), { small: true, onClick: connect })),
-      field("Model", model), list, said,
+      field("Model", model, service ? "" : "Left empty: the one the program itself is set to."), list, said,
       a.context ? field("Room to work in, in tokens", room, a.id === "other" ? "As much as the server was started with." : "More holds a longer talk and more of the script, and takes more memory of the graphics card.") : null,
       problem),
     foot: [a.key ? button(act("remove", "Remove the key"), { kind: "ghost small", onClick: forget }) : null],
