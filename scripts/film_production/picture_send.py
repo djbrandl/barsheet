@@ -198,7 +198,8 @@ def bring(L, entry: dict, m, r: store.PaidRequest, url: str, rq, t0: float) -> t
     return register(L, rid, out, made, choose, cost)
 
 
-def run(argv=None) -> int:
+def run(argv=None, sent: list | None = None) -> int:
+    """sent: what a longer run has had made on the plan (picture_model.Made), this one's added."""
     ap = argparse.ArgumentParser(prog="picture_send.py", description="Make one wanted picture with a model that is not on this PC.",
                                  allow_abbrev=False)  # --g must never mean --go
     ap.add_argument("project", help="the project folder")
@@ -264,14 +265,14 @@ def run(argv=None) -> int:
         return EXIT_REFUSED
     try:
         if plan:
-            return go_plan(L, a, entry, m, x, files, n, choose)
+            return go_plan(L, a, entry, m, x, files, n, choose, [] if sent is None else sent)
         return go(L, a, entry, m, provider, folder, x, files, waiting, n, choose)
     finally:
         if a.stop_file:
             a.stop_file.unlink(missing_ok=True)
 
 
-def go_plan(L, a, entry: dict, m, x: dict, files: list, n: int, choose: bool) -> int:
+def go_plan(L, a, entry: dict, m, x: dict, files: list, n: int, choose: bool, sent: list) -> int:
     """The same on a plan: each is asked for by itself, and one that does not come is made again by another press."""
     made, code, why, line, warns, rid = 0, EXIT_OK, None, "", [], entry["id"]
     try:
@@ -280,6 +281,7 @@ def go_plan(L, a, entry: dict, m, x: dict, files: list, n: int, choose: bool) ->
                 raise Stop(EXIT_STOPPED, "You stopped it before the next one was asked for")
             t0 = time.monotonic()
             got = m.make(a.tool, x["prompt"], files, m.aspect_of(x["aspect"]))
+            sent.append(got)
             out, size = land(L, rid, m.route, i + 1, choose, lambda part: part.write_bytes(got.data), "make it again")
             style = pictures.style_mark(fp, L.data, entry)
             done, line = register(L, rid, out, {
@@ -354,13 +356,13 @@ def closing(entry: dict, choose: bool, made: int, n: int, line: str, why: str | 
     return code
 
 
-def main(argv=None) -> int:
+def main(argv=None, sent: list | None = None) -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, ValueError):
         pass
     try:
-        return run(argv)
+        return run(argv, sent)
     except fp.UserError as e:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_INPUT

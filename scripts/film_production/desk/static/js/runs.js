@@ -39,12 +39,12 @@ const KIND = {
   },
   still: {
     title: "Make this picture",
-    prepare: (p, it) => api.stillPrepare(p, { id: it.item, mark: it.mark, ...(it.n ? { n: it.n } : {}), ...(it.like ? { like: it.like } : {}) }),
+    prepare: (p, it) => api.stillPrepare(p, { id: it.item, mark: it.mark, ...(it.n ? { n: it.n } : {}), ...(it.like ? { like: it.like } : {}), ...(it.film ? { film: it.film } : {}) }),
     start: (p, q) => api.stillStart(p, { quote: q.quote, confirm: q.entry }),
-    go: (q) => (!q.paid ? "Make the picture" : q.bring ? "Bring it in, for nothing" : `Make ${q.n > 1 ? `${q.n} pictures` : "the picture"}: ${cents(q.usd)}`),
+    go: (q) => (q.list ? `Make ${q.n === 1 ? "it" : `all ${q.n}`}` : !q.paid ? "Make the picture" : q.bring ? "Bring it in, for nothing" : `Make ${q.n > 1 ? `${q.n} pictures` : "the picture"}: ${cents(q.usd)}`),
     stop: (p, it) => api.stillStop(p, { id: it.item }),
     mine: (run, it) => run.key === `library:${it.item}`,
-    link: (p, it, model) => [itemHref(p, `library:${it.item}`, model), "Open the picture"],
+    link: (p, it, model) => (it.item === "all" ? [null] : [itemHref(p, `library:${it.item}`, model), "Open the picture"]),
   },
 };
 
@@ -145,6 +145,12 @@ export function checkRows(rows) {
     all.map((x) => h("div", { class: "muted" }, `${x.label}: ${x.says.slice(0, 1).toLowerCase()}${x.says.slice(1)}`)));
 }
 
+/** The pictures a list leaves out, each with why; those for other films together, last. */
+export function leftWords(left) {
+  const other = arr(left).filter((x) => x.kind === "film").length;
+  return [...arr(left).filter((x) => x.kind !== "film").map((x) => `${x.label}: ${x.why}`), other ? `${other} for other films` : null].filter(Boolean);
+}
+
 function quoteView(kind, q) {
   const facts = quoteFacts;
   const writes = typeof q.writes === "string" ? q.writes : many(q.writes).join("; ");
@@ -165,6 +171,17 @@ function quoteView(kind, q) {
         ...tail,
       ]),
       toolLines([...detail, ...arr(q.lines).map(String)]),
+    ];
+  }
+  if (kind === "still" && q.list) {
+    return [
+      facts([
+        ["Pictures", [q.changed ? h("div", { class: "warn" }, "What is wanted changed since the page was read. This is the list now.") : null, listOr(q.list.map((x) => `${x.label}, ${x.maker}`), "none")]],
+        ["Cost", "none: they are made on this PC and on your Google plan"],
+        timeRow(q.time),
+        many(q.problems).length ? tail[1] : null,
+        arr(q.left).length ? ["Not part of it", listOr(leftWords(q.left), "")] : null,
+      ]),
     ];
   }
   if (kind === "still" && q.maker) {
@@ -282,6 +299,7 @@ export function runPanel(ctx, it) {
       add(body,
         S.earlier ? h("div", { class: "small muted" }, `The last ${RUN_WORDS[it.kind]} here${r.ended ? `, ended ${fmt.datetime(r.ended)}` : ""}:`) : null,
         h("div", { class: `rn-end ${endLook(r.state)}`, attrs: { role: "status" } }, r.outcome || r.state),
+        arr(r.left).length ? h("div", { class: "small" }, "Not made:", listOr(leftWords(r.left), "")) : null,
         href && (it.kind !== "still" || r.state === "done") ? h("div", {}, h("a", { class: "btn small", href }, words)) : null, // no picture, nothing to open
         toolLines(own));
     }
@@ -344,7 +362,7 @@ export function runPanel(ctx, it) {
   }
 
   function stopButton() {
-    const b = button(act("stop", S.stopping ? "Stopping..." : "Stop"), { small: true, title: S.run && S.run.away ? "Asks for no more pictures. The one that was asked for is waited for" : "Takes this render out of ComfyUI; anything else there goes on", onClick: halt });
+    const b = button(act("stop", S.stopping ? "Stopping..." : "Stop"), { small: true, title: it.item === "all" ? "Nothing more is made after this. What is made stays" : S.run && S.run.away ? "Asks for no more pictures. The one that was asked for is waited for" : "Takes this render out of ComfyUI; anything else there goes on", onClick: halt });
     b.dataset.rn = "stop";
     if (S.stopping) b.setAttribute("aria-disabled", "true");
     return b;

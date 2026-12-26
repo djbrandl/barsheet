@@ -166,6 +166,7 @@ REVIEW_END = {  # review_run.py's exit meanings, one sentence each
 }
 # The local still (still_run.py: one wanted picture on ComfyUI): the render slot, as the local H3 render.
 STILL_IN_PANEL = "a picture cannot be made from a conversation: the director starts it on the desk"
+ALL = "all"  # in place of a library entry: every picture that is wanted
 ONE_PRESS_S = 300  # what is known to take longer, all its pictures together, is quoted first (one_press)
 STILL_END = {  # still_run.py's exit meanings, one sentence each
     "done": "The picture is made and in the library.",
@@ -983,9 +984,9 @@ class RunManager:
             log.exception("local start %s failed", project)
             raise RunError(500, START_FAILED)
 
-    def still_prepare(self, project: str, entry, mark=None, n=None, like=None) -> dict:
+    def still_prepare(self, project: str, entry, mark=None, n=None, like=None, film=None) -> dict:
         try:
-            return self._still_prepare(project, entry, mark, n, like)
+            return self._still_prepare(project, entry, mark, n, like, film)
         except RunError:
             raise
         except Exception:
@@ -1136,11 +1137,25 @@ class RunManager:
         guide = f", {gnum(float(v['guide']))} s of guide clip" if v.get("guide") else ""
         return f"{gnum(float(v['seconds']))} s at {v['res']}{guide}, {v.get('route')}"
 
-    def _keep_each(self, run: dict, took: list[float]) -> None:
+    @staticmethod
+    def _list_times(rows: list[str], kinds: dict) -> list[tuple]:
+        """[(seconds, size, runner, item)] of a list's pictures: each `took` belongs to the `making` before it."""
+        out, now = [], None
+        for x in rows:
+            if x.startswith("making: {"):
+                now = json.loads(x[len("making: "):])
+            elif now and (t := re.fullmatch(r"took: (\d{1,6}(?:\.\d+)?) s", x)):
+                out.append((float(t[1]), now["size"], kinds[now["how"]], f"library:{now['id']}"))
+                now = None
+        return out
+
+    def _keep_each(self, run: dict, took: list) -> None:
         """The time of each picture of a run that made several: the next press is told what one takes."""
         m = run["_m"]
         for i, s in enumerate(took, 1):
-            if isinstance(m.get("size"), str):
+            if isinstance(s, tuple):
+                run_times.add(run["_pdir"], "still", s[2], f"{m['run_id']}/{i}", s[1], s[0], s[3])
+            elif isinstance(m.get("size"), str):
                 run_times.add(run["_pdir"], "still", m["runner"], f"{m['run_id']}/{i}", m["size"], s, m.get("key"))
 
     def _keep_time(self, run: dict) -> None:
@@ -2443,10 +2458,13 @@ class RunManager:
                     str(q["dir"]), *self._local_args(), f"--stop-file={stop_path(pdir, m)}", "--go"])
         return {"ok": True, "run": self._locked_snapshot(run)}
 
-    def _still_prepare(self, project: str, entry, mark, many=None, like=None) -> dict:
-        """mark: what the page showed (pictures.mark). One press is enough only for that; anything else is shown first."""
+    def _still_prepare(self, project: str, entry, mark, many=None, like=None, film=None) -> dict:
+        """mark: what the page showed (pictures.mark). One press is enough only for that; anything else is shown first. entry ALL: every
+        picture that is wanted (of `film`), as one run."""
         pdir = self._gate_tool(project, STILL_IN_PANEL)
-        if not isinstance(entry, str) or not re.fullmatch(r"r\d{1,9}", entry):
+        if entry == ALL and many is None and like is None and (film is None or isinstance(film, str) and re.fullmatch(r"f\d{1,6}", film)):
+            pass
+        elif not isinstance(entry, str) or not re.fullmatch(r"r\d{1,9}", entry):
             raise RunError(409, "that is not a library entry")
         if many is not None and (not _int(many) or not 1 <= many <= fp.pictures.MOST):
             raise RunError(400, f"one press makes 1 to {fp.pictures.MOST} pictures")
@@ -2458,6 +2476,8 @@ class RunManager:
             self._reconcile()
             self._refuse_if_busy()
         rev = sha1(pdir / fp.LEDGER)
+        if entry == ALL:
+            return self._all_prepare(pdir, mark, film, rev)
         x = next((x for x in fp.library_of(self._ledger(pdir).data) if x.get("id") == entry), None)
         if x and stills.away(x.get("route")):
             return self._sent_prepare(pdir, entry, x["route"], mark, many, like, rev)
@@ -2471,10 +2491,7 @@ class RunManager:
         if problems:
             raise RunError(409, problems[0], problems[1:])
         facts = json.loads(next(x for x in text.split("\n") if x.startswith("facts: "))[len("facts: "):])
-        s = facts["settings"]
-        n = len(s["loras"])
-        size = f"{s['size']}, {s['steps']} steps, {s['build']}" + (f", {n} LoRA{'s' if n > 1 else ''}" if n else "")
-        size += (", an edit of a picture" if facts["edit"] else "") + (", repainting a picture" if facts["start"] else "")
+        size = fp.looks.sized(facts["settings"], bool(facts["edit"]), bool(facts["start"]))
         canvas = comfy_canvas.read(comfy_canvas.address(self))
         warns = canvas["lines"] if canvas["reachable"] else ["ComfyUI does not answer. Start it, then make the picture."]
         took = run_times.longest(self.times(), "still", self.still_kind(), size)
@@ -2495,7 +2512,8 @@ class RunManager:
         and what is sent are shown first, and Start is the go for them. One on a plan is, as one on this PC."""
         if like is not None:
             raise RunError(409, "A variation of a picture is made on this PC only.")
-        plan = stills.away(route).how == stills.PLAN
+        model = stills.away(route)
+        plan = model.how == stills.PLAN
         script = "picture_send.py" if plan else self.picture_runner or "picture_send.py"
         kind = self.reviewer_kind() if plan else self.sent_kind()  # a plan's program is the reviewer's
         args = [str(pdir), entry, *([f"--n={many}"] if many else []), *([f"--tool={self.reviewer_tool}"] if plan and self.reviewer_tool else [])]
@@ -2509,7 +2527,7 @@ class RunManager:
         if not plan and kind == "none":
             raise RunError(409, "This desk is set up to make nothing that costs money.")
         facts = json.loads(next(x for x in text.split("\n") if x.startswith("facts: "))[len("facts: "):])
-        size = f"{facts['maker']}, {facts['size']}, {len(facts['references'])} pictures sent"
+        size = model.sized(facts["size"], len(facts["references"]))
         q = {"id": secrets.token_urlsafe(24), "entry": entry, "rev": rev, "size": size, "script": script, "kind": kind, "paid": facts["paid"], "n": facts["n"] if facts["choose"] else None,
              "args": [*args, f"--sends={facts['sends']}"], "expires": time.monotonic() + LOCAL_QUOTE_S}
         if not facts["open"] or facts["bring"]:
@@ -2519,6 +2537,44 @@ class RunManager:
         return {"quote": q["id"], "expires_s": LOCAL_QUOTE_S, "entry": entry, **facts, **writes_fields(pdir, text, "picture"), "problems": [],
                 "changed": mark is not None and mark != facts["mark"], "one_press": plan and one_press(mark == facts["mark"], [], took and took * facts["n"]),
                 "time": self.time_said("still", size, kind)}
+
+    def _all_prepare(self, pdir: Path, mark, film, rev) -> dict:
+        """The same for everything that is wanted and costs nothing (wanted_run.py)."""
+        args = [str(pdir), *([f"--film={film}"] if film else []), *([f"--comfy={self.comfy}"] if self.comfy else []),
+                *([f"--tool={self.reviewer_tool}"] if self.reviewer_tool else [])]
+        code, text = self._dry("wanted_run.py", args)
+        clean = Cleaner(pdir).text(text)
+        if code != 0:
+            raise RunError(409, self._refusal(clean))
+        problems = [x.strip()[len("blocked: "):] for x in clean if x.startswith("  blocked: ")]
+        if problems:
+            raise RunError(409, problems[0])
+        facts = json.loads(next(x for x in text.split("\n") if x.startswith("facts: "))[len("facts: "):])
+        kinds, canvas, warns = {stills.LOCAL: self.still_kind(), stills.PLAN: self.reviewer_kind()}, None, []
+        here = sum(x["how"] == stills.LOCAL for x in facts["make"])
+        if here:
+            canvas = comfy_canvas.read(comfy_canvas.address(self))
+            warns = canvas["lines"] if canvas["reachable"] else [
+                f"ComfyUI does not answer. Start it first, or {'the picture' if here == 1 else f'the {here} pictures'} of this PC will be left out."]
+        q = {"id": secrets.token_urlsafe(24), "entry": ALL, "rev": rev, "size": None, "script": "wanted_run.py", "kind": self.still_kind(), "paid": False,
+             "n": facts["n"], "kinds": kinds, "args": [*args, f"--mark={facts['mark']}"], "expires": time.monotonic() + LOCAL_QUOTE_S,
+             **({"canvas": canvas["id"], "unread": canvas["holds"] is None} if canvas and canvas["reachable"] else {})}
+        with self._guard:
+            self._still_quotes[pdir.name] = q
+        took, said = self.list_time(facts["make"])
+        return {"quote": q["id"], "expires_s": LOCAL_QUOTE_S, "entry": ALL, "list": facts["make"], "left": facts["left"], "n": facts["n"], "mark": facts["mark"],
+                "paid": False, **writes_fields(pdir, text, "pictures"), "problems": warns, "changed": mark is not None and mark != facts["mark"],
+                "one_press": took is not None and one_press(mark == facts["mark"], warns, took), "time": said}
+
+    def list_time(self, make: list[dict]) -> tuple[float | None, str]:
+        """(seconds of a whole list, by the longest past run like each; None when one of them has none), and that in words."""
+        rows, kinds = self.times(), {stills.LOCAL: self.still_kind(), stills.PLAN: self.reviewer_kind()}
+        took = [run_times.longest(rows, "still", kinds[x["how"]], x["size"]) for x in make]
+        known = [t for t in took if t is not None]
+        if not known:
+            return None, run_times.NONE
+        words = f"at most {run_times.words(sum(known))}, by past runs"
+        return (sum(known), words) if len(known) == len(took) else (None, f"{words}, for {len(known)} of them; none like the other {len(took) - len(known)} yet")
 
     def still_not_made(self, project: str, entry, take) -> dict:
         """The director looked at the provider's page: this picture was not made. Its request is closed, and another can be asked for."""
@@ -2538,17 +2594,18 @@ class RunManager:
     def _still_start(self, project: str, quote, confirm) -> dict:
         pdir = self._gate_tool(project, STILL_IN_PANEL)
         key, gone = pdir.name, "that is not a live quote for a picture: prepare it again"
-        sent = "script" in self._tool_quote(self._still_quotes, key, quote, gone)
-        canvas = None if sent else comfy_canvas.read(comfy_canvas.address(self))  # asked again: a quote holds for ten minutes
+        first = self._tool_quote(self._still_quotes, key, quote, gone)
+        sent, here = "script" in first, "canvas" in first
+        canvas = None if not here else comfy_canvas.read(comfy_canvas.address(self))  # asked again: a quote holds for ten minutes
         with self._op:
             q = self._tool_quote(self._still_quotes, key, quote, gone)
             if not isinstance(confirm, str) or confirm != q["entry"]:
-                raise RunError(400, f"confirm with the library entry, {q['entry']}")
+                raise RunError(400, f"confirm with what was prepared, {q['entry']}")
             if sha1(pdir / fp.LEDGER) != q["rev"]:
                 with self._guard:
                     self._still_quotes.pop(key, None)
                 raise RunError(409, "the project changed since this was prepared: prepare the picture again")
-            lost = None if sent else comfy_canvas.lost(canvas, q["canvas"], q["unread"], "picture")
+            lost = None if not here else comfy_canvas.lost(canvas, q["canvas"], q["unread"], "picture")
             if lost:
                 with self._guard:
                     self._still_quotes.pop(key, None)
@@ -2560,7 +2617,9 @@ class RunManager:
                 m = self._tool_marker(pdir, "still", key=f"library:{q['entry']}", size=q["size"], n=q["n"],
                                       runner=q["kind"] if sent else None)
                 if sent:
-                    m["away"], m["paid"] = True, q["paid"]
+                    m["away"], m["paid"] = q["entry"] != ALL, q["paid"]
+                    if q["entry"] == ALL:
+                        m["kinds"] = q["kinds"]
                 self._reserve(pdir, m)  # the render slot: one GPU, and one thing that is paid for at a time
                 run = self._launch_tool(pdir, m, q["script"] if sent else "still_run.py", [
                     *q["args"], f"--rev={q['rev']}", f"--stop-file={stop_path(pdir, m)}", "--go"])
@@ -3115,7 +3174,11 @@ class RunManager:
         if run["kind"] == "still" and end and not fault:
             ended["outcome"] = f"{end[0].upper()}{end[1:]}."
         took = None
-        if run["kind"] == "still" and run["_m"].get("n"):
+        if run["kind"] == "still" and run["_m"].get("kinds"):
+            rows = [x.strip() for x in text.split("\n")]
+            took = self._list_times(rows, run["_m"]["kinds"])
+            ended["left"] = [json.loads(x[len("left: "):]) for x in rows if x.startswith("left: {")]
+        elif run["kind"] == "still" and run["_m"].get("n"):
             took = [float(t[1]) for x in clean if (t := re.fullmatch(r"took: (\d{1,6}(?:\.\d+)?) s", x))]
         self._end(run, ended, free, took)
 

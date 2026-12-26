@@ -276,7 +276,7 @@ function running(L) {
   if (!r) return null;
   if (r.kind === "review") return `Gemini is reading ${r.key ? inWords(r.key) : "something"}.`;
   if (r.kind === "voice") return `The lines of ${r.scene ? titleOf(`scene:${r.scene}`) : "a scene"} are being spoken.`;
-  if (r.kind === "still") return "A picture is being made on this PC.";
+  if (r.kind === "still") return "A picture is being made.";
   return `${r.job ? cap(inWords(`job:${r.job}`)) : "A run"} is making a take${r.kind === "local" ? " on this PC" : ""}.`;
 }
 

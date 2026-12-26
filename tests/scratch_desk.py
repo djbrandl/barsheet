@@ -186,7 +186,11 @@ def main() -> int:
     os.environ["FAKE_FP"] = str(tr.FP_PY)  # the stand-in Claude redrafts with it
     fake_claude = tfd.touch(tools / "fake_claude.py", NAMED_CLAUDE)
     stub = tfd.touch(tools / "stub_h3_render.py", SLOW + H3_STUB)
-    agy = tfd.touch(tools / "agy_stub.py", SLOW + FAKE_GEMINI)
+    from test_plan_picture import AGY as PAINTER
+    painter = tfd.touch(tools / "painter_stub.py", PAINTER)
+    agy = tfd.touch(tools / "agy_stub.py", SLOW + "import runpy, sys\nif 'painter' in sys.argv:\n"
+                    f"    runpy.run_path({str(painter)!r}, run_name='__main__')\n    sys.exit(0)\n" + FAKE_GEMINI)
+    os.environ["STUB_LOG"] = str(root / "asked.jsonl")
     os.environ["FILM_FFPROBE"] = str(tfd.touch(tools / "ffprobe_stub.py", FFPROBE))
     os.environ["FILM_FFMPEG"] = str(tfd.touch(tools / "ffmpeg_stub.py", FFMPEG))
     os.environ["USERPROFILE"] = os.environ["HOME"] = str(root / "home")  # the real tool's settings are not read here

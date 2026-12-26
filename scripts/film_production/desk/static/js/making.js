@@ -8,7 +8,7 @@ import { api } from "./api.js";
 import { h, add, clear, button, moreMenu, toast, mediaThumb, openFile, errorText } from "./ui.js";
 import { runOp, fieldForm } from "./form.js";
 import { formDialog, makersOf, makerOf, firstMaker, worldMaker, routeWords } from "./forms.js";
-import { cents, openRun, reviewItem } from "./runs.js";
+import { cents, openRun, reviewItem, leftWords } from "./runs.js";
 import { toastUndo } from "./activity.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -55,6 +55,30 @@ export const start = (ctx, id, label, mark, more = {}) => openRun(ctx, { kind: "
     else toastUndo(ctx, run.outcome, { item: `library:${id}`, label });
     ctx.refreshAll().catch(() => {});
   } });
+
+/**
+ * All that is wanted, as one press: the bar's entry for what costs nothing, or null with fewer than two of them. `all`: the assets
+ * read's make_all.
+ */
+export function makeAll(ctx, all, film) {
+  const n = arr(all && all.make).length;
+  if (n < 2) return null;
+  return { label: `Make all ${n}`, title: "One after another: this PC's first, then those on your Google plan. No charge. A stop keeps what is made.",
+    onClick: () => openRun(ctx, { kind: "still", item: "all", press: true, mark: all.mark, film, title: `Make ${n} pictures`,
+      told: (run) => { toast(run.outcome, "ok"); ctx.refreshAll().catch(() => {}); }, closed: () => ctx.refreshAll().catch(() => {}) }) };
+}
+
+/** What that press makes and what it leaves out, each with why, under the pictures that are not made yet. */
+export function allFacts(all, href) {
+  const [make, left] = [arr(all && all.make), arr(all && all.left)];
+  const at = (x) => href("assets", x.item.replace(/^location:/, "place:"));
+  const list = (rows, words) => h("ul", { class: "lib-plain small" }, rows.map((x) => h("li", {}, h("a", { href: at(x) }, x.label), words(x))));
+  const near = left.filter((x) => x.kind !== "film");
+  const fold = (words, ...inner) => h("details", {}, h("summary", { class: "small" }, words), inner);
+  return [make.length > 1 ? fold(`${make.length} can be made in one press: ${all.time}`, list(make, (x) => `, ${x.maker}`)) : null,
+    left.length && make.length > 1 ? fold(`${left.length} ${left.length === 1 ? "is" : "are"} not part of it`, near.length ? list(near, (x) => `: ${x.why}`) : null,
+      left.length > near.length ? h("p", { class: "small muted" }, leftWords(left).pop()) : null) : null];
+}
 
 /** What a run's panel does when it is closed: go to the entry it was for, unless the director went elsewhere meanwhile. */
 function thenTo(ctx, to) {

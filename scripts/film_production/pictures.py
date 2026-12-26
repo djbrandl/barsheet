@@ -561,7 +561,7 @@ def view(fp, L, entry, file_of) -> dict:
         out["mark"] = page_mark(fp, L, entry)
         if stills.away(entry.get("route")):
             x = sending(fp, L, ready(fp, data, entry))
-            out["sending"] = {"about": stills.of(entry["route"]).how == stills.PLAN, 
+            out["sending"] = {"about": stills.of(entry["route"]).how == stills.PLAN,
                               **{k: x[k] for k in ("size", "aspect", "width", "height", "usd")}, "own": entry.get("sent_as") or {},
                               "references": [y["what"] for y in x["references"]], "blocked": sending_blocked(fp, L, entry, x) if x["prompt"] else []}
         if out["by_hand_only"] or out["how"] == stills.HAND:

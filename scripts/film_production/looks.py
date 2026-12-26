@@ -481,6 +481,13 @@ def facts(recipe: dict) -> dict:
             "loras": [{"name": file_name(x.get("path")), "strength": x.get("strength")} for x in loras_on(recipe)]}
 
 
+def sized(settings: dict, edit: bool = False, start: bool = False) -> str:
+    """What of a picture's settings (facts) decides how long it takes, in words: runs with the same words are compared."""
+    n = len(settings["loras"])
+    return (f"{settings['size']}, {settings['steps']} steps, {settings['build']}" + (f", {n} LoRA{'s' if n > 1 else ''}" if n else "")
+            + (", an edit of a picture" if edit else "") + (", repainting a picture" if start else ""))
+
+
 def negative_of(recipe: dict) -> str:
     text = as_dict(recipe.get("prompts")).get("negative")
     return text if isinstance(text, str) else ""

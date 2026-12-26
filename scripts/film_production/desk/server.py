@@ -298,6 +298,7 @@ import compare  # noqa: E402  (pure)
 import assumed  # noqa: E402  (pure)
 import arrivals  # noqa: E402  (pure)
 from film_production import cut_reel  # noqa: E402  (reads a loaded ledger)
+from film_production import wanted_list  # noqa: E402  (reads a loaded ledger)
 import finder  # noqa: E402  (reads a loaded ledger)
 import genesis  # noqa: E402  (reads a loaded ledger)
 import redraft  # noqa: E402  (reads a loaded ledger)
@@ -4560,7 +4561,10 @@ class App:
                                "current": self.version_view(name, base, cur) if cur else None}
             guides.append({"scene": sc["id"], "name": sc.get("name"), "film": sc.get("film"), "track": tr,
                            "rungs": rungs})
-        return {"film": film["id"] if film else None, "counts": fp.asset_counts(data), "cast": cast,
+        listed = wanted_list.rows(fp, L, film["id"] if film else None)
+        all_ = {"make": [{k: x[k] for k in ("item", "label", "maker")} for x in listed["make"]], "left": listed["left"], "mark": wanted_list.mark(listed),
+                "time": self.paid.list_time(listed["make"])[1]}
+        return {"film": film["id"] if film else None, "counts": fp.asset_counts(data), "cast": cast, "make_all": all_,
                 "places": places, "locks": locks, "library": library, "voices": voices,
                 "looks": [self.look_row(data, k) for k in data.get("looks") or []],
                 "look_use": {"world": data.get("look"), "films": [
@@ -4834,7 +4838,7 @@ class App:
         return self.paid.own_bring(name, body.get("job"), file, usd, move=Path(file).parent == base / "refs" / "_inbox")
 
     def still_prepare(self, name: str, body: dict) -> dict:
-        return self.paid.still_prepare(name, body.get("id"), body.get("mark"), body.get("n"), body.get("like"))
+        return self.paid.still_prepare(name, body.get("id"), body.get("mark"), body.get("n"), body.get("like"), body.get("film"))
 
     def still_start(self, name: str, body: dict) -> dict:
         return self.paid.still_start(name, body.get("quote"), body.get("confirm"))

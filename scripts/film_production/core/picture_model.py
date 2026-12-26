@@ -58,6 +58,10 @@ class AwayPicture(PictureModel):
     def size_said(self, size: str) -> str:
         return size
 
+    def sized(self, size: str, pictures: int) -> str:
+        """A picture in words, as the times of past runs are kept: those that sent as many compare."""
+        return f"{self.name}, {size}, {pictures} pictures sent"
+
     def price(self, size: str, pictures: int) -> float:
         """Dollars of one picture made with so many reference pictures."""
         return 0.0

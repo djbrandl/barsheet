@@ -314,7 +314,8 @@ def gone_picture(L, x: dict | None) -> list[str]:
     return [f"The picture it starts from, {x['path']}, is not there any more."] if x and not fp.abs_path(L, x["path"]).is_file() else []
 
 
-def run(argv=None) -> int:
+def run(argv=None, sent: list | None = None) -> int:
+    """sent: ComfyUI's ids of the jobs a longer run has queued, this one's added; that run then takes the stop file away itself."""
     ap = argparse.ArgumentParser(prog="still_run.py", description="Make one wanted picture on the local ComfyUI.",
                                  allow_abbrev=False)  # --g must never mean --go
     ap.add_argument("project", help="the project folder")
@@ -380,9 +381,9 @@ def run(argv=None) -> int:
 
     if not choose:
         try:
-            state, why, line = one(L, a, entry, recipe, look, prompt, edit, start, None, [])
+            state, why, line = one(L, a, entry, recipe, look, prompt, edit, start, None, [] if sent is None else sent)
         finally:
-            if a.stop_file:
+            if a.stop_file and sent is None:
                 a.stop_file.unlink(missing_ok=True)
         if state:
             print(f"{state}: {why}.")
@@ -467,13 +468,13 @@ def one(L, a, entry: dict, recipe: dict, look: dict, prompt: str, edit: dict | N
     return None, None, line
 
 
-def main(argv=None) -> int:
+def main(argv=None, sent: list | None = None) -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, ValueError):
         pass
     try:
-        return run(argv)
+        return run(argv, sent)
     except fp.UserError as e:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_INPUT

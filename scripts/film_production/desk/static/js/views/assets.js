@@ -18,7 +18,7 @@ import { askDraft } from "../routines.js";
 import { stylesSection, openNewStyle, pictureStyle, styleInstead } from "../styles.js";
 import { stepHref } from "../nav.js";
 import { sourceLine } from "../sources.js";
-import { makeMissing, makeWanted, newLooks, missingWords, ownWords, handOwn, madeWith, madeFor, choices, openNewLook } from "../making.js";
+import { allFacts, makeAll, makeMissing, makeWanted, newLooks, missingWords, ownWords, handOwn, madeWith, madeFor, choices, openNewLook } from "../making.js";
 import { linesPart } from "./lines.js";
 import { recordingView, recordingsOf, choosePiece } from "./recordings.js";
 import { queueButton } from "./queue.js";
@@ -1239,7 +1239,7 @@ function picturesView(d) {
   const grid = (list) => h("div", { class: "as-cells" }, list.map(cell));
   const wanted = lib.filter((e) => e.wanted);
   const there = lib.filter((e) => !e.wanted);
-  return h("div", {}, plainHead("All pictures", "library:"), wanted.length ? [h("h2", {}, "Not made yet"), grid(wanted)] : null,
+  return h("div", {}, plainHead("All pictures", "library:"), wanted.length || arr((a.make_all || {}).make).length > 1 ? [h("h2", {}, "Not made yet"), wanted.length ? grid(wanted) : null, allFacts(a.make_all, href)] : null,
     there.length ? [wanted.length ? h("h2", {}, "In the library") : null, grid(there)] : h("p", { class: "muted" }, "None yet."),
     h("details", { class: "fold-p", open: L_open("looks") || String(live.ctx.item).startsWith("look:") || live.ctx.item === "section:looks", on: { toggle: (e) => { if (e.target === e.currentTarget && live) live.folds[e.currentTarget.open ? "add" : "delete"]("looks"); } } },
       h("summary", {}, "Recipes for pictures made on this PC"), looksSection(formCtx(), arr(a.looks), a.look_use || {}, { href, model: d.model })));
@@ -1263,8 +1263,11 @@ const WIDE_NAME = { ...Object.fromEntries(PAGES), style: "Style", none: "Assets"
 
 function wideBar(kind, d) {
   const style = (how) => () => openNewStyle(formCtx(), how, { model: d.model, dropBox });
+  const all = kind === "pictures" ? makeAll(formCtx(), d.assets.make_all, live.film) : null;
+  const mine = { label: act("upload", "Add my own picture"), onClick: () => pickFile("image", openOwn) };
+  const add = [act("new", "A picture to make"), () => openWantedAdd(formCtx())];
   const spec = {
-    pictures: { main: { label: act("upload", "Add my own picture"), onClick: () => pickFile("image", openOwn) }, others: [{ label: act("new", "A picture to make"), onClick: () => openWantedAdd(formCtx()) }] },
+    pictures: all ? { main: { ...all, label: act("start", all.label) }, others: [mine], more: [add] } : { main: mine, others: [{ label: add[0], onClick: add[1] }] },
     locks: { main: { label: act("new", "New fixed words"), onClick: () => openLockForm(formCtx(), null) } },
     files: { main: { label: act("upload", "Choose files"), onClick: () => live.main.querySelector(".lib-drop input").click() } },
     style: { state: arr(d.assets.styles).length ? "" : "Without a style, pictures are asked for as real photographs.", main: { label: plain(act("write_ai", "From a show or an idea")), title: `${ai()} writes it`, onClick: style("show") },
