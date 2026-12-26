@@ -43,6 +43,14 @@ FAKE_CLAUDE = textwrap.dedent('''
         sys.stdout.write(json.dumps(o) + "\\n")
         sys.stdout.flush()
 
+    if '"subtype": "initialize"' in msg:    # asked for its models, as the Agent SDK asks: no message
+        one = lambda word, name, says, **x: {"value": word, "resolvedModel": name, "displayName": says, "supportsEffort": True,
+                                             "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"], **x}
+        rows = [one("default", "claude-opus-5-6", "Default"), one("opus", "claude-opus-5-6", "Opus 5.6"), one("sonnet", "claude-sonnet-5-6", "Sonnet 5.6"),
+                one("claude-opus-5-5", "claude-opus-5-5", "Opus 5.5", overflow=True),
+                {"value": "claude-haiku-4-5-20251001", "resolvedModel": "claude-haiku-4-5-20251001", "displayName": "Haiku 4.5"}]
+        out({"type": "control_response", "response": {"subtype": "success", "request_id": "models", "response": {"models": rows, "account": {"email": "someone"}}}})
+        sys.exit(0)
     out({"type": "system", "subtype": "init", "session_id": "11111111-2222-3333-4444-555555555555"})
     if msg.startswith("sleep"):
         while True:

@@ -7,8 +7,8 @@
 // While a turn runs, one line says what Claude is doing, for how long, with Stop; a message written meanwhile is held
 // as the next one (nextmessage.js).
 
-import { anotherModel } from "./whopick.js";
-import { setUp } from "./assistants.js";
+import { modelPick } from "./whopick.js";
+import { asItStands, setUp } from "./assistants.js";
 import { api } from "./api.js";
 import { h, add, clear, button, spinner, errorText, fmt, modal, toast } from "./ui.js";
 import { act, sign, icon, relabel, byAi } from "./icons.js";
@@ -18,7 +18,7 @@ import { openRoutines, routineMessage } from "./routines.js";
 import { stepHref, modelsHref, STEP_LABELS } from "./nav.js";
 import { notice } from "./notices.js";
 import { tipsOf, setTips, dropTips } from "./tips.js";
-import { ai, setDoer, isWriter, CLAUDE, READS, assistantOf, whyNot, destination, choices, assistants, isModel, otherThan, checks, costWords, stepOf, answering, goesTo, switched, whoOf, modelName, chosenNow, thisPc } from "./models.js";
+import { ai, setDoer, isWriter, CLAUDE, READS, assistantOf, whyNot, destination, nobody, assistants, isModel, otherThan, checks, costWords, stepOf, answering, goesTo, switched, whoOf, modelName, chosenNow, thisPc } from "./models.js";
 import { nextMessages, WHY } from "./nextmessage.js";
 import { renderRich } from "./markdown.js";
 import { known, named, titleOf, told } from "./names.js";
@@ -27,8 +27,6 @@ import { showWork, askedFor, writesPrompt, changeRows, doneWords } from "./work.
 const FOLLOW_KEY = "film-desk.follow";
 const MODEL_KEY = "film-desk.model."; // + the world: the model the director picked there
 const STEP_CHOICE = "step"; // the choice "the step's default" in the model list
-const ANOTHER = "another"; // and the one that asks for a name
-const SET_UP = "set up:"; // and, before its id, one that is not set up on this PC yet
 const GENERAL = "project";
 /** Why a turn ended with an error, as far as the desk knows, and what mends it. `x`: the turn or its done event. */
 const errorWords = (x) => (x.why === "signed_out" ? `Claude is signed out on this PC. Open a terminal, run: claude auth login, then ask again.` : x.problem || "The turn ended with an error.");
@@ -213,29 +211,27 @@ export function mountPanel(el, shell) {
   }
 
   // who answers the shown conversation: the step's default, or the pick
-  const modelSel = h("select", { class: "select rev-cl-model", title: "Who answers", attrs: { "aria-label": "Answered by" } });
-  modelSel.addEventListener("change", () => {
-    const t = cur();
-    if (!t) return;
-    if (modelSel.value.startsWith(SET_UP)) {
-      const a = assistants().find((x) => x.id === modelSel.value.slice(SET_UP.length));
+  const setUpHere = (t) => (a) => {
+    if (a.how !== "service") return void (location.hash = "#/health"); // a program is installed outside the desk; the page says how
+    setUp(a, async () => {
+      await shell.refreshHealth();
+      if (cur() === t && !whyNot(a.id)) { t.once = null; setPick(t.project, thisPc().answers === a.id ? null : a.id); typedNow(t); }
       updateControls();
-      if (a.how !== "service") return void (location.hash = "#/health"); // a program is installed outside the desk; the page says how
-      return void setUp(a, async () => {
-        await shell.refreshHealth();
-        if (cur() === t && !whyNot(a.id)) { t.once = null; setPick(t.project, thisPc().answers === a.id ? null : a.id); typedNow(t); }
+    });
+  };
+  const modelSel = modelPick("Answered by", () => {
+    const t = cur();
+    const { step, pick, preset } = chosenFor(t);
+    return { now: pick === null ? STEP_CHOICE : pick, model: pick === null ? preset : pick, reads: READS.includes(t.mode), setUp: setUpHere(t),
+      extra: [[STEP_CHOICE, preset ? `${STEP_LABELS[step]}'s default` : "Default", modelName(preset)], ...(preset ? [["", "This PC's default", modelName("")]] : [])],
+      done: (m) => {
+        t.once = null;
+        setPick(t.project, m === STEP_CHOICE ? null : m);
+        typedNow(t);
         updateControls();
-      });
-    }
-    if (modelSel.value === ANOTHER) {
-      updateControls(); // the list shows what is chosen until another is named
-      return void anotherModel((m) => { t.once = null; setPick(t.project, m); typedNow(t); updateControls(); }, { reads: READS.includes(t.mode) });
-    }
-    t.once = null;
-    setPick(t.project, modelSel.value === STEP_CHOICE ? null : modelSel.value);
-    typedNow(t);
-    updateControls();
+      } };
   });
+  modelSel.el.classList.add("rev-cl-model");
   const modelsLink = h("a", { class: "small", title: "The model each step starts with, on the world's page" }, "Who answers each step");
   const hideBtn = button(act("hide_chat", "Hide the conversation"), { kind: "ghost small", title: "The / key opens it again", onClick: () => { closeMore(); if (shell.setDock) shell.setDock(false); } });
 
@@ -384,7 +380,7 @@ export function mountPanel(el, shell) {
     nextBar,
     switchLine,
     about,
-    h("div", { class: "rev-cl-input" }, box, h("div", { class: "rev-cl-by" }, modelSel, sendBtn)),
+    h("div", { class: "rev-cl-input" }, box, h("div", { class: "rev-cl-by" }, modelSel.el, sendBtn)),
     h("details", { class: "rev-cl-modes" }, setWords,
       h("div", { class: "rev-cl-chips", attrs: { role: "group", "aria-label": "What it may do" } }, modeBtns),
       modeLine,
@@ -648,25 +644,21 @@ export function mountPanel(el, shell) {
     return box.value.trim() ? switched(t.typedFor, modelFor(t, t.mode), step && STEP_LABELS[step]) : "";
   }
 
-  /** The choice beside Send: the step's default first, then every model, then what is not set up yet. -> [whose choice it was, the model] when that cannot answer now, or null */
-  function paintModels(t, plat) {
+  /** What is chosen for `t`: {step, preset: the step's own model or "", pick: the director's or null, first: the step's default in words}. */
+  function chosenFor(t) {
     const step = stepFor(t);
     const preset = (step && defaultsOf(t.project)[step]) || "";
-    const rows = [[STEP_CHOICE, step && preset ? `${STEP_LABELS[step]}'s default: ${modelName(preset)}` : modelName("")],
-      ...choices(choiceOf(t) || "").filter((m) => m || preset).map((m) => [m, `${modelName(m)}${whyNot(m) ? " (not set up here)" : ""}`]),
-      [ANOTHER, "Another model..."]];
-    const lacking = assistants().filter((a) => a.why);
-    const said = JSON.stringify([rows, lacking.map((a) => a.id)]);
-    if (modelSel.dataset.rows !== said) { // an open list is left alone while nothing in it differs
-      modelSel.dataset.rows = said;
-      clear(modelSel).append(...rows.map(([value, words]) => h("option", { value, disabled: ![STEP_CHOICE, ANOTHER].includes(value) && !!whyNot(value) }, words)),
-        lacking.length ? h("optgroup", { label: "Set up on this PC" }, lacking.map((a) => h("option", { value: SET_UP + a.id }, `${a.title}...`))) : "");
-    }
     const pick = choiceOf(t);
-    modelSel.value = pick === null || (pick === "" && !preset) ? STEP_CHOICE : pick;
+    return { step, preset, pick: pick === "" && !preset ? null : pick, first: step && preset ? `${STEP_LABELS[step]}'s default: ${modelName(preset)}` : modelName("") };
+  }
+
+  /** The choice beside Send. -> [whose choice it was, the model] when that cannot answer now, or null */
+  function paintModels(t, plat) {
+    const { step, preset, pick, first } = chosenFor(t);
+    const wanted = pick === null ? preset : pick;
+    modelSel.say(`${pick === null ? first : modelName(pick)}${asItStands(wanted)}`);
     modelsLink.hidden = plat;
     if (!plat) modelsLink.href = modelsHref(t.project);
-    const wanted = pick === null ? preset : pick;
     return wanted && modelFor(t, t.mode) !== wanted ? [pick === null ? `${STEP_LABELS[step]}'s default` : "Your pick", wanted] : null;
   }
 
@@ -685,7 +677,7 @@ export function mountPanel(el, shell) {
     if (switchLine.textContent !== changedTo) switchLine.textContent = changedTo;
     const who = whoOf(model);
     const found = canAnswer(model);
-    const none = choices().slice(1).every((m) => whyNot(m)) && !doerHere();
+    const none = nobody();
     const missingNow = whyNot(model) || "";
     missing.hidden = doerHere();
     const lacks = doerHere() ? "" : `${whyNot("")} ${none ? "Nobody can answer here until an assistant is set up." : "What is set up here can still answer Ask and Check."}`;
@@ -1649,7 +1641,7 @@ export function mountPanel(el, shell) {
   // ---- the thread's head
   async function newConversation() {
     const t = cur();
-    if (!t || t.busy || choices().every((m) => whyNot(m)) || projectRunning(t.project)) return;
+    if (!t || t.busy || nobody() || projectRunning(t.project)) return;
     t.busy = true;
     t.notice = null;
     updateControls();
@@ -1731,7 +1723,7 @@ export function mountPanel(el, shell) {
   }
 
   function prefill(text) {
-    if (!cur() || choices().every((m) => whyNot(m))) return;
+    if (!cur() || nobody()) return;
     putText(text);
   }
 

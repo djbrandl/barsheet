@@ -55,6 +55,7 @@ class Job:
     """What the desk asks of a turn."""
     who: str
     model: str
+    effort: str = ""  # how hard it thinks (assistant.EFFORTS), "" as the model has it
     context: int = 0
     system: str = ""
     talk: list = field(default_factory=list)  # [{"role": user | assistant, "text": ...}], the last one the message
@@ -439,7 +440,7 @@ def answer(job: Job, say) -> None:
     began = time.monotonic()
     ok, why, kind = True, "", ""
     try:
-        wire = wire_to(assistants.ASSISTANTS[job.who], job.model, job.context)
+        wire = wire_to(assistants.ASSISTANTS[job.who], job.model, job.context, effort=job.effort)
         wire.ready()
         say("begun", model=job.model)
         wire.begin(job.system, [wires.Said(x["role"], x["text"]) for x in job.talk], tools_for(job.tools, bool(job.edits)))

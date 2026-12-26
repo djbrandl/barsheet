@@ -196,6 +196,7 @@ def main() -> int:
     os.environ["USERPROFILE"] = os.environ["HOME"] = str(root / "home")  # the real tool's settings are not read here
     os.environ["STUB_MARKER"] = str(root / "stub_marker.txt")
     os.environ["BARSHEET_STATE"] = str(root / "state")
+    os.environ["BARSHEET_LOCAL"] = str(root / "local.json")  # what is set under Tools and keys goes with the folder
     os.environ["STUB_FFMPEG_MARKER"] = str(root / "ffmpeg_marker.txt")
     os.environ["STUB_SLEEP"] = "4"
     os.environ["FAKE_HEARTBEAT"] = str(root / "heartbeat.txt")  # a stand-in turn that starts with "sleep" runs on

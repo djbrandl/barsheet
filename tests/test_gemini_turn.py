@@ -29,6 +29,7 @@ import fp
 import gemini_turn as G
 import service_turn
 from film_production.core import assistants
+from film_production.core.assistant import EFFORTS
 
 # agy's streaming mode in the shapes its documentation gives and the program writes. It reads its folder as the real one does: the agent it
 # runs as, and the tool server it may use. A message that holds "call <tool> <arguments as JSON>" lines has it make those calls.
@@ -36,7 +37,10 @@ from film_production.core import assistants
 FAKE_GEMINI = textwrap.dedent('''
     import json, os, re, subprocess, sys, time
     if sys.argv[-1] == "models":
-        print("gemini-9-neon-high\\tGemini 9 Neon (High)\\ngemini-9-orchestrator\\tGemini 9 Orchestrator\\na line of another shape")
+        told = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models.txt")
+        print(open(told, encoding="utf-8").read() if os.path.exists(told) else
+              "gemini-9-neon-high\\tGemini Neon (High)\\ngemini-9-neon-low\\tGemini Neon (Low)\\ngemini-8-neon-high\\tGemini Neon (High)\\n"
+              "gemini-9-orchestrator\\tGemini 9 Orchestrator\\na line of another shape")
         sys.exit(0)
     if "--input-format" in sys.argv:
         here = os.path.dirname(os.path.abspath(__file__))
@@ -238,9 +242,11 @@ def test_what_a_turn_may_not_do_gemini_may_not_either(desk):
 def test_a_model_of_the_plan_can_be_named(desk):
     ask(desk, model="gemini:gemini-9-neon-high")
     argv = desk.calls()[0]["argv"]
-    assert argv[argv.index("--model") + 1] == "gemini-9-neon-high" and thread(desk)["turns"][-1]["model"] == "gemini:gemini-9-neon-high"
+    assert argv[argv.index("--model") + 1] == "gemini-9-neon-high" and thread(desk)["turns"][-1]["model"] == "gemini:gemini-9-neon#high"
     assert ask(desk, model="gemini:--sandbox")[0] == 400
-    assert [m["id"] for m in desk.get("/api/assistants/models?who=gemini")[1]["models"]] == ["gemini-9-neon-high"]
+    assert desk.get("/api/assistants/models?who=gemini")[1]["models"] == [
+        {"id": "gemini-9-neon", "name": "Gemini Neon", "tools": True, "sees": True, "efforts": ["low", "high"], "effort": "low", "newest_as": "~gemini-neon"},
+        {"id": "gemini-8-neon", "name": "Gemini Neon", "tools": True, "sees": True, "efforts": ["high"], "effort": "high", "older": True}]
 
 
 def test_gemini_can_be_the_one_that_answers_here(desk, tmp_path, monkeypatch):
@@ -249,7 +255,7 @@ def test_gemini_can_be_the_one_that_answers_here(desk, tmp_path, monkeypatch):
     assistants.set_default("gemini")
     assert desk.sse({"project": "alpha", "mode": "do", "message": FLAG})[0] == 200
     (turn,) = [t for t in thread(desk)["turns"] if t["role"] != "director"]
-    assert (turn["role"], turn["model"]) == ("gemini", "gemini:gemini-9-neon-high") and [f["by"] for f in read_world(desk.alpha)["flags"]] == ["gemini"]
+    assert (turn["role"], turn["model"]) == ("gemini", "gemini:gemini-9-neon#high") and [f["by"] for f in read_world(desk.alpha)["flags"]] == ["gemini"]
 
 
 def test_gemini_proposes_and_carries_out_what_waits(desk):
@@ -680,7 +686,8 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node is no
 
 @needs_node
 def test_the_page_and_the_ledger_name_the_same_models():
-    assert js("[choices(), READS]") == [["", *assistants.CLAUDE_MODELS, "gemini"], list(G.MODES)]
+    assert js("[groups().flatMap((g) => g.main.map((m) => m.value)), READS]") == [["claude", *assistants.CLAUDE_MODELS], list(G.MODES)]
+    assert js("EFFORTS.map(([e]) => e)") == list(EFFORTS)
 
 
 @needs_node

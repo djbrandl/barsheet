@@ -34,7 +34,8 @@ import agent_turn
 import fp
 import gemini_tool
 import review_run
-from film_production.core import assistants, files as files_
+from film_production.core import assistants, files as files_, model_names
+from film_production.core.assistant import EFFORTS, Model
 
 log = logging.getLogger("film-desk.gemini")
 
@@ -126,15 +127,23 @@ def launch(tool_cmd: list[str], job: dict, env: dict) -> tuple:
     return command(tool_cmd, job["model"], bool(tools)), folder, environment(os.environ), line.encode("ascii")
 
 
-def models(tool_cmd: list[str]) -> list[tuple[str, str]]:
-    """(id, name) of the models the plan offers, as the program lists them. OSError or ValueError when it does not."""
+def models(tool_cmd: list[str]) -> list[Model]:
+    """The models the plan offers. The program lists each once for every effort it takes, "gemini-4-neon-high" and "Gemini Neon (High)":
+    here it is one, with its efforts. OSError or ValueError when it does not answer."""
     got = subprocess.run([*tool_cmd, "models"], env=environment(os.environ), stdin=subprocess.DEVNULL, capture_output=True, timeout=MODELS_S,
                          cwd=tempfile.gettempdir(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     rows = [x.split("\t") for x in got.stdout.decode("utf-8", "replace").splitlines()]
     found = [(x[0].strip(), x[1].strip()) for x in rows if len(x) == 2 and assistants.MODEL_NAME.fullmatch(x[0].strip())]
     if got.returncode or not found:
         raise ValueError(got.stderr.decode("utf-8", "replace")[-400:] or "no model in its list")
-    return [x for x in found if "orchestrator" not in x[0]]  # one that hands work to others, which nobody is here
+    out: dict[str, tuple[str, list]] = {}
+    for slug, name in found:
+        if "orchestrator" in slug:  # one that hands work to others, which nobody is here
+            continue
+        model, effort = model_names.apart(slug)
+        out.setdefault(model, (re.sub(r"\s*\([^()]*\)$", "", name) if effort else name, []))[1].append(effort)
+    return [Model(m, name, None, None, True, True, False, takes := tuple(e for e in EFFORTS if e in all_),
+                  "" if "" in all_ or not takes else "medium" if "medium" in takes else takes[0]) for m, (name, all_) in out.items()]
 
 
 # --------------------------------------------------------------------------- what it is sent

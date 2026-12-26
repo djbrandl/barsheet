@@ -11,6 +11,7 @@ from pathlib import Path
 
 KEYS = Path(__file__).resolve().parents[3] / "pipelines" / "film" / "tools"  # git ignores the key files there
 PROGRAM, SERVICE = "program", "service"
+EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max")  # how hard a model thinks before it answers, the least first
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,8 @@ class Assistant:
     key_page: str = ""  # where a key is made
     paid: bool = False  # each message costs money on the key's account
     context: int = 0  # tokens a model is given to work in, when neither the service nor the setting says; 0: as many as it has
+    # ----
+    kinds: bool = False  # its models are its maker's own and named by kind and number, so "the newest of a kind" can be chosen (core/model_names.py)
 
     @property
     def key_file(self) -> Path:
@@ -45,6 +48,10 @@ class Model:
     tools: bool | None = None  # it can use tools, so it can take a turn that changes something
     sees: bool | None = None  # it can be given pictures
     away: bool = False  # Ollama: it runs on another machine than the one asked
+    efforts: tuple = ()  # of EFFORTS, those it takes; (): it has no such choice, or its service does not say
+    effort: str = ""  # the one it uses when none is named, "" when its service does not say
+    newest_as: str = ""  # the name that goes on standing for the newest of its kind; only the newest one has it
+    older: bool = False  # another of its kind is newer
 
 
 def address(url: str) -> str:

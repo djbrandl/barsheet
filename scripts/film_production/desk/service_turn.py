@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import subprocess
 import sys
 import tempfile
 import threading
@@ -18,7 +17,7 @@ if str(HERE) not in sys.path:
 import agent_turn  # noqa: E402
 import gemini_turn  # noqa: E402
 import fp  # noqa: E402
-from film_production.core import assistants, wires  # noqa: E402
+from film_production.core import assistants, model_names, wires  # noqa: E402
 from film_production.core.assistant import Model  # noqa: E402
 
 log = logging.getLogger("film-desk.assistants")
@@ -78,7 +77,7 @@ def rows(app) -> list[dict]:
         model = own.get("model", "")
         out.append({"id": a.id, "name": assistants.said_name(a), "title": a.title, "how": a.how, "why": why_not(app, c),
                     "why_named": why_not(app, assistants.Choice(a, "x")),  # for one of its models by name
-                    "model": model, "goes_to": assistants.goes_to(c), "cost": assistants.cost_words(c), "paid": a.paid,
+                    "model": model, "effort": own.get("effort", ""), "goes_to": assistants.goes_to(c), "cost": assistants.cost_words(c), "paid": a.paid,
                     **({"url": assistants.url_of(a), "moves": a.moves, "needs_key": a.needs_key, "key": assistants.key_there(a),
                         "key_page": a.key_page, "context": own.get("context") or a.context or None} if a.how == assistants.SERVICE else {})})
     return out
@@ -86,23 +85,12 @@ def rows(app) -> list[dict]:
 
 def view(app) -> dict:
     set_ = assistants.default()
-    return {"assistants": rows(app), "default": str(set_) if set_ else "", "answers": str(chosen(app)), "checks": str(checker(app)), "claude_models": list(assistants.CLAUDE_MODELS)}
+    return {"lists": app.lists.view(), "assistants": rows(app), "default": str(set_) if set_ else "", "answers": str(chosen(app)), "checks": str(checker(app)), "claude_models": list(assistants.CLAUDE_MODELS)}
 
 
 # --------------------------------------------------------------------------- what a service says of its models
 _known: dict[tuple, tuple[float, Model]] = {}
 _lock = threading.Lock()
-
-
-def models(app, who: str) -> list[dict]:
-    """The models of a service, or of Gemini's own program, as it lists them. wires.Trouble when it does not."""
-    a = assistants.ASSISTANTS[who]
-    if who == assistants.GEMINI:
-        try:
-            return [{"id": i, "name": n, "context": None, "tools": True, "sees": True} for i, n in gemini_turn.models(gemini_turn.tool(app.paid) or [])]
-        except (OSError, ValueError, IndexError, subprocess.SubprocessError) as e:
-            raise wires.Trouble("away", "Gemini's tool did not list its models. Run agy login once in a terminal, then try again.", str(e)) from None
-    return [{"id": m.id, "name": m.name, "context": m.context, "tools": m.tools, "sees": m.sees} for m in agent_turn.wire_to(a).models()]
 
 
 def about(c: assistants.Choice, model: str) -> Model:
@@ -160,11 +148,13 @@ def talk(turns: list[dict], message: str, away: bool = False) -> list[dict]:
 def job(app, name: str, turn, system: str, said: list[dict], tools: str, only: list | None = None) -> dict:
     """What agent_turn is given: the same folders, files and tools a Claude turn has (App.turn_settings)."""
     c, platform = turn.choice, name == PLATFORM
-    model = assistants.model_of(c)
+    model, effort = assistants.model_of(c), assistants.effort_of(c)
+    if c.id == assistants.GEMINI:  # its program takes the two as one name
+        model, effort = model_names.together(model, effort) if model else "", ""
     own = assistants.setting(c.id)
     writes = tools == agent_turn.ALL and only is None
     # a model of this PC gets the room the setting says, since more of it costs memory; another all it has, as far as that is known
-    return {"who": c.id, "model": model, "context": own.get("context") or c.assistant.context or turn.facts.context or 0, "system": system, "talk": said, "tools": tools, "sees": bool(turn.facts.sees),
+    return {"who": c.id, "model": model, "effort": effort, "context": own.get("context") or c.assistant.context or turn.facts.context or 0, "system": system, "talk": said, "tools": tools, "sees": bool(turn.facts.sees),
             "home": str(app.turn_cwd(name)), "docs": [str(d) for d in app.turn_dirs(name)],
             "edits": list(("**/*.md",) if platform else fp.TURN_FILES) if writes else [],
             "closed": ["discussions/**"] if platform else app.texts_in_notes(name) if writes else [],

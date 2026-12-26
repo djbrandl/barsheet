@@ -4,7 +4,9 @@
 import { api } from "../api.js";
 import { h, errorText, toast } from "../ui.js";
 import { STEPS, STEP_LABELS } from "../nav.js";
-import { choices, modelName, whyNot } from "../models.js";
+import { modelName } from "../models.js";
+import { modelPick } from "../whopick.js";
+import { asItStands } from "../assistants.js";
 import { foldSec } from "./film.js";
 
 export function whoAnswersSec(L) {
@@ -12,24 +14,20 @@ export function whoAnswersSec(L) {
   const problem = h("p", { class: "small red", attrs: { role: "alert" } });
   const row = (step) => {
     const now = set[step] || "";
-    const pick = h("select", { class: "select", attrs: { "aria-label": `Who answers on ${STEP_LABELS[step]}` } },
-      choices(now).map((m) => h("option", { value: m }, `${modelName(m)}${whyNot(m) ? " (not set up here)" : ""}`)));
-    pick.value = now;
-    pick.addEventListener("change", async () => {
-      const model = pick.value;
+    const pick = modelPick(`Who answers on ${STEP_LABELS[step]}`, () => ({ now, model: now, extra: [["", "Default", modelName("")]], done: async (model) => {
       problem.textContent = "";
-      pick.disabled = true;
+      pick.el.disabled = true;
       try {
         await api.set(L.project, { op: "project.model", step, model });
         toast(`${STEP_LABELS[step]}: ${modelName(model)}.`, "ok");
         await L.ctx.refreshAll().catch(() => {});
       } catch (e) {
         problem.textContent = `${STEP_LABELS[step]} was not changed: ${errorText(e)}`;
-        pick.value = now;
       }
-      pick.disabled = false;
-    });
-    return h("label", { class: "wd-model" }, h("span", {}, STEP_LABELS[step]), pick);
+      pick.el.disabled = false;
+    } }));
+    pick.say(`${modelName(now)}${asItStands(now)}`);
+    return h("div", { class: "wd-model" }, h("span", {}, STEP_LABELS[step]), pick.el);
   };
   const others = STEPS.filter((x) => set[x]).length;
   return foldSec(L, "Who writes each step", others ? `${others} of ${STEPS.length} steps chosen` : `${modelName("")} on every step`, null,

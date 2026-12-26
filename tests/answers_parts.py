@@ -236,8 +236,11 @@ PRICES = [f"?seconds={s}&res={r}&guide={g}&runs={n}&route={route}" for s, r, g, 
     (5, "480p", 0, 1, "wavespeed"), (0, "480p", 0, 1, "fal"), (5, "9p", 0, 1, "fal"))] + ["", "?seconds=5"]
 
 
+ASKS = "/api/assistants/models"  # asks programs and services outside the desk, with their keys: a run may not, and what they say changes
+
+
 def read_desk(P: Platform, projects: Path, names: list[str], known: dict, everywhere: bool = True) -> dict:
-    """Every read route, those the record knew and those the code has now, for each world."""
+    """Every read route but ASKS, those the record knew and those the code has now, for each world."""
     desk, out = Desk(P, projects), {}
     for route, words in known.items():
         if route.startswith("*/"):
@@ -252,7 +255,7 @@ def read_desk(P: Platform, projects: Path, names: list[str], known: dict, everyw
         elif route == "/media-root/":
             for f in ("elsewhere/private.txt", "nothing.png"):
                 out[f"GET /media-root/{f}"] = desk.get(f"/media-root/{f}")
-        elif everywhere:
+        elif everywhere and route != ASKS:
             for q in PRICES if route == "/api/price" else Asked(projects).queries(words):
                 out[f"GET {route}{q}"] = desk.get(route + q)
     if everywhere:

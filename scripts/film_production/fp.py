@@ -2267,7 +2267,7 @@ def check_campaign_file(L: Ledger, value: str) -> Path:
     return f
 
 
-TURN_MODELS = f"{', '.join((*assistants.CLAUDE_MODELS, *assistants.ASSISTANTS))}, or an assistant's own as openai:MODEL"
+TURN_MODELS = f"{', '.join((*assistants.CLAUDE_MODELS, *assistants.ASSISTANTS))}, an assistant's own as openai:MODEL, each with #EFFORT after it when it should think more or less"
 
 
 def check_step_model(step: str, model: str) -> None:

@@ -57,7 +57,9 @@ export const api = {
   health: () => request("GET", "/api/health"),
   /** Every tool looked at now: {tools: [{id, name, use, wired, reach, key, blocked: [{work, why}]}]}. */
   healthTools: () => request("GET", "/api/health/tools"),
-  /** The models of one assistant that is a service, asked of it now: {models: [{id, name, context, tools, sees}], why}. */
+  /** The models of every assistant that is set up, {id: {at, why, old, models}}: asked again where the list is old, or, with `now`, all. */
+  assistantLists: (now) => request("GET", `/api/assistants/models${now ? "?now=1" : ""}`),
+  /** Those of one, asked now: {models: [{id, name, context, tools, sees, efforts, newest_as, older}], why}. */
   assistantModels: (who) => request("GET", `/api/assistants/models?${query({ who })}`),
   /** Who answers on this PC: `what` is default {model}, set {who, model, url, context, name} or key {who, key}. */
   toolSet: (tool, body) => request("POST", `/api/tools/${tool}`, body),

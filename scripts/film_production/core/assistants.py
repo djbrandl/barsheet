@@ -3,9 +3,13 @@ here, and a new way of speaking in core/wires.py only when it speaks none of tho
 
 What is chosen is a setting of this PC, in barsheet.local.json at the root (never in the repository):
   "assistant": the one that answers when nothing else is named: "claude", or "<assistant>:<model>"
-  "assistants": {"<assistant>": {"model": ..., "url": ..., "context": ..., "name": ...}}
+  "assistants": {"<assistant>": {"model": ..., "effort": ..., "url": ..., "context": ..., "name": ...}}
 A key is never in there: it is in a file of its own (Assistant.key_file) or in the environment. A world names who answers a step
-the same way ("opus", "openai:gpt-..."); one that is not set up on the PC the world is opened on is answered by that PC's own."""
+the same way; one that is not set up on the PC the world is opened on is answered by that PC's own. The ways to write one:
+  "claude", "gemini", "openai"      an assistant, with the model its setting or its program names
+  "openai:gpt-6", "claude-opus-5-6"  exactly this model (Claude Code's have no assistant before them)
+  "opus", "gemini:~gemini-neon"     the newest of a kind, whichever that is on the day (Claude Code's own word, or "~" and the kind)
+  any of them and "#high"           how hard it thinks (assistant.EFFORTS)"""
 from __future__ import annotations
 
 import os
@@ -13,43 +17,46 @@ import re
 import urllib.parse
 from dataclasses import dataclass
 
-from . import settings
-from .assistant import PROGRAM, SERVICE, Assistant, address, this_pc
+from . import model_names, settings
+from .assistant import EFFORTS, PROGRAM, SERVICE, Assistant, address, this_pc
 
 CLAUDE, GEMINI = "claude", "gemini"  # the two that are a program of their maker
 
 ASSISTANTS: dict[str, Assistant] = {a.id: a for a in (
     Assistant(CLAUDE, "Claude", "Claude, with your Claude plan", "Anthropic", PROGRAM),
-    Assistant(GEMINI, "Gemini", "Gemini, with your Google plan", "Google", PROGRAM),
+    Assistant(GEMINI, "Gemini", "Gemini, with your Google plan", "Google", PROGRAM, kinds=True),
     Assistant("openai", "GPT", "GPT, with an OpenAI key", "OpenAI", SERVICE, wire="responses", url="https://api.openai.com/v1",
-              key_env="OPENAI_API_KEY", needs_key=True, key_page="https://platform.openai.com/api-keys", paid=True),
-    Assistant("google", "Gemini", "Gemini, with a Google AI key", "Google", SERVICE, wire="chat",
+              key_env="OPENAI_API_KEY", needs_key=True, key_page="https://platform.openai.com/api-keys", paid=True, kinds=True),
+    Assistant("google", "Gemini", "Gemini, with a Google AI key", "Google", SERVICE, wire="google",
               url="https://generativelanguage.googleapis.com/v1beta/openai", key_env="GEMINI_API_KEY", needs_key=True,
-              key_page="https://aistudio.google.com/apikey", paid=True),
+              key_page="https://aistudio.google.com/apikey", paid=True, kinds=True),
     Assistant("anthropic", "Claude", "Claude, with an Anthropic key", "Anthropic", SERVICE, wire="messages",
               url="https://api.anthropic.com/v1", key_env="ANTHROPIC_API_KEY", needs_key=True,
-              key_page="https://platform.claude.com/settings/keys", paid=True),
+              key_page="https://platform.claude.com/settings/keys", paid=True, kinds=True),
     Assistant("ollama", "Ollama", "Ollama, on this PC", None, SERVICE, wire="ollama", url="http://127.0.0.1:11434",
               moves=True, key_env="OLLAMA_API_KEY", context=32768),
     Assistant("lmstudio", "LM Studio", "LM Studio, on this PC", None, SERVICE, wire="lmstudio", url="http://127.0.0.1:1234",
               moves=True, key_env="LM_API_TOKEN", context=32768),
-    Assistant("openrouter", "OpenRouter", "OpenRouter, many models with one key", "OpenRouter", SERVICE, wire="chat",
+    Assistant("openrouter", "OpenRouter", "OpenRouter, many models with one key", "OpenRouter", SERVICE, wire="openrouter",
               url="https://openrouter.ai/api/v1", key_env="OPENROUTER_API_KEY", needs_key=True, key_page="https://openrouter.ai/keys",
               paid=True),
     Assistant("other", "Your model server", "Another server that speaks like OpenAI's", "the server you name", SERVICE, wire="chat",
               moves=True, key_env="BARSHEET_MODEL_KEY", context=32768),
 )}
 CLAUDE_MODELS = ("fable", "opus", "sonnet", "haiku")  # Claude Code's own names for its newest of each kind
+CLAUDE_NAME = re.compile(r"claude-[a-z0-9][a-z0-9.-]{0,80}")  # one of its models by its full name
 MODEL_NAME = re.compile(r"[A-Za-z0-9][\w./:@+ -]{0,158}")
 CONTEXTS = (4096, 2_000_000)
-FIELDS = ("model", "url", "context", "name")  # what the setting of a service can hold; Gemini's own program: a model
+FIELDS = ("model", "effort", "url", "context", "name")  # what the setting of a service can hold; Gemini's own program: the first two
 
 
 @dataclass(frozen=True)
 class Choice:
-    """Who answers: an assistant and one of its models ("": the one its setting names, or a program's own default)."""
+    """Who answers: an assistant, one of its models ("": the one its setting names, or a program's own default; "~": the newest of a
+    kind) and how hard it thinks ("": as the setting or the model itself has it)."""
     assistant: Assistant
     model: str = ""
+    effort: str = ""
 
     @property
     def id(self) -> str:
@@ -57,22 +64,29 @@ class Choice:
 
     def __str__(self) -> str:
         """As a world or a setting holds it."""
-        if self.id == CLAUDE and self.model:
-            return self.model
-        return f"{self.id}:{self.model}" if self.model else self.id
+        words = self.id if not self.model else self.model if self.id == CLAUDE else f"{self.id}:{self.model}"
+        return f"{words}#{self.effort}" if self.effort else words
 
 
 def named(words) -> Choice | None:
     """The choice that a world, a page or a setting writes as `words`; None when it is none. "" is no choice: see chosen()."""
     if not isinstance(words, str) or not words:
         return None
-    if words in CLAUDE_MODELS:
-        return Choice(ASSISTANTS[CLAUDE], words)
+    words, hard, effort = words.partition("#")
+    if hard and effort not in EFFORTS:
+        return None
+    if words in CLAUDE_MODELS or CLAUDE_NAME.fullmatch(words):
+        return Choice(ASSISTANTS[CLAUDE], words, effort)
     who, colon, model = words.partition(":")
     a = ASSISTANTS.get(who)
-    if a is None or colon and (a.id == CLAUDE or not MODEL_NAME.fullmatch(model)):
+    if a is None or colon and (a.id == CLAUDE or not is_model(a, model)) or effort and not model and a.id != CLAUDE:
         return None
-    return Choice(a, model)
+    return Choice(a, *(model_names.apart(model) if a.id == GEMINI and not effort else (model, effort)))
+
+
+def is_model(a: Assistant, words: str) -> bool:
+    """Whether `words` can name one of its models, or the newest of a kind."""
+    return bool(MODEL_NAME.fullmatch(words.removeprefix("~") if a.kinds else words))
 
 
 def name_of(who) -> str:
@@ -92,7 +106,11 @@ def setting(who: str) -> dict:
     all_ = settings.local().get("assistants")
     got = all_.get(who) if isinstance(all_, dict) else None
     got = got if isinstance(got, dict) else {}
-    out = {k: got[k].strip() for k in ("model", "url", "name") if isinstance(got.get(k), str) and got[k].strip()}
+    out = {k: got[k].strip() for k in ("model", "effort", "url", "name") if isinstance(got.get(k), str) and got[k].strip()}
+    if out.get("effort") not in EFFORTS:
+        out.pop("effort", None)
+    if who == GEMINI and "model" in out and "effort" not in out:  # as it was written before the two were kept apart
+        out |= {k: v for k, v in zip(("model", "effort"), model_names.apart(out["model"])) if v}
     n = got.get("context")
     return out | ({"context": n} if isinstance(n, int) and not isinstance(n, bool) and CONTEXTS[0] <= n <= CONTEXTS[1] else {})
 
@@ -111,6 +129,11 @@ def url_of(a: Assistant) -> str:
 
 def model_of(c: Choice) -> str:
     return c.model or ("" if c.id == CLAUDE else setting(c.id).get("model", ""))
+
+
+def effort_of(c: Choice) -> str:
+    """How hard it is asked to think: the setting's is for the setting's own model."""
+    return c.effort or ("" if c.model or c.id == CLAUDE else setting(c.id).get("effort", ""))
 
 
 def goes_to(c: Choice) -> str | None:
@@ -166,18 +189,20 @@ def set_default(words: str) -> None:
 
 
 def set_up(who: str, given: dict) -> None:
-    """Fields of one assistant's setting; "" or None takes one away: a service's, or the model of a maker's program. ValueError with the
-    sentence for the page."""
+    """Fields of one assistant's setting; "" or None takes one away: a service's, or the model of a maker's program and its effort, which
+    goes with the model it was chosen for. ValueError with the sentence for the page."""
     a = ASSISTANTS.get(who)
-    if a is None or a.id == CLAUDE or set(given) - set(FIELDS if a.how == SERVICE else ("model",)):
+    if a is None or a.id == CLAUDE or set(given) - set(FIELDS if a.how == SERVICE else FIELDS[:2]):
         raise ValueError("That is no setting barsheet knows.")
-    kept = {k: v.strip() if isinstance(v, str) else v for k, v in given.items()}
+    kept = {**({"effort": ""} if "model" in given else {}), **{k: v.strip() if isinstance(v, str) else v for k, v in given.items()}}
     if kept.get("url") and not a.moves:
         raise ValueError(f"{a.title} has one address, its maker's.")
     if kept.get("url"):
         kept["url"] = address(kept["url"])
-    if kept.get("model") and not MODEL_NAME.fullmatch(kept["model"]):
+    if kept.get("model") and not (isinstance(kept["model"], str) and is_model(a, kept["model"])):
         raise ValueError("That is not the name of a model.")
+    if kept.get("effort") and kept["effort"] not in EFFORTS:
+        raise ValueError(f"How hard it thinks is one of: {', '.join(EFFORTS)}.")
     if kept.get("name") and (len(kept["name"]) > 40 or not kept["name"].isprintable()):
         raise ValueError("A name is at most 40 characters.")
     n = kept.get("context")

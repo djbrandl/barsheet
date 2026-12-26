@@ -14,12 +14,15 @@ GET  /                              the page            GET /static/<path>      
 GET  /media/<p>/<rel>               a media file in the project (image, video, audio; byte ranges)
 GET  /media-root/<rel>              a media file under the workspace root (never _archive or a dot folder)
 GET  /api/health                    {ok, app, claude: {found}, gemini: {found}, rates_date, caps, runner: live|test|none, + GET /api/assistants}
-GET  /api/assistants                {assistants: [{id, name, title, how: program|service, acts, why: what is missing|null, model, goes_to, cost, paid,
+GET  /api/assistants                {assistants: [{id, name, title, how: program|service, acts, why: what is missing|null, model, effort, goes_to, cost, paid,
                                     of a service also url, moves, needs_key, key: whether there is one, key_page, context}], default: this PC's setting,
-                                    answers: who answers when none is named, checks: who reads a world for contradictions, claude_models} (core/assistants.py, desk/service_turn.py)
-GET  /api/assistants/models         ?who= -> {models: [{id, name, context, tools, sees}], why}: asked of the service now
+                                    answers: who answers when none is named, checks: who reads a world for contradictions, claude_models,
+                                    lists: as below, without asking} (core/assistants.py, desk/service_turn.py)
+GET  /api/assistants/models         {<assistant>: {at, why: what it said instead|null, old, models: [{id, name, context, tools, sees, efforts, effort,
+                                    newest_as, older}]}}, asking those whose list is old, or with ?now all (desk/model_lists.py); ?who= -> {models, why}:
+                                    that one, asked now
 POST /api/tools/<tool>              {key} ("" removes it) | comfyui {folder, url}: what a tool needs on this PC (desk/tool_health.py, save)
-POST /api/assistants/default        {model: an assistant, or assistant:model, or ""} | set {who, model?, url?, context?, name?} | key {who, key} -> the
+POST /api/assistants/default        {model: an assistant, or assistant:model, or ""} | set {who, model?, effort?, url?, context?, name?} | key {who, key} -> the
                                     list again. Kept on this PC (barsheet.local.json; a key in its own file), never in the repository
 GET  /api/health/tools              {tools: [{id, name, use, wired: live|test|none, reach, key, blocked: [{work, why}]}]}:
                                     looked at now (desk/tool_health.py)
@@ -292,6 +295,7 @@ import gemini_tool  # noqa: E402  (how the tool is pinned, and whether paid cred
 import gemini_turn  # noqa: E402  (a Gemini turn's text, command and stream; started only by start_claude)
 import consistency  # noqa: E402  (the world consistency read: its text, its answer)
 import service_turn  # noqa: E402  (who can answer here, and a turn by a model that is a service)
+import model_lists  # noqa: E402  (the models of each of them, as they list them themselves)
 import edit_list  # noqa: E402  (pure)
 import film_file  # noqa: E402
 import compare  # noqa: E402  (pure)
@@ -2056,6 +2060,7 @@ class App:
         self.paid = film_runs.RunManager(self.root, runner_cmd, FP_DIR, lock_for=self.project_lock, **(run_options or {}))
         self.routines_dir = Path(routines_dir or ROUTINES_DIR)
         self.queue = run_queue.RunQueue(self.root / TURN_MARKS)
+        self.lists = model_lists.Lists(self, self.root / TURN_MARKS / "lists" / "models.json")  # a folder of its own: sweep_turns reads the files beside it
         self.paid.on_start, self.paid.on_end = self.queue.started, self.queue.ended
         self.paid.arrivals.turn = lambda world: world in self.runs  # nothing is uploaded while a turn may be changing the files
         self.set_port(port)
@@ -5396,7 +5401,8 @@ class App:
         """The turn's command line: restricted mode (no code-running tool, no WebFetch, no settings but its own), the
         file tools only, dontAsk with nobody to answer, the desk's tool server only, its own allow and deny rules.
         read_only (a second opinion): the reading tools alone, no tool server and no rule that allows an edit.
-        only: a redraft: the only texts this turn may register a version of, (scope, kind) each."""
+        only: a redraft: the only texts this turn may register a version of, (scope, kind) each. model: as a world names one
+        (assistants.named), "" for the account's own."""
         prompt = self.turn_prompt(name, focus, extra)
         settings, mcp = self.turn_settings(name, only), self.turn_mcp(name, only)
         if read_only:
@@ -5414,8 +5420,9 @@ class App:
         cmd += ["--append-system-prompt", prompt]
         if session:
             cmd += ["--resume", session]
-        if model or session:  # a conversation taken up again keeps the model it began with unless one is named
-            cmd += ["--model", model or "default"]
+        c = assistants.named(model or CLAUDE)
+        if c.model or c.effort or session:  # a conversation taken up again keeps the model it began with unless one is named
+            cmd += ["--model", c.model or "default", *(["--effort", c.effort] if c.effort else [])]
         return cmd
 
     def start_claude(self, name: str, message: str, session: str | None, model: str, focus: dict, extra: str = "",
@@ -6575,8 +6582,7 @@ class App:
         `reply`: the reply a second opinion is about; such a turn writes no director line, resumes no session, reads
         only, and closes nothing that waits. Only Claude has a session: another is given the conversation's last turns."""
         turn = Turn(item, mode, model, reply)
-        if turn.who != CLAUDE:
-            self.look_up(turn, message)
+        self.look_up(turn, message)
         why = gemini_tool.not_now() if turn.who == GEMINI else None
         if why:
             raise HttpError(409, why)
@@ -6596,7 +6602,7 @@ class App:
 
         def prepare():
             # what is out of date is read with the slot held: nothing changes it between the reading and the turn
-            redo, said.only = (self.redraft_turn(name, message, self.redraft_line(name, turn.choice.model, focus, words))
+            redo, said.only = (self.redraft_turn(name, message, self.redraft_line(name, str(turn.choice), focus, words))
                                if mode == "do" and name != PLATFORM else ("", None))
             if mode in STAGED:
                 said.only = []  # it reads, and registers nothing
@@ -6636,9 +6642,9 @@ class App:
             if turn.who != CLAUDE:
                 return self.other_launch(name, turn, focus, said, send or message, given, bool(reply))
             if turn.check:  # Claude reads the text it is given, and has no tool that changes anything
-                return (self.claude_command(name, None, turn.choice.model, focus, read_only=True), self.turn_cwd(name), self.turn_env(),
+                return (self.claude_command(name, None, str(turn.choice), focus, read_only=True), self.turn_cwd(name), self.turn_env(),
                         said.packet.text(*given).encode("utf-8", "replace"))
-            return (self.claude_command(name, session, turn.choice.model, focus, said.extra, read_only=bool(reply), only=said.only), self.turn_cwd(name),
+            return (self.claude_command(name, session, str(turn.choice), focus, said.extra, read_only=bool(reply), only=said.only), self.turn_cwd(name),
                     self.turn_env(), ((send or message) + said.since).encode("utf-8", "replace"))
 
         try:
@@ -6651,18 +6657,22 @@ class App:
         run.mode = mode
         return run, turn
 
-    def assistant_models(self, who: str) -> dict:
-        """The models of an assistant that has them by name, asked now; {models: [], why: the sentence} when it does not answer."""
-        if who not in assistants.ASSISTANTS or who == CLAUDE:
+    def assistant_models(self, who: str | None, now: bool) -> dict:
+        """The models of one assistant, asked now: {models: [], why: the sentence} when it does not answer. who None: the list of every one
+        that is set up, each asked now or when what is kept of it is old."""
+        if who is None:
+            self.lists.refresh(now)
+            return self.lists.view()
+        if who not in assistants.ASSISTANTS:
             raise HttpError(404, "no such assistant")
         try:
-            return {"models": service_turn.models(self, who), "why": None}
+            return {"models": [model_lists.said(m) for m in self.lists.ask(who)], "why": None}
         except wires.Trouble as e:
             log.error("%s: %s", e, e.raw)
             return {"models": [], "why": str(e)}
 
     def assistants_set(self, what: str, body: dict) -> dict:
-        """The director's choice of who answers on this PC: `default` {model}, `set` {who, model?, url?, context?, name?},
+        """The director's choice of who answers on this PC: `default` {model}, `set` {who, model?, effort?, url?, context?, name?},
         `key` {who, key}. A key goes to its own file, and is in no answer and no log."""
         who = body.get("who") if isinstance(body.get("who"), str) else ""
         try:
@@ -6670,8 +6680,11 @@ class App:
                 assistants.set_default(body.get("model") if isinstance(body.get("model"), str) else "")
             elif what == "set":
                 assistants.set_up(who, {k: v for k, v in body.items() if k != "who"})
+                if "url" in body:
+                    self.lists.forget(who)
             elif what == "key" and isinstance(body.get("key"), str):
                 assistants.set_key(who, body["key"])
+                self.lists.forget(who)
             else:
                 raise HttpError(404, "no such setting")
         except ValueError as e:
@@ -6693,13 +6706,19 @@ class App:
         return {"ok": True}
 
     def look_up(self, turn: Turn, message: str) -> None:
-        """Before a line is written: whether another than Claude can take this turn, else HttpError with the sentence."""
+        """Before a line is written: the exact model that takes this turn (model_lists.settle), and whether one that is not Claude Code's can
+        take it; else HttpError with the sentence."""
         c = turn.choice
-        turn.model = f"{c.id}:{model}" if (model := assistants.model_of(c)) else c.id
+        if c.id == CLAUDE:
+            if self.claude_cmd:  # else it is said as the turn starts
+                turn.choice = self.settled(c)
+            return
         if (to := assistants.goes_to(c)) and fp.holds_key(message):
             raise bad(service_turn.HOLDS_KEY.format(to=to))
+        c = turn.choice = self.settled(c)
+        turn.model = str(c)
         try:
-            turn.facts = service_turn.about(c, model)
+            turn.facts = service_turn.about(c, c.model)
         except wires.Trouble as e:
             log.error("%s: %s", e, e.raw)
             raise HttpError(503, str(e))
@@ -6708,6 +6727,13 @@ class App:
         turn.told = turn.facts.tools is False
         if turn.told and turn.mode not in (*gemini_turn.MODES, OPINION, CHECK):
             raise HttpError(409, service_turn.NO_TOOLS.format(model=assistants.model_of(c)))
+
+    def settled(self, c: assistants.Choice) -> assistants.Choice:
+        try:
+            return self.lists.settle(c)
+        except wires.Trouble as e:
+            log.error("%s: %s", e, e.raw)
+            raise HttpError(409 if e.kind == "model" else 503, str(e))
 
     def other_launch(self, name: str, turn: Turn, focus: dict, said: SimpleNamespace, message: str, given: tuple, opinion: bool) -> tuple:
         """What start_claude needs for a turn by another than Claude: the text alone for one that has no tools, else what a Claude turn has."""
@@ -6932,8 +6958,9 @@ class Translator:
         """The sentence for a child that went away without a result."""
         return "Claude ended without an answer."
 
-    def __init__(self, home: Path | None = None):
+    def __init__(self, home: Path | None = None, effort: str = ""):
         self.home = home  # the turn's own folder: a file in it is said by its name
+        self.effort = f"#{effort}" if effort else ""  # what it was started with: its lines name the model alone
         self.finished = False
         self.seen_denied: set = set()
         self.signed_out = False
@@ -6965,7 +6992,7 @@ class Translator:
         if kind == "system":
             if obj.get("subtype") == "init" and isinstance(obj.get("session_id"), str):
                 return [{"type": "session", "id": obj["session_id"],
-                         **({"model": obj["model"]} if isinstance(obj.get("model"), str) else {})}]
+                         **({"model": obj["model"] + self.effort} if isinstance(obj.get("model"), str) else {})}]
             if obj.get("subtype") == "permission_denied":
                 return self.denial(obj)
         elif kind == "stream_event":
@@ -7167,8 +7194,8 @@ def make_handler(app: App):
                 return self._json(200, app.routines())
             if path == "/api/assistants":
                 return self._json(200, service_turn.view(app))
-            if path == "/api/assistants/models":  # asks the service, with its key when it has one: no message and no cost
-                return self._json(200, app.assistant_models((q.get("who") or [""])[0]))
+            if path == "/api/assistants/models":  # asks the services, with a key where there is one: no message and no cost
+                return self._json(200, app.assistant_models((q.get("who") or [None])[0], "now" in q))
             if path == "/api/voices":
                 return self._json(200, app.paid.voices())
             if path == "/api/symptoms":
@@ -7458,7 +7485,7 @@ def make_handler(app: App):
             """Relay the child's lines as events (each one also recorded on the turn). While it is silent, send a
             comment line every few seconds: the write fails once the browser has gone, which stops the child."""
             home = app.turn_cwd(name)
-            tr = Translator(home) if turn.who == CLAUDE else service_turn.Translator(
+            tr = Translator(home, turn.choice.effort) if turn.who == CLAUDE else service_turn.Translator(
                 turn.who, turn.model, lambda tool, given: doing_words(tool, given, home), THINKING, gemini_turn.Reader(run.stderr) if turn.who == GEMINI else None)
             tr = consistency.Listed(tr, *turn.check) if turn.check else tr
             lines: queue.Queue = queue.Queue()
@@ -7644,6 +7671,7 @@ def main(argv=None) -> int:
         return 2
     app.hold_names()
     app.paid.arrivals.watch()  # once this desk has its port: reviews on arrival, for the films the director switched on
+    threading.Thread(target=app.lists.refresh, daemon=True).start()  # the models of each assistant: no message, no cost
     url = f"http://127.0.0.1:{app.port}/"
     print(f"BARSHEET DESK: {url}")
     print(f"  projects: {app.root}")

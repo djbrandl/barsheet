@@ -5,7 +5,9 @@ to it, because some refuse one that was changed. Stdlib only.
 
   responses   OpenAI's Responses API
   messages    Anthropic's Messages API
-  chat        the chat completions form that OpenAI began and most others speak: Gemini, OpenRouter, a server of one's own
+  chat        the chat completions form that OpenAI began and most others speak: a server of one's own
+  google      the same, for Gemini with a key
+  openrouter  the same, with OpenRouter's own words for how hard a model thinks
   lmstudio    the same, with LM Studio's own list of models and way to load one
   ollama      Ollama's own chat, which takes the room to work in (over its chat completions it cuts a long text without a word)
 
@@ -22,7 +24,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
-from .assistant import Model, this_pc
+from .assistant import EFFORTS, Model, this_pc
 
 ANTHROPIC_VERSION = "2026-10-21"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -102,8 +104,8 @@ class Wire:
     """One conversation with one model. say(piece) gets the model's words as they come; think() is called when it thinks."""
     sheds = False  # whether old tool answers may be taken out of the conversation to make room
 
-    def __init__(self, name: str, url: str, key: str = "", model: str = "", context: int = 0, quiet_s: float = QUIET_S):
-        self.name, self.url, self.key, self.model = name, url, key, model
+    def __init__(self, name: str, url: str, key: str = "", model: str = "", context: int = 0, quiet_s: float = QUIET_S, effort: str = ""):
+        self.name, self.url, self.key, self.model, self.effort = name, url, key, model, effort  # effort "": as the model has it
         self.context, self.quiet_s = context, quiet_s
         self.system, self.tools, self.log = "", [], []
 
@@ -113,6 +115,10 @@ class Wire:
 
     def models(self) -> list[Model]:
         raise NotImplementedError
+
+    def thinks(self, x: dict) -> tuple[tuple, str]:
+        """(the efforts it takes, the one it uses when none is named) of one model of the service's list."""
+        return (), ""
 
     def body(self) -> tuple[str, dict]:
         """(the path, the request)."""
@@ -255,6 +261,8 @@ class Wire:
             return Trouble("quota", f"{self.name} says the account behind the key has nothing left to spend, or its limit is reached.", kept)
         if re.search(r"context.{0,20}(length|window|size)|too many tokens|maximum context|prompt is too long|n_ctx|exceeds the available", low):
             return Trouble("room", f"This conversation is too long for {it}. Start a new one, or choose a model with more room.", kept)
+        if status in (400, 422) and re.search(r"reasoning[_. ]effort|thinking[_ ]level|\beffort\b", low):
+            return Trouble("effort", f"{it} does not take that effort. Choose another, or Auto, in the list of models.", kept)
         if status == 404 or re.search(r"model.{0,60}(not found|does not exist|not exist)|no such model|does not have access to model", low):
             return Trouble("model", f"{self.name} has no model called {it} for you. Choose one in Settings.", kept)
         if re.search(r"(not|n't) support\w* tool|tools?.{0,30}not supported|tool use is not", low):
@@ -349,13 +357,18 @@ class Chat(Wire):
             n = x.get("context_length")
             out.append(Model(x["id"].removeprefix("models/"), x.get("name") if isinstance(x.get("name"), str) else "",
                              n if isinstance(n, int) else None, None,
-                             "tools" in takes if isinstance(takes, list) else None, "image" in into if isinstance(into, list) else None))
+                             "tools" in takes if isinstance(takes, list) else None, "image" in into if isinstance(into, list) else None,
+                             False, *self.thinks(x)))
         return [m for m in out if not NO_TALK.search(m.id)]
 
     def body(self) -> tuple[str, dict]:
         return "/chat/completions", {
             "model": self.model, "messages": [{"role": "system", "content": self.system}, *self.log], "stream": True,
-            "stream_options": {"include_usage": True}, **({"tools": self.tools} if self.tools else {})}
+            "stream_options": {"include_usage": True}, **({"tools": self.tools} if self.tools else {}), **(self.hard() if self.effort else {})}
+
+    def hard(self) -> dict:
+        """The effort as the request says it."""
+        return {"reasoning_effort": self.effort}
 
     def as_said(self, m: Said) -> dict:
         if not m.pictures:
@@ -450,6 +463,34 @@ NO_TALK = re.compile(r"embed|whisper|tts|transcri|dall-e|image|moderation|realti
                      r"computer-use|search-preview|\baqa\b", re.I)  # what a service lists beside the models that talk
 
 
+def _known(values) -> tuple:
+    """Those of a service's words that the pages offer, the least first."""
+    return tuple(e for e in EFFORTS if e in values) if isinstance(values, (list, dict)) else ()
+
+
+class Google(Chat):
+    """Its list says nothing of effort: which model takes what is from aistudio.google.com/docs/openai (read 2026-12-26)."""
+
+    def thinks(self, x: dict) -> tuple[tuple, str]:
+        name = x["id"].removeprefix("models/")
+        if not re.match(r"gemini-(2\.5|[34]|helium)\b", name):
+            return (), ""
+        most = re.match(r"gemini-(4-(neon|hydrogen)|helium)\b", name)
+        return (*(("minimal",) if name.startswith("gemini-helium") else ()), "low", "medium", "high", *(("xhigh",) if most else ())), ""
+
+
+class OpenRouter(Chat):
+    def thinks(self, x: dict) -> tuple[tuple, str]:
+        got = x.get("reasoning")
+        if not isinstance(got, dict) or "supported_efforts" not in got:
+            return (), ""
+        takes = EFFORTS if got["supported_efforts"] is None else _known(got["supported_efforts"])  # null: all of them
+        return takes, got["default_effort"] if got.get("default_effort") in takes else ""
+
+    def hard(self) -> dict:
+        return {"reasoning": {"effort": self.effort}}
+
+
 class LMStudio(Chat):
     """LM Studio loads a model with little room unless it is asked for more, so the desk asks before the first step."""
 
@@ -487,6 +528,13 @@ class Responses(Wire):
     def models(self) -> list[Model]:
         return Chat.models(self)  # type: ignore[arg-type]
 
+    def thinks(self, x: dict) -> tuple[tuple, str]:
+        """OpenAI's list says nothing of it, and its guide that each model takes some of these (developers.openai.com, read 2026-12-26):
+        offered by the name. One that a model does not take is refused, in a sentence."""
+        if not re.match(r"o\d|gpt-([5-9]|\d\d)", x["id"]) or "chat" in x["id"]:
+            return (), ""
+        return ("low", "medium", "high", *(("xhigh",) if re.match(r"gpt-([6-9]|\d\d)", x["id"]) else ())), ""
+
     def as_tool(self, name: str, doc: str, schema: dict) -> dict:
         return {"type": "function", "name": name, "description": doc, "parameters": schema, "strict": False}
 
@@ -498,7 +546,8 @@ class Responses(Wire):
 
     def body(self) -> tuple[str, dict]:
         return "/responses", {"model": self.model, "instructions": self.system, "input": self.log, "stream": True, "store": False,
-                              "include": ["reasoning.encrypted_content"], **({"tools": self.tools} if self.tools else {})}
+                              "include": ["reasoning.encrypted_content"], **({"reasoning": {"effort": self.effort}} if self.effort else {}),
+                              **({"tools": self.tools} if self.tools else {})}
 
     def read(self, events, say, think) -> Step:
         text, items, end, used = [], [], None, (0, 0)
@@ -551,11 +600,16 @@ class Messages(Wire):
         got = self.ask("/models?limit=100").get("data")
         out = []
         for x in got if isinstance(got, list) else []:
-            if isinstance(x, dict) and isinstance(x.get("id"), str):
+            if isinstance(x, dict) and isinstance(x.get("id"), str) and x.get("lifecycle") != "retired":
                 n, m = x.get("max_input_tokens"), x.get("max_tokens")
                 out.append(Model(x["id"], str(x.get("display_name") or ""), n if isinstance(n, int) else None,
-                                 m if isinstance(m, int) else None, True, True))
+                                 m if isinstance(m, int) else None, True, True, False, *self.thinks(x)))
         return out
+
+    def thinks(self, x: dict) -> tuple[tuple, str]:
+        can = x.get("capabilities") if isinstance(x.get("capabilities"), dict) else {}
+        takes = can.get("effort") if isinstance(can.get("effort"), dict) else {}
+        return _known({k: v for k, v in takes.items() if isinstance(v, dict) and v.get("supported") is True}), ""
 
     def as_tool(self, name: str, doc: str, schema: dict) -> dict:
         return {"name": name, "description": doc, "input_schema": schema}
@@ -566,7 +620,8 @@ class Messages(Wire):
 
     def body(self) -> tuple[str, dict]:
         return "/messages", {"model": self.model, "max_tokens": self.most_out, "system": self.system, "messages": self.log, "stream": True,
-                             "cache_control": {"type": "ephemeral"}, **({"fallbacks": "default"} if self.steps_in() else {}), **({"tools": self.tools} if self.tools else {})}
+                             "cache_control": {"type": "ephemeral"}, **({"fallbacks": "default"} if self.steps_in() else {}),
+                             **({"output_config": {"effort": self.effort}} if self.effort else {}), **({"tools": self.tools} if self.tools else {})}
 
     def read(self, events, say, think) -> Step:
         blocks, written, stop, read, wrote = {}, {}, None, 0, 0
@@ -635,7 +690,13 @@ class Ollama(Wire):
             return None
         info = got.get("model_info") if isinstance(got.get("model_info"), dict) else {}
         most = next((v for k, v in info.items() if k.endswith(".context_length") and isinstance(v, int)), None)
-        return Model(name, "", most, None, "tools" in can if isinstance(can, list) else None, "vision" in can if isinstance(can, list) else None, away=bool(got.get("remote_host")))
+        return Model(name, "", most, None, "tools" in can if isinstance(can, list) else None, "vision" in can if isinstance(can, list) else None,
+                     bool(got.get("remote_host")), *self.thinks(got))
+
+    def thinks(self, x: dict) -> tuple[tuple, str]:
+        got = x.get("thinking") if isinstance(x.get("thinking"), dict) else {}
+        takes = _known(got.get("values"))
+        return takes, got["default"] if got.get("default") in takes else ""
 
     def ready(self) -> None:
         m = self.about(self.model)
@@ -647,7 +708,7 @@ class Ollama(Wire):
 
     def body(self) -> tuple[str, dict]:
         return "/api/chat", {"model": self.model, "messages": [{"role": "system", "content": self.system}, *self.log], "stream": True,
-                             "options": {"num_ctx": self.context}, **({"tools": self.tools} if self.tools else {})}
+                             "options": {"num_ctx": self.context}, **({"think": self.effort} if self.effort else {}), **({"tools": self.tools} if self.tools else {})}
 
     def events(self, r):
         for raw in iter(lambda: r.readline(MAX_LINE), b""):
@@ -687,4 +748,5 @@ class Ollama(Wire):
     shed = Chat.shed
 
 
-WIRES: dict[str, type[Wire]] = {"responses": Responses, "messages": Messages, "chat": Chat, "lmstudio": LMStudio, "ollama": Ollama}
+WIRES: dict[str, type[Wire]] = {"responses": Responses, "messages": Messages, "chat": Chat, "google": Google, "openrouter": OpenRouter,
+                                "lmstudio": LMStudio, "ollama": Ollama}

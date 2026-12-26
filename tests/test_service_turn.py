@@ -195,7 +195,7 @@ def test_a_service_is_asked_for_its_models(house):
     assert [m["id"] for m in d["models"]] == ["m-1", "m-2"] and d["why"] is None
     d = house.get("/api/assistants/models?who=other")[1]
     assert d["models"] == [] and d["why"] and "secret" not in d["why"]
-    assert house.get("/api/assistants/models?who=claude")[0] == 404 and house.get("/api/assistants/models")[0] == 404
+    assert house.get("/api/assistants/models?who=nobody")[0] == 404
 
 
 # --------------------------------------------------------------------------- the page's own rules (static/js/models.js)
@@ -203,8 +203,8 @@ def test_a_service_is_asked_for_its_models(house):
 def test_the_page_offers_what_is_set_up_and_names_who_answers(house):
     d = service_turn.view(house.app)
     on = lambda expr: js(f"(setAssistants({json.dumps(d)}), {expr})")  # noqa: E731
-    assert on("choices()") == ["", "claude", *assistants.CLAUDE_MODELS, "gemini"]
-    assert on("choices('openai:gpt-x').at(-1)") == "openai:gpt-x"
+    assert on("groups().map((g) => g.id)") == ["claude", "gemini", "other"] and on("groups({ not: 'claude' }).map((g) => g.id)") == ["gemini", "other"]
+    assert on("groups({ only: 'openai' }).map((g) => g.id)") == ["openai"] and on("nobody()") is False
     assert on("[ai(), modelName(''), whoOf('claude-opus-5-6'), modelName('claude')]") == ["House", "House (m-1)", "Claude", "Claude, account default"]
     assert on("[destination(''), destination('opus'), destination('ollama:gpt-oss:120b-cloud')]") == [None, "Anthropic", "Ollama's own machines"]
     asks = lambda **k: on(f"answering({json.dumps({'choice': None, 'models': {'script': 'openai', 'shoot': 'opus'}, 'step': 'script', **k})})")  # noqa: E731
