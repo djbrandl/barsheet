@@ -40,7 +40,7 @@ FAKE_GEMINI = textwrap.dedent('''
         told = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models.txt")
         print(open(told, encoding="utf-8").read() if os.path.exists(told) else
               "gemini-9-neon-high\\tGemini Neon (High)\\ngemini-9-neon-low\\tGemini Neon (Low)\\ngemini-8-neon-high\\tGemini Neon (High)\\n"
-              "gemini-9-orchestrator\\tGemini 9 Orchestrator\\na line of another shape")
+              "gemini-9-orchestrator\\tGemini 9 Orchestrator\\nclaude-opus-8-high\\tClaude Opus 8 (High)\\na line of another shape")
         sys.exit(0)
     if "--input-format" in sys.argv:
         here = os.path.dirname(os.path.abspath(__file__))

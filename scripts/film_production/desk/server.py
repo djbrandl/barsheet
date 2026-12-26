@@ -7671,7 +7671,7 @@ def main(argv=None) -> int:
         return 2
     app.hold_names()
     app.paid.arrivals.watch()  # once this desk has its port: reviews on arrival, for the films the director switched on
-    threading.Thread(target=app.lists.refresh, daemon=True).start()  # the models of each assistant: no message, no cost
+    threading.Thread(target=app.lists.refresh, args=(True,), daemon=True).start()  # the models of each assistant: no message, no cost
     url = f"http://127.0.0.1:{app.port}/"
     print(f"BARSHEET DESK: {url}")
     print(f"  projects: {app.root}")

@@ -138,7 +138,9 @@ def models(tool_cmd: list[str]) -> list[Model]:
         raise ValueError(got.stderr.decode("utf-8", "replace")[-400:] or "no model in its list")
     out: dict[str, tuple[str, list]] = {}
     for slug, name in found:
-        if "orchestrator" in slug:  # one that hands work to others, which nobody is here
+        # Google's plan has other makers' models too (Claude's, 2026-12): here they would answer under Gemini's name. An orchestrator hands
+        # work to others, which nobody is here
+        if not slug.startswith("gemini-") or "orchestrator" in slug:
             continue
         model, effort = model_names.apart(slug)
         out.setdefault(model, (re.sub(r"\s*\([^()]*\)$", "", name) if effort else name, []))[1].append(effort)
