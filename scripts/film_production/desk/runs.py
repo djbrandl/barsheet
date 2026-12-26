@@ -166,6 +166,7 @@ REVIEW_END = {  # review_run.py's exit meanings, one sentence each
 }
 # The local still (still_run.py: one wanted picture on ComfyUI): the render slot, as the local H3 render.
 STILL_IN_PANEL = "a picture cannot be made from a conversation: the director starts it on the desk"
+LIST_END = "end of list: "  # wanted_run.py's
 ALL = "all"  # in place of a library entry: every picture that is wanted
 ONE_PRESS_S = 300  # what is known to take longer, all its pictures together, is quoted first (one_press)
 STILL_END = {  # still_run.py's exit meanings, one sentence each
@@ -614,6 +615,14 @@ def tool_end_local(lines: list[str]) -> tuple[str, str | None]:
             if x.startswith(prefix):
                 return state, x
     return "unknown", None
+
+
+def tool_end_list(lines: list[str]) -> tuple[str, str | None]:
+    """The same of wanted_run.py: only the list's own end line ends it, never that of one of its pictures."""
+    x = next((x for x in reversed(lines) if x.startswith(LIST_END)), None)
+    if x:
+        return "failed" if x.startswith(f"{LIST_END}no ") else "stopped" if "you stopped the rest" in x else "done", None
+    return ("unknown", None) if any(x.startswith("making: ") for x in lines) else tool_end_still(lines)
 
 
 def tool_end_still(lines: list[str]) -> tuple[str, str | None]:
@@ -3156,7 +3165,7 @@ class RunManager:
         except OSError:
             text = ""
         clean = [x.strip() for x in Cleaner(run["_pdir"]).text(text) if x.strip()]
-        state, said = k["parse"](clean)
+        state, said = (tool_end_list if run["_m"].get("kinds") else k["parse"])(clean)
         if code is not None:
             state = k["exits"].get(code, "unknown")
         report = next((x[len("report: "):] for x in reversed(clean) if x.startswith("report: ")), None)
@@ -3170,7 +3179,8 @@ class RunManager:
         ended = {"state": state, "exit": code, "ended": utc(), "outcome": TOOL_FAULT if fault else reason(state, said, k["end"]) if run["kind"] in ("local", "still") else k["end"][state],
                  "said": said.removeprefix("error: ") if said else None,
                  "report": report if run["kind"] == "review" else None}
-        end = next((x[len("end: "):] for x in reversed(clean) if x.startswith("end: ")), None)
+        last = LIST_END if run["_m"].get("kinds") else "end: "  # each picture of a list has an end line of its own
+        end = next((x[len(last):] for x in reversed(clean) if x.startswith(last)), None)
         if run["kind"] == "still" and end and not fault:
             ended["outcome"] = f"{end[0].upper()}{end[1:]}."
         took = None

@@ -82,6 +82,7 @@ def test_the_whole_film_is_its_scenes_on_one_clock_with_the_song_under_them(pdes
     film = L.data["films"][0]
     first, second, bare = [sc["id"] for sc in d.app.scenes_of(L, film)]
     ok(d, {"op": "line.add", "scene": second, "who": "Ada", "text": "One two three four.", "at": 1})
+    ok(d, {"op": "line.add", "scene": bare, "who": "Ada", "text": "Nobody hears this yet.", "at": 1})
     song = L.dir / "song.wav"
     song.write_bytes(b"\0" * 64)
     data = json.loads(L.path.read_text("utf-8"))
@@ -96,7 +97,7 @@ def test_the_whole_film_is_its_scenes_on_one_clock_with_the_song_under_them(pdes
     assert [(s["scene"], s["start_s"], s["end_s"]) for s in all_["shots"]] == [(first, 0, 4), (first, 4, 8), (second, 8, 12), (second, 12, 16)]
     assert next(x["at_s"] for x in all_["lines"] if x["text"].startswith("One two")) == 9 and next(x["at_s"] for x in one["lines"] if x["text"].startswith("One two")) == 1
     assert [(x["kind"], x["at_s"], x["end_s"], x["in_s"]) for x in all_["sounds"]] == [("song", 0, 16, 0)]  # one song, not one a scene
-    assert {x["scene"] for x in all_["reading"]} <= {first, second}
+    assert {x["scene"] for k in ("reading", "lines") for x in all_[k]} <= {first, second}  # a scene with no place on the clock says nothing there
 
 
 # ---------------------------------------------------------------- the H3 runs that rehearse one

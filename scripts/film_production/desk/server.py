@@ -3160,6 +3160,8 @@ class App:
         for sc in all_:
             one = self.rehearsed(L, name, base, sc, at if scene is None else None)
             out["scenes"].append({"id": sc["id"], "name": sc.get("name"), "start_s": at, "length_s": one["length_s"]})
+            if scene is None and not one["length_s"]:
+                continue  # it has no place on the clock: its words would fall on the next scene
             for k in ("shots", "lines", "sounds", "reading"):
                 out[k] += [{**x, "scene": sc["id"], **{t: fp.num(round(x[t] + at, 3)) for t in ("start_s", "end_s", "at_s") if t in x}} for x in one[k]]
             at = fp.num(round(at + one["length_s"], 3))
@@ -4561,7 +4563,7 @@ class App:
                                "current": self.version_view(name, base, cur) if cur else None}
             guides.append({"scene": sc["id"], "name": sc.get("name"), "film": sc.get("film"), "track": tr,
                            "rungs": rungs})
-        listed = wanted_list.rows(fp, L, film["id"] if film else None)
+        listed = wanted_list.rows(fp, L, film["id"] if film else None, self.paid.reviewer_tool)
         all_ = {"make": [{k: x[k] for k in ("item", "label", "maker")} for x in listed["make"]], "left": listed["left"], "mark": wanted_list.mark(listed),
                 "time": self.paid.list_time(listed["make"])[1]}
         return {"film": film["id"] if film else None, "counts": fp.asset_counts(data), "cast": cast, "make_all": all_,

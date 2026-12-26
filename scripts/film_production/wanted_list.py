@@ -84,8 +84,9 @@ def gives(fp, entry: dict) -> list[str]:
     return [face, entry["cast"][0]] if face else [what[1]] if what else []
 
 
-def why_not(fp, L, entry: dict) -> tuple[str, str] | None:
-    """(which kind of reason, the reason) an entry is not in the press; None when it is."""
+def why_not(fp, L, entry: dict, tool: str | None = None) -> tuple[str, str] | None:
+    """(which kind of reason, the reason) an entry is not in the press; None when it is. tool: the program that makes one on a plan, in
+    place of this PC's own."""
     pictures, looks, route = fp.pictures, fp.looks, entry.get("route")
     if entry.get("kind") != "image":
         return OWN, f"it is a {entry.get('kind')} file, not a picture"
@@ -105,7 +106,7 @@ def why_not(fp, L, entry: dict) -> tuple[str, str] | None:
     if not fp.krea_prompt.words_of(made).strip():
         return NEEDS, "nothing is written about it yet"
     if m:
-        said = pictures.sending_blocked(fp, L, made, pictures.sending(fp, L, made))
+        said = m.not_now(tool) or pictures.sending_blocked(fp, L, made, pictures.sending(fp, L, made))
     else:
         said = pictures.blocked(fp, L, made) or looks.problems(pictures.look_for(fp, L, made)["recipe"])
     return (NEEDS, said[0].rstrip(".")) if said else None
@@ -125,7 +126,7 @@ def shown(fp, L, entry: dict) -> tuple[str, str, str]:
     return pictures.sending_mark(x), hashlib.sha1(json.dumps(own, sort_keys=True).encode()).hexdigest()[:16], m.sized(x["size"], len(x["references"]))
 
 
-def rows(fp, L, film: str | None = None) -> dict:
+def rows(fp, L, film: str | None = None, tool: str | None = None) -> dict:
     """{make: [{item, label, how, maker, mark, own, size}], left: [{item, label, kind, why}]}. item: the thread key of what the row
     stands for; mark, own, size: shown()."""
     data, pictures = L.data, fp.pictures
@@ -144,7 +145,7 @@ def rows(fp, L, film: str | None = None) -> dict:
     def for_entry(x):
         taken.add(x["id"])
         away = elsewhere(used, film, **{k: x.get(k) if isinstance(x.get(k), list) else [] for k in ("cast", "locations", "scenes")})
-        put(f"library:{x['id']}", x, (FILM, "it is for another film") if away else why_not(fp, L, x))
+        put(f"library:{x['id']}", x, (FILM, "it is for another film") if away else why_not(fp, L, x, tool))
 
     for kind, (book, key) in pictures.BOOKS.items():
         for name, one in (data["bible"].get(book) or {}).items():
@@ -158,7 +159,7 @@ def rows(fp, L, film: str | None = None) -> dict:
             entry = pictures.entry_for(fp, data, kind, name)
             put(f"{kind}:{name}", entry, (FILM, "it is for another film") if elsewhere(used, film, **{book: [name]}) else
                 (NEEDS, "it is locked") if fp.state_of(one) == "locked" else
-                (NEEDS, "nothing is written about it yet") if not pictures.said_of(fp, data, kind, name) else why_not(fp, L, entry))
+                (NEEDS, "nothing is written about it yet") if not pictures.said_of(fp, data, kind, name) else why_not(fp, L, entry, tool))
     for x in fp.library_of(data):
         if x.get("wanted") and x["id"] not in taken:
             for_entry(x)
@@ -186,7 +187,7 @@ def mark(listed: dict) -> str:
     return hashlib.sha1("\n".join(f"{x['item']} {x['mark']}" for x in listed["make"]).encode()).hexdigest()[:16] if listed["make"] else ""
 
 
-def take_up(fp, proj, row: dict) -> tuple[str | None, str | None]:
+def take_up(fp, proj, row: dict, tool: str | None = None) -> tuple[str | None, str | None]:
     """One row's turn, with the world read anew: (its entry's id, None), or (None, why it is left out). What the press adds (the entry of
     a missing sheet or plate, a route, a prompt) is saved here."""
     pictures = fp.pictures
@@ -215,7 +216,7 @@ def take_up(fp, proj, row: dict) -> tuple[str | None, str | None]:
                 lib.append(entry)
                 L.data["library_seq"] = n
                 said = f"library {rid} wanted: {name}'s {key}, route {entry['route']}"
-        why = why_not(fp, L, entry)
+        why = why_not(fp, L, entry, tool)
         if why:
             return None, why[1]
         if gone := first(fp, L, entry):

@@ -199,7 +199,8 @@ def bring(L, entry: dict, m, r: store.PaidRequest, url: str, rq, t0: float) -> t
 
 
 def run(argv=None, sent: list | None = None) -> int:
-    """sent: what a longer run has had made on the plan (picture_model.Made), this one's added."""
+    """sent: what a longer run has had of the plan (picture_model.Made or NotMade), this one's added. Such a run never pays: a picture
+    whose model is a paid one by now is refused."""
     ap = argparse.ArgumentParser(prog="picture_send.py", description="Make one wanted picture with a model that is not on this PC.",
                                  allow_abbrev=False)  # --g must never mean --go
     ap.add_argument("project", help="the project folder")
@@ -228,6 +229,9 @@ def run(argv=None, sent: list | None = None) -> int:
     if m is None:
         raise fp.refusal(f"Library {rid} is not made with a model it is sent to. Set its route first.")
     plan, folder = m.how == PLAN, store.of_picture(L.dir, rid)
+    if sent is not None and not plan:
+        print(f"refused: it is to be made with {m.name} by now, which is paid: its own press shows the price.")
+        return EXIT_REFUSED
     provider = None if plan else sends.PROVIDERS[m.way.provider]
     entry = pictures.ready(fp, L.data, entry)
     x = pictures.sending(fp, L, entry)
@@ -282,12 +286,12 @@ def go_plan(L, a, entry: dict, m, x: dict, files: list, n: int, choose: bool, se
             t0 = time.monotonic()
             got = m.make(a.tool, x["prompt"], files, m.aspect_of(x["aspect"]))
             sent.append(got)
-            out, size = land(L, rid, m.route, i + 1, choose, lambda part: part.write_bytes(got.data), "make it again")
+            out, size = land(L, rid, m.route, i + 1, choose, lambda part: fp.files_.new(part, got.data), "make it again")
             style = pictures.style_mark(fp, L.data, entry)
             done, line = register(L, rid, out, {
                 "by": "sent", "plan": True, "date": fp.now(), "route": m.route, "model": got.model, "prompt": got.prompt,
                 "plain": fp.krea_prompt.words_of(entry).strip(), "references": [y["path"] for y in x["references"]], "aspect": m.aspect_of(x["aspect"]),
-                "width": size[0], "height": size[1], "seconds": round(time.monotonic() - t0, 1), **style}, choose)
+                "width": size[0], "height": size[1], "seconds": round(time.monotonic() - t0 - got.waited, 1), **style}, choose)
             warns += [w.rstrip(".") for w in got.warns if w.rstrip(".") not in warns]
             if not done:
                 raise Stop(EXIT_UNREGISTERED, "The picture is in the references folder, but the library did not take it")
@@ -297,6 +301,7 @@ def go_plan(L, a, entry: dict, m, x: dict, files: list, n: int, choose: bool, se
     except Stop as e:
         code, why = e.code, str(e)
     except NotMade as e:
+        sent.append(e)
         code, why = EXIT_FAILED, str(e)
     return closing(entry, choose, made, n, line, "; ".join([*warns, *([why] if why else [])]), code)
 

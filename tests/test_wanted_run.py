@@ -14,13 +14,13 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
-from film_production import fp, wanted_list  # noqa: E402
+from film_production import fp, picture_send, wanted_list, wanted_run  # noqa: E402
 from film_production.core import stills  # noqa: E402
 from standin_comfy import StillComfy, workspace  # noqa: E402
 from test_film_desk_runs import FAKE, TOOLS, refused, runs, tool_done, until  # noqa: E402
 from test_making import entry, fp_run, ledger, png, server  # noqa: E402
 from test_plan_picture import AGY, ROUTE as PLAN  # noqa: E402
-from test_stills import end, facts  # noqa: E402
+from test_stills import facts  # noqa: E402
 
 HAND, PAID = next(r for r in stills.STILLS if stills.by_hand(r)), next(r for r in stills.STILLS if stills.sent(r))
 
@@ -39,6 +39,7 @@ def env(tmp_path, monkeypatch):
     for k in ("FILM_DESK_PANEL", "COMFY_URL", "STUB_SAYS", "FILM_REVIEW_TOOL"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("BARSHEET_COMFY_HOME", str(workspace(tmp_path / "comfy")))
+    monkeypatch.setenv("FILM_REVIEW_TOOL", str(tool))  # what the page's read looks for: never this PC's own
     for k in ("USERPROFILE", "HOME"):
         monkeypatch.setenv(k, str(home))
     monkeypatch.setenv("STUB_LOG", str(log))
@@ -50,8 +51,13 @@ def env(tmp_path, monkeypatch):
         assert "Traceback" not in r.stdout, r.stdout
         return r.returncode, r.stdout
     desk = lambda: runs.RunManager(p.parent, [sys.executable, str(FAKE)], TOOLS, comfy=comfy.url, reviewer_tool=str(tool))  # noqa: E731
-    yield SimpleNamespace(p=p, comfy=comfy, run=run, asked=asked, desk=desk, projects=p.parent)
+    yield SimpleNamespace(p=p, tool=tool, comfy=comfy, run=run, asked=asked, desk=desk, projects=p.parent)
     comfy.close()
+
+
+def end(out: str) -> str:
+    """The list's own end line, without its first words."""
+    return out.splitlines()[-1].removeprefix("end of list: ")
 
 
 def items(rows) -> list[str]:
@@ -75,7 +81,7 @@ def test_the_list_has_what_costs_nothing_this_pc_first_and_says_why_the_rest_is_
 
 def test_one_run_makes_them_all_and_the_new_picture_goes_along_with_the_next(env):
     code, out = env.run("--go")
-    assert code == 0 and end(out) == "end: all 4 pictures are made", out
+    assert code == 0 and end(out) == "all 4 pictures are made", out
     assert len(env.comfy.graphs) == 3 and [e["id"] for e in ledger(env.p)["library"] if e.get("wanted")] == ["r004", "r005"]
     sheet = ledger(env.p)["bible"]["cast"]["Ada"]["sheet"]
     assert entry(env.p, "r006")["path"] == sheet and entry(env.p)["made_with"]["references"] == [sheet]
@@ -100,7 +106,7 @@ def test_comfyui_closed_leaves_its_pictures_out_and_the_others_go_on(env):
     assert fp_run(env.p, "ref", "add", str(png(env.p / "ada.png")), "--about", "Ada", "--cast", "Ada") == 0
     assert fp_run(env.p, "cast", "set", "Ada", "--sheet", entry(env.p, "r006")["path"]) == 0
     code, out = env.run("--go", "--comfy=http://127.0.0.1:9")
-    assert code == 0 and end(out).startswith("end: 1 of 3 pictures are made; ComfyUI is not reachable")
+    assert code == 0 and end(out).startswith("1 of 3 pictures are made; ComfyUI is not reachable")
     assert set(left(out)) == {"library:r002", "library:r003"} and entry(env.p)["path"]
 
 
@@ -110,7 +116,9 @@ def test_two_failures_in_a_row_end_that_part_and_paid_credits_end_it_at_once(env
     code, out = env.run("--go", STUB_SAYS="nothing")
     assert code == 0 and len(env.asked()) == 2 and len(left(out)) == 4 and "failed 2 times" in end(out)
     code, out = env.run("--go", STUB_SAYS="credits")
-    assert len(env.asked()) == 3 and end(out).startswith("end: 1 of 4") and "paid AI credits" in end(out)
+    assert len(env.asked()) == 3 and end(out).startswith("1 of 4") and "paid AI credits" in end(out)
+    code, out = env.run("--go", STUB_SAYS="nothing,nothing,nothing,credits-nothing")
+    assert code == 4 and len(env.asked()) == 4 and "paid AI credits" in end(out)  # credits used and no picture: nothing more is asked for
 
 
 def test_a_stop_keeps_what_is_made(env, tmp_path):
@@ -132,6 +140,31 @@ def test_one_that_changed_after_the_press_is_left_out(env):
     row = next(x for x in wanted_list.rows(fp, L)["make"] if x["item"] == "library:r002")
     assert fp_run(env.p, "ref", "set", "r002", "--prompt", "another hall") == 0
     assert wanted_list.take_up(fp, env.p, row) == (None, wanted_list.CHANGED)
+
+
+def test_a_picture_that_became_a_paid_one_meanwhile_is_not_paid_for(env, monkeypatch, capsys):
+    L = fp.Ledger(str(env.p)).load()
+    monkeypatch.setattr(picture_send, "go", lambda *a: pytest.fail("a paid picture was started"))
+    assert fp_run(env.p, "ref", "set", "r001", "--route", PAID) == 0
+    assert picture_send.main([str(env.p), "r001", "--go"], []) == 3 and "which is paid" in capsys.readouterr().out and L
+
+
+def test_pictures_the_plan_cannot_make_now_are_not_promised(env, tmp_path):
+    f = facts(env.run(f"--tool={tmp_path / 'gone.exe'}")[1])
+    assert "library:r001" not in items(f["make"]) and "not on this PC" in {x["item"]: x["why"] for x in f["left"]}["library:r001"]
+
+
+def test_one_that_breaks_is_left_out_and_the_list_is_closed(env, monkeypatch, capsys):
+    was = wanted_list.take_up
+    monkeypatch.setattr(wanted_list, "take_up", lambda fp_, p, row, tool=None: 1 / 0 if row["item"] == "library:r002" else was(fp_, p, row, tool))
+    assert wanted_run.main([str(env.p), f"--comfy={env.comfy.url}", f"--tool={env.tool}", "--go"]) == 0
+    out = capsys.readouterr().out
+    assert end(out) == "3 of 4 pictures are made" and left(out) == {"library:r002": "something went wrong with it; the run log has it"}
+
+
+def test_a_list_that_ends_without_its_end_line_is_not_done():
+    lines = ["making: {}", "picture: refs/a.png", "ledger: library r002 registered (draft): refs/a.png", 'end: "the hall" is made']
+    assert runs.tool_end_list(lines) == ("unknown", None) and runs.tool_end_list([*lines, "end of list: 1 of 4 pictures are made"])[0] == "done"
 
 
 def test_a_film_leaves_out_what_only_another_film_shows(env):

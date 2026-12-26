@@ -466,7 +466,7 @@ export function runPanel(ctx, it) {
       S.run = run;
       S.phase = "ended";
       S.error = null;
-      if (!S.earlier && it.done && el.isConnected && run.state === "done" && (!run.n || run.made === run.n)) return void it.done(run);
+      if (!S.earlier && it.done && el.isConnected && run.state === "done" && (!run.n || run.made === run.n) && !arr(run.left).length) return void it.done(run);
     } else if (busy && S.phase !== "running") {
       S.other = `${(busy.kind || it.kind) === "still" ? "A picture is being made" : `A ${RUN_WORDS[busy.kind] || RUN_WORDS[it.kind]} is going`} ${busy.project && busy.project !== project ? `for the world ${busy.project}` : `now${busy.job ? `: ${inWords(`job:${busy.job}`)}` : busy.scene ? `: ${inWords(`scene:${busy.scene}`)}` : ""}`}; a start would be refused.`;
     }

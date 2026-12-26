@@ -8,7 +8,7 @@
 The list and its order are wanted_list.py's. Each picture is made by the program that makes it alone, still_run.py or picture_send.py,
 in this process, so whatever holds for one holds here. One that cannot be made is left out with its reason and the next one goes on.
 Two failures of one maker one after another, ComfyUI closed or busy, or paid credits used on a plan end that maker's part of the list.
-Lines the desk reads: `making: {json}` before each picture, theirs, `left: {json}` for each that is left out, `end: ...`.
+Lines the desk reads: `making: {json}` before each picture, theirs, `left: {json}` for each that is left out, `end of list: ...`.
 
 Exit codes: still_run.py's. A run that made some of them ends with 0; the end line and the left lines say what it did not make.
 """
@@ -20,13 +20,14 @@ import io
 import json
 import os
 import sys
+import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, picture_send, still_run, wanted_list  # noqa: E402
 from film_production.core import settings, stills  # noqa: E402
 from film_production.still_run import (EXIT_FAILED, EXIT_INPUT, EXIT_LEDGER, EXIT_OK, EXIT_REFUSED, EXIT_STOPPED,  # noqa: E402
-                                       PANEL_REFUSAL, one_line)
+                                       EXIT_UNREGISTERED, PANEL_REFUSAL, one_line)
 
 FAILS = 2  # of one maker, one after another: the rest would fail too
 SAID = ("end: ", "refused: ", "failed: ", "stopped: ", "error: ")
@@ -59,7 +60,7 @@ def make(a, rid: str, row: dict, sent: list) -> tuple[int, str]:
             code = still_run.main([a.project, rid, "--go", f"--comfy={a.comfy}", *([f"--stop-file={a.stop_file}"] if a.stop_file else [])], sent)
         else:
             code = picture_send.main([a.project, rid, "--go", *([f"--tool={a.tool}"] if a.tool else [])], sent)
-    return code, why_of(out.text)
+    return code, "it is in the references folder, but the library did not take it" if code == EXIT_UNREGISTERED else why_of(out.text)
 
 
 def run(argv=None) -> int:
@@ -81,7 +82,7 @@ def run(argv=None) -> int:
     L.load()
     marks.add(still_run.file_mark(L))
     film = fp.find_film(L.data, a.film)["id"] if a.film else None
-    listed = wanted_list.rows(fp, L, film)
+    listed = wanted_list.rows(fp, L, film, a.tool)
     todo, now = listed["make"], wanted_list.mark(listed)
     n = len(todo)
     if a.go and (a.rev and marks != {a.rev} or a.mark and a.mark != now):
@@ -117,12 +118,18 @@ def make_all(a, proj: Path, todo: list[dict]) -> int:
         elif how == stills.LOCAL and (gone := still_run.not_free(a.comfy, still_run.comfy_state(a.comfy)) or mine and still_run.yields(a.comfy, mine[-1])):
             why = over[how] = gone
         else:
-            rid, why = wanted_list.take_up(fp, proj, row)
+            before = len(mine)
+            try:
+                rid, why = wanted_list.take_up(fp, proj, row, a.tool)
+                if rid:
+                    print("making: " + json.dumps({k: row[k] for k in ("item", "label", "how")} | {"id": rid, "size": size_now(proj, rid)}), flush=True)
+                    code, said = make(a, rid, row, mine)
+            except Exception:  # one that breaks is left out like one that fails: the others go on, and the list is closed
+                traceback.print_exc()
+                rid, code, said = row["item"], EXIT_FAILED, "something went wrong with it; the run log has it"
             if rid:
-                print("making: " + json.dumps({k: row[k] for k in ("item", "label", "how")} | {"id": rid, "size": size_now(proj, rid)}), flush=True)
-                code, said = make(a, rid, row, mine)
                 bad[how] = 0 if code == EXIT_OK else bad.get(how, 0) + 1
-                if how != stills.LOCAL and mine and getattr(mine[-1], "last", False):
+                if how != stills.LOCAL and len(mine) > before and mine[-1].last:
                     over[how] = mine[-1].warns[-1].rstrip(".")
                 if code == EXIT_OK:
                     made += 1
@@ -134,7 +141,7 @@ def make_all(a, proj: Path, todo: list[dict]) -> int:
         print("left: " + json.dumps({"item": row["item"], "label": row["label"], "kind": wanted_list.NEEDS, "why": one_line(why).rstrip(".")}), flush=True)
     n = len(todo)
     said = f"{made} of {n} pictures are made" if 0 < made < n else f"{'the picture is' if n == 1 else f'all {n} pictures are'} made" if made else "no picture is made"
-    print(f"end: {said}" + ("; you stopped the rest" if stopped else f"; {' and '.join(over.values())}" if over else ""))
+    print(f"end of list: {said}" + ("; you stopped the rest" if stopped else f"; {' and '.join(over.values())}" if over else ""))
     return EXIT_STOPPED if stopped else EXIT_OK if made else EXIT_FAILED
 
 

@@ -18,6 +18,7 @@ import shutil
 import sys
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 
 if (_scripts := str(Path(__file__).resolve().parents[1])) not in sys.path:
@@ -105,13 +106,16 @@ def same(a, b) -> bool:
 
 def make(given: str | None, prompt: str, files: list[tuple[Path, bytes]], aspect: str) -> Made:
     """One picture; asked for again after a pause while Google has no room for it."""
-    for pause in PAUSES:
+    t0 = time.monotonic()
+    for pause in (*PAUSES, None):
+        waited = time.monotonic() - t0
         try:
-            return once(given, prompt, files, aspect)
+            return replace(once(given, prompt, files, aspect), waited=waited)
         except Full:
+            if pause is None:
+                raise
             print(f"  Google has no room for another picture; the next try is in {pause} s", flush=True)
             time.sleep(pause)
-    return once(given, prompt, files, aspect)
 
 
 def once(given: str | None, prompt: str, files: list[tuple[Path, bytes]], aspect: str) -> Made:
@@ -135,6 +139,9 @@ def once(given: str | None, prompt: str, files: list[tuple[Path, bytes]], aspect
     finally:
         review_run.remove_folder(folder)
     paid = review_run.credits_used(out, err)
+
+    def no(why: str) -> NotMade:
+        return NotMade(f"{why}. {CREDITS.rstrip('.')}" if paid else why, last=paid)
     end = review_run.envelope(out) or {}
     cid = next((x["conversation_id"] for x in (end, *review_run.events(out)) if isinstance(x.get("conversation_id"), str)), "")
     try:
@@ -145,23 +152,22 @@ def once(given: str | None, prompt: str, files: list[tuple[Path, bytes]], aspect
         told(out, "\n".join([err, *wrong]))
         said = "\n".join([review_run.parse_answer(out)[2] or "", err, *wrong])
         kind = review_run.trouble(said)
-        if paid:
-            raise NotMade(CREDITS.rstrip("."))
         if code is None:
-            raise NotMade(f"Google's tool gave no picture in {WAIT_S // 60} minutes")
-        if kind == "failed" and FULL.search(said):
+            raise no(f"Google's tool gave no picture in {WAIT_S // 60} minutes")
+        # asked again only when the tool's own record shows the call and Google's no to it: anything less, and one may have been made
+        if kind == "failed" and not paid and calls and any(map(FULL.search, wrong)):
             raise Full(WHY["full"])
-        raise NotMade(WHY[kind])
+        raise no(WHY[kind])
     args = calls[-1] if calls else {}
     lost = len(paths) - len([p for p in paths if p in (args.get("ImagePaths") or [])])
     if lost or (args.get("ImagePaths") or []) != paths or args.get("AspectRatio") != aspect or not isinstance(args.get("Prompt"), str):
-        raise NotMade("Google's tool did not send it as it was written, so its picture is not kept. Make it again")
+        raise no("Google's tool did not send it as it was written, so its picture is not kept. Make it again")
     f = Path(saved[-1])
     if not files_.inside(record_of(cid), f):
-        raise NotMade(WHY["failed"])
+        raise no(WHY["failed"])
     try:
         data = f.read_bytes()
     except OSError:
-        raise NotMade("Google's tool says the picture is made, and its file is not there. Make it again") from None
+        raise no("Google's tool says the picture is made, and its file is not there. Make it again") from None
     clean = same(args["Prompt"], prompt)
     return Made(data, prompt if clean else args["Prompt"], MODEL, tuple(x for x, on in ((REWORDED, not clean), (CREDITS, paid)) if on), paid)

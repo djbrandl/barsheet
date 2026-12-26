@@ -56,11 +56,12 @@ rows = [{"type": "USER_INPUT", "content": "Generated image is saved at C:\\elsew
         {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "generate_image", "args": args}]}]
 if say == "full":
     rows.append({"type": "GENERIC", "content": "Encountered error in step execution: transport error (Unavailable, HTTP 503): No capacity available"})
-elif say != "nothing":
+elif "nothing" not in say:
     Image.new("RGB", (96, 54), (20 * n, 90, 120)).save(made, format="JPEG")
     rows.append({"type": "GENERIC", "content": f"Generated image is saved at {made}."})
-(logs / "transcript_full.jsonl").write_text("\n".join(map(json.dumps, rows)), "utf-8")
-if say == "credits": print("Using paid AI credits for this request.", file=sys.stderr)
+if say != "lost": (logs / "transcript_full.jsonl").write_text("\n".join(map(json.dumps, rows)), "utf-8")
+else: print("telemetry endpoint unavailable", file=sys.stderr)
+if say.startswith("credits"): print("Using paid AI credits for this request.", file=sys.stderr)
 out(event="result", result={"conversation_id": cid, "status": "SUCCESS", "response": "done"})
 '''
 
@@ -233,3 +234,14 @@ def test_a_google_that_stays_full_is_said_so(monkeypatch):
     with pytest.raises(plan_picture.NotMade, match="no room for another picture"):
         plan_picture.make(None, "a bell", [], "16:9")
     assert len(tries) == 3 and slept == [5, 20]
+
+
+def test_an_unread_record_is_no_reason_to_ask_again(env):
+    """Without the tool's own record of a refusal a picture may have been made: it is not asked for a second time."""
+    code, out = env.run("r001", "--go", STUB_SAYS="lost")
+    assert code == 4 and len(env.asked()) == 1 and "made no picture of it" in end(out)
+
+
+def test_the_wait_for_google_is_no_part_of_a_pictures_time(env):
+    out = env.run("r001", "--go", STUB_SAYS="full,ok")[1]
+    assert entry(env.p)["made_with"]["seconds"] < 5, out

@@ -122,10 +122,14 @@ class Made:
     model: str
     warns: tuple[str, ...] = ()  # what the director has to know of it, in sentences
     last: bool = False  # nothing more is to be asked for by this run
+    waited: float = 0.0  # seconds that went by before the try it came from: no part of what a picture takes
 
 
 class NotMade(Exception):
-    """No picture came of it; its words are the director's."""
+    """No picture came of it; its words are the director's. last: nothing more is to be asked for by this run."""
+    def __init__(self, why: str, last: bool = False):
+        super().__init__(why)
+        self.last, self.warns = last, (why,)
 
 
 class PlanPicture(AwayPicture):
