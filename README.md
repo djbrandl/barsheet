@@ -55,3 +55,7 @@ Everything below is optional, and **Tools and keys** says what is there and what
 - `tests/` run with `python -m pytest tests -q`; `python tests/scratch_desk.py --port 8791` serves the desk over a throwaway world with stand-in tools
 
 Agents start at `AGENTS.md`.
+
+## Licence
+
+MIT: use it, change it and share it, as long as the notice in `LICENSE` stays with it. The Blender toolkit in `scripts/blender/vendor/scenario-skills/` is by Scenario Inc., under its own MIT licence in that folder. The video and picture models, ComfyUI and the services barsheet connects to have their own terms.
