@@ -1,5 +1,6 @@
 """The scene rehearsed before it is paid for: what the clock says of its timing (core/pace.py), the page's reading of it (GET rehearsal), and
 the H3 runs that rehearse a paid one (core/rehearsals.py, fp job rehearse). No network, no GPU."""
+import json
 import sys
 from pathlib import Path
 
@@ -70,6 +71,32 @@ def test_the_rehearsal_has_every_shot_at_its_time_and_a_lines_time_follows_the_s
     spare = next(x for x in at()["lines"] if x["text"].startswith("Not today"))
     assert spare["id"] is None and not spare["placed"] and spare["at_s"] >= mine["at_s"] - 1.5 + mine["len_s"]
     assert d.get("/api/projects/beta/rehearsal?scene=s09")[0] == 404
+
+
+def test_the_whole_film_is_its_scenes_on_one_clock_with_the_song_under_them(pdesk):
+    d = pdesk
+    ok(d, {"op": "cast.set", "name": "Ada", "about": "x"})
+    ok(d, {"op": "scene.copy", "sid": "s01"})
+    ok(d, {"op": "scene.add", "sid": "s09", "name": "Nothing planned"})
+    L = d.app.load("beta")[0]
+    film = L.data["films"][0]
+    first, second, bare = [sc["id"] for sc in d.app.scenes_of(L, film)]
+    ok(d, {"op": "line.add", "scene": second, "who": "Ada", "text": "One two three four.", "at": 1})
+    song = L.dir / "song.wav"
+    song.write_bytes(b"\0" * 64)
+    data = json.loads(L.path.read_text("utf-8"))
+    data["films"][0].update(song={"path": str(song), "sha1": "x", "label": "The song", "seconds": 60}, target_length_s=30)
+    for sc in data["scenes"]:
+        sc["audio"] = []
+    L.path.write_text(json.dumps(data), "utf-8")
+    one = d.get(f"/api/projects/beta/rehearsal?scene={second}&film={film['id']}")[1]
+    all_ = d.get(f"/api/projects/beta/rehearsal?film={film['id']}")[1]
+    assert [(x["id"], x["start_s"], x["length_s"]) for x in all_["scenes"]] == [(first, 0, 8), (second, 8, 8), (bare, 16, 0)]
+    assert all_["scene"] is None and all_["length_s"] == 16 and all_["target_s"] == 30 and one["target_s"] is None
+    assert [(s["scene"], s["start_s"], s["end_s"]) for s in all_["shots"]] == [(first, 0, 4), (first, 4, 8), (second, 8, 12), (second, 12, 16)]
+    assert next(x["at_s"] for x in all_["lines"] if x["text"].startswith("One two")) == 9 and next(x["at_s"] for x in one["lines"] if x["text"].startswith("One two")) == 1
+    assert [(x["kind"], x["at_s"], x["end_s"], x["in_s"]) for x in all_["sounds"]] == [("song", 0, 16, 0)]  # one song, not one a scene
+    assert {x["scene"] for x in all_["reading"]} <= {first, second}
 
 
 # ---------------------------------------------------------------- the H3 runs that rehearse one

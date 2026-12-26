@@ -2,7 +2,8 @@
 // shown for as long as the shot is planned (or, once the scene was rehearsed in H3, the shot as it was played there), its lines are read out at their times, and what is said of its acting stands
 // beside it. A shot is made longer or shorter by its right end, a line is moved by dragging it: each drop is one save, with
 // its Undo, and what comes after moves along. Nothing is rendered, and nothing leaves this PC: a line with no recorded voice is
-// read by a voice of Windows itself, never by one that the browser fetches.
+// read by a voice of Windows itself, never by one that the browser fetches. The whole film is the same page with its scenes one after
+// the other on one clock (.../storyboard/reel): what is changed there is changed in the scene it stands in.
 
 import { act } from "./icons.js";
 import { api } from "./api.js";
@@ -16,6 +17,7 @@ import { ai } from "./models.js";
 const arr = (x) => (Array.isArray(x) ? x : []);
 const LABEL_W = 176; // as on the Cut page
 const LEAST_S = 0.3; // the shortest a shot is dragged to
+const LEAST_PX = { scene: 20, film: 8 }; // a second on the clock, at the least: a longer one scrolls
 const KEYS_MS = 700;
 const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);
 const tenth = (x) => Math.round(x * 10) / 10;
@@ -37,10 +39,10 @@ export function stretched(shots, id, length) {
 
 /**
  * host: {ctx(), film, panel(shot) -> the shot's own fields, facts(shot id): what they are made of, bar(): what else the bar holds}.
- * {el, update(scene): read it again, stop(): silence, and the keys let go}.
+ * {el, update(scene): read it again; null, with host.whole: the whole film, stop(): silence, and the keys let go}.
  */
 export function rehearsal(host) {
-  const R = { t: 0, t0: 0, p0: 0, playing: false, raf: 0, D: null, sid: null, seq: 0, aloud: true, loop: false, fired: new Set(), sounds: new Map(), acted: null, drag: null, dead: false, timer: 0 };
+  const R = { under: new Map(), music: true, t: 0, t0: 0, p0: 0, playing: false, raf: 0, D: null, sid: null, seq: 0, aloud: true, loop: false, fired: new Set(), sounds: new Map(), acted: null, drag: null, dead: false, timer: 0 };
   const img = h("img", { class: "tl-still on", alt: "" });
   const card = h("div", { class: "rh-card" });
   const caption = h("div", { class: "rh-caption", attrs: { "aria-live": "off" } });
@@ -52,6 +54,7 @@ export function rehearsal(host) {
   const playBtn = button(act("play"), { small: true, kind: "small tl-playbtn", onClick: () => toggle() });
   const loopBtn = button(act("loop", "Loop this shot"), { small: true, onClick: () => { R.loop = !R.loop; press(); } });
   const aloudBtn = button(act("unmute", "Read the lines"), { small: true, onClick: () => { R.aloud = !R.aloud; if (!R.aloud) quiet(); press(); } });
+  const musicBtn = button("Music and effects", { small: true, onClick: () => { R.music = !R.music; if (!R.music) hush(); press(); } });
   const show = (acted) => { if (R.playing) pause(); R.acted = acted; shown = null; press(); paint(); };
   const picBtn = button("Pictures", { small: true, onClick: () => show(false) });
   const actBtn = button("H3 rehearsal", { small: true, title: "Each shot as it came in the newest H3 rehearsal, cut to the length it has now", onClick: () => show(true) });
@@ -64,13 +67,16 @@ export function rehearsal(host) {
   const el = h("div", { class: "tl-view" },
     h("div", { class: "tl-top" }, h("div", { class: "col-p tl-watch" }, h("div", { class: "tl-stage" }, monitor, now)), h("div", { class: "col-p tl-facts" }, facts, panel)),
     h("div", { class: "tl-low" }, h("div", { class: "row wrap tl-run" }, h("div", { class: "row wrap tl-transport" }, playBtn,
-      button(act("to_start", "To start"), { small: true, onClick: () => seek(0) }), tc, total, loopBtn, aloudBtn, which)), lanes));
+      button(act("to_start", "To start"), { small: true, onClick: () => seek(0) }), tc, total, loopBtn, aloudBtn, musicBtn, which)), lanes));
 
   const length = () => (R.D ? R.D.length_s : 0);
-  const zoom = () => Math.max(20, (lanes.clientWidth || 900) - LABEL_W - 16) / Math.max(length(), 1);
+  const zoom = () => Math.max(LEAST_PX[host.whole ? "film" : "scene"], (lanes.clientWidth || 900) - LABEL_W - 16) / Math.max(length(), 1);
   const time = () => (R.playing ? R.t0 + (performance.now() - R.p0) / 1000 : R.t);
   const shotAt = (t) => arr(R.D && R.D.shots).find((s) => t >= s.start_s - 1e-6 && t < s.end_s - 1e-6) || arr(R.D && R.D.shots).at(-1) || null;
   const lasts = (ln) => { if (ln.timed) return ln.len_s; const s = ln.sound && R.sounds.get(ln.sound.url); return s && s.duration > 0 ? s.duration - ln.in_s : ln.len_s; };
+
+  /** A scene's place on this clock: {start_s, length_s}. */
+  const sceneAt = (id) => arr(R.D && R.D.scenes).find((x) => x.id === id) || { start_s: 0, length_s: length() };
 
   /** The rehearsal take that shows a shot, when that is what is asked for. */
   const acting = (s) => (R.acted && s && s.played && s.played.file && s.played.file.exists ? s.played : null);
@@ -80,6 +86,18 @@ export function rehearsal(host) {
     if (window.speechSynthesis) speechSynthesis.cancel();
     for (const a of R.sounds.values()) a.pause();
     film.pause();
+  }
+  const hush = () => { for (const a of R.under.values()) a.pause(); };
+
+  /** The sounds laid under it stand where the clock is. */
+  function under(t) {
+    for (const [x, a] of R.under) {
+      const want = x.in_s + (t - x.at_s);
+      const on = R.playing && R.music && t >= x.at_s && t < x.end_s && !(a.duration > 0 && want >= a.duration);
+      if (!on) { if (!a.paused) a.pause(); continue; }
+      if (Math.abs(a.currentTime - want) > 0.25 && !a.seeking) a.currentTime = want;
+      if (a.paused) a.play().catch(() => {});
+    }
   }
 
   function speak(ln, late) {
@@ -117,6 +135,7 @@ export function rehearsal(host) {
     R.playing = false;
     cancelAnimationFrame(R.raf);
     quiet();
+    hush();
     press();
     paint();
   }
@@ -148,8 +167,16 @@ export function rehearsal(host) {
       R.fired.add(key);
       if (!acting(shotAt(t))) speak(ln, t - ln.at_s); // a take says its own lines
     }
+    under(t);
     paint();
+    follow();
     R.raf = requestAnimationFrame(tick);
+  }
+
+  /** A clock that is longer than the page keeps its playhead in sight. */
+  function follow() {
+    const x = LABEL_W + time() * zoom();
+    if (x > lanes.scrollLeft + lanes.clientWidth - 40 || x < lanes.scrollLeft + LABEL_W) lanes.scrollLeft = Math.max(0, x - LABEL_W - 40);
   }
 
   // ------------------------------------------------------------------- what is seen
@@ -164,11 +191,13 @@ export function rehearsal(host) {
     playBtn.disabled = !(length() > 0);
     loopBtn.setAttribute("aria-pressed", String(R.loop));
     aloudBtn.setAttribute("aria-pressed", String(R.aloud));
+    musicBtn.hidden = !R.under.size;
+    musicBtn.setAttribute("aria-pressed", String(R.music));
     aloudBtn.title = voicesHere().length ? "A recorded line is played; the others are read by a voice of this PC" : "This PC has no voice to read with: only recorded lines are heard";
   }
 
   /** The take stands where the clock is: from the shot's start in its file, and on its last frame when the shot lasts longer now. */
-  function follow(on, s, t) {
+  function playAlong(on, s, t) {
     if (R.src !== on.file.url) { R.src = on.file.url; film.src = on.file.url; }
     const next = Math.min(...R.D.shots.filter((x) => acting(x) && x.played.file.url === on.file.url && x.played.in_s > on.in_s + 0.01).map((x) => x.played.in_s), film.duration || Infinity);
     const want = Math.min(on.in_s + (t - s.start_s), next - 0.05);
@@ -188,7 +217,7 @@ export function rehearsal(host) {
     const words = said.map((ln) => `${ln.who ? `${ln.who}: ` : ""}${ln.text}`).join("\n");
     if (caption.textContent !== words) caption.textContent = words;
     const on = acting(s);
-    if (on) follow(on, s, t);
+    if (on) playAlong(on, s, t);
     const key = s ? JSON.stringify([s.id, s.picture && s.picture.url, s.action, on]) : "";
     if (key === shown) return;
     shown = key;
@@ -199,8 +228,8 @@ export function rehearsal(host) {
     if (pic) img.src = pic;
     card.hidden = !!pic || !!on;
     clear(card);
-    if (!pic) add(card, s ? [h("b", {}, titleOf(`shot:${s.id}`)), h("p", {}, s.action || "It does not say yet what happens.")] : "This scene has no shots with a time yet.");
-    now.textContent = s ? `${titleOf(`shot:${s.id}`)}${on ? `, as in ${titleOf(`take:${on.job}/${on.n}`)}` : pic ? "" : ". It has no picture yet"}` : "";
+    if (!pic) add(card, s ? [h("b", {}, titleOf(`shot:${s.id}`)), h("p", {}, s.action || "It does not say yet what happens.")] : `This ${host.whole ? "film" : "scene"} has no shots with a time yet.`);
+    now.textContent = s ? `${host.whole ? `${titleOf(`scene:${s.scene}`)}. ` : ""}${titleOf(`shot:${s.id}`)}${on ? `, as in ${titleOf(`take:${on.job}/${on.n}`)}` : pic ? "" : ". It has no picture yet"}` : "";
     drawPanel(s);
     for (const b of body.querySelectorAll(".tl-shot")) b.classList.toggle("selected", !!s && b.dataset.id === s.id);
   }
@@ -210,11 +239,26 @@ export function rehearsal(host) {
     redraw(panel, [s && host.facts(s.id)], () => (s ? host.panel(s) : null));
   }
 
+  /** How long the film is, how long it is meant to be, and what of it has nothing to show yet. */
+  function filmFacts() {
+    const D = R.D;
+    const none = D.scenes.filter((x) => !x.length_s);
+    const bare = D.shots.filter((s) => !s.picture || s.picture.exists === false).length;
+    const board = (id) => stepHref(host.ctx().project, host.film, "storyboard", id);
+    return [
+      h("p", {}, `It lasts ${fmt.tc(D.length_s)}${D.target_s ? `; ${fmt.tc(D.target_s)} is planned for the film` : ""}.`),
+      bare ? h("p", { class: "muted" }, `${bare} of ${D.shots.length} shots ${bare === 1 ? "has" : "have"} no picture yet: their words stand in.`) : null,
+      none.length ? h("p", { class: "muted" }, "Not in it, for want of shots with a length: ", none.map((x, i) => [i ? ", " : "", h("a", { href: board(x.id) }, titleOf(`scene:${x.id}`))]), ".") : null];
+  }
+
   function drawFacts() {
     const D = R.D;
-    redraw(facts, [D.reading, D.scene, D.lines.map((x) => [x.who, x.id, x.text])], () => [
-      h("div", { class: "tl-facts-head" }, h("h1", { class: "th-name plain" }, "Rehearsal"), h("a", { class: "btn small ghost", href: stepHref(host.ctx().project, host.film, "storyboard", D.scene.id) }, "Back to the scene")),
-      D.reading.length ? [h("h2", {}, "What the clock says"), h("ul", { class: "rh-list" }, D.reading.map((x) => h("li", {}, h("button", { type: "button", class: "linkish", title: "Go to this moment", on: { click: () => seek(x.at_s) } }, x.shot ? `${shortTitle(`shot:${x.shot}`)}: ` : `${fmt.tc(x.at_s)}: `, say(x.words)))))]
+    const back = D.scene ? D.scene.id : null;
+    const where = (x) => [host.whole ? shortTitle(`scene:${x.scene}`) : "", x.shot ? shortTitle(`shot:${x.shot}`) : host.whole ? "" : fmt.tc(x.at_s)].filter(Boolean).join(", ");
+    redraw(facts, [D.reading, D.scene, D.scenes, D.target_s, D.shots.map((s) => !!s.picture), D.lines.map((x) => [x.who, x.id, x.text])], () => [
+      h("div", { class: "tl-facts-head" }, h("h1", { class: "th-name plain" }, host.whole ? "The whole film" : "Rehearsal"), h("a", { class: "btn small ghost", href: stepHref(host.ctx().project, host.film, "storyboard", back) }, back ? "Back to the scene" : "Back to the storyboard")),
+      host.whole ? filmFacts() : null,
+      D.reading.length ? [h("h2", {}, "What the clock says"), h("ul", { class: "rh-list" }, D.reading.map((x) => h("li", {}, h("button", { type: "button", class: "linkish", title: "Go to this moment", on: { click: () => seek(x.at_s) } }, `${where(x)}: `, say(x.words)))))]
         : D.shots.length ? h("p", { class: "muted" }, "Every line, pause and reaction has the time it needs. Whether it plays well is yours to see.") : null,
     ]);
   }
@@ -232,11 +276,13 @@ export function rehearsal(host) {
     ruler.lastChild.addEventListener("pointerdown", (e) => scrub(e, ruler.lastChild));
     const held = document.activeElement && body.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     body.replaceChildren(ruler,
+      ...(host.whole ? [row("Scenes", "rh-scenes", D.scenes.filter((x) => x.length_s).map((x) => h("button", { type: "button", class: "tl-block", style: box(x.start_s, x.start_s + x.length_s), title: `${titleOf(`scene:${x.id}`)}, ${secs(x.length_s)}`, on: { click: () => seek(x.start_s) } }, h("span", { class: "truncate" }, shortTitle(`scene:${x.id}`)))))] : []),
       row("Shots", "tl-shots", D.shots.map((s) => h("div", { class: "tl-block tl-shot rh-shot", dataset: { id: s.id }, style: box(s.start_s, s.end_s), title: titleOf(`shot:${s.id}`), on: { click: () => seek(s.start_s) } },
         (s.end_s - s.start_s) * z > 110 && s.picture && s.picture.kind === "image" ? h("img", { class: "tl-shot-thumb", src: s.picture.url, alt: "" }) : null,
         h("span", { class: "tl-shot-text" }, h("span", { class: "truncate" }, shortTitle(`shot:${s.id}`)), h("span", { class: "faint truncate rh-len" }, secs(s.end_s - s.start_s) + (s.pause ? ", with a pause" : ""))),
         endGrip(s)))),
-      row("Lines", "rh-lines", D.lines.length ? D.lines.map((ln, i) => lineBlock(ln, i, box)) : h("span", { class: "tl-lane-empty" }, "Nobody speaks in this scene")));
+      row("Lines", "rh-lines", D.lines.length ? D.lines.map((ln, i) => lineBlock(ln, i, box)) : h("span", { class: "tl-lane-empty" }, `Nobody speaks in this ${host.whole ? "film" : "scene"}`)),
+      ...(D.sounds.length ? [row("Music and effects", "rh-under", D.sounds.map((x) => h("div", { class: "tl-block", style: box(x.at_s, x.end_s), title: x.label || "" }, h("span", { class: "truncate" }, x.label || x.kind))))] : []));
     if (held) { const again = [...body.querySelectorAll("[data-key]")].find((x) => x.dataset.key === held); if (again) again.focus({ preventScroll: true }); }
     for (const b of body.querySelectorAll(".tl-shot")) { const s = shotAt(time()); b.classList.toggle("selected", !!s && b.dataset.id === s.id); }
   }
@@ -298,7 +344,7 @@ export function rehearsal(host) {
         if (x.id === s.id) b.querySelector(".rh-len").textContent = secs(len);
       }
     };
-    const save = (len) => (Math.abs(len - was) < 0.005 ? draw() : write({ op: "shot.set", scene: R.sid, id: s.id, length: len }, `${titleOf(`shot:${s.id}`)} lasts ${secs(len)} now. What comes after it moved along.`));
+    const save = (len) => (Math.abs(len - was) < 0.005 ? draw() : write({ op: "shot.set", scene: s.scene, id: s.id, length: len }, `${titleOf(`shot:${s.id}`)} lasts ${secs(len)} now. What comes after it moved along.`));
     g.addEventListener("click", (e) => e.stopPropagation());
     g.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 || R.drag) return;
@@ -320,9 +366,12 @@ export function rehearsal(host) {
       title: `${ln.who || "Somebody"}: ${ln.text}\n${ln.placed ? `At ${fmt.tc(ln.at_s)}` : "Its time is not set: this is a guess"}. ${can ? "Drag it to move it." : "Add it as a line on Script, with who says it, to move it."}`,
       attrs: { tabindex: "0", role: "button", "aria-label": `${ln.who || "Somebody"}: ${ln.text}, at ${secs(ln.at_s)}` } }, h("span", { class: "truncate" }, ln.who ? h("b", {}, `${ln.who} `) : null, ln.text));
     if (!can) return b;
+    const S = sceneAt(ln.scene); // it stays in its scene, and its time is told by the scene's clock
+    const within = (at) => clamp(at, S.start_s, S.start_s + S.length_s);
     const save = (at) => {
       if (Math.abs(at - ln.at_s) < 0.005) return void draw();
-      write(ln.id ? { op: "line.set", scene: R.sid, id: ln.id, at } : { op: "line.add", scene: R.sid, who: ln.who, text: ln.text, at }, `It is said at ${fmt.tc(at)} now.`);
+      const own = Math.round((at - S.start_s) * 1000) / 1000;
+      write(ln.id ? { op: "line.set", scene: ln.scene, id: ln.id, at: own } : { op: "line.add", scene: ln.scene, who: ln.who, text: ln.text, at: own }, `It is said at ${fmt.tc(at)} now.`);
     };
     b.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 || R.drag) return;
@@ -331,9 +380,9 @@ export function rehearsal(host) {
       if (R.playing) pause();
       const z = zoom();
       let at = ln.at_s;
-      drag(e, b, (ev) => { if (Math.abs(ev.clientX - e.clientX) < 3 && at === ln.at_s) return; at = clamp(tenth(ln.at_s + (ev.clientX - e.clientX) / z), 0, length()); b.style.left = `${at * z}px`; }, (kept) => { if (kept && at !== ln.at_s) save(at); else { draw(); if (kept) seek(ln.at_s); } });
+      drag(e, b, (ev) => { if (Math.abs(ev.clientX - e.clientX) < 3 && at === ln.at_s) return; at = within(tenth(ln.at_s + (ev.clientX - e.clientX) / z)); b.style.left = `${at * z}px`; }, (kept) => { if (kept && at !== ln.at_s) save(at); else { draw(); if (kept) seek(ln.at_s); } });
     });
-    keysOn(b, (by, done) => { const at = clamp(tenth(ln.at_s + by), 0, length()); if (done) save(at); else b.style.left = `${at * zoom()}px`; });
+    keysOn(b, (by, done) => { const at = within(tenth(ln.at_s + by)); if (done) save(at); else b.style.left = `${at * zoom()}px`; });
     return b;
   }
 
@@ -361,6 +410,16 @@ export function rehearsal(host) {
     if (s) host.ctx().discuss(`shot:${s.id}`, titleOf(`shot:${s.id}`), { mode: "do", text: `Seen in the rehearsal${acting(s) ? ` (take ${s.played.n} of job ${s.played.job}, by H3)` : ""}, ${secs(tenth(R.t - s.start_s))} into this shot: ` });
   }
 
+  /** The request to mend the timing: what the clock says, scene by scene. */
+  function mend() {
+    const D = R.D;
+    const of = D.scenes.map((x) => x.id).filter((id) => D.reading.some((x) => x.scene === id));
+    const says = of.map((id) => `Scene ${id}:\n${D.reading.filter((x) => x.scene === id).map((x) => `- ${x.shot || x.line || "the scene"}: ${x.words}`).join("\n")}`).join("\n");
+    const text = `Mend the timing of ${of.length === 1 ? `scene ${of[0]}` : `scenes ${of.join(", ")}`}. The rehearsal says:\n${says}\nChange the lengths of the shots (fp shot set --length) and the times of the lines (fp line set --at) so that every line, pause and reaction has its time, and say in one line each what you changed and why. Keep the lengths I set by hand, the order, the words and the prompts as they are. Start nothing.`;
+    const [thread, title] = of.length === 1 ? [`scene:${of[0]}`, titleOf(`scene:${of[0]}`)] : ["project", "The world's conversation"];
+    host.ctx().discuss(thread, title, { mode: "do", send: true, text });
+  }
+
   function bar() {
     const D = R.D;
     const more = host.bar(D);
@@ -368,7 +427,7 @@ export function rehearsal(host) {
       state: `${D.shots.length} ${D.shots.length === 1 ? "shot" : "shots"}, ${secs(D.length_s)}`, what: "the rehearsal", main: more.main,
       others: [...arr(more.others), { label: act("ask", `Tell ${ai()} what you see`), onClick: tell }],
       more: [[act("note", "Write a note at this moment"), noteHere],
-        D.reading.length ? [act("write_ai", `Have ${ai()} mend the timing`), () => host.ctx().discuss(`scene:${D.scene.id}`, titleOf(`scene:${D.scene.id}`), { mode: "do", send: true, text: `Mend the timing of scene ${D.scene.id}. The rehearsal says:\n${D.reading.map((x) => `- ${x.shot || x.line || "the scene"}: ${x.words}`).join("\n")}\nChange the lengths of its shots (fp shot set --length) and the times of its lines (fp line set --at) so that every line, pause and reaction has its time, and say in one line each what you changed and why. Keep the lengths I set by hand, the order, the words and the prompts as they are. Start nothing.` })] : null,
+        D.reading.length ? [act("write_ai", `Have ${ai()} mend the timing`), mend] : null,
         ...arr(more.more)],
     });
   }
@@ -416,6 +475,15 @@ export function rehearsal(host) {
       a.addEventListener("loadedmetadata", () => { if (!R.dead) { draw(); paint(); } });
       R.sounds.set(ln.sound.url, a);
     }
+    const kept = new Map([...R.under].map(([x, a]) => [`${x.file.url} ${x.at_s}`, a]));
+    R.under = new Map(D.sounds.map((x) => {
+      const key = `${x.file.url} ${x.at_s}`;
+      const a = kept.get(key) || h("audio", { preload: "auto", src: x.file.url });
+      kept.delete(key);
+      a.volume = Math.min(1, 10 ** (x.gain_db / 20));
+      return [x, a];
+    }));
+    for (const a of kept.values()) a.pause();
     if (R.acted === null) R.acted = D.shots.some((x) => x.played && x.played.file && x.played.file.exists);
     if (R.t > D.length_s) seek(D.length_s);
     shown = null;
@@ -431,6 +499,7 @@ export function rehearsal(host) {
     R.playing = false;
     cancelAnimationFrame(R.raf);
     quiet();
+    hush();
     size.disconnect();
     document.removeEventListener("keydown", onKey);
     document.removeEventListener("keyup", onKeyUp);

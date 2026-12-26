@@ -868,7 +868,7 @@ async function renderHead(fresh = false) {
   const name = state.project;
   const fid = state.film;
   const mine = ++headSeq;
-  if (!name || !fid || !state.data || !IN_SCENE.includes(state.tab)) return void clear(els.head);
+  if (!name || !fid || !state.data || !IN_SCENE.includes(state.tab) || (state.tab === "storyboard" && state.params[0] === "reel")) return void clear(els.head); // the reel is of every scene
   let F;
   try {
     const reads = readFilm(name, state.data, { fresh, film: fid });

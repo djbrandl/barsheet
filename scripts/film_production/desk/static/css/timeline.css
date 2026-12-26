@@ -151,6 +151,7 @@ button.tl-block:hover { background: var(--hover); border-color: var(--grey); }
 .rh-grip { position: absolute; top: 0; bottom: 0; right: 0; left: auto; width: 10px; height: auto; margin: 0; border-radius: 0 3px 3px 0; background: var(--line); cursor: ew-resize; touch-action: none; }
 .rh-grip:hover, .rh-grip:focus-visible { background: var(--you); }
 .rh-lines .tl-track { height: 42px; }
+.rh-scenes .tl-track, .rh-under .tl-track { height: 30px; }
 .rh-line { cursor: grab; touch-action: none; user-select: none; }
 .rh-line.guess { border-style: dashed; background: var(--panel); }
 .rh-line b { font-weight: 600; }

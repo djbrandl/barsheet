@@ -69,7 +69,8 @@ GET  /api/projects/<p>/takes/check-facts?job=  runs.py check_facts: what the pai
                                     ({ok, line}: whether the run can be what it says), notices (offline: nothing runs)
 GET  /api/projects/<p>/storyboard   per scene: rungs, contact sheet, structure, beats, plan shots with their pictures
                                     and job, earlier (history) shots
-GET  /api/projects/<p>/rehearsal?scene= one scene's shots at their planned times, with their pictures, what is said when, and what the clock says of it
+GET  /api/projects/<p>/rehearsal?scene= one scene's shots at their planned times, with their pictures, what is said when, the sounds laid under it, and
+                                    what the clock says of it; without scene=, the whole film's, one scene after the other
 GET  /api/projects/<p>/timeline?scene=  one scene's cut: shots, structure, guide, animatic, ladder jobs with takes,
                                     audio, timed notes
 POST /api/projects/<p>/note         {scope, text, kind?, v?, t?}                     -> fp note (scene, shot, job, or a version)
@@ -3145,13 +3146,36 @@ class App:
                 "said": self.cut_said(sc, cut_), "audio": audio, "notes": notes}
 
     def rehearsal(self, name: str, scene: str | None, fid: str | None = None) -> dict:
-        """One scene as the storyboard has it, to be played before anything is filmed: each shot at its planned time, how it is played, its
-        picture and the rehearsal take that shows it; what is said, when, and its recorded voice; what the clock says of the timing (core/pace.py)."""
+        """A scene as the storyboard has it, to be played before anything is filmed; with no scene named the whole film, its scenes one after
+        the other on one clock. scenes: each with its place on that clock, those without a timed shot too (length_s 0)."""
         L, base = self.load(name)
-        sc = next((s for s in self.scenes_of(L, self.film_of(L, name, fid)) if s["id"] == scene), None)
-        if sc is None:
+        film = self.film_of(L, name, fid)
+        fmt, all_ = L.data.get("format") or {}, self.scenes_of(L, film)
+        if scene is not None and not (all_ := [s for s in all_ if s["id"] == scene]):
             raise HttpError(404, "no such scene")
-        fmt, story = L.data.get("format") or {}, self.story_scene(L, name, base, sc)
+        out = {"scene": {"id": all_[0]["id"], "name": all_[0].get("name")} if scene is not None else None, "fps": fmt.get("fps") or 24,
+               "aspect": fmt.get("aspect"), "bar_s": positive_number(fmt.get("bar_s")), "scenes": [], "shots": [], "lines": [], "sounds": [], "reading": []}
+        at = 0
+        for sc in all_:
+            one = self.rehearsed(L, name, base, sc, at if scene is None else None)
+            out["scenes"].append({"id": sc["id"], "name": sc.get("name"), "start_s": at, "length_s": one["length_s"]})
+            for k in ("shots", "lines", "sounds", "reading"):
+                out[k] += [{**x, "scene": sc["id"], **{t: fp.num(round(x[t] + at, 3)) for t in ("start_s", "end_s", "at_s") if t in x}} for x in one[k]]
+            at = fp.num(round(at + one["length_s"], 3))
+        joined = []
+        for x in out["sounds"]:  # the film's song goes on from scene to scene: one sound, not one a scene
+            was = next((y for y in joined if x["film_song"] and y["film_song"] and abs(y["end_s"] - x["at_s"]) < 0.01), None)
+            if was:
+                was["end_s"] = x["end_s"]
+            else:
+                joined.append(x)
+        return {**out, "sounds": joined, "length_s": at, "target_s": positive_number(fp.film_target(L.data, film)) if film and scene is None else None}
+
+    def rehearsed(self, L, name: str, base: Path, sc: dict, before: float | None) -> dict:
+        """One scene of a rehearsal on its own clock: each shot at its planned time, how it is played, its picture and the rehearsal take that
+        shows it; what is said, when, and its recorded voice; the other sounds laid under it; what the clock says of the timing (core/pace.py).
+        before: how long the scenes ahead of it last here, when the whole film is played."""
+        story = self.story_scene(L, name, base, sc)
         one = fp.model.World(fp, L).scene(sc["id"])
         objects = {s.id: s for s in one.shots}
         # the newest take of each rehearsal, the newest first: the shot as it was played there
@@ -3192,9 +3216,16 @@ class App:
                     lines.append({"id": None, "who": objects[s["id"]].speaker(words), "text": words, "note": None, "placed": False,
                                   "at_s": fp.num(round(after(s["start_s"] + 0.3), 3)), "len_s": pace.line_s(words), "sound": None, "in_s": 0})
         lines.sort(key=lambda x: x["at_s"])
-        return {"scene": {"id": sc["id"], "name": sc.get("name")}, "fps": fmt.get("fps") or 24, "aspect": fmt.get("aspect"),
-                "bar_s": positive_number(fmt.get("bar_s")), "length_s": length, "shots": shots, "lines": lines,
-                "reading": pace.reading(shots, lines, length)}
+        sounds = []
+        for x in fp.scene_sounds(L, sc):
+            of = (x.get("made_from") or {}).get("line")
+            f = None if x.get("mute") or any(ln["id"] == of for ln in lines if of) else self.file_obj(name, base, x.get("path"))
+            start = x.get("at_s") or 0
+            if f and f["exists"] and start < length:  # a line's own sound is heard with the line
+                song = bool(x.get("film_song"))
+                sounds.append({"kind": x.get("kind"), "label": x.get("label"), "at_s": start, "end_s": length, "gain_db": x.get("gain_db") or 0, "file": f,
+                               "in_s": before if song and before is not None else x.get("in_s") or 0, "film_song": song})
+        return {"length_s": length, "shots": shots, "lines": lines, "sounds": sounds, "reading": pace.reading(shots, lines, length)}
 
     def cut_said(self, sc: dict, pieces: list[dict]) -> list[str]:
         """A line for the shots of the cut that several jobs hold an approved take of: the one that plays, and the others."""

@@ -413,7 +413,7 @@ function draw(L) {
     const name = control(L.ctx, { key: "title", item: `film:${L.fid}`, label: "Title", kind: "text", value: f.title || "", said: "Named.", body: (v) => ({ op: "film.set", fid: L.fid, title: v }) });
     return columns(
       h("div", {}, h("h1", { class: "th-name" }, kindIcon(`film:${L.fid}`), name), stateSays(`film:${L.fid}`) ? h("p", { class: "th-state" }, stateSays(`film:${L.fid}`)) : null, f.forked_from ? h("p", { class: "muted" }, variantOf(L.project, f)) : null, story(L, next),
-        arr(d.scenes).length ? [h("h2", {}, "The film, by scene"), sceneTable(L)] : h("p", { class: "muted" }, "It has no scene yet. Scenes come from the script, or add one by hand."),
+        arr(d.scenes).length ? [h("h2", {}, "The film, by scene"), sceneTable(L), arr(d.scenes).filter((s) => s.shots).length > 1 ? h("p", {}, h("a", { class: "btn small", href: stepHref(L.project, L.fid, "storyboard", "reel"), title: "Watch the scenes one after the other, each picture at its length, with the lines read out. Nothing is rendered." }, face(act("rehearse", "Rehearse the whole film")))) : null] : h("p", { class: "muted" }, "It has no scene yet. Scenes come from the script, or add one by hand."),
         arr(d.notices).length ? h("ul", { class: "muted fl-notices" }, arr(d.notices).map((n) => h("li", {}, say(n)))) : null),
       h("div", {}, h("h2", { class: "fl-first" }, "What it is made of"), madeOf(L), filmProps(L), claudeSec(L), L.stale,
         flags.length ? flagsSection(L, flags, "") : null,

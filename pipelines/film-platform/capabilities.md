@@ -39,6 +39,7 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | Shots of a take played in another order, or left out, on the cut alone | built, unproven | 2026-12-24. Clicked through on a test copy. Sounds do not move along. |
 | A shot trimmed by eye on the cut, its own sound apart from its picture | built, unproven | 2026-12-25. Clicked through on a test copy. |
 | A scene's timing rehearsed from its pictures and lines, with what the clock says of it | built, unproven | 2026-12-25. Clicked through on a test copy. The reading voice is this PC's, so a line's length is an estimate until it is recorded. |
+| The whole film's timing rehearsed: its scenes on one clock, with the song and the laid sounds | built, unproven | 2026-12-26. Clicked through on a made-up film of two scenes without pictures. |
 | A paid run rehearsed first in H3: same shots and pictures, small, free, on this PC | built, unproven | 2026-12-25. One 13 s rehearsal rendered from the desk on a test copy, in about 3 minutes. Not known: how closely a paid model reads the same words. |
 | Another picture of a cast member for one scene | built, unproven | 2026-12-24 |
 | A notice from this PC when Claude asks or is done, or a run ends | built, unproven | 2026-12-24. For the open world, while the desk's page stays open. |

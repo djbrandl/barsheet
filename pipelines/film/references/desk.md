@@ -181,6 +181,8 @@ Above the shots one line says how many beats of the scene have no shot yet, and 
 
 "Rehearse it" on the scene's bar plays the scene before anything is paid for (`.../storyboard/<scene>/rehearse`): each shot's picture, or its words where it has none, for as long as the shot lasts, with the lines at their time: the recorded voice, or a voice of this PC. What the clock says stands beside it: words that need more time than their shot has, two lines at once, a pause or a reaction without its seconds, an end that comes right after the last word, shots that all last as long. A shot's end is dragged on the clock (the shots behind it move along, and their lines with them), a line is dragged to its moment, the arrow keys do the same. "Tell Claude what you see" sends the shot, the moment and what the director writes; "Have Claude mend the timing" and "Have Claude work out the acting" are under More. Once a run of the scene has been rehearsed in H3, "Pictures" and "H3 rehearsal" choose which of the two plays.
 
+**The whole film** plays the same way (`.../storyboard/reel`; "Rehearse the whole film", under a scene's More and on the Film page): the scenes one after the other on one clock, with the film's song and the sounds laid under them. It says how long the film is against the length planned for it, which shots have no picture and which scenes have nothing timed yet. A shot or a line changed there is changed in its scene.
+
 **How it is played** stands on every shot: what they want, what changes and when, who takes it in, and a pause that is meant, with its seconds. The prompt's brief holds all four, and a pause that is asked for is not counted as dead time. One home: `core/pace.py`, `rehearse.js`.
 
 ## Storyboard: continuity

@@ -1,4 +1,4 @@
-// barsheet: the Storyboard step (#/p/<world>/f/<film>/storyboard[/<scene>[/<shot>|/rehearse]]). The scene's rows above choose; the
+// barsheet: the Storyboard step (#/p/<world>/f/<film>/storyboard[/<scene>[/<shot>|/rehearse]|/reel]). The scene's rows above choose; the
 // page under them is the one thing chosen: a shot (its picture, what it is made from and used in, its properties), or the
 // scene itself (its beats and which shot shows each, its properties, its texts). Nothing is read in one place and
 // changed in another.
@@ -42,6 +42,8 @@ const filmFacts = (L) => arr(L.ctx.data && L.ctx.data.films).find((f) => f.id ==
 const sceneNow = (L) => L.scenes.find((s) => s.id === L.ctx.params[0]) || L.scenes[0] || null;
 const inTime = (shots) => [...shots].sort((a, b) => ((a.range_s || [1e9])[0] - (b.range_s || [1e9])[0]));
 const at = (L, sid, shot) => `${stepHref(L.project, L.film, "storyboard", sid)}${shot ? `/${enc(shot)}` : ""}`;
+const isReel = (params) => params[0] === "reel"; // the whole film played, its scenes one after the other
+const reelItem = (L) => (L.scenes.length > 1 ? [act("rehearse", "Rehearse the whole film"), () => L.ctx.navigate(at(L, "reel"))] : null);
 const go = (L, step, item) => stepHref(L.project, L.film, step, item);
 
 async function refresh(L) {
@@ -59,8 +61,9 @@ const again = (L) => L.ctx.refreshAll().catch((e) => note(errorText(e)));
 function paint(L, fresh = false) {
   const sc = sceneNow(L);
   const id = L.ctx.params[1] || null;
-  if (sc && id === "rehearse") return paintRehearsal(L, sc);
-  if (L.stage) endRehearsal(L);
+  const playing = sc && (isReel(L.ctx.params) ? "film" : id === "rehearse" && "scene");
+  if (L.stage && L.stage.of !== playing) endRehearsal(L);
+  if (playing) return paintRehearsal(L, sc, playing);
   const shot = sc && id ? sc.shots.find((s) => s.id === id) || sc.history.find((s) => s.id === id) : null;
   if (!sc) return paintNone(L);
   if (shot) return paintShot(L, sc, shot);
@@ -253,30 +256,34 @@ function dropsPicture(L, el, shot) {
   });
 }
 
-// ----------------------------------------------------------------------------- the scene rehearsed
-function paintRehearsal(L, sc) {
-  L.ctx.setFocus({ view: "story", label: `the rehearsal of ${sc.id}`, thread: `scene:${sc.id}` });
+// ----------------------------------------------------------------------------- the scene rehearsed, or the whole film
+function paintRehearsal(L, sc, of) {
+  const whole = of === "film";
+  L.ctx.setFocus(whole ? { view: "story", label: "the rehearsal of the whole film" } : { view: "story", label: `the rehearsal of ${sc.id}`, thread: `scene:${sc.id}` });
   if (!L.stage) {
-    L.stage = rehearsal({
-      ctx: () => L.ctx, film: L.film,
-      facts: (id) => [sceneNow(L).shots.find((s) => s.id === id), known(`shot:${id}`)],
+    const holds = (id) => L.scenes.find((x) => x.shots.some((s) => s.id === id));
+    const stage = rehearsal({
+      ctx: () => L.ctx, film: L.film, whole,
+      facts: (id) => [(holds(id) || { shots: [] }).shots.find((s) => s.id === id), known(`shot:${id}`)],
       panel: ({ id }) => {
-        const scene = sceneNow(L);
+        const scene = holds(id);
+        if (!scene) return null;
         const shot = scene.shots.find((s) => s.id === id);
-        if (!shot) return null;
         const item = `shot:${id}`;
         const { action, length, played } = actingRows(shot, rowOf(scene, shot));
         return [h("h2", {}, h("a", { href: at(L, scene.id, id) }, titleOf(item))), props(L.ctx, item, [action, length]), playedHead(L, scene, shot), props(L.ctx, item, played)];
       },
       bar: () => {
+        if (whole) return { main: { label: act("open", "Next: Shoot"), href: go(L, "shoot") } };
         const scene = sceneNow(L);
-        return { main: { label: act("open", "Next: Shoot"), href: go(L, "shoot", `scene:${scene.id}`) }, more: [...paidRuns(L, scene).map((j) => [byAi(act("rehearse", `Rehearse ${numberOf(`job:${j.id}`)} in H3`)), () => rehearseRun(L.ctx, { ...j, scene: scene.id })]), actingItem(L, scene)] };
+        return { main: { label: act("open", "Next: Shoot"), href: go(L, "shoot", `scene:${scene.id}`) }, more: [reelItem(L), ...paidRuns(L, scene).map((j) => [byAi(act("rehearse", `Rehearse ${numberOf(`job:${j.id}`)} in H3`)), () => rehearseRun(L.ctx, { ...j, scene: scene.id })]), actingItem(L, scene)] };
       },
     });
+    L.stage = { ...stage, of };
     L.box.hidden = true;
     L.el.appendChild(L.stage.el);
   }
-  return L.stage.update(sc.id);
+  return L.stage.update(whole ? null : sc.id);
 }
 
 function endRehearsal(L) {
@@ -378,7 +385,7 @@ function paintScene(L, sc) {
   const order = (to) => () => write(L, { op: "scene.set", sid: sc.id, order: to.order }, "Moved."); // the tool puts the others behind it
   setBar({
     state: sc.shots.length ? `${sc.shots.length} ${sc.shots.length === 1 ? "shot" : "shots"}, ${num(span)} s` : "", main, others, what: titleOf(key),
-    more: [only, actingItem(L, sc),
+    more: [only, actingItem(L, sc), reelItem(L),
       others.includes(add) || !sc.shots.length ? null : [add.label, add.onClick],
       [act("ask"), () => L.ctx.discuss(key, titleOf(key), { mode: "do", text: "Change this scene: " })],
       sc.contact && sc.contact.exists ? [act("open", "Open the contact sheet"), () => openFile(sc.contact, L.project)] : null,
@@ -409,7 +416,7 @@ export default {
     const L = live;
     if (!L) return;
     L.ctx = ctx;
-    if (L.scenes && !(L.stage && L.ctx.params[1] === "rehearse")) paint(L); // the thing that was chosen shows at once; what it holds is read again after
+    if (L.scenes && !(L.stage && (L.ctx.params[1] === "rehearse" || isReel(L.ctx.params)))) paint(L); // the thing that was chosen shows at once; what it holds is read again after
     await refresh(L);
   },
 
