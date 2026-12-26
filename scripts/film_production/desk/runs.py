@@ -3175,7 +3175,7 @@ class RunManager:
             ended["outcome"] = f"{end[0].upper()}{end[1:]}."
         took = None
         if run["kind"] == "still" and run["_m"].get("kinds"):
-            rows = [x.strip() for x in text.split("\n")]
+            rows = [x.strip() for x in Cleaner(run["_pdir"], limit=None).text(text)]
             took = self._list_times(rows, run["_m"]["kinds"])
             ended["left"] = [json.loads(x[len("left: "):]) for x in rows if x.startswith("left: {")]
         elif run["kind"] == "still" and run["_m"].get("n"):
