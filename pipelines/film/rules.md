@@ -24,7 +24,7 @@
      (Seedance and H3 trials, 2026-11-04).
    - **Character figures:** one full-body figure on white with a cast shadow, consistent across every job.
    - **Shot boards:** may drift; framing references for the director only, never sent to Seedance.
-   - **Painted frames** (`paint`, `krea/krea2_previs_paint.json`): the Identity Edit paint-over, ruled out for plates
+   - **Painted frames** (`paint`): the Identity Edit paint-over, ruled out for plates
      on 2026-11-04; not a Seedance input. The kind stays in the ledger for history.
 6. **Spend.** No subagent, no batch render, no paid job without the director's go on that spend. Subagents never run on
    Fable; creative calls (QC, prompt writing, arbitration) stay in the main session and are not delegated to Opus or

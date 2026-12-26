@@ -204,25 +204,28 @@ def paid_route(app, r: dict) -> dict:
 def comfyui(app) -> dict:
     h3 = importlib.import_module("h3_run")
     paid = app.paid
-    home = h3.fp.comfy_home()  # read again now, as the render's own process will
     url = comfy_canvas.address(paid)
-    studio = paid.h3_studio or os.environ.get("FILM_H3_STUDIO") or home / h3.targets.H3_STUDIO
-    chain = paid.longtake or os.environ.get("FILM_LONGTAKE") or home / h3.targets.LT_RUNNER
 
-    def gone(p):
-        return None if found(p) else (f"{Path(p).name} was not found in ComfyUI's folder." if settings.comfy_home() else
-                                      "Its folder is not set.")
+    got = {}  # filled as ComfyUI answers: a slow list of its files does not make it one that does not answer
 
-    st = within(COMFY_S, lambda: h3.comfy_state(url), {"reachable": False})
+    def ask() -> None:
+        got["queue"] = h3.comfy_state(url)
+        if got["queue"]["reachable"]:
+            c = h3.h3_render.Comfy(url)
+            for ref in (False, True):
+                got[ref] = h3.h3_render.missing(c, ref, False)
+
+    within(COMFY_S, ask, None)
+    st, plain, ref = got.get("queue") or {"reachable": False}, got.get(False) or [], got.get(True) or []
     ok = st["reachable"]
     away = None if ok else f"ComfyUI does not answer at {url}. Start ComfyUI."
-    if gone(studio) or gone(chain):  # a single take renders through h3_studio, a chain through the long-take runner
-        blocked = stops("a single H3 render", gone(studio), away) + stops("a chained H3 render", gone(chain), away)
-    else:
-        blocked = stops("a local H3 render", away)
-    blocked += stops("a picture on this PC (Krea 2)", gone(home / "scripts/digital_double/common.py"), away)
-    return row("comfyui", "ComfyUI", "Local H3 renders and Krea 2 pictures on this PC's GPU", paid.local_kind(),
-               answer(ok, f"{url}, {st['running']} running, {st['pending']} waiting" if ok else url), blocked=blocked,
+    if not ok and url == settings.USUAL_COMFY and within(COMFY_S, lambda: h3.comfy_state(settings.OTHER_COMFY), {"reachable": False})["reachable"]:
+        away = f"ComfyUI answers at {settings.OTHER_COMFY}, not at {url}: give that address here."
+    blocked = (stops("an H3 render on this PC", away) if away else
+               stops("an H3 draft from words or a first picture", *plain) + stops("an H3 draft from reference pictures", *ref))
+    return row("comfyui", "ComfyUI", "H3 takes and Krea 2 pictures on this PC's own graphics card", paid.local_kind(),
+               answer(ok, f"{url}, {st['running']} running, {st['pending']} waiting" if ok else url),
+               blocked=blocked + stops("a picture on this PC (Krea 2)", away),
                sets={"folder": posix(settings.comfy_home()), "url": settings.comfy_url(),
                      "env": [v for v in (settings.COMFY_HOME, settings.COMFY_URL) if os.environ.get(v)]})
 

@@ -58,14 +58,14 @@ def test_a_learning_goes_open_proposed_accepted_closed(capsys, inbox):
     ok(capsys, "add", "--text", "second", "--by", "director")
     ok(capsys, "propose", "P0001", "--outcome", "rule", "--text", "add a 10 s cap to the H3 topic")
     ok(capsys, "rule", "P0001", "accept", "--words", "yes, cap it")
-    ok(capsys, "close", "P0001", "--changed", "_shared/models/h3/CONTEXT.md, pipelines\\film\\x.md", "--note", "capped")
+    ok(capsys, "close", "P0001", "--changed", "pipelines/film/07-h3-local/prompt.md, pipelines\\film\\x.md", "--note", "capped")
     recs = lines(inbox)
     assert [r["state"] for r in recs] == ["open", "open", "proposed", "accepted", "closed"]  # appended, never rewritten
     last = recs[-1]
     assert (last["id"], last["project"], last["source"], last["by"]) == ("P0001", "dragon", "s01 take 3", "claude")
     assert last["proposal"] == {"outcome": "rule", "text": "add a 10 s cap to the H3 topic"}
     assert last["ruling"]["words"] == "yes, cap it" and last["ruling"]["date"].endswith("Z")
-    assert last["changed"] == ["_shared/models/h3/CONTEXT.md", "pipelines/film/x.md"] and last["note"] == "capped"
+    assert last["changed"] == ["pipelines/film/07-h3-local/prompt.md", "pipelines/film/x.md"] and last["note"] == "capped"
     assert set(last) == {"id", "text", "project", "source", "by", "date", "updated", "state", "proposal", "ruling",
                          "changed", "note"}
     state = learnings.current()

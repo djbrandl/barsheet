@@ -7,13 +7,11 @@ never writes the video prompt, builds nothing and spends no money.
 The order is fixed by the director's ruling of 2026-11-01, after three fully animated 40 s concepts were built before any
 beat or shot list was written: **beats, then shots, then cheap pre-vis stills, then the blockout.** The method is
 Scenario Labs' previs skill (Hjalti Hjalmarsson's Blender Studio method): write a beats-of-information list before any
-shot, one fact per line; group consecutive beats into shots; a new treatment re-orders the same facts. Process and
-reasoning: `_archive/tasks/research_previs_process_2026-11-01.md`.
+shot, one fact per line; group consecutive beats into shots; a new treatment re-orders the same facts. 
 
-Grounding for the craft rules: `projects/dnd_music_video/director_research_findings.md` (McKee on beats and value
+Grounding for the craft rules (McKee on beats and value
 shifts, Mamet on scene objectives, Mascelli's Five C's, Block's contrast/affinity, Murch's rule of six, StudioBinder / No
-Film School / Every Frame a Painting craft references, plus the Seedance constraints) — every claim there is tagged
-SOURCED or JUDGEMENT.
+Film School / Every Frame a Painting craft references, plus the Seedance constraints).
 
 Pipeline: description -> story -> Suno song -> lyric map -> **cinematic-director stage 1 (beats)** -> **stage 2
 (shots)** -> inspiration images (Krea stills; each location's golden
@@ -31,7 +29,7 @@ never edited once registered: stage 1 writes `beats_vNNN.md`; stage 2 writes a s
 4. Tone: comedy, menace, wonder, calm, triumph, grief.
 5. Where it sits on the video's intensity curve: low, rising, peak, release.
 6. The video's **signature-move ledger** (which once-per-video moves are already spent) from the video's plan file.
-7. Canon: `projects/dnd_campaign/campaign_story.md` — never stage events the table didn't have.
+7. Canon, for a story that is told already (the world's background, `fp background <p>`): never stage events it does not have.
 
 ## Stage 1 — Purpose card + Beats
 1. **Purpose card** — `pipelines/film/01-premise/references/beats.md`. One sentence: "This scene exists so that the audience ___." The value

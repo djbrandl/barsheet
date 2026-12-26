@@ -1,6 +1,6 @@
 # Craft: look plates (lens and light) and their text locks
 
-Used in Storyboard and Assets, and by the prompt in Shots. Local renders are Krea 2 on the director's go (`_shared/models/krea/depth-plates.md` for the per-shot plate workflow).
+Used in Storyboard and Assets, and by the prompt in Shots. Local renders are Krea 2 on the director's go (`pipelines/film/05-location-sheets/plate-workflow.md` for one plate per shot).
 
 ## The principle
 

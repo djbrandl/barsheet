@@ -14,7 +14,7 @@ A framing fix on a copied or approved camera is one constant pan, tilt or shift 
 
 **Why:** 2026-11-03, Dragon Waltz s01 blockout v1. A per-frame reframe on sh050 added 6-degree single-frame kicks; every audit passed because none measured smoothness. Director: "NO that camera motion is NOT SMOOTH AT ALL on Zephyros".
 
-**How to apply:** any blockout or pre-vis camera edit. If no constant works, change the setup or put the shot to the director as fix-or-accept. See `pipelines/film/references/director-corrections.md` and the lesson in _shared/environment/tooling-rules.md.
+**How to apply:** any blockout or pre-vis camera edit. If no constant works, change the setup or put the shot to the director as fix-or-accept.
 
 ## feedback-previs-blocks-move
 
@@ -34,7 +34,7 @@ simple blocks unless we need it." ... "Never make this mistake again."
 
 **How to apply:** before any pre-vis/blockout hand-over, compare each shot's start/mid/end frames; every figure the
 beats move must be somewhere else by the end. Read director rulings for what they restrict, never widen them into a
-freeze. Lesson 2026-11-03 in _shared/environment/tooling-rules.md. Related: `pipelines/film/references/director-corrections.md`, `projects/dnd_mv_dragon_waltz/project-record.md`.
+freeze.
 
 **Confirmed 2026-11-03 (v013):** after the rebuild with moving blocks, eased/follow cameras and per-shot motion
 checks, the director: "This is much better. Whatever change you made, this is the correct correction to the method."
@@ -87,19 +87,16 @@ review site `scripts/film_production/review_site/serve.py <version folder>`; Sce
 of the director's weekly budget on that out-of-order pre-vis and its tooling, grouped boards and unrelated locations into
 grids nobody needed, and fired and filed renders without review, each report confident. Director: "contemplating
 completely abandoning the project due to your inability to manage the framework/workflow." Root cause: rules scattered
-over five skills and 240+ lessons, applied from memory, run in unbroken sweeps with no checkpoint. Lesson 2026-11-02
-"Film-production process reset" in _shared/environment/tooling-rules.md.
+over five skills and 240+ lessons, applied from memory, run in unbroken sweeps with no checkpoint.
 
 **History kept:** the skill was built 2026-10-31 (ledger-driven runbook, from the AI Video School pre-vis lesson plus our
 pipeline skills); 2026-11-01 ladder v2 split pre-vis into a director's pre-vis and a blockout after takes disappointed
 (the clay was review piece and guide clip, no performance events, prompts described the clay; the working "Haunted
 Subway" Seedance job is the bar). After the first paid s00 take Seedance copied box limbs literally, so figures are plain
-blocks and the prompt owns the performance. Dragon Waltz is adopted in the ledger. Related: `projects/dnd_mv_dragon_waltz/project-record.md`,
-[[feedback_user_gatekeeps_video_review]], feedback_seedance_reference_format (archived memory), `_shared/house-rules/working-method.md`,
-`_shared/environment/outside-tools.md`.
+blocks and the prompt owns the performance. The first film is adopted in the ledger.
 
-Step 5 (location sheets) method, 2026-11-04: one plate per shot camera, painted from the APPROVED blockout with ComfyUI workflow krea/krea2_blockout_plate.json (🎬 Blockout Shot Depth node -> Krea 2 depth Control LoRA on the locked look); close voids with set additions, write the prompt as a layout, 0.8 near / 1.0 far; a job's plates combined into one labelled location sheet. Never send step-2 inspiration stills as plates. Runbook section "Location plates" in .claude/skills/film-production/SKILL.md. Related: `map/krea/notes/krea2_blockout_plate.md`.
+Step 5 (location sheets) method, 2026-11-04: one plate per shot camera, painted from the APPROVED blockout with a depth-guided ComfyUI workflow (the shot's depth -> a Krea 2 depth Control LoRA on the locked look); close voids with set additions, write the prompt as a layout, 0.8 near / 1.0 far; a job's plates combined into one labelled location sheet. Never send step-2 inspiration stills as plates. The method: `pipelines/film/05-location-sheets/plate-workflow.md`.
 
 Location phase (director 2026-11-04): golden set image per location (step 2, canon) -> set built from it, a stage for cameras + character paths (step 3) -> one plate per shot camera (step 5) -> conform set masses to the plates where they disagree, cameras/animation locked, re-render not re-animate, re-approve as a blockout version. Conformed masses live in a `conform` block in the blockout's set.json (director 2026-11-04), applied by blockout_run after build_set (L.apply_conform); built and proved on a copy of s01 v3. Disagreement map tool planned, not built. Runbook section "The location phase".
 
-Index line before the 2026-11-29 index compaction (detail moved here): the director's six steps (premise → inspiration images → pre-vis → character sheets → location sheets → Seedance prompt) are the process; one step per turn; runbook .claude/skills/film-production; start with fp status + fp next; location phase = golden set image -> set -> per-shot plates (krea/krea2_blockout_plate.json) -> conform set to plates
+Index line before the 2026-11-29 index compaction (detail moved here): the director's six steps (premise → inspiration images → pre-vis → character sheets → location sheets → Seedance prompt) are the process; one step per turn; runbook .claude/skills/film-production; start with fp status + fp next; location phase = golden set image -> set -> per-shot plates -> conform set to plates

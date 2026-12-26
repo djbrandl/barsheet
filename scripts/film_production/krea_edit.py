@@ -2,17 +2,17 @@
 repaint part of it, or edit a picture by an instruction.
 
   start  {path, denoise}: the picture becomes the first latent, and the sampler repaints that share of it
-  edit   {path}: the identity edit of the ComfyUI workspace (user/default/workflows/krea/krea2_identity_edit.json; its rules
-         in _shared/models/krea/inpaint-and-edit.md): the picture goes to the model and to the text encoder, both, as that
-         LoRA was trained; the graph's text encode nodes give way to the pack's own
+  edit   {path}: the picture goes to the model and to the text encoder, both, as the Krea 2 Identity Edit LoRA was trained; the graph's
+         text encode nodes give way to those of the add-on that LoRA comes with (ADDON), the one thing here that is not ComfyUI's own
 
-A picture is read by its path (VHS_LoadImagePath), so nothing is copied into ComfyUI. Stdlib only."""
+path is the name ComfyUI has the picture under, once it was uploaded. Stdlib only."""
 from __future__ import annotations
 
-READER = "VHS_LoadImagePath"
-START_NODES = (READER, "VAEEncode")
-EDIT_NODES = (READER, "VAEEncode", "Krea2EditModelPatch", "Krea2EditGroundedEncode")
-REF_BOOST, GROUNDING = 4.0, 768  # as that workflow is wired
+ADDON = "github.com/lbouaraba/comfyui-krea2edit"
+ADDON_NODES = ("Krea2EditModelPatch", "Krea2EditGroundedEncode")
+START_NODES = ("LoadImage", "VAEEncode")
+EDIT_NODES = (*START_NODES, *ADDON_NODES)
+REF_BOOST, GROUNDING = 4.0, 768  # the add-on's own example
 
 
 def needs(edit, start) -> list[str]:
@@ -34,7 +34,7 @@ def reshape(nodes: dict, edit: dict | None, start: dict | None) -> dict:
         return [nid, 0]
 
     def picture(title: str, path: str) -> list:
-        return add(READER, title, image=path, custom_width=0, custom_height=0)
+        return add("LoadImage", title, image=path)
 
     if start:
         ks["latent_image"] = add("VAEEncode", "Start From", pixels=picture("Start Picture", start["path"]), vae=vae)

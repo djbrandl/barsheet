@@ -12,10 +12,9 @@ import json
 import urllib.request
 from datetime import datetime
 
-from film_production.core import settings
+from film_production.core import comfy, settings
 
 WAIT_S = 5
-NOT_A_CANVAS = ("longtake",)  # the long-take runner sends its workflow along, as a canvas does
 
 
 def address(paid) -> str:
@@ -26,7 +25,7 @@ def address(paid) -> str:
 def newest(url: str) -> dict | None:
     """The newest job ComfyUI remembers: {id, canvas, at (epoch seconds or None)}; None when it remembers none. Raises
     when it cannot be read."""
-    with urllib.request.urlopen(url.rstrip("/") + "/history?max_items=1", timeout=WAIT_S) as r:
+    with urllib.request.urlopen(comfy.direct(url) + "/history?max_items=1", timeout=WAIT_S) as r:
         jobs = json.loads(r.read().decode("utf-8"))
     if not isinstance(jobs, dict):
         raise ValueError("ComfyUI's history is not an object")
@@ -34,8 +33,7 @@ def newest(url: str) -> dict | None:
         return None
     ident, job = list(jobs.items())[-1]
     sent = job["prompt"][3]  # [number, id, graph, extra_data, outputs]
-    canvas = (isinstance(sent.get("extra_pnginfo"), dict) and "workflow" in sent["extra_pnginfo"]
-              and sent.get("client_id") not in NOT_A_CANVAS)
+    canvas = isinstance(sent.get("extra_pnginfo"), dict) and "workflow" in sent["extra_pnginfo"]
     at = None
     for said in ((job.get("status") or {}).get("messages") or []):
         ms = said[1].get("timestamp") if isinstance(said, list) and len(said) > 1 and isinstance(said[1], dict) else None

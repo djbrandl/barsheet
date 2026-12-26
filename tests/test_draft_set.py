@@ -15,17 +15,13 @@ from pathlib import Path
 
 import pytest
 
-# draft_set builds a set through ComfyUI: it needs OpenCV, numpy and the ComfyUI workspace's client library
+# draft_set builds a set through ComfyUI: it needs OpenCV and numpy
 cv2 = pytest.importorskip("cv2")
 np = pytest.importorskip("numpy")
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
-from film_production import fp  # noqa: E402
-
-if not (fp.comfy_home() / "scripts" / "digital_double" / "common.py").is_file():
-    pytest.skip("no ComfyUI workspace on this machine (barsheet.local.json: comfy_home)", allow_module_level=True)
 from film_production import draft_set as D  # noqa: E402
 
 CM, DEG = 0.02, 0.5                         # the tolerances: 2 cm, 0.5 degrees
@@ -340,7 +336,7 @@ class FakeComfy(D.Comfy):
                 "exception_message": "CUDA out of memory\nmore lines", "traceback": ["..."]}]]}}}
         key = path.rsplit("/", 1)[1]
         name = {"LoadMoGeModel": "model_name", "CheckpointLoaderSimple": "ckpt_name"}[key]
-        opts = {"LoadMoGeModel": [D.MOGE_FILE] if type(self).weights else [], "CheckpointLoaderSimple": [D.SAM_FILE]}
+        opts = {"LoadMoGeModel": [D.MOGE_FILE] if type(self).weights else [], "CheckpointLoaderSimple": ["sam\\" + D.SAM_FILE]}  # in a folder of its own
         return {key: {"input": {"required": {name: ["COMBO", {"options": opts[key]}]}}}}
 
     def upload(self, path, name=None, overwrite=True):
@@ -412,16 +408,14 @@ def raw():
 
 @pytest.fixture
 def fake(raw, scene, tmp_path, monkeypatch):
-    """FakeComfy in place of the house client; ComfyUI's own folders are redirected into tmp_path; a still at the
+    """FakeComfy in place of the client; ComfyUI's folder is one in tmp_path; a still at the
     synthetic size (an upright PNG) at tmp_path/still.png."""
     src = tmp_path / "comfy_src"
     src.mkdir()
     FakeComfy.up, FakeComfy.weights, FakeComfy.fov_text, FakeComfy.fail = True, True, None, False
     FakeComfy.jobs, FakeComfy.raw, FakeComfy.sam, FakeComfy.tmp = [], raw, scene[1], src
     monkeypatch.setattr(D, "Comfy", FakeComfy)
-    common = sys.modules["common"]
-    monkeypatch.setattr(common, "COMFY_INPUT", tmp_path / "comfy_input")
-    monkeypatch.setattr(common, "COMFY_OUTPUT", tmp_path / "comfy_output")
+    monkeypatch.setenv("BARSHEET_COMFY_HOME", str(tmp_path / "comfy"))
     lab = raw[3]
     still = np.full((H, W, 3), 90, np.uint8)
     for i, name in enumerate(("floor", "wall_main", "wall_end", "pedestal_a", "pedestal_b", "statue", "column")):
@@ -466,6 +460,18 @@ def test_floor_prompt_goes_bare_and_the_pad_matches_the_still(fake):
     assert (pad["width"], pad["height"]) == (W, H)
 
 
+def test_a_model_is_asked_for_as_comfyui_lists_it(fake, monkeypatch):
+    a = D.args(cli(fake))
+    D.comfy_stage(a, fake / "out" / "comfy" / "h", (W, H))
+    assert {v["inputs"]["ckpt_name"] for v in FakeComfy.jobs[-1].values() if v["class_type"] == "CheckpointLoaderSimple"} == {"sam\\" + D.SAM_FILE}
+
+    def closed(*a, **k):
+        raise D.base.UserError("ComfyUI gave no answer")
+    monkeypatch.setattr(FakeComfy, "upload", closed)
+    with pytest.raises(D.Usage, match="did not take the job"):
+        D.comfy_stage(a, fake / "out" / "comfy" / "i", (W, H))
+
+
 def test_each_run_saves_into_a_new_folder():
     """An identical graph would make ComfyUI replay cached outputs whose files clean_comfy already removed."""
     prefixes = [sorted(v["inputs"]["filename_prefix"] for v in D.build_graph("x.png", "tag", True, {"floor": 1}, 0.5,
@@ -507,8 +513,8 @@ def test_cache_hit_miss_and_damage(fake):
 
 
 def test_run_delivers_the_draft_and_cleans_comfy(fake):
-    (fake / "comfy_input").mkdir()
-    (fake / "comfy_input" / "keep.png").write_bytes(b"x")
+    (fake / "comfy/input").mkdir(parents=True)
+    (fake / "comfy/input" / "keep.png").write_bytes(b"x")
     assert D.run(cli(fake)) == 0
     out = fake / "out"
     draft = json.loads((out / "set_draft.json").read_text(encoding="utf-8"))
@@ -531,8 +537,8 @@ def test_run_delivers_the_draft_and_cleans_comfy(fake):
     report = (out / "report.md").read_text(encoding="utf-8")
     assert "## Inventory" in report and "## Match-frame check" in report and "facing 0 looks toward -Y" in report
     assert "floor: " in report and "SAM floor mask" in report
-    assert not (fake / "comfy_input" / f"fp__draftset__{D.image_hash(fake / 'still.png')}.png").exists()
-    assert (fake / "comfy_input" / "keep.png").exists()           # only this run's files are removed
+    assert not (fake / "comfy/input" / f"fp__draftset__{D.image_hash(fake / 'still.png')}.png").exists()
+    assert (fake / "comfy/input" / "keep.png").exists()           # only this run's files are removed
 
 
 def test_run_rotated_jpeg_gets_an_upright_copy(fake):
@@ -571,19 +577,18 @@ def test_run_exit_codes(fake, capsys):
 
 
 def test_clean_comfy_removes_only_this_run(tmp_path, monkeypatch):
-    common = sys.modules["common"]
-    monkeypatch.setattr(common, "COMFY_INPUT", tmp_path / "in")
-    monkeypatch.setattr(common, "COMFY_OUTPUT", tmp_path / "out")
-    (tmp_path / "in").mkdir()
+    D.clean_comfy("fp__draftset__abc.png", "abc")  # no folder of ComfyUI's is known: nothing to do
+    monkeypatch.setenv("BARSHEET_COMFY_HOME", str(tmp_path))
+    (tmp_path / "input").mkdir()
     for f in ("fp__draftset__abc.png", "other.png"):
-        (tmp_path / "in" / f).write_bytes(b"x")
+        (tmp_path / "input" / f).write_bytes(b"x")
     for tag in ("abc", "def"):
-        (tmp_path / "out" / "fp_draft_set" / tag).mkdir(parents=True)
+        (tmp_path / "output" / "fp_draft_set" / tag).mkdir(parents=True)
     D.clean_comfy("fp__draftset__abc.png", "abc")
-    assert sorted(p.name for p in (tmp_path / "in").iterdir()) == ["other.png"]
-    assert [p.name for p in (tmp_path / "out" / "fp_draft_set").iterdir()] == ["def"]
+    assert sorted(p.name for p in (tmp_path / "input").iterdir()) == ["other.png"]
+    assert [p.name for p in (tmp_path / "output" / "fp_draft_set").iterdir()] == ["def"]
     D.clean_comfy(None, "def")
-    assert not (tmp_path / "out" / "fp_draft_set").exists()       # the empty parent goes too
+    assert not (tmp_path / "output" / "fp_draft_set").exists()       # the empty parent goes too
 
 
 def test_slugs_collide_and_anchor_matches_by_slug():

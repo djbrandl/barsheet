@@ -24,9 +24,9 @@ MANY = 4  # how many are made to choose from
 MOST = 12  # at most, in one press
 CHANGE_MAX = 1500
 KEEP_REST = "Keep everything that is not named here as it is in the picture."
-# The Krea identity edit of the ComfyUI workspace (user/default/workflows/krea/krea2_identity_edit.json), with the values
-# that workflow is wired with. The rest of its graph is krea_edit.py's.
-EDIT_LORA = "krea2\\edit\\krea2_identity_edit_v1_2__edit_identity_v1p2.safetensors"
+# The Krea 2 Identity Edit: its LoRA, by how the file's name starts, the first that is on this PC; and the one to name when none is. The
+# rest of its graph is krea_edit.py's.
+EDIT_LORAS, EDIT_LORA = ("krea2_identity_edit_v1_2", "krea2_identity_edit"), "krea2_identity_edit_v2.safetensors"
 EDIT_SAMPLER = {"steps": 10, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple"}
 EDIT_SIDE = 1280  # its longest side
 EDIT_READS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
@@ -104,10 +104,10 @@ def edit_size(file) -> dict:
 
 
 def edit_recipe(fp, file) -> dict:
-    """The recipe of an edit, as a look is written: the guide's build, the edit LoRA, that workflow's sampler."""
+    """The recipe of an edit, as a look is written: the guide's build, the edit LoRA, its sampler."""
     g = fp.looks.GUIDE
     return {**g, "prompts": {"positive": "", "negative": ""}, "sampler": dict(EDIT_SAMPLER), "size": edit_size(file),
-            "loras": [{"path": EDIT_LORA, "strength": 1.0, "on": True}]}
+            "loras": [{"path": fp.looks.lora_named(fp.comfy_home(), EDIT_LORAS) or EDIT_LORA, "strength": 1.0, "on": True}]}
 
 
 def look_for(fp, L, entry) -> dict:

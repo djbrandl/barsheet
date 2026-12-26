@@ -13,7 +13,7 @@ covers what this page does not (dimensions, lens table, rigs, handheld budgets).
 | Resolution | 1280x720 (default) or 960x540 (`--size`, faster turnaround) | Seedance's output size; never larger. The working Haunted Subway guide was 960x540 |
 | Frames | 1 .. 24 x seconds; shot i starts at 1 + 24 x (sum of earlier `dur`) | cuts on bar lines (bar = 1.0 s at 180 BPM 3/4) |
 | Clip length | 10-15 s per job clip | longer drifted (Scenario: 20-30 s; ours: 30 s) |
-| Engine | Eevee (`BLENDER_EEVEE`), 32 TAA samples, ray tracing off | lit, with soft shadows, about 0.13-0.18 s a frame at 1280x720 on the 5090 |
+| Engine | Eevee (`BLENDER_EEVEE`), 32 TAA samples, ray tracing off | lit, with soft shadows, about 0.13-0.18 s a frame at 1280x720 on a fast card |
 | View transform | Standard, look None | colours read as authored; AgX desaturates identity colours |
 | Materials | roughness 0.9, specular IOR level 0.2 (`matte_materials`) | clay: a glossy face mirrors the ceiling and loses its hue |
 | Encode | PNG sequence -> `ffmpeg -framerate 24 -i f_%04d.png -c:v libx264 -pix_fmt yuv420p -crf 12 -preset medium -movflags +faststart` | a plain web H.264 file, frame-exact |
@@ -53,7 +53,7 @@ cast file and the prompt. Optional keys:
 - `identity`: `eyeless`, `mask` or `tail`.
 - `kit_features`: K.FEATURES names for a featured capsule.
 
-Keys starting with `_` are comments. The Dragon Waltz palette (red Bronson, blue Fynn, and so on) is in
+Keys starting with `_` are comments. A palette is in
 `pipelines/film/03-previs/references/previs-rules.md`.
 
 ## set.json
@@ -110,7 +110,7 @@ A cut dressed as an effect is one of two named types; the prompt writes each one
 | Type | Guide clip | Sheet |
 |---|---|---|
 | White tear | `light_event(["WORLD", <key>, <fill>, ...], [(1, 1.0), (cut, 10000.0), (cut + 1, 1.0)])`: world and lights to white for exactly the cut frame | Artifacts: "white flash ... keyed up"; Events: "to white for 1 frame" |
-| Strobe glitch | `L.strobe_glitch(before_parts, after_parts, (f0, f1), [cameras either side of the cut])`: the two states of one person, placed in the same spot, alternate every frame from f0 (after, before, after, ...), the frame jolted sideways `STROBE_SHIFT` (0.04 of the width) on the `after` frames, sign alternating, through the cameras' lens `shift_x` (CONSTANT keys), so no camera moves and a HOLD stays a hold; locked on `after`, centred, from f1 + 1. Floor: 6 frames across the cut (8 in Dragon Waltz s00, 141-148 around the cut at 145), ending before the next keyed action | Artifacts: one "strobe glitch" line read off the keys frame by frame (which state renders, the jolt); Events: kind `glitch`; Motion states and a tie-break fence it to its frames; the contact sheet carries every strobe frame and the lock frame |
+| Strobe glitch | `L.strobe_glitch(before_parts, after_parts, (f0, f1), [cameras either side of the cut])`: the two states of one person, placed in the same spot, alternate every frame from f0 (after, before, after, ...), the frame jolted sideways `STROBE_SHIFT` (0.04 of the width) on the `after` frames, sign alternating, through the cameras' lens `shift_x` (CONSTANT keys), so no camera moves and a HOLD stays a hold; locked on `after`, centred, from f1 + 1. Floor: 6 frames across the cut (8 is proven: 141-148 around a cut at 145), ending before the next keyed action | Artifacts: one "strobe glitch" line read off the keys frame by frame (which state renders, the jolt); Events: kind `glitch`; Motion states and a tie-break fence it to its frames; the contact sheet carries every strobe frame and the lock frame |
 
 The caller keeps `show_only` spans for the two states (before: up to f1, after: from f0); `strobe_glitch` keys the
 visibility per frame only across f0 - 1 .. f1 + 1. The two states differ only in what the cast gives them (the s00

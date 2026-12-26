@@ -427,7 +427,7 @@ export function openKreaPrompt(ctx, e) {
       });
       api.kreaGuide().then((g) => {
         guide.textContent = g.there ? "Under each field: what the Krea guide says goes in it."
-          : "The Krea guide was not found in the ComfyUI folder, or its list changed. The check still runs.";
+          : "The Krea guide was not found, or its list changed. The check still runs.";
         guide.className = `small ${g.there ? "muted" : "warn"}`;
         for (const x of arr(g.fields)) if (hints.has(x.key)) hints.get(x.key).textContent = x.words;
       }, (err) => { guide.textContent = errorText(err); guide.className = "hint red"; });

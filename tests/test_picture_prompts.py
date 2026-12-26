@@ -220,12 +220,16 @@ def test_the_check_is_said_by_the_tool_and_on_the_page(pdesk, capsys):  # noqa: 
     assert fp.main(["ref", str(p), "check", want(d)]) == 1  # no prompt
 
 
-def test_the_guides_own_words_stand_under_each_field(pdesk, home):  # noqa: F811
+def test_the_guides_own_words_stand_under_each_field(pdesk, tmp_path, monkeypatch):  # noqa: F811
     got = pdesk.get("/api/krea-guide")[1]
     words = {x["key"]: x["words"] for x in got["fields"]}
-    assert got["there"] and tuple(words) == kp.FIELDS and words["head"] == "Head, gaze and expression."
-    assert words["hair"] == "Hair." and words["skin"] == "Skin and what is on it. Body build." and "Not of the list" not in str(words)
-    f = home / kp.GUIDE
+    assert got["there"] and tuple(words) == kp.FIELDS and all(words.values())
+    assert words["hair"].startswith("Hair") and "**" not in str(words)
+    desks = pdesk.app.krea_guide.__func__.__globals__["fp"].krea_prompt  # the desk's own copy of the module
+    own = desks.guide
+    monkeypatch.setattr(desks, "guide", lambda: own(tmp_path))
+    f = tmp_path / kp.GUIDE
+    f.parent.mkdir(parents=True)
     f.write_text("# Prompting Krea 2\n\n## Order of a new prompt\n\n1. One.\n", encoding="utf-8")  # its list changed
     assert pdesk.get("/api/krea-guide")[1]["there"] is False
     f.unlink()

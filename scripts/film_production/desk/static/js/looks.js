@@ -69,7 +69,7 @@ export function loraStack(onInput, video = false) {
     }
     if (mine !== asked) return; // typed on meanwhile: a later search answers
     clear(found);
-    if (!got.there) return void add(found, h("p", { class: "small warn" }, `The ${video ? "H3" : "Krea"} LoRA folder of ComfyUI was not found.`));
+    if (!got.there) return void add(found, h("p", { class: "small warn" }, "ComfyUI's folder is not set or has no LoRAs in it: Tools and keys has it."));
     if (!got.loras.length) return void add(found, h("p", { class: "small faint" }, `No installed ${video ? "H3" : "Krea"} LoRA has these words in its name.`));
     adds = [];
     add(found, got.loras.map((x) => {
@@ -98,7 +98,7 @@ export function loraStack(onInput, video = false) {
 function lookFields(data, found, own) {
   return [
     { key: "title", kind: "text", says: ["name"] },
-    { key: "build", kind: "select", options: () => buildOptions(found, own()), hint: found && found.there ? "The Krea builds on this PC." : "ComfyUI's Krea folder was not found, so there is nothing to choose from.", says: ["model build"] },
+    { key: "build", kind: "select", options: () => buildOptions(found, own()), hint: found && found.there ? "The Krea builds on this PC." : "ComfyUI's folder is not set or has no builds in it, so there is nothing to choose from: Tools and keys has it.", says: ["model build"] },
     { key: "loras", kind: "own", control: loraStack, send: sendLoras, hint: "The trigger words of each one that is on are put first in the prompt, once. A style LoRA starts on, the others start off.", says: ["lora", "trigger words"] },
     { key: "size", kind: "text", hint: "Each side a multiple of 32. The guide's own is 1344x768.", says: ["size"] },
     { key: "steps", kind: "int", hint: "Turbo builds: 8. Raw builds: 20 to 52.", says: ["steps"] },

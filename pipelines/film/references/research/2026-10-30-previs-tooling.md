@@ -4,9 +4,7 @@
 grey capsules/blocks; no character models, mocap or figure rigs. Nothing was installed.
 
 **Verification:** every bpy snippet below was executed headless on the local **Blender 5.2.3 LTS**
-(`blender --background --factory-startup`). Test scripts:
-`C:\Users\djbra\AppData\Local\Temp\claude\C--Users-djbra-documents-ComfyUI\e32d84bf-ab04-4281-9fa1-d18b848a7fd3\scratchpad\`
-(`verify_snippets.py`, `verify_fit.py`, `verify_shotsize.py`, `verify_interp.py`, `verify_cam_props.py`).
+(`blender --background --factory-startup`).
 
 **Why previs v2 felt flat (`clay/previs_full.py` before v3):** one camera was moved by `lerp` between two points
 with the same `smoothstep` on every cut. Every move had the same acceleration curve, started and stopped on the cut,

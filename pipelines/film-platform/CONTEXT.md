@@ -5,7 +5,7 @@ Owns the platform, not any one film: the method, what is known about each video 
 ## Inputs
 
 - **Working:** the platform's inbox (`python scripts/film_production/learnings.py list`); `pipelines/film-platform/capabilities.md`.
-- **Reference:** the home the learning would change (one home per fact: search for it first); what waits and on whom, `pipelines/film-platform/open-work.md`; `pipelines/film/CONTEXT.md`; `pipelines/film/references/desk.md`; a model's index in `_shared/models/`.
+- **Reference:** the home the learning would change (one home per fact: search for it first); what waits and on whom, `pipelines/film-platform/open-work.md`; `pipelines/film/CONTEXT.md`; `pipelines/film/references/desk.md`; a model's folder in `pipelines/film/`.
 
 ## Do NOT load
 

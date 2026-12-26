@@ -33,9 +33,9 @@
 **Environment-only pass (on by default; `--no-env-pass` skips it).** This renders `guide_env_vNNN.mp4`, the same
 cameras, timing and keyed light with every `FIG_` object, everything parented under a figure, and every `PRP_pov_`
 part hidden. It has three uses. It is the review site's "characters off" layer, so the director can swap figures out
-while the clip plays. Location plates come from the same figures-off view of each shot camera: the workflow
-`krea/krea2_blockout_plate.json` reads this blockout's .blend directly (depth from the shot camera, figures hidden)
-and paints the plate, so the refs and the guide share one layout (film-production "Location plates"). A shot camera
+while the clip plays. Location plates come from the same figures-off view of each shot camera: a
+depth-guided picture model of your own (`05-location-sheets/plate-workflow.md`) paints the plate over this blockout's
+depth from the shot camera, figures hidden, so the refs and the guide share one layout (film-production "Location plates"). A shot camera
 that stands inside a set needs the set closed in every direction it sees, or the plate paints a void. The pass is also the fallback guide when figures copy badly into the video model.
 Skipping it leaves the site's toggle off, with the reason shown.
 

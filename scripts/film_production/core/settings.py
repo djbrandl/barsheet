@@ -1,6 +1,6 @@
 """This PC's settings: barsheet.local.json at the root, never in the repository, and the files its keys are in. The one place that
 reads and writes them. What it holds: who answers (core/assistants.py), and where ComfyUI is:
-  "comfy_home": the folder of the ComfyUI workspace
+  "comfy_home": ComfyUI's own folder, for the lists of its models and the videos made there by hand; pictures and takes do without it
   "comfy_url": its address, when it is not the usual one
 A key is never in there: it is in a file of its own, which git ignores too. The environment goes before each of them."""
 from __future__ import annotations
@@ -13,7 +13,7 @@ from . import base, comfy, files
 
 FILE = Path(__file__).resolve().parents[3] / "barsheet.local.json"
 COMFY_HOME, COMFY_URL = "BARSHEET_COMFY_HOME", "COMFY_URL"  # the variables
-USUAL_COMFY = "http://localhost:8000"
+USUAL_COMFY, OTHER_COMFY = "http://localhost:8000", "http://localhost:8188"  # the desktop app's, and that of one started by hand
 
 
 def local_file() -> Path:
@@ -67,7 +67,7 @@ def _said(name: str) -> str:
 
 
 def comfy_home() -> Path | None:
-    """The folder of the ComfyUI workspace, None when nothing names one."""
+    """ComfyUI's folder, None when nothing names one."""
     given = os.environ.get(COMFY_HOME) or _said("comfy_home")
     return Path(given).resolve() if given else None
 

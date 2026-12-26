@@ -89,7 +89,7 @@ GET  /api/projects/<p>/spend        fp.spend_facts (the world's money, film by f
                                     runs took
 GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, review, voice}: every run's state (desk/runs.py);
                                     fetch_time with an unfinished request: what past fetches took
-POST /api/projects/<p>/local/prepare {job, runner_check?, mark?} | local/start {quote, confirm} (202)   the local H3 render
+POST /api/projects/<p>/local/prepare {job, mark?} | local/start {quote, confirm} (202)   the local H3 render
 POST /api/projects/<p>/local/stop {job} (202)   ends the local render of this run and its own job in ComfyUI only
 POST /api/projects/<p>/own/bring {job, file, usd?}   the director's own video, a file of the inbox, as the run's next take
 POST /api/projects/<p>/comfy/export {job} | comfy/found {job} | comfy/bring {job, name | file}   an H3 run made by hand
@@ -108,7 +108,7 @@ POST /api/projects/<p>/review/stop   ends the Gemini review that is going in thi
 POST /api/projects/<p>/review/go-on  the reviews on arrival go on after a stop (GET run: review.arrivals)
 POST /api/projects/<p>/voice/prepare {scene, lines?, mark?} | voice/start {quote, confirm_chars} (202)   a voice run
 POST /api/voices/refresh            the voices list from the provider (the director's click); GET /api/voices
-GET  /api/recipes?q=                the ComfyUI workspace's Krea recipes whose name holds the words: {recipes: [{name,
+GET  /api/recipes?q=                the Krea recipes kept in ComfyUI's folder whose name holds the words: {recipes: [{name,
                                     settings, why?}], more, there}; settings null: why says what stops it; read only
 GET  /api/builds                    the Krea builds on this PC: {builds: [{path, name, gb}], there}
 GET  /api/loras?q=&for=h3           the Krea LoRAs (for=h3: the H3 ones) on this PC whose folder and name hold the words:
@@ -349,13 +349,11 @@ PLATFORM_TEXT_GLOBS = ("**/*.md",)  # under pipelines/film-platform only: the pl
 PLATFORM_HOME = "pipelines/film-platform"
 # the folders a turn may read besides its own (restricted mode confines the file tools to the working directories,
 # cwd plus --add-dir): documentation only, named one by one. Never the workspace root, pipelines/film itself (it holds
-# tools/ with the key files), scripts/, user/, custom_nodes/ or .claude/, but for the guides of an H3 prompt and of an H3 take longer than one job.
-H3_GUIDE = guides.H3_SKILL
+# tools/ with the key files), scripts/ or .claude/.
 DOC_DIRS = (*(f"pipelines/film/{d}" for d in ("00-setup", "01-premise", "02-inspiration-images", "03-previs",
                                               "04-character-sheets", "05-location-sheets", "07-h3-local", *(Path(m.stage).parent.name for m in paid.PAID.values()),
                                               "references", "routines")),
-            PLATFORM_HOME, "_shared/models", "_shared/house-rules", H3_GUIDE, *guides.LONG_TAKE)
-COMFY_DOC_DIRS = ("_shared/models", H3_GUIDE, *guides.LONG_TAKE)  # the model notes and the H3 guides live in the ComfyUI workspace (fp.comfy_home()), read from there
+            PLATFORM_HOME, "_shared/house-rules")
 PROJECT_EDIT_DENY = ("production.json", "**/*.lock", "takes/**", "reviews/**", "discussions/**",
                      "jobs/**/package.json")
 WORKSPACE_EDIT_DENY = ("scripts/**", ".claude/**", "pipelines/film/tools/**", "pipelines/film-platform/discussions/**")
@@ -413,9 +411,8 @@ PANEL_PROMPT = (
     "This panel has no command line: you cannot run programs, scripts or shell commands. Your tools are fp (the "
     "ledger tool, args as its command line), learnings and beats_check, plus reading files and editing the project's "
     "notes. Your working folder is the project's folder; you can read it and the documentation folders only "
-    "(pipelines/film/<stage>/, references/, routines/, pipelines/film-platform/, _shared/models/, "
-    "_shared/house-rules/), and a workspace path named here is under {ws}/ (_shared/models/, pipelines/long-take/ and "
-    "the skills h3-prompt-writing and h3-long-take, each .claude/skills/<name>/SKILL.md, are under {models}/). When state matters, start from the fp tool with args status {name}. Picking takes, keeping a version or going back to one, "
+    "(pipelines/film/<stage>/, references/, routines/, pipelines/film-platform/, "
+    "_shared/house-rules/), and a path named here is under {ws}/. When state matters, start from the fp tool with args status {name}. Picking takes, keeping a version or going back to one, "
     "changing a job's grade, rulings and every render, upload, review, voice run and spend are the director's on the desk: hand a run over "
     "with READY lines and the desk turns each into the button the director presses. " + OBJECTS_RULE + HOUSE_RULES)
 # added to PANEL_PROMPT for a second opinion from Claude, whose turn gets no tool server and no Edit or Write
@@ -487,8 +484,8 @@ PLATFORM_PROMPT = (
     "capability list, its tools). They are looking at: {looking}. This panel has no command line: you cannot run "
     "programs, scripts or shell commands. Your tools are learnings (the inbox), fp (a project's ledger) and "
     "beats_check, plus reading the documentation folders and editing the md files of pipelines/film-platform/ (your "
-    "working folder) only; a workspace path named here is under {ws}/. The pipeline's own files (pipelines/film/, "
-    "_shared/models/) are what the owner's main session obeys: a change to them is a proposal in the inbox that the "
+    "working folder) only; a workspace path named here is under {ws}/. The pipeline's own files (pipelines/film/) "
+    "are what the owner's main session obeys: a change to them is a proposal in the inbox that the "
     "director rules on, never an edit of yours. Rulings and every render, upload, review, voice run and spend are the "
     "director's on the desk. " + HOUSE_RULES)
 REVIEW_VISUAL = ("This item is a picture or a video. Reviews of pictures and video are Gemini's, and no turn uploads "
@@ -2053,7 +2050,7 @@ class App:
         self.thread_guard = threading.Lock()
         self.thread_cache: dict[str, tuple] = {}  # thread file -> ((size, mtime), list row): the list reads a file once
         # the paid-take manager (self.runs is the Claude turns); no runner_cmd means no runner: main() names one
-        # run_options: h3_studio, longtake, comfy, reviewer_tool, voice_api, voice_key_file, voices_file (server options)
+        # run_options: h3_render, comfy, reviewer_tool, voice_api, voice_key_file, voices_file (server options)
         self.paid = film_runs.RunManager(self.root, runner_cmd, FP_DIR, lock_for=self.project_lock, **(run_options or {}))
         self.routines_dir = Path(routines_dir or ROUTINES_DIR)
         self.queue = run_queue.RunQueue(self.root / TURN_MARKS)
@@ -4775,10 +4772,7 @@ class App:
 
     # the local render, the Gemini review and the voice run: every check and refusal is runs.py's
     def local_prepare(self, name: str, body: dict) -> dict:
-        check = body.get("runner_check", False)
-        if not isinstance(check, bool):
-            raise bad("runner_check must be true or false")
-        return self.paid.local_prepare(name, body.get("job"), check, body.get("mark"))
+        return self.paid.local_prepare(name, body.get("job"), body.get("mark"))
 
     def local_start(self, name: str, body: dict) -> dict:
         return self.paid.local_start(name, body.get("quote"), body.get("confirm"))
@@ -4821,7 +4815,7 @@ class App:
         return self.paid.still_stop(name, body.get("id"))
 
     def krea_guide(self) -> dict:
-        words = fp.krea_prompt.guide(fp.comfy_home())
+        words = fp.krea_prompt.guide()
         return {"fields": [{"key": k, "label": label, "words": words.get(k, "")} for k, label in fp.krea_prompt.LABELS.items()],
                 "there": bool(words)}
 
@@ -5264,8 +5258,7 @@ class App:
         """The folders a turn may read besides its working folder (each --add-dir): the documentation folders only.
         The platform turn reads no project folder: it reaches the ledgers through the fp tool."""
         home = self.turn_cwd(name)
-        found = ((fp.comfy_home() if x in COMFY_DOC_DIRS and not (self.workspace / x).is_dir() else self.workspace) / x
-                 for x in DOC_DIRS)
+        found = (self.workspace / x for x in DOC_DIRS)
         return [d for d in found if d.is_dir() and d.resolve() != home]
 
     def doc_roots(self, name: str) -> list[Path]:
@@ -5357,9 +5350,8 @@ class App:
     def turn_prompt(self, name: str, focus: dict, extra: str = "") -> str:
         """What a turn is told of the desk, the house rules and the item, whoever answers."""
         looking = label_text(focus.get("label")) or label_text(focus.get("view")) or "the project"
-        models = posix(fp.comfy_home() if not (self.workspace / "_shared/models").is_dir() else self.workspace)
         return (PLATFORM_PROMPT.format(looking=looking, ws=posix(self.workspace)) if name == PLATFORM
-                else PANEL_PROMPT.format(name=name, looking=looking, ws=posix(self.workspace), models=models)
+                else PANEL_PROMPT.format(name=name, looking=looking, ws=posix(self.workspace))
                 ) + self.prompt_docs() + (" " + extra if extra else "")
 
     def claude_command(self, name: str, session: str | None, model: str, focus: dict, extra: str = "",
@@ -5955,7 +5947,7 @@ class App:
             rules = ("Desk rules: you cannot run commands or programs here. The platform's learnings change only through "
                      "the learnings tool (add, list, propose, close). To note one: learnings add --text T --by claude "
                      "--source platform. Read a project's ledger with the fp tool (status NAME). Edit only md files "
-                     "under pipelines/film-platform/; a change to pipelines/film/ or _shared/models/ is a proposal in "
+                     "under pipelines/film-platform/; a change to pipelines/film/ is a proposal in "
                      "the inbox (learnings propose) for the director to rule on. A ruling (accept or decline) "
                      "is the director's click, never yours; every render, upload, review, voice run and spend is the "
                      "director's on the desk's buttons.")
@@ -7149,7 +7141,7 @@ def make_handler(app: App):
             if path == "/api/builds":
                 return self._json(200, fp.looks.builds(fp.comfy_home()))
             if path == "/api/loras":
-                more = {"under": fp.looks.H3_LORAS} if q.get("for") == ["h3"] else {}
+                more = {"whose": fp.looks.H3} if q.get("for") == ["h3"] else {}
                 return self._json(200, fp.looks.find_loras(fp.comfy_home(), (q.get("q") or [""])[0][:200], **more))
             if path == "/api/recipes":
                 return self._json(200, fp.looks.find_recipes(fp.comfy_home(), (q.get("q") or [""])[0][:200]))
@@ -7585,11 +7577,10 @@ def main(argv=None) -> int:
     ap.add_argument("--projects", help="the projects folder (default: <workspace>/projects)")
     ap.add_argument("--claude", help="the Claude Code program (default: claude on the PATH)")
     ap.add_argument("--runner", help="a stand-in for the paid runner (a test script); default: the live Seedance runner")
-    for flag, words in (("--h3-studio", "h3_studio.py for the local render (default: h3_run.py's own)"),
-                        ("--longtake", "the long-take runner for a chained H3 job"),
+    for flag, words in (("--h3-render", "a stand-in for h3_render.py, which renders on ComfyUI"),
                         ("--comfy", "the ComfyUI address for the local render"),
                         ("--picture-runner", "a stand-in for picture_send.py, which sends a picture to a paid model"),
-                        ("--comfy-output", "the folder ComfyUI saves into (default: its workspace's own)"),
+                        ("--comfy-output", "the folder ComfyUI saves into (default: the output of its own folder)"),
                         ("--reviewer-tool", "the Gemini reviewer tool (default: review_run.py finds it)"),
                         ("--voice-api", "the voice provider's address (a stand-in for tests)"),
                         ("--voice-key-file", "the voice provider's key file (never opened by the desk)"),
@@ -7605,7 +7596,7 @@ def main(argv=None) -> int:
         runner_cmd = [sys.executable, a.runner]
     else:
         runner_cmd = [sys.executable, str(LIVE_RUNNER)] if LIVE_RUNNER.is_file() else None
-    run_options = {k: getattr(a, k) for k in ("h3_studio", "longtake", "comfy", "comfy_output", "picture_runner", "reviewer_tool", "voice_api",
+    run_options = {k: getattr(a, k) for k in ("h3_render", "comfy", "comfy_output", "picture_runner", "reviewer_tool", "voice_api",
                                                "voice_key_file", "voices_file") if getattr(a, k)}
     app = App(projects, a.port, [a.claude] if a.claude else None, runner_cmd=runner_cmd, run_options=run_options)
     killed = app.sweep_turns()  # an earlier desk's leftover turn children, before anything can reach this one

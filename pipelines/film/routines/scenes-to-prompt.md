@@ -11,7 +11,7 @@ Turns one scene's plan and the cast's descriptions into one multi-shot prompt an
 
 | Model | Its contract | How its prompt is written |
 |---|---|---|
-| H3 | `pipelines/film/07-h3-local/CONTEXT.md` | `.claude/skills/h3-prompt-writing/SKILL.md` and the guide it names for the mode; `_shared/models/h3/prompting.md`; with pictures `_shared/models/h3/ref2va-references.md`; a fight `_shared/models/h3/fight-shots.md` |
+| H3 | `pipelines/film/07-h3-local/CONTEXT.md` | `pipelines/film/07-h3-local/prompt.md`; longer than one job `long-take.md` beside it |
 | Seedance | `pipelines/film/06-seedance/CONTEXT.md` | `pipelines/film/06-seedance/prompt.md`; with no guide clip its last section |
 | HappyWan | `pipelines/film/08-happywan/CONTEXT.md` | `pipelines/film/08-happywan/prompt.md` |
 | MAGI-2 | `pipelines/film/09-magi/CONTEXT.md` | `pipelines/film/09-magi/prompt.md` |

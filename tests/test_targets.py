@@ -188,7 +188,7 @@ def test_h3_fl2v_anchor_audio_final_args(proj):
     assert a[a.index("--anchor") + 1] == f"{proj / 'refs/hero.png'}@60"
     assert a[a.index("--audio") + 1] == str(proj / "refs/song.wav")
     assert "--final" in a and pkg["h3"]["steps"] == 20
-    assert (pkg["h3"]["width"], pkg["h3"]["height"]) == (1344, 768)  # the /32 snap h3_studio applies
+    assert (pkg["h3"]["width"], pkg["h3"]["height"]) == (1344, 768)  # the /32 snap the renderer applies
     assert [r["label"] for r in pkg["refs"]] == ["first", "last", "anchor@f60", "soundtrack"]
     assert pkg["audio"][0]["id"] == "r004"
 
@@ -493,28 +493,16 @@ def test_chain_compiles_to_the_runner_spec(proj):
     assert [s["seed"] for s in spec["scenes"]] == [1001, 1002, 1003]
     assert spec["scenes"][0]["panel"] == fp.posix(proj / "refs/p1.png")
     assert spec["scenes"][2]["beat"] == "She is already at the window. At 00:02.500 she sits down."
-    assert pkg["h3"]["mode"] == "chain" and pkg["h3"]["runner"] == "scripts/workflows/run_longtake.py"
+    assert pkg["h3"]["mode"] == "chain" and pkg["h3"]["runner"] == "scripts/film_production/h3_render.py"
     assert c["segments"][1] == {"panel": "r011", "seed": 1002, "path": "refs/p2.png",
                                 "sha1": fp.facts(proj / "refs/p2.png")[0]}
 
 
-def test_chain_spec_passes_the_runners_own_load_spec(proj):
-    """The generated spec, read by scripts/workflows/run_longtake.py load_spec (files and PIL only, no network)."""
+def test_the_plan_of_a_long_take_is_one_the_renderer_reads(proj):
     add_chain(proj)
-    paths, problems = wp(proj, "c1")
-    spec_file = proj / "jobs/c1/longtake_spec.generated.json"
-    assert problems == [] and fp.posix(spec_file) in paths
-    runner = fp.comfy_home() / targets.LT_RUNNER  # the ComfyUI workspace's runner (barsheet.local.json: comfy_home)
-    if not runner.is_file():
-        pytest.skip("no ComfyUI workspace on this machine: the long-take runner is not here to read the spec")
-    sys.path.insert(0, str(runner.parent))
-    import importlib.util
-    s = importlib.util.spec_from_file_location("run_longtake_under_test", runner)
-    m = importlib.util.module_from_spec(s)
-    s.loader.exec_module(m)
-    pf = m.load_spec(spec_file)
-    assert (pf["n"], pf["w"], pf["h"], pf["frames"], pf["delivered"]) == (3, 512, 1024, 209, 549)
-    assert not pf["placeholders"]
+    assert wp(proj, "c1")[1] == []
+    spec = targets.h3_render.read_spec(proj / "jobs/c1/longtake_spec.generated.json")
+    assert len(spec["scenes"]) == 3 and (spec["width"], spec["height"], spec["frames_per_scene"]) == (512, 1024, 209)
 
 
 def test_chain_jpeg_panel_and_custom_size(proj):

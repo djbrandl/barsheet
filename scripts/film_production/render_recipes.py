@@ -1,19 +1,16 @@
-"""Render Krea 2 Recipe Loader recipes on the running ComfyUI and save their Recipe Loader thumbnails.
+"""Render Krea 2 recipes on the running ComfyUI. Any ComfyUI will do: every node is its own, and a model file is found by its name.
 
 Contract
-  in : Recipe Loader v1 recipes with model_family "krea" (one file, or every *.json in a folder); ComfyUI reachable.
+  in : recipes with model_family "krea" (one file, or every *.json in a folder; the form is looks.py's GUIDE); ComfyUI reachable.
   out: <out>/<recipe stem>_<tag>.png per rendered recipe (the PNG carries the API graph that made it);
-       with --thumb also <recipe stem>.thumb.jpg BESIDE the recipe JSON (the file the Recipe Loader serves at
-       /recipe_loader/thumb?file=<path relative to user/default/workflows/recipes>), 320 px longest side, JPEG q82 —
-       what scripts/_recipe_thumbs_pil.py produces; with --contact one labelled contact sheet of the run.
+       with --thumb also <recipe stem>.thumb.jpg beside the recipe, 320 px longest side; with --contact one labelled contact sheet of the run.
   A recipe the server cannot run, or that fails mid-render, is reported and the rest still render (exit 1 at the end).
 
-The graph is the house Krea 2 graph (datasets/h3_dwstyle/render.py) built from the recipe's own fields: Load UNET ->
-model-sampling shift (the recipe's shift_node, as the loader's export does) -> one model-only LoRA per on:true entry, in
-order -> real positive AND negative CLIPTextEncode -> KSampler -> VAEDecode -> SaveImage. Recipes render one after
-another, so a busy server just makes each wait longer.
+The graph: Load UNET -> model-sampling shift, when the recipe has one -> one model-only LoRA per on:true entry, in order -> positive and
+negative CLIPTextEncode -> KSampler -> VAEDecode -> SaveImage. Recipes render one after another, so a busy server just makes each wait
+longer.
 
-  python scripts/film_production/render_recipes.py <recipe.json|folder> [--out DIR] [--server 127.0.0.1:8000]
+  python scripts/film_production/render_recipes.py <recipe.json|folder> --out DIR [--server http://localhost:8000]
          [--thumb] [--tag pass1] [--contact SHEET.jpg] [--timeout 3600]
 """
 from __future__ import annotations
@@ -24,18 +21,12 @@ import sys
 import time
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from film_production.core import settings  # noqa: E402
+from film_production.local_comfy import Comfy, G, offered, same_model  # noqa: E402
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fp  # noqa: E402  only for where the ComfyUI workspace is
-ROOT = fp.comfy_home()  # the recipes, the client library and the render output are the ComfyUI workspace's
-sys.path.insert(0, str(ROOT / "scripts"))
-from digital_double.common import Comfy, utf8_stdout  # noqa: E402
-from digital_double.graphs import G  # noqa: E402
-
-DEFAULT_OUT = ROOT / "output" / "recipe_renders"
 CLIP_TYPE = "krea2"
-THUMB_MAX, THUMB_QUALITY = 320, 82          # scripts/_recipe_thumbs_pil.py
+THUMB_MAX, THUMB_QUALITY = 320, 82
 TILE_W, TILE_H, LABEL_H, GAP, COLS = 640, 352, 34, 10, 4
 
 
@@ -51,33 +42,34 @@ class NotOffered(ValueError):
 
 
 class Specs:
-    """Lazy /object_info/<class> lookups: refuse a recipe the server cannot run before it is queued."""
+    """What this ComfyUI has, asked once: a recipe it cannot run is refused before it is queued."""
 
     def __init__(self, comfy: Comfy):
         self.c = comfy
-        self._cache: dict[str, dict | None] = {}
 
     def node(self, class_type: str) -> dict:
-        if class_type not in self._cache:
-            self._cache[class_type] = self.c._get(f"/object_info/{class_type}").get(class_type)
-        spec = self._cache[class_type]
+        spec = self.c.kind(class_type)
         if spec is None:
             raise NotOffered([(class_type, None, None)], f"the server has no {class_type} node")
         return spec
 
     def options(self, class_type: str, name: str) -> list:
-        d = self.node(class_type)["input"]["required"][name]
-        return d[1]["options"] if d[0] == "COMBO" else d[0]
+        self.node(class_type)
+        return self.c.options(class_type, name)
 
 
 def check(specs: Specs, recipe: dict, shift_node: str, loras: list[dict]) -> None:
-    """Raise NotOffered listing everything in the recipe that the server does not offer."""
-    m, s = recipe["model"], recipe["sampler"]
-    wants = [("UNETLoader", "unet_name", m["unet"]), ("CLIPLoader", "clip_name", m["clip"]),
-             ("CLIPLoader", "type", CLIP_TYPE), ("VAELoader", "vae_name", m["vae"]),
-             ("KSampler", "sampler_name", s["sampler_name"]), ("KSampler", "scheduler", s["scheduler"])]
-    wants += [("LoraLoaderModelOnly", "lora_name", lo["path"]) for lo in loras]
-    bad = [(cls, name, val) for cls, name, val in wants if val not in specs.options(cls, name)]
+    """Every file of the recipe under the name this ComfyUI has for it, written into the recipe; NotOffered lists all it does not have."""
+    m, s, bad = recipe["model"], recipe["sampler"], []
+    for cls, name, holder, key, find in (
+            ("UNETLoader", "unet_name", m, "unet", same_model), ("CLIPLoader", "clip_name", m, "clip", same_model),
+            ("VAELoader", "vae_name", m, "vae", same_model), *(("LoraLoaderModelOnly", "lora_name", x, "path", offered) for x in loras)):
+        if (at := find(specs.options(cls, name), holder[key])) is None:
+            bad.append((cls, name, holder[key]))
+        else:
+            holder[key] = at
+    bad += [(cls, name, val) for cls, name, val in (("CLIPLoader", "type", CLIP_TYPE), ("KSampler", "sampler_name", s["sampler_name"]),
+                                                    ("KSampler", "scheduler", s["scheduler"])) if val not in specs.options(cls, name)]
     if "shift" not in specs.node(shift_node)["input"]["required"]:
         bad.append((shift_node, "shift", recipe["model"].get("shift")))
     if bad:
@@ -111,7 +103,8 @@ def build_graph(recipe: dict, stem: str, shift_node: str, loras: list[dict]) -> 
 # outputs
 # --------------------------------------------------------------------------- #
 def write_thumb(png: Path, recipe_path: Path) -> Path:
-    """<stem>.thumb.jpg next to the recipe JSON (multi-dot suffix, so built by hand, as the loader does)."""
+    """<stem>.thumb.jpg next to the recipe JSON."""
+    from PIL import Image
     out = recipe_path.parent / (recipe_path.stem + ".thumb.jpg")
     with Image.open(png) as im:
         im = im.convert("RGB")
@@ -122,6 +115,7 @@ def write_thumb(png: Path, recipe_path: Path) -> Path:
 
 def contact_sheet(rows: list[tuple[str, Path | None]], dest: Path) -> None:
     """One tile per recipe (stem label under it); a recipe with no render gets a FAILED tile."""
+    from PIL import Image, ImageDraw, ImageFont
     try:
         font = ImageFont.truetype("arial.ttf", 20)
     except OSError:
@@ -157,8 +151,7 @@ def render_one(c: Comfy, specs: Specs, recipe_path: Path, out_dir: Path, tag: st
     loras = [lo for lo in recipe.get("loras", []) if lo.get("on")]
     check(specs, recipe, shift_node, loras)
     nodes, save = build_graph(recipe, stem, shift_node, loras)
-    pid = c.queue(nodes)
-    entry = c.wait(pid, timeout=timeout, label=stem)
+    entry = c.wait(c.queue(nodes), timeout=timeout, label=stem)
     files = c.output_files(entry, save)
     if not files:
         raise RuntimeError("the prompt finished without an image")
@@ -167,11 +160,12 @@ def render_one(c: Comfy, specs: Specs, recipe_path: Path, out_dir: Path, tag: st
 
 
 def main() -> None:
-    utf8_stdout()
+    for x in (sys.stdout, sys.stderr):
+        x.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("target", help="a recipe .json or a folder of them")
-    ap.add_argument("--out", default=str(DEFAULT_OUT), help="folder for <stem>_<tag>.png (default output/recipe_renders)")
-    ap.add_argument("--server", default="127.0.0.1:8000")
+    ap.add_argument("--out", required=True, help="folder for <stem>_<tag>.png")
+    ap.add_argument("--server", default=settings.comfy_url())
     ap.add_argument("--thumb", action="store_true", help="also write <stem>.thumb.jpg beside each recipe JSON")
     ap.add_argument("--tag", default="pass1", help="suffix of the output PNG name (default pass1)")
     ap.add_argument("--contact", default="", help="write a contact sheet of the run to this .jpg")

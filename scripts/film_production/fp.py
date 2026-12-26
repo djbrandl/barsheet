@@ -36,9 +36,8 @@ from film_production.core import money as money_  # noqa: E402  (`money` is a fi
 
 
 def comfy_home() -> Path:
-    """The ComfyUI workspace this platform renders through and reads model notes from (scripts/h3_studio.py, the
-    long-take runner, scripts/digital_double, _shared/models), as this PC is set now (core/settings.py), else this folder,
-    where none of those exist and each tool says so itself."""
+    """ComfyUI's folder, as this PC is set now (core/settings.py), for its models and its input and output; this one when none is set, so
+    that what is looked for there is not found."""
     return settings.comfy_home() or ROOT
 
 
@@ -1364,7 +1363,7 @@ def how_to(L: Ledger, need: standing.Need) -> str:
         return say(f" (track {track(sc)}): /blender-blockout then fp art {p} {sid} blockout add "
                    f"<blockout/{sid}/guide_vNNN.mp4>; the director watches the labelled copy with the hand-off sheet")
     if rung == "refs":
-        return say(f": a picture of {ident} (krea/krea2_blockout_plate.json for a location plate): fp {kind} {p} set \"{ident}\" "
+        return say(f": a picture of {ident} (a location plate: pipelines/film/05-location-sheets/plate-workflow.md): fp {kind} {p} set \"{ident}\" "
                    f"--{OWNED[kind][1]} <file>, or a set for the scene: fp art {p} {sid} refs add <refs folder>")
     if rung == "prompt" and need.act == "add":
         bare = shots_without_job(sc)
@@ -4904,8 +4903,8 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
     return 0
 
 
-CHAIN_MAX = 6  # the long-take runner takes 2 to 6 panels (pipelines/long-take/procedure.md); 2 is targets.py's check
-CHAIN_FRAMES = 209  # the long-take runner's frames per segment
+CHAIN_MAX = 6  # parts of a long take; that it has 2 is targets.py's check
+CHAIN_FRAMES = 209  # frames per segment
 CHAIN_STEPS = 20
 
 
@@ -4916,7 +4915,7 @@ def check_chain(segments: list) -> None:
 
 def _job_segment(L: Ledger, a, sc: dict, job: dict):
     """fp job segment <jid> add --panel rNNN [--seed N] [--pos k] | set <k> [--panel] [--seed] | remove <k> | clear:
-    the panels of a chained H3 job (one continuous run through the long-take runner), in order. The first segment
+    the panels of a chained H3 job (one continuous take), in order. The first segment
     sets frames_per_segment and steps to the runner's defaults when they are unset."""
     jid = job["id"]
     if job.get("target") != "h3":
@@ -7371,7 +7370,7 @@ def look_cell(k: dict) -> str:
 
 def cmd_look(a):
     """Looks: saved recipes (model build, LoRA stack, sampler, size, negative prompt) in the format of ComfyUI's recipe
-    loader. A look starts from the Krea guide's settings, a recipe of the ComfyUI workspace, a picture made here or another look.
+    loader. A look starts from the Krea guide's settings, a recipe kept in ComfyUI's folder, a picture made here or another look.
     One is the world's default; a film or a wanted picture may choose its own."""
     L = Ledger(a.project).load()
     data = L.data
@@ -9048,7 +9047,7 @@ def build_parser() -> Parser:
     s.add_argument("--scheduler")
     s.add_argument("--size", help="WxH, each a multiple of 32")
     s.add_argument("--negative", help="the negative prompt")
-    s.add_argument("--recipe", help="add: a recipe by its name in the ComfyUI workspace's recipe folder")
+    s.add_argument("--recipe", help="add: a recipe by its name in ComfyUI's recipe folder")
     s.add_argument("--of", help="add: the look a library picture was made with, rNNN, or a copy of a look, LKNNN")
     s.add_argument("--json", action="store_true")
 

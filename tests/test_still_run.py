@@ -1,13 +1,12 @@
 """Tests for scripts/film_production/still_run.py (one wanted picture on the local ComfyUI) and the desk's still run.
 
-A stand-in ComfyUI on an ephemeral port and a stand-in workspace folder (tests/standin_comfy.py). still_run.py runs as its
+A stand-in ComfyUI on an ephemeral port and a stand-in ComfyUI folder (tests/standin_comfy.py). still_run.py runs as its
 own process, as the desk runs it. No GPU, port 8000 is never touched, nothing is sent anywhere.
 """
 from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -46,7 +45,6 @@ def fp_run(p: Path, *argv) -> int:
     return fp.main([argv[0], str(p), *argv[1:]]) or 0
 
 
-WORKSPACE = fp.comfy_home()  # the ComfyUI workspace of this PC, before a test names its own
 
 
 @pytest.fixture
@@ -99,7 +97,7 @@ def test_go_fills_the_entry_with_what_made_it(env):
     ({"route": "nano-banana-3"}, "not on the Krea 2 route"), ({"route": None}, "not on the Krea 2 route"),
     ({"prompt": None}, "has no prompt"), ({"prompt": "  "}, "has no prompt"), ({"kind": "audio"}, "not a picture"),
     ({"state": "locked"}, "is locked"),
-    ({"like": {"of": "r009", "recipe": recipe(model={"unet": "krea\\gone.safetensors", "clip": "c", "vae": "v"})}}, "is not on this PC"),
+    ({"like": {"of": "r009", "recipe": recipe(model={"unet": "krea\\gone.safetensors", "clip": "c", "vae": "v"})}}, "ComfyUI does not list the model build gone"),
     ({"like": {"of": "r009", "recipe": recipe(size={"width": 1000, "height": 768})}}, "multiple of 32"),
     ({"like": {"of": "r009", "recipe": recipe(sampler="odd", loras=[3])}}, "The steps are a whole number"),
 ])
@@ -160,18 +158,12 @@ def test_a_picture_made_while_the_entry_was_filled_is_kept_and_said(env):
     assert (env.p / "refs/r001_3.png").is_file() and entry(env.p)["path"] == "refs/by_hand.png"
 
 
-def test_the_real_client_of_the_workspace_makes_one(env):
-    """The workspace's own client and graph builder, copied into the stand-in folder and run against the stand-in server."""
-    real = WORKSPACE / "scripts" / "digital_double"
-    if not (real / "common.py").is_file():
-        pytest.skip("no ComfyUI workspace on this PC")
-    for name in ("common.py", "graphs.py"):
-        shutil.copyfile(real / name, env.home / "scripts/digital_double" / name)
+def test_a_lora_that_is_off_is_not_sent(env):
     patch(env.p, like={"of": "r009", "recipe": recipe()})
     code, out = env.run("--go", "--seed", "9")
     assert code == 0, out
     lora = [n["inputs"] for n in env.comfy.graphs[0].values() if n["class_type"] == "LoraLoaderModelOnly"]
-    assert [(x["lora_name"], x["strength_model"]) for x in lora] == [(INK, 0.8)]  # the row that is off is not sent
+    assert [(x["lora_name"], x["strength_model"]) for x in lora] == [(INK, 0.8)]
 
 
 # --------------------------------------------------------------------------- while ComfyUI works
@@ -517,10 +509,9 @@ def test_the_desk_stops_the_picture_it_makes_and_only_that(desk):
 
 def test_the_page_gets_no_words_of_comfyuis_own(desk):
     patch(desk.p, like={"of": "r009", "recipe": recipe(sampler={**recipe()["sampler"], "sampler_name": "unknown"})})
-    q = desk.mgr.still_prepare("alpha", "r001")
-    desk.mgr.still_start("alpha", q["quote"], "r001")
-    run = tool_done(desk.mgr, "alpha", "still")
-    assert run["said"] == "refused: ComfyUI does not know the sampler unknown." and "KSampler" not in json.dumps(run)
+    with pytest.raises(runs.RunError) as e:
+        desk.mgr.still_prepare("alpha", "r001")
+    assert e.value.message == "ComfyUI does not know the sampler unknown." and "KSampler" not in str(vars(e.value))
 
 
 def test_a_second_desk_finishes_a_picture_the_first_left(desk):

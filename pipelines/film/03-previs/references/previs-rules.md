@@ -75,19 +75,19 @@ An optional `## Set` heading holding a ```json block of the set file's shape rep
 - `colour` is three 0-1 floats, the Blender object colour.
 - `kind` is `human` (default) or `robot`, the toolkit's two mannequins.
 
-House palette, the same values as `projects/dnd_mv_dragon_waltz/clay/lib.py` `COLOURS` (the map the Seedance prompt
-cites). Heights are from the project's assets.md.
+One clear colour for each member of the cast, far from every other, and the same one in the pre-vis, the blockout and the
+prompt. A palette that reads well on grey:
 
-| Cast | Colour | RGB | Height |
-|---|---|---|---|
-| Bronson | red | 0.90, 0.15, 0.15 | 2.03 m |
-| Fynn | blue | 0.15, 0.35, 0.95 | 0.91 m |
-| Norm | green | 0.15, 0.75, 0.25 | 1.02 m |
-| Fury | purple | 0.65, 0.20, 0.85 | 1.42 m |
-| Zephyros | cyan | 0.10, 0.85, 0.90 | 1.83 m |
-| Elias | gold | 0.95, 0.80, 0.15 | 1.78 m |
-| dead / undead | bone-white | 0.88, 0.88, 0.82 | per figure |
-| dragon | violet | 0.50, 0.22, 0.85 | per figure |
+| Colour | RGB |
+|---|---|
+| red | 0.90, 0.15, 0.15 |
+| blue | 0.15, 0.35, 0.95 |
+| green | 0.15, 0.75, 0.25 |
+| purple | 0.65, 0.20, 0.85 |
+| cyan | 0.10, 0.85, 0.90 |
+| gold | 0.95, 0.80, 0.15 |
+| bone-white (the dead) | 0.88, 0.88, 0.82 |
+| violet (a large creature) | 0.50, 0.22, 0.85 |
 
 ## Stage layer (optional): edits made on the live stage
 

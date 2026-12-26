@@ -20,10 +20,11 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tests"))
 from test_film_desk import FAKE_CLAUDE, FAKE_RUNNER, SAME, Desk, server, touch  # noqa: E402
 from test_find import NODE, page_code  # noqa: E402
+from standin_h3 import FILES, offers  # noqa: E402
 from test_h3_run import Comfy  # noqa: E402
 
 health = server.tool_health
-ENV = ("FAL_KEY", "REPLICATE_API_TOKEN", "WAVESPEED_API_KEY", "COMFY_URL", "FILM_H3_STUDIO", "FILM_LONGTAKE",
+ENV = ("FAL_KEY", "REPLICATE_API_TOKEN", "WAVESPEED_API_KEY", "COMFY_URL", "FILM_H3_RENDER",
        "FILM_REVIEW_TOOL", "FILM_ELEVENLABS_URL", "FILM_ELEVENLABS_KEY_FILE", "FILM_ELEVENLABS_VOICES", "FILM_FFMPEG",
        "FILM_FFPROBE")
 LIVE_RUNNER = [sys.executable, str(server.LIVE_RUNNER)]
@@ -111,7 +112,7 @@ def test_stand_ins_are_named_and_contact_no_provider(make, comfy, tmp_path, monk
     monkeypatch.setenv("FILM_FFPROBE", str(stub))
     d = make(claude_cmd=[sys.executable, str(touch(tmp_path / "fake_claude.py", FAKE_CLAUDE))],
              runner_cmd=[sys.executable, str(FAKE_RUNNER)],
-             run_options={"h3_studio": str(stub), "longtake": str(stub), "comfy": comfy.url, "reviewer_tool": str(stub),
+             run_options={"h3_render": str(stub), "comfy": comfy.url, "reviewer_tool": str(stub),
                           "voice_api": "http://127.0.0.1:9", "voice_key_file": str(key)})
     T = table(d)
     for id in ("claude", "fal", "comfyui", "gemini", "elevenlabs"):
@@ -166,14 +167,13 @@ def test_what_does_not_answer_or_is_not_there_is_said(make, tmp_path, monkeypatc
     with socket.socket() as s:  # a port nothing listens on
         s.bind(("127.0.0.1", 0))
         away = f"http://127.0.0.1:{s.getsockname()[1]}"
-        d = make(run_options={"comfy": away, "h3_studio": str(tmp_path / "gone.py"), "reviewer_tool": "no-such-agy",
+        d = make(run_options={"comfy": away, "reviewer_tool": "no-such-agy",
                               "voice_key_file": str(touch(tmp_path / "voice.txt", "made up"))})
         monkeypatch.setattr(health.shutil, "which", lambda *a, **k: None)
         T = table(d)
     assert T["comfyui"]["reach"]["state"] == "no"
-    single = whys(T["comfyui"])["a single H3 render"]
-    assert single[0].startswith("gone.py was not found")
-    assert single[1] == f"ComfyUI does not answer at {away}. Start ComfyUI."
+    said = [f"ComfyUI does not answer at {away}. Start ComfyUI."]
+    assert whys(T["comfyui"]) == {"an H3 render on this PC": said, "a picture on this PC (Krea 2)": said}
     assert whys(T["fal"]) == {"a paid Seedance or MAGI-2 take or a Seedream 5.5 picture": ["The paid runner is not set up on this desk.",
                                                        "queue.fal.run does not answer."]}
     assert whys(T["elevenlabs"]) == {"speaking a scene's lines": ["api.elevenlabs.io does not answer."]}
@@ -213,22 +213,37 @@ def test_the_connection_limits_fit_inside_the_wait():
     assert max(health.CONNECT_S, health.COMFY_S) + 2 < health.WAIT_S
 
 
-def test_a_corrected_comfy_home_is_seen_by_the_next_look(make, comfy, tmp_path, monkeypatch):
+def test_a_model_file_comfyui_does_not_have_is_named_with_where_it_goes(make, comfy, monkeypatch):
     answers(monkeypatch)
-    monkeypatch.delenv("BARSHEET_COMFY_HOME", raising=False)
-    h3 = health.importlib.import_module("h3_run")
-    config, home = tmp_path / "barsheet.local.json", tmp_path / "Comfy"
-    monkeypatch.setenv("BARSHEET_LOCAL", str(config))
-    config.write_text(json.dumps({"comfy_home": str(tmp_path / "wrong")}), encoding="utf-8")
-    touch(home / h3.targets.H3_STUDIO, "")
-    touch(home / "scripts/digital_double/common.py", "")
     d = make(run_options={"comfy": comfy.url})
-    assert set(whys(table(d)["comfyui"])) == {"a single H3 render", "a chained H3 render", "a picture on this PC (Krea 2)"}
-    config.write_text(json.dumps({"comfy_home": str(home)}), encoding="utf-8")
-    now = whys(table(d)["comfyui"])  # only the long-take runner is missing: a single render is not stopped
-    assert list(now) == ["a chained H3 render"] and now["a chained H3 render"][0].startswith("run_longtake.py was not")
-    touch(home / h3.targets.LT_RUNNER, "")
+    assert table(d)["comfyui"]["blocked"] == []  # it does not say what it has: nothing is claimed
+    comfy.offers = offers({**FILES, "VAELoader": ("vae_name", ["other.safetensors"])})
+    now = whys(table(d)["comfyui"])
+    assert set(now) == {"an H3 draft from words or a first picture", "an H3 draft from reference pictures"}
+    for lines in now.values():
+        assert len(lines) == 2 and all("It goes into ComfyUI's models/vae and comes from huggingface.co/" in x for x in lines)
+    comfy.offers = offers()
     assert table(d)["comfyui"]["blocked"] == []
+
+
+def test_a_slow_list_of_files_does_not_make_comfyui_one_that_does_not_answer(make, comfy, monkeypatch):
+    answers(monkeypatch)
+    monkeypatch.setattr(health, "COMFY_S", 1)
+    h3 = health.importlib.import_module("h3_run")
+    monkeypatch.setattr(h3.h3_render, "missing", lambda *a: time.sleep(3) or ["late"])
+    row = table(make(run_options={"comfy": comfy.url}))["comfyui"]
+    assert row["reach"]["state"] == "yes" and row["blocked"] == []
+
+
+def test_comfyui_at_its_other_usual_address_is_pointed_at(make, comfy, monkeypatch):
+    answers(monkeypatch)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        away = f"http://127.0.0.1:{s.getsockname()[1]}"
+        monkeypatch.setattr(health.settings, "USUAL_COMFY", away)
+        monkeypatch.setattr(health.settings, "OTHER_COMFY", comfy.url)
+        said = whys(table(make(run_options={"comfy": away}))["comfyui"])["an H3 render on this PC"]
+    assert said == [f"ComfyUI answers at {comfy.url}, not at {away}: give that address here."]
 
 
 def test_something_else_on_comfyuis_port_does_not_answer_for_it(make, tmp_path, monkeypatch):
@@ -246,10 +261,10 @@ def test_something_else_on_comfyuis_port_does_not_answer_for_it(make, tmp_path, 
 
         threading.Thread(target=babble, daemon=True).start()
         url = f"http://127.0.0.1:{srv.getsockname()[1]}"
-        T = table(make(run_options={"comfy": url, "h3_studio": str(tmp_path / "gone.py")}))
-    why = whys(T["comfyui"])["a single H3 render"]
+        T = table(make(run_options={"comfy": url}))
+    why = whys(T["comfyui"])["an H3 render on this PC"]
     assert T["comfyui"]["reach"]["state"] == "no" and T["comfyui"]["wired"] == "live"
-    assert why[0].startswith("gone.py was not found") and why[1].startswith("ComfyUI does not answer")
+    assert why[0].startswith("ComfyUI does not answer")
 
 
 def test_claude_code_as_a_batch_file_says_so(make, comfy, tmp_path, monkeypatch):

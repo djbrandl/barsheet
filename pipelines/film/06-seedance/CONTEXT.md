@@ -10,7 +10,7 @@ The prompt is written from the blockout hand-off sheet and the locked sheets, in
 | Job limits, price, a failed job | `pipelines/film/06-seedance/references/replicate.md` | |
 
 - **Check:** `scripts/film_production/prompt_lint.py` checks the prompt before money is spent. On the desk its findings stand first beside Start and refuse nothing: my press goes on past them. By hand the runner wants `--lint-override "<my words>"`. The prompt is never bent to fit the lint.
-- **Runners (dry run by default; `--go` is paid):** `python pipelines/film/tools/seedance_http.py <job folder>` (fal) or `python pipelines/film/tools/seedance_comfy.py <job folder>` (Replicate through the ComfyUI node). Every `job.json` names its `route`. Never open the key files beside the runners.
+- **Runners (dry run by default; `--go` is paid):** `python pipelines/film/tools/seedance_http.py <job folder>` (fal) or `python pipelines/film/tools/seedance_comfy.py <job folder>` (Replicate, through a ComfyUI node of your own; optional). Every `job.json` names its `route`. Never open the key files beside the runners.
 - **Out:** `jobs/<jid>/prompt.txt`, `job.json`, `take_N.mp4`; the runner registers the take.
 - **Finish:** I press "This film is finished" on Cut (`fp gate <project> finish pass`), then `fp verify`. No final or assembly without my go.
 - **Craft:** `pipelines/film/references/craft/CONTEXT.md`, this step's rows.

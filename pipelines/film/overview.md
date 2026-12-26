@@ -42,5 +42,5 @@ A job names its target: `seedance` (paid, over fal), `happywan` (paid, over Repl
 target needs is in `pipelines/film/06-seedance/CONTEXT.md`, `pipelines/film/08-happywan/CONTEXT.md`, `pipelines/film/09-magi/CONTEXT.md` and
 `pipelines/film/07-h3-local/CONTEXT.md`. An H3 take is registered in the
 ledger like any other. H3's limits: at most two or three character pictures per job, and a run longer than one job is
-a chain of 2 to 6 segments (`_shared/models/h3/ref2va-references.md`, skill `h3-long-take`). Every run, paid or local,
+a chain of 2 to 6 segments (`pipelines/film/07-h3-local/long-take.md`). Every run, paid or local,
 starts on the director's go.

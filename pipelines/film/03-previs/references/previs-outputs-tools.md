@@ -40,10 +40,10 @@ before the folder is registered, so the ledger's hash covers it; never rebuild a
   `orbit_still.png` (as `match_frame.png`) and `orbit.json` instead. `--out` is new or empty unless `--force`, which
   rewrites the tool's files in place. Exit codes are the runner's; 1 is a reference audit problem (nothing rendered)
   or a failed MP4 check.
-- **Draft the set from the still** (step 3; ComfyUI running on :8000, MoGe-2 and SAM 3.1 weights on disk):
-  `<comfy_home>\.venv\Scripts\python.exe scripts\film_production\draft_set.py --image <still> --elements "column,window,pedestal"
-  --anchor "pedestal=1.1" --out <folder> [--max-per-element 24] [--threshold 0.5] [--server http://127.0.0.1:8000]
-  [--wall auto|+y|none] [--keep-comfy] (`--wall none` for outdoor stills: no main wall, nothing is discarded as "behind" it)` (127.0.0.1, not localhost: here that name costs 2 s per request)
+- **Draft the set from the still** (step 3; ComfyUI running, with the MoGe-2 and SAM 3.1 weights; a Python with numpy, OpenCV, scikit-image and trimesh):
+  `python scripts/film_production/draft_set.py --image <still> --elements "column,window,pedestal"
+  --anchor "pedestal=1.1" --out <folder> [--max-per-element 24] [--threshold 0.5] [--server URL]
+  [--wall auto|+y|none] [--keep-comfy] (`--wall none` for outdoor stills: no main wall, nothing is discarded as "behind" it)`
 - **How it reads the still:** MoGe-2 gives the camera (lens = 36 x fx), a metric point map and normals; SAM 3.1
   detects each element (one prompt per element). The floor and main wall are plane fits; the room frame is Z up, the
   main wall at +Y facing -Y, the origin on the floor at the camera's x halfway to the wall. Elements whose base meets

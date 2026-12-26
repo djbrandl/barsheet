@@ -12,7 +12,7 @@ what ComfyUI offers are render_recipes.py's, so a picture made here is made like
 picture: it lands in the project's refs/ folder and fills the entry (fp.record_still), with the whole recipe as sent, the
 seed, the look and where it came from. Pictures to choose from land in refs/candidates/ and join the entry
 (pictures.record). The graph takes words only, except for an entry with a parent picture (a new look): that one is sent
-through the workspace's identity edit (krea_edit.py), read by its path.
+through the Krea 2 Identity Edit (krea_edit.py).
 
 Between two pictures ComfyUI is asked again. A job there, or one its canvas ran meanwhile, ends the run with what is made:
 the next picture would have replaced those results.
@@ -44,7 +44,7 @@ import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from film_production import fp, krea_edit  # noqa: E402
+from film_production import fp, krea_edit, render_recipes as rr  # noqa: E402
 from film_production.core import settings  # noqa: E402
 from film_production.desk import comfy_canvas  # noqa: E402
 from film_production.h3_run import (EXIT_FAILED, EXIT_INPUT, EXIT_LEDGER, EXIT_OK, EXIT_REFUSED,  # noqa: E402
@@ -84,9 +84,33 @@ def blockers(L, entry: dict, recipe: dict) -> list[str]:
         out.append(alone)
     unread = pictures.blocked(fp, L, entry)
     out += unread or looks.problems(recipe)
-    if not (fp.comfy_home() / "models").is_dir():
-        return [*out, "ComfyUI's folder was not found: set it up under Settings, Tools and keys."]
-    return out + looks.missing_files(recipe, fp.comfy_home())
+    return out
+
+
+def lacking(L, recipe: dict, url: str, reachable: bool, edit, start) -> list[str]:
+    """The model files and parts a picture needs that this PC does not have: as ComfyUI says, and while it is closed, as its folder does."""
+    home = fp.comfy_home()
+    if reachable:
+        try:
+            ready(rr.Specs(rr.Comfy(url)), copy.deepcopy(recipe), edit, start)
+            return []
+        except rr.NotOffered as e:
+            return [not_offered(e.rows) + "."]
+        except (OSError, ValueError, LookupError, TypeError):
+            pass  # it is asked again before anything is sent, and then its silence is a refusal
+    return looks.missing_files(recipe, home) if (home / "models").is_dir() else []
+
+
+def ready(specs, recipe: dict, edit, start) -> None:
+    """NotOffered when this ComfyUI cannot make the picture; else the recipe has its files as ComfyUI names them."""
+    if edit:  # any of the edit's own LoRAs will do
+        have = specs.options("LoraLoaderModelOnly", "lora_name")
+        for x in recipe["loras"]:
+            if looks.file_name(x["path"]).startswith(pictures.EDIT_LORAS) and rr.offered(have, x["path"]) is None:
+                x["path"] = looks.first_named(have, pictures.EDIT_LORAS) or x["path"]
+    rr.check(specs, recipe, recipe["model"].get("shift_node") or looks.SHIFT_NODE, looks.loras_on(recipe))
+    if gone := [(x, None, None) for x in krea_edit.needs(edit, start) if specs.c.kind(x) is None]:
+        raise rr.NotOffered(gone, f"the server has no {gone[0][0]} node")
 
 
 def file_mark(L) -> str | None:
@@ -125,7 +149,12 @@ HAS_NOT = {"unet_name": "ComfyUI does not list the model build {}", "clip_name":
 
 def not_offered(rows: list[tuple]) -> str:
     """What this ComfyUI lacks for the look, in the director's words; a part of ComfyUI itself is named in the run log."""
-    known = [HAS_NOT[name].format(looks.file_name(value)) for _, name, value in rows if name in HAS_NOT]
+    own = [looks.file_name(x) for x in looks.GUIDE["model"].values()]
+    known = [HAS_NOT[name].format(looks.file_name(value)) + (f", which comes from {looks.SOURCE}" if looks.file_name(value) in own else "")
+             for _, name, value in rows if name in HAS_NOT]
+    if any(cls in krea_edit.ADDON_NODES for cls, _, _ in rows):
+        known.append(f"Changing a picture needs an add-on that ComfyUI does not have yet, {krea_edit.ADDON}, and its LoRA. Making it by hand "
+                     "works without it")
     return ". ".join(known or ["ComfyUI lacks a part that Krea 2 pictures are made with; the run log names it"])
 
 
@@ -168,9 +197,7 @@ def send(c, nodes: dict) -> str:
 
 
 def follow(c, pid: str, stop: Path | None) -> tuple[dict | None, str | None, str | None]:
-    """Wait for this one job: (ComfyUI's record of it, None, None), else (None, failed | stopped, why). The workspace
-    client's own wait is not used: it takes a closed ComfyUI for a busy one, and at its time limit it stops whatever is
-    running there."""
+    """Wait for this one job: (ComfyUI's record of it, None, None), else (None, failed | stopped, why)."""
     refused_at = mute_at = asked = None
     told, lost = set(), 0
     while True:
@@ -227,31 +254,18 @@ def render(url: str, recipe: dict, stem: str, dest: Path, stop: Path | None = No
            start: dict | None = None, sent: list | None = None) -> tuple[str | None, str | None]:
     """(None, None) with the picture at dest; else (refused | failed | stopped, why). edit, start: krea_edit's; the id
     ComfyUI gave the job goes to `sent`."""
-    try:
-        from film_production import render_recipes as rr
-    except (ImportError, OSError) as e:
-        print(f"the renderer did not load: {one_line(e)}")
-        return "refused", "the renderer could not be loaded from ComfyUI's folder (Settings, Tools and keys names it)"
     c = rr.Comfy(url)
-    shift_node = recipe["model"].get("shift_node") or looks.SHIFT_NODE
-    loras = looks.loras_on(recipe)
     try:
-        specs = rr.Specs(c)
-        rr.check(specs, recipe, shift_node, loras)
-        for name in krea_edit.needs(edit, start):
-            specs.node(name)
+        ready(rr.Specs(c), recipe, edit, start)
     except rr.NotOffered as e:
         print(f"ComfyUI's own names: {e}")
-        if any(row[0] in krea_edit.needs(edit, start) for row in e.rows):
-            return "refused", ("ComfyUI lacks a part that starting from a picture needs; the run log names it. "
-                               + ("Making it by hand works without it" if edit else "Make more from the words instead"))
         return "refused", not_offered(e.rows)
     except (OSError, ValueError, LookupError, TypeError) as e:
         print(f"ComfyUI's node list did not read: {type(e).__name__} {one_line(e)}")
         return "refused", "ComfyUI did not say what it offers"
     try:
-        nodes, save = rr.build_graph(recipe, stem, shift_node, loras)
-        krea_edit.reshape(nodes, edit, start)
+        nodes, save = rr.build_graph(recipe, stem, recipe["model"].get("shift_node") or looks.SHIFT_NODE, looks.loras_on(recipe))
+        krea_edit.reshape(nodes, *(x and {**x, "path": c.upload(x["path"])} for x in (edit, start)))
         if stop and stop.exists():
             return "stopped", "The run was stopped before anything was sent"
         why = not_free(url, comfy_state(url))  # again: the checks above took a while
@@ -338,6 +352,7 @@ def run(argv=None) -> int:
     blocked = blockers(L, entry, recipe) + gone_picture(L, start)
     out = picture_path(L, rid, seed)
     st = comfy_state(a.comfy)
+    blocked = blocked or lacking(L, recipe, a.comfy, st["reachable"], edit, start)
     print(f"picture {rid} of {one_line(L.data.get('project'))}: {one_line(entry.get('about'))}")
     # one line the desk reads whole, in ASCII: a line break of any kind in the words stays inside it
     print("facts: " + json.dumps({"id": rid, "about": entry.get("about"), "seed": seed,

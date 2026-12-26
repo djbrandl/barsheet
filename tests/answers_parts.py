@@ -92,17 +92,17 @@ class Desk:
         if not plat.is_dir():
             import scratch_desk
             scratch_desk.load_tests()
-            from test_h3_run import STUB, STUB_LT
+            from test_h3_run import STUB
             from test_review_run import AGY
             touch(plat / "capabilities.md", "# Capabilities\n\n## Video\n\n- Seedance 2.5 reference-to-video\n")
             touch(plat / "learnings.jsonl", "")
-            for name, text in (("h3.py", STUB), ("longtake.py", STUB_LT), ("agy.py", AGY), ("voice.txt", "made up\n")):
+            for name, text in (("h3.py", STUB), ("agy.py", AGY), ("voice.txt", "made up\n")):
                 touch(tools / name, text)
         at = f"http://127.0.0.1:{os.environ['ANSWERS_PORT']}"
         self.app = server.App(projects, DESK_PORT, claude_cmd=[], media_root=projects.parent, platform_dir=plat,
                               runner_cmd=runner or [sys.executable, str(REPO / "tests/fake_seedance_runner.py")],
                               routines_dir=touch(P.home / "routines/none.txt", "").parent,
-                              run_options={"h3_studio": str(tools / "h3.py"), "longtake": str(tools / "longtake.py"), "comfy": at,
+                              run_options={"h3_render": str(tools / "h3.py"), "comfy": at,
                                            "reviewer_tool": str(tools / "agy.py"), "voice_api": at,
                                            "voice_key_file": str(tools / "voice.txt"), "voices_file": str(P.home / "voices.json")})
         self.handler = server.make_handler(self.app)

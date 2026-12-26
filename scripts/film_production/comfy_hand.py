@@ -3,9 +3,9 @@
     python scripts/film_production/comfy_hand.py <job folder> export          # its pictures and a workflow into ComfyUI
     python scripts/film_production/comfy_hand.py <job folder> found           # the videos that workflow made, not brought in yet
     python scripts/film_production/comfy_hand.py <job folder> bring FILE [--move]   # a video as the job's next take
-    add --h3-studio PATH (env FILM_H3_STUDIO), --comfy URL (env COMFY_URL), --output DIR (ComfyUI's output folder)
+    add --comfy URL (env COMFY_URL), --output DIR (ComfyUI's output folder)
 
-export builds the graph h3_studio.py itself would send for the job's package.json (its own code builds it; nothing is
+export builds the graph h3_render.py itself would send for the job's package.json (its own code builds it; nothing is
 queued), uploads the files it names into ComfyUI's input folder, lays the graph out as a canvas and adds it to ComfyUI's
 workflow list under barsheet/<world>/, never over one that is there. The clip is saved under output/barsheet/<world>/<job>/.
 
@@ -26,11 +26,13 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from film_production import fp, h3_run, targets  # noqa: E402
+from film_production import fp, h3_render, h3_run, targets  # noqa: E402
 from film_production.core import base, comfy as comfy_, cut, files, names, settings  # noqa: E402
+from film_production.local_comfy import Comfy  # noqa: E402
 
 FOLDER = "barsheet"  # in ComfyUI's workflow list and in its output folder
 VIDEO = (".mp4", ".mov", ".webm", ".m4v")
@@ -40,20 +42,6 @@ PROMPT_NODES = ("MiniMaxH3ReferenceToVideo", "MiniMaxH3ImageToVideo")
 LINKS = {"MODEL", "CLIP", "VAE", "CONDITIONING", "LATENT", "IMAGE", "MASK", "AUDIO", "VIDEO", "NOISE", "GUIDER", "SAMPLER",
          "SIGMAS", "*"}  # what comes over a wire; every other plain type is a field of its node
 
-# h3_studio.py's own code builds the graph and uploads the files; what would queue it is replaced by what prints it
-BUILD = r"""
-import json, sys
-sys.path.insert(0, sys.argv[1])
-from film_production import h3_sounds
-m = h3_sounds.load(sys.argv[2])
-def keep(c, nodes, save_id, *a, **k):
-    print("graph: " + json.dumps({"nodes": nodes, "save": str(save_id)}))
-    sys.exit(0)
-m.run_graph = keep
-h3_sounds.run(m, ["video", *sys.argv[3:]], sys.argv[2])
-"""
-
-
 # --------------------------------------------------------------------------- the graph as a canvas
 def _spec(offers: dict, kind: str) -> dict:
     if not isinstance(offers.get(kind), dict):
@@ -61,12 +49,25 @@ def _spec(offers: dict, kind: str) -> dict:
     return offers[kind]
 
 
+def _choices(name: str, row: list, given: dict) -> list:
+    """The fields of a choice that brings fields of its own, in the order the page keeps them: what is chosen, then each field of it."""
+    options = row[1].get("options") or []
+    value = given.get(name, options[0]["key"] if options else None)
+    out, of = [value], next((x["inputs"] for x in options if x["key"] == value), {})
+    for part in ("required", "optional"):
+        for k, inner in (of.get(part) or {}).items():
+            out += _choices(f"{name}.{k}", inner, given) if inner[0] == "COMFY_DYNAMICCOMBO_V3" else [given.get(f"{name}.{k}", inner[1].get("default"))]
+    return out
+
+
 def _node(nid: str, n: dict, spec: dict) -> tuple[dict, list]:
     """A node of a canvas, and the wires into it: [(place among its inputs, from node, its output)]."""
-    given, slots, values, named, wires = n["inputs"], [], [], {}, []
+    given, slots, values, wires = n["inputs"], [], [], []
     for part in ("required", "optional"):
         rows = (spec.get("input") or {}).get(part) or {}
         for name in (spec.get("input_order") or {}).get(part) or rows:
+            if name not in rows:
+                continue
             kind, more = rows[name][0], rows[name][1] if len(rows[name]) > 1 and isinstance(rows[name][1], dict) else {}
             free = {"shape": 7} if part == "optional" else {}
             if kind == "COMFY_AUTOGROW_V3":  # as many as are used, and an empty one to add the next with
@@ -77,29 +78,26 @@ def _node(nid: str, n: dict, spec: dict) -> tuple[dict, list]:
                     if k in given:
                         wires.append((len(slots), *given[k]))
                     slots.append({"label": k.split(".", 1)[1], "name": k, "type": row[0], **free, "link": None})
-            elif isinstance(given.get(name), list) or (isinstance(kind, str) and (kind in LINKS or kind.startswith("VHS_"))):
+            elif kind == "COMFY_DYNAMICCOMBO_V3":
+                values += _choices(name, rows[name], given)
+            elif isinstance(given.get(name), list) or (isinstance(kind, str) and kind in LINKS):
                 if isinstance(given.get(name), list):
                     wires.append((len(slots), *given[name]))
                 slots.append({"name": name, "type": kind, **free, "link": None})
             else:
-                value = given.get(name, more.get("default"))
-                values.append(value)
-                named[name] = value
+                first = kind[0] if isinstance(kind, list) and kind else (more.get("options") or [None])[0]
+                values.append(given.get(name, more.get("default", first)))
                 if more.get("control_after_generate"):
                     values.append("fixed")
                 if more.get("image_upload") or more.get("audio_upload"):
                     values.append("image" if more.get("image_upload") else None)
-    for name in given:  # what a node takes beside its spec (the video node's settings of its format)
-        if name not in named and not isinstance(given[name], list):
-            named[name] = given[name]
-    texts = [str(v) for v in named.values()]
-    tall = any(len(t) > 200 for t in texts)
-    size = [520 if tall else 340, 60 + 24 * (len(slots) + len(named)) + (420 if tall else 0) + (260 if n["class_type"] == "LoadImage" else 0)]
+    tall = any(len(str(v)) > 200 for v in values)
+    size = [520 if tall else 340, 60 + 24 * (len(slots) + len(values)) + (420 if tall else 0) + (260 if n["class_type"] == "LoadImage" else 0)]
     return {"id": int(nid), "type": n["class_type"], "pos": [0, 0], "size": size, "flags": {}, "order": 0, "mode": 0,
             "inputs": slots, "outputs": [{"name": label, "type": kind, "links": []} for kind, label in
                                          zip(spec.get("output") or [], spec.get("output_name") or spec.get("output") or [])],
             "title": n.get("_meta", {}).get("title") or n["class_type"], "properties": {"Node name for S&R": n["class_type"]},
-            "widgets_values": named if n["class_type"].startswith("VHS_") else values}, wires
+            "widgets_values": values}, wires
 
 
 def canvas(nodes: dict, offers: dict, words: str) -> dict:
@@ -153,20 +151,16 @@ def plain(words: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r'[\x00-\x1f<>:"/\\|?*%]', " ", words)).strip(" .")[:90] or "run"
 
 
-def build(studio: str, args: list[str], comfy: str, spare: Path) -> tuple[dict, str]:
-    """(the graph, the id of the node that saves the clip) as h3_studio.py makes it for this job."""
+def build(args: list[str], url: str) -> tuple[dict, str]:
+    """(the graph, the id of the node that saves the clip) as h3_render.py makes it for this job; its files are uploaded on the way."""
     try:
-        r = subprocess.run([sys.executable, "-X", "utf8", "-c", BUILD, str(Path(__file__).resolve().parents[1]), studio, *args,
-                            "--out", str(spare)], capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(fp.ROOT), timeout=300,
-                           env=dict(os.environ, COMFY_URL=comfy), creationflags=NO_WINDOW)
-    except (OSError, subprocess.TimeoutExpired):
-        raise fp.UserError("the renderer's own graph could not be read")
-    line = next((x for x in r.stdout.splitlines() if x.startswith("graph: ")), None)
-    if line is None:
-        print((r.stdout + r.stderr).strip()[-3000:], file=sys.stderr)
-        raise fp.UserError("the renderer made no graph of this run")
-    got = json.loads(line[len("graph: "):])
-    return got["nodes"], got["save"]
+        nodes, save, _ = h3_render.video_graph(Comfy(url), h3_render.arguments().parse_args(["video", *args, "--out", "-"]))
+    except h3_render.Refused as e:
+        raise fp.UserError(str(e))
+    except (OSError, ValueError, RuntimeError) as e:
+        print(f"ComfyUI's own words: {type(e).__name__} {e}", file=sys.stderr)
+        raise fp.UserError("ComfyUI did not take this run's pictures or did not say what it has")
+    return nodes, save
 
 
 def export(L, sc: dict, job: dict, a) -> dict:
@@ -177,7 +171,7 @@ def export(L, sc: dict, job: dict, a) -> dict:
     if not h3_run.comfy_state(a.comfy)["reachable"]:
         raise fp.UserError("ComfyUI does not answer. Start it, then press again")
     offers = c.offers()
-    nodes, save = build(a.h3_studio, targets.args_in_words(L, job, pkg["h3"]["args"]), a.comfy, L.dir / "jobs" / job["id"] / "by_hand.mp4")
+    nodes, save = build(targets.args_in_words(L, job, pkg["h3"]["args"]), a.comfy)
     nodes[save]["inputs"]["filename_prefix"] = f"{place(L, job)}/clip"
     book = names.book(L.data)
     run, scene = names.call(book, f"job:{job['id']}"), names.call(book, f"scene:{sc['id']}")
@@ -208,11 +202,11 @@ def package(L, sc: dict, job: dict) -> dict:
 
 
 # --------------------------------------------------------------------------- back
-def made_there(L, job: dict, output: Path) -> list[Path]:
+def made_there(L, job: dict, output: Path | None) -> list[Path]:
     """The videos this job's workflow saved, newest first, without those that are its takes already. A clip with sound is
     written twice, once without it: that one is left out."""
-    folder = output / place(L, job)
-    if not folder.is_dir():
+    folder = output / place(L, job) if output else None
+    if folder is None or not folder.is_dir():
         return []
     here = [f for f in folder.iterdir() if f.suffix.lower() in VIDEO and f.is_file()]
     whole = {f.name for f in here}
@@ -221,6 +215,51 @@ def made_there(L, job: dict, output: Path) -> list[Path]:
     sizes = {n for n, _ in held}
     return sorted((f for f in here if f.stat().st_size not in sizes or (f.stat().st_size, fp.file_sha1(f)) not in held),
                   key=lambda f: f.stat().st_mtime, reverse=True)
+
+
+def from_comfy(L, job: dict, url: str, to: Path, name: str | None = None) -> list[dict]:
+    """The same, of what ComfyUI itself remembers having made since it started, for when its folder is not known: {name, bytes, at}, or with
+    `name` that one alone, fetched into `to`: {name, bytes, at, path}."""
+    c, rows = Comfy(url), {}
+    try:
+        jobs = c._get("/history", 60)
+    except (OSError, ValueError, comfy_.http.client.HTTPException):
+        raise fp.UserError("ComfyUI does not answer, so the videos made there cannot be listed: start it, or drop the video in") from None
+    for entry in jobs.values() if isinstance(jobs, dict) else ():
+        ends = [m[1].get("timestamp") for m in (entry.get("status") or {}).get("messages") or [] if len(m) > 1 and isinstance(m[1], dict)]
+        for f in c.output_files(entry):
+            if str(f.get("subfolder") or "").replace("\\", "/") == place(L, job) and Path(f["filename"]).suffix.lower() in VIDEO \
+                    and name in (None, f["filename"]):
+                rows[f["filename"]] = (f, max((x for x in ends if isinstance(x, (int, float))), default=0) / 1000)
+    held = cut.files_held(job)
+    sizes, out = {n for n, _ in held}, []
+    for f, at in rows.values():
+        size, copy = c.at.size(f), to / Path(f["filename"]).name
+        if size is None:
+            continue
+        if name or size in sizes:
+            c.fetch(f, copy)
+            if (size, fp.file_sha1(copy)) in held:
+                continue
+        out.append({"name": f["filename"], "bytes": size, "at": at, **({"path": str(copy)} if name else {})})
+    return sorted(out, key=lambda x: x["at"], reverse=True)
+
+
+def found(L, job: dict, a) -> list[dict]:
+    if a.output:
+        return [{"name": f.name, "bytes": f.stat().st_size, "at": f.stat().st_mtime} for f in made_there(L, job, a.output)]
+    with tempfile.TemporaryDirectory(prefix="barsheet_hand_") as tmp:
+        return from_comfy(L, job, a.comfy, Path(tmp))
+
+
+def bring_made(L, sc: dict, job: dict, a) -> dict:
+    """bring, for one of found by its name."""
+    with tempfile.TemporaryDirectory(prefix="barsheet_hand_") as tmp:
+        rows = [str(f) for f in made_there(L, job, a.output)] if a.output else [x["path"] for x in from_comfy(L, job, a.comfy, Path(tmp), a.made)]
+        a.file = next((x for x in rows if Path(x).name == a.made), None)
+        if a.file is None:
+            raise fp.UserError("that video is not there any more, or is a take already")
+        return bring(L, sc, job, a)
 
 
 def _png_graph(f: Path) -> str | None:
@@ -381,15 +420,16 @@ def run(argv=None) -> int:
     ap.add_argument("--move", action="store_true", help="bring: the file given goes, once its copy is the take")
     ap.add_argument("--own", action="store_true", help="bring: the director's own file, for a job of any model; nothing of the job made it")
     ap.add_argument("--usd", type=float, help="bring --own: what the director says it cost")
-    ap.add_argument("--h3-studio", default=os.environ.get("FILM_H3_STUDIO") or str(fp.comfy_home() / targets.H3_STUDIO))
     ap.add_argument("--comfy", default=settings.comfy_url())
-    ap.add_argument("--output", type=Path, default=fp.comfy_home() / "output")
+    ap.add_argument("--made", metavar="NAME", help="bring: one of found, in place of a file")
+    home = settings.comfy_home()
+    ap.add_argument("--output", type=Path, default=home / "output" if home else None, help="ComfyUI's output folder; without it ComfyUI is asked")
     a = ap.parse_args(argv)
     if a.act != "found" and "FILM_DESK_PANEL" in os.environ:
         print(h3_run.PANEL_REFUSAL)
         return 1
-    if (a.act == "bring") != bool(a.file):
-        raise fp.UserError("bring takes the video's file; export and found take none")
+    if (a.act == "bring") != bool(a.file or a.made):
+        raise fp.UserError("bring takes the video's file, or --made and its name; export and found take none")
     job_dir = Path(a.job_dir).resolve()
     L, job, sc = fp.job_ledger(job_dir)
     if job is None:
@@ -397,12 +437,11 @@ def run(argv=None) -> int:
     if a.act == "bring":
         with fp.ledger_lock(L.dir):
             L, job, sc = fp.job_ledger(job_dir)  # again, now that nothing else writes it
-            facts = bring(L, sc, job, a)
+            facts = (bring_made if a.made else bring)(L, sc, job, a)
     elif a.act == "export":
         facts = export(L, sc, job, a)
     else:
-        facts = {"videos": [{"path": str(f), "name": f.name, "bytes": f.stat().st_size, "at": f.stat().st_mtime}
-                            for f in made_there(L, job, a.output)]}
+        facts = {"videos": found(L, job, a)}
     print("facts: " + json.dumps(facts, ensure_ascii=False))
     return 0
 

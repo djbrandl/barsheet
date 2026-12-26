@@ -1,6 +1,6 @@
 """Which guide holds for which work: the one place that says so. The desk names them to a turn (desk/server.py), so that a
 prompt is written by the guide of the model it is for, a person's acting by the acting guide, and a design by the design
-guide, whatever button or sentence asked for it. Paths are the workspace's; those under H3 lie in the ComfyUI workspace."""
+guide, whatever button or sentence asked for it. Paths are the repository's."""
 from __future__ import annotations
 
 from .paid import PAID
@@ -16,12 +16,11 @@ PLATES = CRAFT + "look-plates.md"
 VOICE = CRAFT + "voice-lock.md"
 SYMPTOMS = CRAFT + "take-symptoms.md"
 HOOK = CRAFT + "story-hook.md"
-H3_SKILL = ".claude/skills/h3-prompt-writing"
-LONG_TAKE = (".claude/skills/h3-long-take", "pipelines/long-take")  # an H3 take longer than one job
+H3 = "pipelines/film/07-h3-local/"
 
 PROMPT = {  # a job's model -> how its prompt is written, the model's own guide first
     **{t: (m.guide, *((SCOPING,) if m.scoped else ()), ACTING) for t, m in PAID.items()},
-    "h3": (f"{H3_SKILL}/SKILL.md", "_shared/models/h3/prompting.md", "_shared/models/h3/ref2va-references.md", ACTING),
+    "h3": (H3 + "prompt.md", H3 + "long-take.md", ACTING),
 }
 
 WORK = {  # an item of the desk -> what its words are written by

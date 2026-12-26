@@ -3,7 +3,7 @@
 One grammar. It is the prompt of the "Haunted Subway" Seedance 2.5 job (4 stills + a 21 s 3D blockout video, result the
 director admires), reproduced verbatim in `pipelines/film/06-seedance/references/example-haunted-subway.md`. Director's ruling, 2026-11-01: rewrite
 the prompt skill to that grammar, retire the Dyy prompt layout (the old square-1 prompt shape) and the 1,000-word cap, keep our voice and reference-format
-rules. The square-1 layout in `projects/dnd_mv_dragon_waltz/SEEDANCE_RECIPE.md` is history. The Shoot step of `film-production` (stage 7 of its ladder). This skill writes prompts
+rules. The Shoot step of `film-production` (stage 7 of its ladder). This skill writes prompts
 and job inputs only. It never submits a paid job: the director starts it, seeing the price.
 
 ## Who decides what
@@ -37,8 +37,7 @@ every number in it is read off the built scene. Sheet-to-prompt mapping: below, 
    to show, not telling it a story ... describe, don't flourish." The model draws pictures; a story is something it has
    to guess how to draw. The lint rejects the common forms.
 5. **No word cap.** Length follows the number of event phases; the working prompt is 4,198 words. Print the count for the
-   record only. Earlier evidence for a cap (2,496-word 5 s and 6,073-word 30 s prompts dropped beats,
-   `_archive/tasks/research_seedance_quality_2026-10-30.md`) was weighed and overruled by the director on 2026-11-01.
+   record only. Earlier evidence for a cap (2,496-word 5 s and 6,073-word 30 s prompts dropped beats) was weighed and overruled by the director on 2026-11-01.
 6. **Every attached reference is defined exactly once** in the Subject definitions block and **restated once** in
    Constraints "Reference fidelity". A reference not in the prompt is not attached, and the reverse.
 7. **Duration:** the figure in the prompt equals the job duration equals the guide clip length. Guide clips are 10 to

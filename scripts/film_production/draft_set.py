@@ -1,8 +1,8 @@
 """Draft the pre-vis set from one location still (blender-previs step "Draft set from still").
 
-  .venv\\Scripts\\python.exe scripts\\film_production\\draft_set.py --image <still> --elements "column,window,pedestal"
+  python scripts/film_production/draft_set.py --image <still> --elements "column,window,pedestal"
       --anchor "pedestal=1.1" --out <folder> [--max-per-element 24] [--threshold 0.5]
-      [--server http://127.0.0.1:8000] [--wall auto|+y|none] [--keep-comfy]
+      [--server URL] [--wall auto|+y|none] [--keep-comfy]
 
 ComfyUI runs the two models: MoGe-2 (camera intrinsics, metric point map, normals, validity mask) and SAM 3.1 (one
 text detection per element, individual masks). This script does the geometry with numpy, OpenCV, scikit-image and
@@ -43,11 +43,9 @@ import cv2
 import numpy as np
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fp  # noqa: E402  only for where the ComfyUI workspace is
-sys.path.insert(0, str(fp.comfy_home() / "scripts" / "digital_double"))
-from common import Comfy  # noqa: E402  the house ComfyUI client (upload / queue / wait / fetch)
-from graphs import G  # noqa: E402  the house API-graph assembler
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from film_production.core import base, settings  # noqa: E402
+from film_production.local_comfy import Comfy, G, offered  # noqa: E402
 
 MOGE_FILE = "moge_2_vitl_normal_fp16.safetensors"
 MOGE_DOWNLOAD = (r"hf.exe download Comfy-Org/MoGe geometry_estimation/moge_2_vitl_normal_fp16.safetensors "
@@ -153,7 +151,7 @@ def args(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--max-per-element", type=int, default=24)
     ap.add_argument("--threshold", type=float, default=0.5)
-    ap.add_argument("--server", default="http://127.0.0.1:8000")    # "localhost" costs 2 s per request on this box
+    ap.add_argument("--server", default=settings.comfy_url())
     ap.add_argument("--wall", default="auto", choices=("auto", "+y", "none"),
                     help="auto: the main wall is the fitted wall line with the most support; +y: the one the camera "
                          "faces most squarely; none: an open exterior (street, bridge, garden) with no facing wall")
@@ -261,18 +259,20 @@ def _failure(c, pid, graph, err, cache):
 
 
 def clean_comfy(upload, tag):
-    """Remove this run's files from ComfyUI's own input/ and output/ (the cache under --out keeps the results)."""
-    from common import COMFY_INPUT, COMFY_OUTPUT
+    """Remove this run's files from ComfyUI's own input/ and output/, where its folder is known (the cache under --out keeps the results)."""
+    home = settings.comfy_home()
+    if home is None:
+        return
     if upload:
-        (COMFY_INPUT / upload).unlink(missing_ok=True)
-    d = COMFY_OUTPUT / "fp_draft_set"
+        (home / "input" / upload).unlink(missing_ok=True)
+    d = home / "output" / "fp_draft_set"
     shutil.rmtree(d / tag, ignore_errors=True)
     if d.is_dir() and not any(d.iterdir()):
         d.rmdir()
 
 
 def comfy_stage(a, cache, size):
-    """MoGe and SAM through the house client, cached per still under cache = <out>/comfy/<image hash>/: one folder per
+    """MoGe and SAM through the client, cached per still under cache = <out>/comfy/<image hash>/: one folder per
     part, keyed by the graph version, the model and (SAM) prompt, threshold and refine passes. A part made with other
     settings, or damaged, is recomputed; a complete cache needs no server. -> (moge, {prompt name: detections})."""
     W, H = size
@@ -287,27 +287,31 @@ def comfy_stage(a, cache, size):
         return moge, sam
     c = Comfy(a.server)
     if not c.alive():
-        raise Usage(f"ComfyUI is not answering at {a.server} (start the Comfy Desktop app, then re-run)")
+        raise Usage(f"ComfyUI is not answering at {a.server} (start it, then re-run)")
     try:
         moge_opts = c._get("/object_info/LoadMoGeModel")["LoadMoGeModel"]["input"]["required"]["model_name"]
         ckpt_opts = c._get("/object_info/CheckpointLoaderSimple")["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"]
     except (KeyError, OSError, ValueError) as e:
         raise Usage(f"ComfyUI at {a.server} has no MoGe or checkpoint loader ({e}); core 0.38+ is needed") from None
     opts = lambda o: o[1].get("options", []) if len(o) > 1 and isinstance(o[1], dict) and "options" in o[1] else o[0]  # noqa: E731
-    if moge is None and MOGE_FILE not in opts(moge_opts):
+    named = {"MoGe-2 Model": ("model_name", offered(opts(moge_opts), MOGE_FILE)), "SAM 3.1 Model": ("ckpt_name", offered(opts(ckpt_opts), SAM_FILE))}
+    if moge is None and not named["MoGe-2 Model"][1]:
         raise Usage(f"MoGe weights {MOGE_FILE} are not in models/geometry_estimation/. Download:\n  {MOGE_DOWNLOAD}")
-    if need_sam and SAM_FILE not in opts(ckpt_opts):
+    if need_sam and not named["SAM 3.1 Model"][1]:
         raise Usage(f"SAM 3.1 weights {SAM_FILE} are not in models/checkpoints/ (Comfy-Org/sam3.1)")
     tag, upload = cache.name, None
     (cache.parent / "error.json").unlink(missing_ok=True)
     try:
         g, ids = build_graph("", tag, moge is None, {n: prompts[n] for n in need_sam}, a.threshold, size)
+        for node in g.values():  # as this ComfyUI lists them
+            if x := named.get(node["_meta"]["title"]):
+                node["inputs"][x[0]] = x[1]
         try:
             upload = c.upload(a.image, name=f"fp__draftset__{tag}{a.image.suffix.lower()}")
             g[ids["still"]]["inputs"]["image"] = upload
             print(f"comfy: queue MoGe={'cached' if moge is not None else 'yes'} SAM={', '.join(need_sam) or 'cached'}")
             pid = c.queue(g)
-        except (OSError, RuntimeError, KeyError, ValueError) as e:
+        except (OSError, RuntimeError, KeyError, ValueError, base.UserError) as e:
             raise Usage(f"ComfyUI at {a.server} did not take the job: {_first_line(e)}") from None
         try:
             entry = c.wait(pid, timeout=1800, label="draft_set")

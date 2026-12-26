@@ -381,7 +381,7 @@ def rp_fetch(rq, s, key, rec):
     return "pending", st
 
 
-# ---------------------------------------------------------------- WaveSpeed (_archive/tasks/research_wavespeed_kling4_api_2026-10-31.md)
+# ---------------------------------------------------------------- WaveSpeed
 # Built and dry-running; nothing key-dependent exercised. Not the default route since 2026-10-31 (user moved to fal).
 
 WS_API = "https://api.wavespeed.ai/api/v3"
@@ -483,7 +483,7 @@ def ws_price(inp, durs):  # the page's formula: each clip floored at 3 s, total 
     return (d + max(d, v) if v else d), v, (rate_us / 1e6 if rate_us else None)
 
 
-# ---------------------------------------------------------------- fal (_archive/tasks/research_fal_kling4_api_2026-10-31.md)
+# ---------------------------------------------------------------- fal
 
 FAL_QUEUE = "https://queue.fal.run"
 FAL_REST, FAL_CDN = "https://rest.fal.ai", "https://v3.fal.media"

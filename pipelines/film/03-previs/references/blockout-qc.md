@@ -86,8 +86,8 @@ that clip's first frame (`--start-offset SEC` when there is no jobs.json).
 `--env-pass` adds `guide_env_vNNN.mp4`: the same cameras, timing and keyed light, with every `FIG_` object, everything
 parented under a figure, and every `PRP_pov_` part hidden. Keyed visibility is muted for the pass and restored. It is
 the fallback guide when figures copy badly. Location plates are NOT painted over its frames (the flat stand-in colours
-read as surfaces; `_shared/models/krea/depth-plates.md`): `krea/krea2_blockout_plate.json` renders each shot camera's depth from
-the blockout .blend, figures hidden, and paints the plate from that. On by default, because the review site's characters on/off toggle plays it; `--no-env-pass`
+read as surfaces): they are painted from each shot camera's depth, figures hidden
+(`pipelines/film/05-location-sheets/plate-workflow.md`). On by default, because the review site's characters on/off toggle plays it; `--no-env-pass`
 skips it and the site shows the toggle off with that reason.
 
 ## Ledger

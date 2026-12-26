@@ -26,7 +26,6 @@ Rules that are not in the stage files. Evidence stays in the project named at th
 - Paid takes run on deliverable shots only, after my go for that job's cost.
 - Audio lists ask for words, voice, mood and rough length, never exact timing. Prompts name moves, not static poses, and carry no list of banned music words.
 
-Evidence: `projects/vox_scream_worlds/` (plan, shot bible, pre-vis scenes `s07_volkus` and `s10_bheta`, `tests/atlas_trial_2026-12-03/`).
 
 ## More references
 

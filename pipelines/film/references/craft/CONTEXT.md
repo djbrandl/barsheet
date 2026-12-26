@@ -31,10 +31,10 @@ Read before writing, changing or judging them (`scripts/film_production/core/gui
 | A Seedance prompt | `pipelines/film/06-seedance/prompt.md`, `C/reference-scoping.md` |
 | A HappyWan prompt | `pipelines/film/08-happywan/prompt.md` |
 | A MAGI-2 prompt | `pipelines/film/09-magi/prompt.md` |
-| An H3 prompt | `.claude/skills/h3-prompt-writing/SKILL.md`, `_shared/models/h3/prompting.md` (ComfyUI workspace) |
+| An H3 prompt | `pipelines/film/07-h3-local/prompt.md`; longer than one job `pipelines/film/07-h3-local/long-take.md` |
 | What somebody does, feels or how they say a line, in a plan or any video prompt | `C/performance-direction.md` |
 | A character, creature or prop that is designed here | `C/design-method.md` |
-| A reference picture's prompt | `C/reference-set.md`, with `C/stills-nano-banana.md`, `C/stills-seedream.md` or `_shared/models/krea/prompting.md` by its route |
+| A reference picture's prompt | `C/reference-set.md`, with `C/stills-nano-banana.md`, `C/stills-seedream.md` or `C/krea-prompting.md` by its route |
 | A place's picture, its light | `C/look-plates.md` |
 | A voice | `C/voice-lock.md` |
 | The opening of a film | `C/story-hook.md` |

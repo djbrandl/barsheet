@@ -189,7 +189,7 @@ export function looksSection(ctx, looks, use, { href, model }) {
     looks.length ? h("div", { class: "as-list" }, looks.map((k) => lookCard(ctx, k, { href, model }))) : emptyState("No looks yet. Open one of the recipes kept in ComfyUI, or start a new one from the guide's settings."));
 }
 
-/** Find a recipe of the ComfyUI workspace by name and save it as a look. The recipe itself is only read. */
+/** Find a recipe kept in ComfyUI's folder by name and save it as a look. The recipe itself is only read. */
 function openRecipes(ctx, model, href) {
   const words = h("input", { class: "input", type: "search", attrs: { "aria-label": "Words in the recipe's name or folder", placeholder: "words in its name or folder" } });
   const list = h("div", { class: "as-recipes" });
@@ -222,7 +222,7 @@ function openRecipes(ctx, model, href) {
     }
     if (mine !== asked) return; // typed on meanwhile: a later search answers
     clear(list);
-    if (!got.there) return void add(list, h("p", { class: "small warn" }, "The ComfyUI workspace's recipe folder was not found."));
+    if (!got.there) return void add(list, h("p", { class: "small warn" }, "ComfyUI's folder holds no recipes (they would be in user/default/workflows/recipes). Start a new look from the guide's settings instead."));
     if (!got.recipes.length) return void add(list, h("p", { class: "small faint" }, "No Krea recipe has these words in its name."));
     add(list, got.recipes.map((r) => h("div", { class: "as-recipe" },
       h("div", {}, h("div", {}, r.name), h("div", { class: `small ${r.settings ? "muted" : "warn"}` }, r.settings ? settingsView(r.settings) : r.why)),

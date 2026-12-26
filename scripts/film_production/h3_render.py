@@ -1,0 +1,435 @@
+"""Render an H3 take on this PC's ComfyUI: one clip, or one long take made of parts that run into each other.
+
+    python scripts/film_production/h3_render.py video --prompt-file p.txt --out take.mp4 [--first a.png] [--last b.png]
+        [--ref who.png ...] [--anchor still.png@FRAME ...] [--audio track.wav] [--ref-audio voice.wav ...] [--pin-audio line.wav@FRAME+SECONDS ...]
+        [--duration 5] [--width 1344 --height 768] [--final] [--steps N] [--seed N] [--lora NAME[:STRENGTH] ...]
+    python scripts/film_production/h3_render.py chain spec.json --out take.mp4
+    python scripts/film_production/h3_render.py check [--ref] [--final]     # what this ComfyUI lacks for one, and nothing else
+
+--comfy URL (env COMFY_URL): the address of ComfyUI. Any ComfyUI with H3's own nodes will do: every node used is ComfyUI's, and a model
+file is found by its name in whatever folder it is in. The files, from huggingface.co/Comfy-Org/MiniMax-H3, are in FILES.
+
+What a clip is made from follows from what it is given: nothing is words alone; --first, --first with --last; --ref is reference
+pictures (<Picture N> in the prompt is the Nth), which go with neither. --anchor holds a still at a frame and --audio a soundtrack from
+the start, both without --ref. --ref-audio is a loose reference (<Audio N>), only beside --ref. --pin-audio holds a recording at a frame:
+it is heard there, in that voice, and the mouth is made to it.
+
+A draft uses a speed LoRA and 10 steps, --final none and 20. After it is made the colours are held steady (colour_hold.py), but for a clip
+with stills held inside it, which is several shots by design.
+
+chain: every part is a clip from reference pictures, its own panel. A later part opens on the last CARRY frames of the one before, picture and
+sound, held; in the finished take those frames are faded one into the other, so nothing is seen twice. The spec is what targets.py writes:
+{width, height, frames_per_scene, steps, header, footer, scenes: [{panel, seed, beat}]}; @panelN in a part's words is its panel."""
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from film_production import colour_hold  # noqa: E402
+from film_production.core import base, comfy as comfy_, files, settings  # noqa: E402
+from film_production.local_comfy import Comfy, G, file_name, offered  # noqa: E402
+
+FPS = 24
+MAX_S = 15  # longer is past what H3 was trained on
+SNAP = 32
+CARRY = 39  # frames a later part of a chain opens on
+PREFIX = "barsheet_h3"  # the folder of its clips in ComfyUI's output
+JOB = "ComfyUI job: "  # the line that names each job it sends (h3_run.py stops the last one)
+SOURCE = "huggingface.co/Comfy-Org/MiniMax-H3"
+KITCHEN = "comfy kitchen attention"  # faster, on the cards that have it
+
+# each file: (the node that loads it, its input, ComfyUI's folder for it, the names known to work with the best first, any other that will do)
+FILES = {
+    "fl2va": ("UNETLoader", "unet_name", "diffusion_models", ("minimax_h3_fl2va_pruned_int8_convrot.safetensors",), r"minimax_h3_fl2va"),
+    "ref2va": ("UNETLoader", "unet_name", "diffusion_models", ("minimax_h3_ref2va_pruned_int8_convrot.safetensors",), r"minimax_h3_ref2va"),
+    "clip": ("CLIPLoader", "clip_name", "text_encoders", ("qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+                                                         "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"), r"qwen3vl_32b_minimax_h3"),
+    "vae": ("VAELoader", "vae_name", "vae", ("minimax_h3_video_vae_int8_convrot.safetensors",), r"minimax_h3_video_vae"),
+    "audio_vae": ("VAELoader", "vae_name", "vae", ("minimax_h3_audio_vae_fp32.safetensors",), r"minimax_h3_audio_vae"),
+    "speed_fl2va": ("LoraLoaderModelOnly", "lora_name", "loras", (
+        "minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors", "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+        "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"), r"minimax_h3_fl2v_turbo"),
+    "speed_ref2va": ("LoraLoaderModelOnly", "lora_name", "loras", (
+        "MiniMax-H3-Ref2VA-Acc-8Step_pruned_comfy.safetensors", "minimax_h3_ref2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors",
+        "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors"), r"minimax_h3_ref2v_turbo"),
+}
+OFFICIAL = {"speed_fl2va": "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+            "speed_ref2va": "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors"}  # the one to name to somebody who has none
+NODES = ("MiniMaxH3ImageToVideo", "MiniMaxH3ReferenceToVideo", "MiniMaxH3AddGuide", "MiniMaxH3SigmaShift", "CreateVideo", "SaveVideo",
+         "SamplerCustomAdvanced")
+
+
+class Refused(Exception):
+    """The render does not start, or did not make it: the reason, for the log and the director."""
+
+
+def length_of(frames: int) -> int:
+    """The nearest count H3 makes, not under this one: 5 and then steps of 17."""
+    n = max(5, frames)
+    return n if (n - 5) % 17 == 0 else n + (17 - (n - 5) % 17)
+
+
+def file_of(c: Comfy, what: str) -> str | None:
+    """A file as this ComfyUI lists it."""
+    node, name, _, known, other = FILES[what]
+    have = [x for x in c.options(node, name) if isinstance(x, str)]
+    for k in known:
+        if at := offered(have, k) or next((x for x in have if file_name(x) == k), None):
+            return at
+    return next((x for x in have if re.match(other, file_name(x), re.I)), None)
+
+
+def lacks(c: Comfy, ref: bool, final: bool) -> list[str]:
+    """What this ComfyUI does not have for a take, a sentence each."""
+    gone = [n for n in NODES if c.kind(n) is None]
+    if gone:
+        return [f"This ComfyUI is too old for H3: it has no {gone[0]}. Update ComfyUI."]
+    model = "ref2va" if ref else "fl2va"
+    want = [model, "clip", "vae", "audio_vae", *([] if final else [f"speed_{model}"])]
+    return [f"ComfyUI has no {OFFICIAL.get(w) or FILES[w][3][0]}. It goes into ComfyUI's models/{FILES[w][2]} and comes from {SOURCE}." for w in want
+            if file_of(c, w) is None]
+
+
+def missing(at: str | Comfy, ref: bool, final: bool, loras: list[str] = ()) -> list[str]:
+    """lacks, and the LoRAs of a run that are not there; [] when ComfyUI does not say what it has. at: its address, or a client."""
+    try:
+        c = Comfy(at) if isinstance(at, str) else at
+        if gone := lacks(c, ref, final):
+            return gone
+        loras_of(c, list(loras))
+    except Refused as e:
+        return [f"{e}."]
+    except (OSError, ValueError, base.UserError, comfy_.http.client.HTTPException):
+        pass
+    return []
+
+
+def loras_of(c: Comfy, specs: list[str]) -> list[tuple[str, float]]:
+    """name[:strength], each as this ComfyUI lists it."""
+    out, have = [], c.options("LoraLoaderModelOnly", "lora_name")
+    for spec in specs:
+        name, sep, strength = spec.rpartition(":")
+        if not (sep and re.fullmatch(r"-?\d+(\.\d+)?", strength)):
+            name, strength = spec, "1"
+        at = offered(have, name)
+        if at is None:
+            raise Refused(f"ComfyUI does not list the LoRA {file_name(name)}")
+        out.append((at, float(strength)))
+    return out
+
+
+class Take:
+    """One clip's graph. After __init__ it holds the models; the rest is added in the order it is wired."""
+
+    def __init__(self, c: Comfy, ref: bool, final: bool, loras: list[str]):
+        if gone := lacks(c, ref, final):
+            raise Refused(" ".join(gone))
+        self.c, g = c, G()
+        self.g, self.ref = g, ref
+        kind = "ref2va" if ref else "fl2va"
+        model = g.out(g.add("UNETLoader", "Load H3", unet_name=file_of(c, kind), weight_dtype="default"))
+        rows = [] if final else [("Speed LoRA", file_of(c, f"speed_{kind}"), 1.0)]
+        rows += [(f"LoRA {i}", *x) for i, x in enumerate(loras_of(c, loras), 1)]
+        for title, name, strength in rows:
+            model = g.out(g.add("LoraLoaderModelOnly", title, model=model, lora_name=name, strength_model=strength))
+        if KITCHEN in c.options("ModelAttentionBackend", "attention"):
+            model = g.out(g.add("ModelAttentionBackend", "Attention", model=model, attention=KITCHEN))
+        self.model = g.out(g.add("MiniMaxH3SigmaShift", "Sigma Shift", model=model, shift_video=12.0, shift_audio=3.0))
+        self.clip = g.out(g.add("CLIPLoader", "Load Text Encoder", clip_name=file_of(c, "clip"), type="minimax", device="default"))
+        self.vae = g.out(g.add("VAELoader", "Load Video VAE", vae_name=file_of(c, "vae")))
+        self.audio_vae = g.out(g.add("VAELoader", "Load Audio VAE", vae_name=file_of(c, "audio_vae")))
+
+    def picture(self, path, title: str) -> list:
+        return self.g.out(self.g.add("LoadImage", title, image=self.c.upload(path)))
+
+    def sound(self, path, title: str) -> list:
+        return self.g.out(self.g.add("LoadAudio", title, audio=self.c.upload(path)))
+
+    def words(self, prompt: str, w: int, h: int, frames: int, refs=(), sounds=(), first=None, last=None) -> None:
+        size = {"prompt": prompt, "width": w, "height": h, "length": frames}
+        if self.ref:
+            given = {f"ref_images.ref_image_{i}": self.picture(p, f"Picture {i + 1}") for i, p in enumerate(refs)}
+            given |= {f"ref_audios.ref_audio_{i}": self.sound(p, f"Audio {i + 1}") for i, p in enumerate(sounds)}
+            at = self.g.add("MiniMaxH3ReferenceToVideo", "Prompt and References", clip=self.clip, vae=self.vae, audio_vae=self.audio_vae, **size,
+                            ref_image_size="match", **given)
+        else:
+            given = {k: self.picture(p, title) for k, p, title in (("first_frame", first, "First Picture"), ("last_frame", last, "Last Picture")) if p}
+            at = self.g.add("MiniMaxH3ImageToVideo", "Prompt and Pictures", clip=self.clip, vae=self.vae, **size, **given)
+        self.positive, self.latent = self.g.out(at, 0), self.g.out(at, 1)
+
+    def pin(self, title: str, frame: int, image=None, audio=None) -> None:
+        """A still, frames or a sound held at a frame of the clip."""
+        given = {**({"vae": self.vae, "image": image} if image else {}), **({"audio_vae": self.audio_vae, "audio": audio} if audio else {})}
+        self.positive = self.g.out(self.g.add("MiniMaxH3AddGuide", title, positive=self.positive, latent=self.latent, frame_idx=frame, **given))
+
+    def finish(self, seed: int, steps: int, name: str) -> tuple[dict, str]:
+        """(the graph, the id of the node that saves the clip)."""
+        g = self.g
+        noise = g.add("RandomNoise", "Seed", noise_seed=seed)
+        guider = g.add("BasicGuider", "Guider", model=self.model, conditioning=self.positive)
+        sampler = g.add("KSamplerSelect", "Sampler", sampler_name="res_multistep")
+        sigmas = g.add("BasicScheduler", "Steps", model=self.model, scheduler="simple", steps=steps, denoise=1.0)
+        made = g.out(g.add("SamplerCustomAdvanced", "Sample", noise=g.out(noise), guider=g.out(guider), sampler=g.out(sampler), sigmas=g.out(sigmas),
+                           latent_image=self.latent))
+        video = g.add("CreateVideo", "Picture and Sound", images=g.out(g.add("VAEDecode", "Decode Picture", samples=made, vae=self.vae)),
+                      audio=g.out(g.add("VAEDecodeAudio", "Decode Sound", samples=made, vae=self.audio_vae)), fps=float(FPS))
+        return g.nodes, g.add("SaveVideo", "Save Clip", video=g.out(video), filename_prefix=f"{PREFIX}/{name}", **saving(self.c))
+
+
+def saving(c: Comfy) -> dict:
+    """How SaveVideo is told to write a good H.264 file: it is encoded once more when its colours are held."""
+    form = ((c.kind("SaveVideo") or {}).get("input") or {}).get("required", {}).get("format") or [None]
+    if form[0] != "COMFY_DYNAMICCOMBO_V3":
+        return {"format": "mp4", "codec": "h264"}
+    return {"format": "mp4", "format.codec": "h264", "format.codec.encoding": "re-encode", "format.codec.encoding.crf": 10.0}
+
+
+# --------------------------------------------------------------------------- one clip
+def at_frame(spec: str, flag: str) -> tuple[str, int]:
+    path, _, frame = spec.rpartition("@")
+    if not path or not frame.isdigit():
+        raise Refused(f"{flag} takes FILE@FRAME, not {spec!r}")
+    return path, int(frame)
+
+
+def video_graph(c: Comfy, a) -> tuple[dict, str, dict]:
+    """(the graph, the node that saves, {what the log says of it, still: the picture its colours are held to, held: whether they are})."""
+    refs, sounds = a.ref or [], a.ref_audio or []
+    anchors = [at_frame(x, "--anchor") for x in a.anchor or []]
+    if refs and (a.first or a.last or anchors or a.audio):
+        raise Refused("reference pictures go with no first or last picture, no still held at a time and no soundtrack")
+    if a.last and not a.first:
+        raise Refused("a last picture needs a first one")
+    if sounds and not refs:
+        raise Refused("H3 takes a reference sound only beside reference pictures")
+    if not 0 < a.duration <= MAX_S:
+        raise Refused(f"an H3 clip lasts more than 0 and at most {MAX_S} s")
+    w, h, frames = a.width // SNAP * SNAP, a.height // SNAP * SNAP, length_of(round(a.duration * FPS))
+    if w < SNAP or h < SNAP:
+        raise Refused(f"{a.width}x{a.height} is too small")
+    if late := next((f for _, f in anchors if f >= frames), None):
+        raise Refused(f"a still is held at frame {late}, and the clip has {frames}")
+    seed = random.randint(0, 2**48) if a.seed is None else a.seed
+    steps = a.steps or (20 if a.final else 10)
+    t = Take(c, bool(refs), a.final, a.lora or [])
+    t.words(Path(a.prompt_file).read_text(encoding="utf-8").strip(), w, h, frames, refs, sounds, a.first, a.last)
+    for i, (path, frame) in enumerate(anchors, 1):
+        t.pin(f"Hold Still {i} at {frame}", frame, image=t.picture(path, f"Still {i}"))
+    if a.audio:
+        t.pin("Hold Soundtrack", 0, audio=t.sound(a.audio, "Soundtrack"))
+    for i, spec in enumerate(a.pin_audio or [], 1):
+        at, _, long = spec.rpartition("+")
+        path, frame = at_frame(at, "--pin-audio")
+        # a short piece has silence behind it, which is not to be held
+        t.pin(f"Hold Line {i} at {frame}", frame, audio=t.g.out(t.g.add("TrimAudioDuration", f"Line {i}: its own seconds",
+                                                                     audio=t.sound(path, f"Line {i}"), start_index=0.0, duration=float(long))))
+    nodes, save = t.finish(seed, steps, "clip")
+    made = "reference pictures" if refs else "a first and a last picture" if a.last else "a first picture" if a.first else "words alone"
+    return nodes, save, {"says": f"from {made}, {w}x{h}, {frames} frames, {'final' if a.final else 'draft'}, {steps} steps, seed {seed}",
+                         "still": a.first, "held": not any(f for _, f in anchors)}
+
+
+def make(c: Comfy, nodes: dict, save: str, to: Path, label: str, timeout: float) -> Path:
+    """The graph run, and its clip as `to`."""
+    pid = str(uuid.uuid4())
+    print(f"{JOB}{pid}\n{label}: started", flush=True)  # said before it is sent, so that a stop always knows which job is this one
+    began = time.monotonic()
+    if (its := c.queue(nodes, pid)) != pid:
+        print(f"{JOB}{its}", flush=True)
+    try:
+        entry = c.wait(its, timeout, label=label)
+    except TimeoutError as e:
+        raise Refused(str(e)) from None
+    made = c.output_files(entry, save)
+    if not made:
+        raise Refused(f"{label}: ComfyUI ended the job and names no video")
+    c.fetch(made[0], to)
+    print(f"{label}: made in {time.monotonic() - began:.0f} s", flush=True)
+    return to
+
+
+def steady(clip: Path, to: Path, still=None) -> Path:
+    """The clip with its colours held, or as it is, and a line that says which."""
+    try:
+        print(f"colours: held {colour_hold.hold(clip, to, Path(still) if still else None)}", flush=True)
+        return to
+    except colour_hold.NotHeld as e:
+        print(f"colours: left as H3 made them, because {e}", flush=True)
+        return clip
+
+
+def ready(url: str, out: str) -> Comfy:
+    if Path(out).exists():
+        raise Refused(f"{Path(out).name} is there already, and nothing is written over")
+    c = Comfy(url)
+    if not c.alive():
+        raise Refused(f"ComfyUI does not answer at {url}. Start it")
+    if c.at.waiting():
+        raise Refused("ComfyUI is busy, so nothing was queued")
+    return c
+
+
+def cmd_video(a) -> None:
+    c = ready(a.comfy, a.out)
+    nodes, save, about = video_graph(c, a)
+    print("H3 " + about["says"], flush=True)
+    c.free()
+    with tempfile.TemporaryDirectory(prefix="barsheet_h3_") as tmp:
+        clip = make(c, nodes, save, Path(tmp) / "clip.mp4", "clip", a.timeout)
+        if about["held"]:
+            clip = steady(clip, Path(tmp) / "held.mp4", about["still"])
+        else:
+            print("colours: left as H3 made them: the clip has stills held inside it")
+        files.copy_new(clip, Path(a.out))
+    print(f"take: {a.out}")
+
+
+# --------------------------------------------------------------------------- a long take
+OPENS = "{panel} is the opening frame: it gives the person, the clothes, the place and the framing. The video opens exactly on it and moves on without a cut."
+GOES_ON = ("{panel} gives the person, the clothes and the place alone. The frames the video opens on give the pose, the camera and the motion: "
+           "the same take goes on from them without a cut.")
+
+
+def part_words(spec: dict, k: int) -> str:
+    """Part k's prompt (from 1): what all share, how its panel is meant, its own beats."""
+    beat = re.sub(rf"@panel{k}\b", "<Picture 1>", str(spec["scenes"][k - 1]["beat"]).strip())
+    words = (spec.get("header"), (OPENS if k == 1 else GOES_ON).format(panel="<Picture 1>"), beat, spec.get("footer"))
+    return "\n\n".join(str(x).strip() for x in words if str(x or "").strip())
+
+
+def part_graph(c: Comfy, spec: dict, k: int, before: Path | None) -> tuple[dict, str]:
+    """Part k's graph. before: the part that went before it, whose last frames it opens on."""
+    scene, frames = spec["scenes"][k - 1], spec["frames_per_scene"]
+    t = Take(c, True, True, [])
+    t.words(part_words(spec, k), spec["width"], spec["height"], frames, [scene["panel"]])
+    if before is None:
+        t.pin("Open on the Panel", 0, image=t.picture(scene["panel"], "Opening Picture"))
+    else:
+        got = t.g.add("GetVideoComponents", "The Part Before", video=t.g.out(t.g.add("LoadVideo", "Load the Part Before", file=c.upload(before))))
+        tail = t.g.add("ImageFromBatch", "Its Last Frames", image=t.g.out(got, 0), batch_index=frames - CARRY, length=CARRY)
+        heard = t.g.add("TrimAudioDuration", "Their Sound", audio=t.g.out(got, 1), start_index=(frames - CARRY) / FPS, duration=CARRY / FPS)
+        t.pin("Open on Them", 0, image=t.g.out(tail), audio=t.g.out(heard))
+    return t.finish(scene["seed"], spec["steps"], f"part_{k}")
+
+
+def join(parts: list[Path], frames: int, to: Path) -> None:
+    """The parts as one take: the frames two of them share are faded from the one into the other, and so is their sound."""
+    s, graph, v, a = CARRY / FPS, [], "0:v", "0:a"
+    for i in range(1, len(parts)):
+        at = i * (frames - CARRY) / FPS
+        graph += [f"[{v}][{i}:v]xfade=transition=fade:duration={s}:offset={at}[v{i}]", f"[{a}][{i}:a]acrossfade=d={s}:c1=tri:c2=tri[a{i}]"]
+        v, a = f"v{i}", f"a{i}"
+    r = subprocess.run([colour_hold.tool("ffmpeg"), "-v", "error", "-y", *(x for p in parts for x in ("-i", str(p))), "-filter_complex", ";".join(graph),
+                        "-map", f"[{v}]", "-map", f"[{a}]", "-c:v", "libx264", "-crf", colour_hold.CRF, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+                        "-movflags", "+faststart", str(to)], capture_output=True, creationflags=colour_hold.NO_WINDOW)
+    if r.returncode:
+        print(r.stderr.decode("utf-8", "replace")[-2000:])
+        raise Refused("ffmpeg did not join the parts")
+
+
+def read_spec(path: str) -> dict:
+    try:
+        spec = json.loads(Path(path).read_text(encoding="utf-8"))
+        ok = len(spec["scenes"]) >= 2 and all(isinstance(spec[k], int) for k in ("width", "height", "frames_per_scene", "steps")) \
+            and all(isinstance(x["seed"], int) and x["panel"] and x["beat"] for x in spec["scenes"])
+    except (OSError, ValueError, KeyError, TypeError):
+        ok = False
+    if not ok:
+        raise Refused("the long take's plan does not read: write the run's package again")
+    if gone := next((x["panel"] for x in spec["scenes"] if not Path(x["panel"]).is_file()), None):
+        raise Refused(f"the panel {Path(gone).name} is not there any more")
+    return spec
+
+
+def cmd_chain(a) -> None:
+    spec = read_spec(a.spec)
+    try:
+        colour_hold.tool("ffmpeg")
+    except colour_hold.NotHeld as e:
+        raise Refused(f"a long take is joined with ffmpeg, and {e}") from None
+    c = ready(a.comfy, a.out)
+    n, frames = len(spec["scenes"]), spec["frames_per_scene"]
+    print(f"H3 long take: {n} parts of {frames} frames, {spec['width']}x{spec['height']}, {spec['steps']} steps", flush=True)
+    c.free()
+    parts: list[Path] = []
+    with tempfile.TemporaryDirectory(prefix="barsheet_h3_") as tmp:
+        for k in range(1, n + 1):
+            clip = make(c, *part_graph(c, spec, k, parts[-1] if parts else None), Path(tmp) / f"part_{k}.mp4", f"part {k} of {n}", a.timeout)
+            parts.append(steady(clip, Path(tmp) / f"part_{k}_held.mp4"))  # before the next one opens on it, so that no drift adds up
+        whole = Path(tmp) / "whole.mp4"
+        join(parts, frames, whole)
+        files.copy_new(whole, Path(a.out))
+    print(f"take: {a.out}")
+
+
+def cmd_check(a) -> None:
+    c = Comfy(a.comfy)
+    if not c.alive():
+        raise Refused(f"ComfyUI does not answer at {a.comfy}. Start it")
+    for line in lacks(c, a.ref, a.final) or ["nothing is missing"]:
+        print(line)
+
+
+def arguments() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="h3_render.py", description=__doc__.split("\n\n")[0], allow_abbrev=False)
+    sp = ap.add_subparsers(dest="what", required=True)
+    v = sp.add_parser("video", help="one clip", allow_abbrev=False)
+    v.add_argument("--prompt-file", required=True)
+    v.add_argument("--out", required=True)
+    v.add_argument("--first")
+    v.add_argument("--last")
+    v.add_argument("--audio", help="a soundtrack held from the start")
+    for flag, words in (("--ref", "a reference picture"), ("--anchor", "PNG@FRAME, a still held there"), ("--ref-audio", "a reference sound"),
+                        ("--pin-audio", "FILE@FRAME+SECONDS, a recording held there"), ("--lora", "NAME[:STRENGTH]")):
+        v.add_argument(flag, action="append", help=words + "; may be given again")
+    v.add_argument("--duration", type=float, default=5)
+    v.add_argument("--width", type=int, default=1344)
+    v.add_argument("--height", type=int, default=768)
+    v.add_argument("--seed", type=int)
+    v.add_argument("--steps", type=int)
+    v.add_argument("--final", action="store_true", help="no speed LoRA, 20 steps")
+    v.set_defaults(fn=cmd_video)
+    k = sp.add_parser("chain", help="one long take of several parts", allow_abbrev=False)
+    k.add_argument("spec")
+    k.add_argument("--out", required=True)
+    k.set_defaults(fn=cmd_chain)
+    q = sp.add_parser("check", help="what this ComfyUI lacks", allow_abbrev=False)
+    q.add_argument("--ref", action="store_true")
+    q.add_argument("--final", action="store_true")
+    q.set_defaults(fn=cmd_check)
+    for x in (v, k, q):
+        x.add_argument("--comfy", default=settings.comfy_url())
+        x.add_argument("--timeout", type=float, default=6 * 3600, help="seconds one job may take in ComfyUI")
+    return ap
+
+
+def main(argv=None) -> int:
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    a = arguments().parse_args(argv)
+    try:
+        a.fn(a)
+    except (Refused, base.UserError) as e:
+        print(f"no take: {e}")
+        return 2
+    except (RuntimeError, OSError, ValueError, comfy_.http.client.HTTPException) as e:
+        print(f"ComfyUI's own words: {type(e).__name__} {e}")
+        print("no take: ComfyUI did not finish it; its own words are in the run's log")
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

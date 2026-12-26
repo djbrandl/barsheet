@@ -173,7 +173,7 @@ def test_a_take_is_asked_for_once_and_registered_with_its_price(ui, capsys):
 
 def test_two_pictures_of_one_name_are_two_and_each_is_what_was_checked(ui):
     was = [x.read_bytes() for x in (ui.a, ui.b)]
-    mine = f"waltz_{hashlib.sha256(was[0]).hexdigest()}.png"
+    mine = f"barsheet_{hashlib.sha256(was[0]).hexdigest()}.png"
     ui.s.input[mine] = b"what somebody left under that name"
     ui.s.uploading = lambda: (touch(ui.a, png(9, 9)), touch(ui.b, png(9, 9)))  # the director works on meanwhile
     assert ui.go() == ""
@@ -343,5 +343,5 @@ def test_only_an_address_of_this_pc_is_taken_and_no_proxy_is_asked(ui, monkeypat
 
 def test_what_a_projects_canvas_tools_take_from_here_still_works(ui):
     """make_wf_js.py and check_wf.py of a project: a picture under its own name with the prefix, and the rates."""
-    assert ui.mod.upload(ui.a) == ui.mod.PREFIX + "front.png" == "waltz_front.png" and ui.s.input == {"waltz_front.png": ui.a.read_bytes()}
+    assert ui.mod.upload(ui.a) == ui.mod.PREFIX + "front.png" == "barsheet_front.png" and ui.s.input == {"barsheet_front.png": ui.a.read_bytes()}
     assert (ui.mod.RATE["480p"], ui.mod.RATE_VIDEO["720p"]) == (0.1028, 0.9676)

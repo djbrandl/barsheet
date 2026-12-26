@@ -1,7 +1,7 @@
 """Tests for making the pictures a world still wants (scripts/film_production/pictures.py, krea_edit.py, still_run.py --n and
 --like) and the desk's presses for it: the entry for a missing sheet or plate, pictures to choose from, a new version.
 
-A stand-in ComfyUI on an ephemeral port and a stand-in workspace folder (tests/standin_comfy.py). No GPU, port 8000 is
+A stand-in ComfyUI on an ephemeral port and a stand-in ComfyUI folder (tests/standin_comfy.py). No GPU, port 8000 is
 never touched, nothing is sent anywhere.
 """
 from __future__ import annotations
@@ -397,7 +397,7 @@ def test_more_like_one_starts_from_its_picture(four):
     graph = four.comfy.graphs[-1]
     by = {n["class_type"]: n["inputs"] for n in graph.values()}
     assert by["KSampler"]["denoise"] == 0.6 and graph[by["KSampler"]["latent_image"][0]]["class_type"] == "VAEEncode"
-    assert Path(by["VHS_LoadImagePath"]["image"]) == (four.p / m["start"]["path"]).resolve()
+    assert four.comfy.uploads[by["LoadImage"]["image"]] == (four.p / m["start"]["path"]).read_bytes()
     # its look, taken over, has the steps of a whole picture again
     assert fp_run(four.p, "picture", "keep", "r001", new["id"]) == 0 and fp_run(four.p, "ref", "another", "r001") == 0
     assert entry(four.p, "r002")["like"]["recipe"]["sampler"]["steps"] == 8
@@ -406,9 +406,6 @@ def test_more_like_one_starts_from_its_picture(four):
 def test_more_like_one_that_cannot_be(four, capsys):
     code, out = four.run("r001", "--like", "c09", "--go")
     assert code != 0 and "has no picture c09" in out
-    four.comfy.picture_nodes = ()
-    code, out = four.run("r001", "--like", "c01", "--go")
-    assert code == 3 and "Make more from the words instead" in out and len(four.comfy.graphs) == 4
     (four.p / entry(four.p)["candidates"][0]["path"]).unlink()
     assert "is not there any more" in four.run("r001", "--like", "c01")[1]
     assert "no" in no(capsys, four.p, "picture", "keep", "r001", "c01") and entry(four.p)["wanted"]
@@ -576,11 +573,19 @@ def test_a_new_look_is_an_entry_that_names_its_parent_and_the_locked_sheet_stays
     assert [x["path"] for x in m["recipe"]["loras"]] == [EDIT] and m["recipe"]["size"] == {"width": 640, "height": 960}
     by = {n["class_type"]: n["inputs"] for n in sheet.comfy.graphs[0].values()}
     assert "CLIPTextEncode" not in by and by["Krea2EditGroundedEncode"]["grounding_px"] == 768
-    assert Path(by["VHS_LoadImagePath"]["image"]) == (sheet.p / "refs" / "ada.png").resolve()
+    assert sheet.comfy.uploads[by["LoadImage"]["image"]] == (sheet.p / "refs" / "ada.png").read_bytes() and "ada" not in by["LoadImage"]["image"]
     assert by["Krea2EditModelPatch"]["ref_boost"] == 4 and by["KSampler"]["model"][0] in sheet.comfy.graphs[0]
     assert ledger(sheet.p)["bible"]["cast"]["Ada"] == was
     row = next(x for x in server.App(sheet.projects).assets("alpha")["library"] if x["id"] == "r002")
     assert row["parent"]["sheet_of"] == "Ada" and row["made"]["edit"]
+
+
+def test_the_edits_lora_is_found_in_comfyuis_own_list_when_its_folder_is_not_known(sheet, monkeypatch):
+    monkeypatch.delenv("BARSHEET_COMFY_HOME")
+    assert fp_run(sheet.p, "picture", "new", "cast:Ada", "--change", "a red raincoat") == 0
+    code, out = sheet.run("r002", "--go")
+    assert code == 0, out
+    assert [x["path"] for x in entry(sheet.p, "r002")["made_with"]["recipe"]["loras"]] == [EDIT]
 
 
 def test_new_looks_of_one_sheet_share_its_library_entry(sheet):
@@ -605,9 +610,9 @@ def test_what_a_new_look_needs(sheet, capsys):
 
 def test_an_edit_that_cannot_run_here_says_so_and_names_the_other_way(sheet):
     assert fp_run(sheet.p, "picture", "new", "cast:Ada", "--change", "a red raincoat") == 0
-    sheet.comfy.picture_nodes = ("VHS_LoadImagePath", "VAEEncode")
+    sheet.comfy.picture_nodes = ("LoadImage", "VAEEncode")
     code, out = sheet.run("r002", "--go")
-    assert code == 3 and "Making it by hand works without it" in out and entry(sheet.p, "r002")["wanted"] and not sheet.comfy.graphs
+    assert code == 3 and "github.com/lbouaraba/comfyui-krea2edit" in out and "Making it by hand works without it" in out and entry(sheet.p, "r002")["wanted"] and not sheet.comfy.graphs
     (sheet.p / "refs" / "ada.png").unlink()
     code, out = sheet.run("r002")
     assert "is not there any more" in out

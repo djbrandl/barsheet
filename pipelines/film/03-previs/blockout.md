@@ -10,14 +10,13 @@ Depth: the vendored Scenario toolkit (MIT, read-only) at
 `scripts/blender/vendor/scenario-skills/skills/dcc/blender/scenario-blender-blockout/`: `SKILL.md`,
 and in its `references/` folder: `contract.md` (names, dimensions, lenses, rigs, handheld budgets), `cast.md` (stand-in styles; its `jointed` and `mannequin` styles are retired here, rule 4),
 `audits.md`, `handoff.md` (sheet template, tested limits). Our layer, thresholds and file
-shapes: [pipelines/film/03-previs/references/blockout-rules.md](pipelines/film/03-previs/references/blockout-rules.md). Process: `_archive/tasks/research_previs_process_2026-11-01.md`
-(section 6a describes the working guide clip).
+shapes: [pipelines/film/03-previs/references/blockout-rules.md](pipelines/film/03-previs/references/blockout-rules.md).
 
 ## Where it sits
 
 cinematic-director (beats, plan) -> inspiration images (the stills folder, with each location's golden set
 image) -> blender-previs (pre-vis stills, animatic) -> **blender-blockout** (guide clip, sheet, job
-clips) -> refs (character figures; one plate per shot camera from `krea/krea2_blockout_plate.json`; any conform
+clips) -> refs (character figures; one plate per shot camera, `05-location-sheets/plate-workflow.md`; any conform
 version) -> seedance-prompt-writing -> take -> side-by-side review. Steps: film-production.
 
 ## Inputs
@@ -47,7 +46,7 @@ version) -> seedance-prompt-writing -> take -> side-by-side review. Steps: film-
    camera path, framing, lens feel, easing, cut points, shot lengths, and where every mass is, how big it is, which
    way it faces and where it travels. It invents the materials, faces, wardrobe, sound, and HOW a body moves: steps,
    gestures, a lift, a tumble, a bow. *Why:* the division of layout and camera is what the model does with a
-   reference video, and take 1 of Dragon Waltz s00 (2026-11-01) proved it also copies limb animation literally: a
+   reference video, and a first take (2026-11-01) proved it also copies limb animation literally: a
    box-limbed waltz came back as a box-limbed waltz. Director: "We need just general boxes. Leave Seedance to do the
    animation. We just place the rough location of the subjects and we worry about camera motion."
 2. **Every placement event the audience must see is keyed and visible; no performance is keyed.** Keyed: a figure's
@@ -70,7 +69,7 @@ version) -> seedance-prompt-writing -> take -> side-by-side review. Steps: film-
    plus a head sphere, no limbs, no posed parts. Seated figures are a shorter block on the seat. A swap between two
    states of one person is two blocks that differ only in colour or head, swapped on the cut. `jointed` figures and
    modelled identity features are retired (director, 2026-12-07). *Why:* limbs make the model copy a stiff
-   gait and a stiff dance (Scenario's cast tests; Dragon Waltz s00 take 1).
+   gait and a stiff dance (Scenario's cast tests and a first take of ours).
 5. **Camera grammar.** One camera per shot, bound to a `CUT_` marker, hard cuts, zero transition frames. One lens per
    shot, never keyed across a cut. Moves are Bezier-eased, and keys run 12 frames past every cut. Handheld is only
    NOISE modifiers. Reframe by moving the aim target. No static camera two cuts in a row (a plan rule: the audit

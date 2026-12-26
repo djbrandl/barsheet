@@ -5,7 +5,7 @@ from .picture_model import LOCAL, PictureModel
 
 class Krea2(PictureModel):
     route, name, how, where = "krea2", "Krea 2", LOCAL, "on this PC"
-    guides = ("_shared/models/krea/prompting.md",)  # in the ComfyUI workspace
+    guides = ("pipelines/film/references/craft/krea-prompting.md",)
     takes_pictures = False
     runner = "still_run.py"
 

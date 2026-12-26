@@ -45,17 +45,17 @@ scene. Its section names are the ones below.
   image.
 - **Location plates define the shot's framing AND its look.** The video model follows a plate's framing over the
   guide's (Seedance and H3 trials), so every plate is painted from the shot camera it serves
-  (`krea/krea2_blockout_plate.json`, film-production "Location plates"): one plate per shot, each its own image. Its
+  (`pipelines/film/05-location-sheets/plate-workflow.md`): one plate per shot, each its own image. Its
   definitions entry says which shot and timestamp it serves and that it defines that shot's framing, environment,
   materials and light; it never defines who stands where (the video does) and holds no people.
-- **All references at or below output size** (`projects/dnd_mv_dragon_waltz/tools/refs_at_output_size.py`); **30-image cap**.
+- **All references at or below output size**; **30-image cap**.
 - Two named cut types; the word "glitch" alone renders as a dissolve, so always write the mechanics:
   - A **white tear** is written "a one-frame white flash then a hard cut, no dissolve".
   - A **strobe glitch** (the sheet's Artifacts line "strobe glitch") is written "for a fraction of a second the picture
     jolts and tears sideways and strobes between <state A> and <state B>, then locks hard on <state B>, clean, no
     artefacts afterward, on the identical framing", with its sound sting (a needle-scratch / tape-screech), a ban on
     dissolve, fade, crossfade and morph, and a fence: "after the lock the image is clean and stable for the rest of the
-    video". Camera: the jolts belong to the glitch, the camera stands still. Dragon Waltz s00, 2026-11-02.
+    video". Camera: the jolts belong to the glitch, the camera stands still.
 - Pairs who must not embrace are named as **separate pairings**, each one stated.
 - **English prompts.** A refusal mentioning real people or privacy is a reference problem (face classifier): make the
   reference more painterly.

@@ -1,4 +1,4 @@
-"""The desk's run queue (desk/run_queue.py, desk/comfy_canvas.py) against stand-ins only: the fake paid runner, the h3_studio
+"""The desk's run queue (desk/run_queue.py, desk/comfy_canvas.py) against stand-ins only: the fake paid runner, the H3 renderer
 and ComfyUI stand-ins. No key, no provider, no GPU, no port 8000."""
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import pytest
 
 from world_file import read_world  # noqa: E402
 import test_film_desk_runs as tfr
-from test_film_desk_runs import FAKE, H3_STUB, SLOW, STUB_LT, Comfy, h3_project, touch, until
+from test_film_desk_runs import FAKE, H3_STUB, SLOW, Comfy, h3_project, touch, until
 
 import fp
 import run_queue
@@ -29,12 +29,10 @@ def q(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_RUNNER_MARKER", str(marker))
     monkeypatch.setenv("FAKE_RUNNER_SECONDS", "0.3")
     monkeypatch.setenv("STUB_MARKER", str(tmp_path / "stub.txt"))
-    monkeypatch.setenv("LT_OUT", str(tmp_path / "output"))
     for k in ("FAKE_RUNNER_MODE", "FILM_DESK_PANEL", "STUB_FAIL", "STUB_SLEEP", "COMFY_URL"):
         monkeypatch.delenv(k, raising=False)
     app = server.App(projects, 0, claude_cmd=[], runner_cmd=[sys.executable, str(FAKE)], run_options={
-        "h3_studio": str(touch(tmp_path / "stub_h3_studio.py", SLOW + H3_STUB)),
-        "longtake": str(touch(tmp_path / "stub_run_longtake.py", STUB_LT)), "comfy": comfy.url})
+        "h3_render": str(touch(tmp_path / "stub_h3_render.py", SLOW + H3_STUB)), "comfy": comfy.url})
     d = SimpleNamespace(app=app, projects=projects, alpha=alpha, beta=beta, h3=h3, comfy=comfy, path=app.queue.path,
                         add=lambda w, j: app.queue_add({"project": w, "job": j}), view=lambda: run_queue.view(app),
                         started=lambda: "--go" in marker.read_text(encoding="utf-8") if marker.exists() else False)
@@ -331,8 +329,6 @@ def test_a_render_says_what_it_would_replace_on_the_canvas_before_the_press(q):
     prepare = lambda: q.app.paid.local_prepare("h3", "j1")  # noqa: E731
     assert prepare()["problems"] == []  # ComfyUI ran nothing yet
     q.comfy.history["p1"] = {"prompt": [1, "p1", {}, {"client_id": "x"}, []]}  # a render of the desk's own
-    assert prepare()["problems"] == []
-    q.comfy.history["p2"] = job_of_the_canvas(client_id="longtake")
     assert prepare()["problems"] == []
     quote = prepare()
     q.comfy.history["p3"] = job_of_the_canvas()  # the director rendered on the canvas after the check

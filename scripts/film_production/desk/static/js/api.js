@@ -293,7 +293,7 @@ export const api = {
   comfyBring: (p, body) => request("POST", pUrl(p, "/comfy/bring"), body),
   /** The director's own video as a run's next take: {job, file, usd?} -> {take}. */
   ownBring: (p, body) => request("POST", pUrl(p, "/own/bring"), body),
-  /** The ComfyUI workspace's Krea recipes whose name holds the words: {recipes: [{name, settings}], more, there}. */
+  /** The Krea recipes kept in ComfyUI's folder whose name holds the words: {recipes: [{name, settings}], more, there}. */
   recipes: (words) => request("GET", `/api/recipes?q=${encodeURIComponent(words)}`),
   /** What the Krea guide says goes in each of a prompt's nine fields: {fields: [{key, label, words}], there}. */
   kreaGuide: () => request("GET", "/api/krea-guide"),

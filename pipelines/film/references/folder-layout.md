@@ -7,7 +7,7 @@ are ladder positions; `fp status` prints the director's step numbers.
 Every stage ends with an `fp` command: what it registers is the version in use, and the next stage follows from it.
 `fp next` says where the project stands. Any stage may be worked at any time; what is missing is said, not refused. Nothing below spends money or GPU time
 without the director's go for that step. The stage skills own the method; this page owns the order, the hand-offs and the
-ledger. Reasoning: `_archive/tasks/research_previs_process_2026-11-01.md` (sections 3 and 6a).
+ledger.
 
 `<p>` is the project (`projects/<p>/`), `<sid>` a scene id (`s01`), `<jid>` a job id. The folder table and every `fp`
 command use paths relative to the project folder, which is how the ledger stores them (fp resolves them there). Every
@@ -21,13 +21,13 @@ other command runs from the repo root and spells the path out: `projects/<p>/...
 | Director's Plan, a NEW file per version: the beats copied in, stage 2 sections added; the registered beats file is never edited | `scenes/<sid>/plan_vNNN.md` | cinematic-director stage 2 |
 | cast file (heights, colours, legend words) | `cast.json` (project-wide) | setup; read by blender-previs and blender-blockout |
 | set files | `scenes/<sid>/set.json` (pre-vis) and the blockout's set file beside it | blender-previs, blender-blockout |
-| shot stills, one version folder: the panels and boards (`<shot id>_*.png`), optional `CONTACT_*.jpg`, optional `SHOTLIST.md` | `stills/<sid>/vNNN/` | `scripts/film_production/render_recipes.py`, from the recipes in `user/default/workflows/recipes/projects/<p>/` |
+| shot stills, one version folder: the panels and boards (`<shot id>_*.png`), optional `CONTACT_*.jpg`, optional `SHOTLIST.md` | `stills/<sid>/vNNN/` | `scripts/film_production/render_recipes.py`, from the recipes in `recipes/<sid>/` |
 | pre-vis version folder | `previs/<sid>/vNNN/` | blender-previs (`previs_run.py --out`) |
 | blockout files | `blockout/<sid>/guide_vNNN.mp4`, `guide_env_vNNN.mp4`, `guide_labeled_vNNN.mp4`, `handoff_vNNN.md`, `cutlist_vNNN.json`, `audit_vNNN.json`, `stills_vNNN/`, `contact_vNNN.png`, `blockout_vNNN.blend` | blender-blockout (`blockout_run.py --out blockout/<sid>`) |
 | review site (regenerated with the version, never hand-edited) | `previs/<sid>/vNNN/review/`; `blockout/<sid>/review/` (the newest version) | the stage runner, via `scripts/film_production/review_site/build_site.py` |
 | the director's review notes (never written by a rebuild; outside what the ledger hashes) | `previs/<sid>/notes_vNNN.json`; `blockout/<sid>/notes_vNNN.json` | the review site's server, `scripts/film_production/review_site/serve.py` |
 | job clips | one clip: `jobs/<jid>/`; several clips: `jobs/_slices_<sid>_vNNN/`, then each clip its own `jobs/<jid>/`; always with `jobs.json`, never in the blockout folder | `scripts/blender/slice_jobs.py` |
-| refs (look refs), one folder per version | e.g. `refs/<sid>/vNNN/`: `plate_<shot>.png` per shot, one character figure per image, voice clips | `krea/krea2_blockout_plate.json` (plates), the character-sheet renders, Voicebox |
+| refs (look refs), one folder per version | e.g. `refs/<sid>/vNNN/`: `plate_<shot>.png` per shot, one character figure per image, voice clips | a depth-guided picture model of your own (plates), the character-sheet renders, Voicebox |
 | a job | `jobs/<jid>/`: `prompt.txt` (v1, then `prompt_vN.txt`), `package.json` (compiled from the ledger: `fp package`), `job.json` (seedance), `take_N.mp4`, `take_N.json` | the prompt stage, `fp package`, the target's runner |
 | a picture asked of a provider | `sent/<rNNN>/take_N.json`, one a picture: the paid request; the picture itself goes to `refs/` | `scripts/film_production/picture_send.py` |
 | a take review | `jobs/<jid>/review_N/` | `scripts/film_production/side_by_side.py` |

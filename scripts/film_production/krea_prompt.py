@@ -1,6 +1,6 @@
 """A Krea 2 prompt as nine fields, and the check against the Krea guide. Pure functions; fp.py holds the commands.
 
-The guide is one file of the ComfyUI workspace, _shared/models/krea/prompting.md, read only: its "Order of a new prompt"
+The guide is one file, read only: its "Order of a new prompt"
 list says what goes in each field, and guide() hands those lines to the form. The checks below are that file's rules, as
 far as words can be checked; they judge the wording, never the picture. A field that fails is named; nothing is blocked.
 The nine fields are the guide's slots in its order, with hair apart from skin, and body build beside skin.
@@ -11,7 +11,8 @@ import hashlib
 import re
 from pathlib import Path
 
-GUIDE = "_shared/models/krea/prompting.md"  # under comfy_home
+ROOT = Path(__file__).resolve().parents[2]
+GUIDE = "pipelines/film/references/craft/krea-prompting.md"
 FIELDS = ("camera", "head", "hair", "skin", "clothing", "arms", "background", "light", "capture")
 LABELS = {"camera": "Camera, who and what they do", "head": "Head and gaze", "hair": "Hair", "skin": "Skin and body",
           "clothing": "Clothing", "arms": "Arms and legs", "background": "Background", "light": "Light",
@@ -253,10 +254,10 @@ def passes(rows: list[dict]) -> bool:
 _guide: dict[str, tuple] = {}
 
 
-def guide(home: Path) -> dict:
-    """What the workspace's guide says goes in each field, {field: its words}; {} when it is not there or its list no
+def guide(root: Path = ROOT) -> dict:
+    """What the guide says goes in each field, {field: its words}; {} when it is not there or its list no
     longer has the nine slots these fields and checks were written for."""
-    f = Path(home) / GUIDE
+    f = Path(root) / GUIDE
     try:
         mark = f.stat().st_mtime_ns
         if _guide.get(str(f), (None,))[0] != mark:

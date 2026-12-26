@@ -30,7 +30,7 @@ from world_file import read_world  # noqa: E402
 REPO = Path(__file__).resolve().parents[1]
 SLOW = "import os as _o, time as _t\n_t.sleep(float(_o.environ.get('STUB_SLEEP', '0')))\n"
 # every variable that could point a run, a turn or the inbox at something real; the stand-ins' own are set below
-CLEARED = ("FILM_DESK_PANEL", "FILM_REVIEW_TOOL", "FILM_H3_STUDIO", "FILM_LONGTAKE", "COMFY_URL", "FILM_ELEVENLABS_URL",
+CLEARED = ("FILM_DESK_PANEL", "FILM_REVIEW_TOOL", "FILM_H3_RENDER", "COMFY_URL", "FILM_ELEVENLABS_URL",
            "FILM_ELEVENLABS_KEY_FILE", "FILM_ELEVENLABS_VOICES", "FILM_FP", "FAL_KEY", "WAVESPEED_API_KEY",
            "REPLICATE_API_TOKEN", "FAKE_RUNNER_MODE", "FAKE_EDIT",
            "CLAUDECODE")  # the seeded changes read as the director's, whoever starts this desk
@@ -156,10 +156,10 @@ def main() -> int:
     sys.path.insert(0, str(REPO / "tests"))
     from standin_comfy import StillComfy, workspace
     root = Path(tempfile.mkdtemp(prefix="scratch_desk_"))
-    os.environ["BARSHEET_COMFY_HOME"] = str(workspace(root / "comfy"))  # read as fp loads: never the owner's workspace
+    os.environ["BARSHEET_COMFY_HOME"] = str(workspace(root / "comfy"))  # read as fp loads: never the owner's ComfyUI
     tfd, tfr, tt = load_tests()
     import test_redraft as tr
-    from test_h3_run import STUB as H3_STUB, STUB_LT
+    from test_h3_run import STUB as H3_STUB
     from test_gemini_turn import FAKE_GEMINI, NAMED_CLAUDE
     from test_review_run import FFMPEG, FFPROBE
     from test_voice_run import KEY as VOICE_KEY, Stub as VoiceStub
@@ -185,8 +185,7 @@ def main() -> int:
     tools = root / "tools"
     os.environ["FAKE_FP"] = str(tr.FP_PY)  # the stand-in Claude redrafts with it
     fake_claude = tfd.touch(tools / "fake_claude.py", NAMED_CLAUDE)
-    stub = tfd.touch(tools / "stub_h3_studio.py", SLOW + H3_STUB)
-    lt = tfd.touch(tools / "stub_run_longtake.py", STUB_LT)
+    stub = tfd.touch(tools / "stub_h3_render.py", SLOW + H3_STUB)
     agy = tfd.touch(tools / "agy_stub.py", SLOW + FAKE_GEMINI)
     os.environ["FILM_FFPROBE"] = str(tfd.touch(tools / "ffprobe_stub.py", FFPROBE))
     os.environ["FILM_FFMPEG"] = str(tfd.touch(tools / "ffmpeg_stub.py", FFMPEG))
@@ -194,7 +193,6 @@ def main() -> int:
     os.environ["STUB_MARKER"] = str(root / "stub_marker.txt")
     os.environ["BARSHEET_STATE"] = str(root / "state")
     os.environ["STUB_FFMPEG_MARKER"] = str(root / "ffmpeg_marker.txt")
-    os.environ["LT_OUT"] = str(root / "lt_out")
     os.environ["STUB_SLEEP"] = "4"
     os.environ["FAKE_HEARTBEAT"] = str(root / "heartbeat.txt")  # a stand-in turn that starts with "sleep" runs on
     os.environ["FAKE_STEP_S"] = "3"  # one that starts with "slowly" pauses this long at each step ("offer": it proposes a change)
@@ -207,7 +205,7 @@ def main() -> int:
     vsrv.calls, vsrv.modes = [], ["ok"]
     threading.Thread(target=vsrv.serve_forever, daemon=True).start()
     key = tfd.touch(root / "secret" / "key.txt", VOICE_KEY + "\n")  # the voice tests' made-up value
-    run_options = {"h3_studio": str(stub), "longtake": str(lt), "comfy": comfy.url, "reviewer_tool": str(agy),
+    run_options = {"h3_render": str(stub), "comfy": comfy.url, "reviewer_tool": str(agy),
                    "voice_api": f"http://127.0.0.1:{vsrv.server_address[1]}", "voice_key_file": str(key),
                    "voices_file": str(root / "voices.json")}
     server = tfd.server

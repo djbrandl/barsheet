@@ -1,6 +1,6 @@
-"""A stand-in ComfyUI for stills: a server that answers what a render asks, and a folder laid out like the ComfyUI
-workspace (models, LoRAs, recipes, the client package). It draws a flat picture carrying the graph it was sent, as
-ComfyUI's SaveImage does. No GPU, no port 8000; the real workspace is only read by the one test that says so."""
+"""A stand-in ComfyUI for stills: a server that answers what a render asks, and a ComfyUI folder with
+its models, LoRAs and recipes. It draws a flat picture carrying the graph it was sent, as ComfyUI's SaveImage does. No GPU, no
+port 8000."""
 from __future__ import annotations
 
 import io
@@ -18,70 +18,7 @@ INK, GRAIN, ZOOM = ("krea2\\style\\ink_wash.safetensors", "krea2\\realism\\film_
                     "krea2\\slider\\zoom.safetensors")
 LORAS = (INK, GRAIN, ZOOM)
 EDIT = "krea2\\edit\\krea2_identity_edit_v1_2__edit_identity_v1p2.safetensors"
-PICTURE_NODES = ("VHS_LoadImagePath", "VAEEncode", "Krea2EditModelPatch", "Krea2EditGroundedEncode")
-
-# the two modules render_recipes.py takes from the workspace, as small as it needs them
-COMMON = '''import json, sys, time, urllib.parse, urllib.request
-def utf8_stdout(): pass
-class Comfy:
-    def __init__(self, url): self.url = url.rstrip("/")
-    def _get(self, path, timeout=30):
-        with urllib.request.urlopen(self.url + path, timeout=timeout) as r: return json.loads(r.read())
-    def queue(self, graph):
-        req = urllib.request.Request(self.url + "/prompt", data=json.dumps({"prompt": graph}).encode())
-        with urllib.request.urlopen(req, timeout=30) as r: return json.loads(r.read())["prompt_id"]
-    def _post(self, path, payload, timeout=60):
-        req = urllib.request.Request(self.url + path, data=json.dumps(payload).encode())
-        with urllib.request.urlopen(req, timeout=timeout) as r: return json.loads(r.read() or b"{}")
-    def wait(self, pid, timeout=3600, poll=3.0, label=""):
-        """As the real one: a closed server is taken for a busy one, and at the time limit whatever runs is stopped."""
-        t0 = time.time()
-        while True:
-            try: hist = self._get(f"/history/{pid}")
-            except OSError: hist = {}
-            if time.time() - t0 > timeout:
-                self._post("/interrupt", {})
-                raise TimeoutError(f"{label} interrupted")
-            if pid in hist:
-                if hist[pid]["status"]["status_str"] == "error":
-                    raise RuntimeError(f"{label} failed: {json.dumps(hist[pid]['status'])}")
-                return hist[pid]
-            time.sleep(min(poll, 0.05))
-    def output_files(self, entry, node_id=None): return entry["outputs"].get(node_id, {}).get("images", [])
-    def fetch(self, f, dest):
-        q = urllib.parse.urlencode({k: f[k] for k in ("filename", "subfolder", "type")})
-        with urllib.request.urlopen(self.url + "/view?" + q, timeout=30) as r: dest.write_bytes(r.read())
-        return dest
-'''
-GRAPHS = '''class G:
-    def __init__(self): self.nodes = {}
-    def add(self, class_type, title, **inputs):
-        nid = str(len(self.nodes) + 1)
-        self.nodes[nid] = {"class_type": class_type, "inputs": inputs, "_meta": {"title": title}}
-        return nid
-    def out(self, nid, slot=0): return [nid, slot]
-'''
-
-
-KREA_GUIDE = """# Prompting Krea 2
-
-## Order of a new prompt (the stand-in's list)
-
-1. Camera angle and framing, who the subject is (ages as "NNyo") and what they are doing.
-2. Head, gaze and **expression**.
-3. Hair, then skin and what is on it.
-4. Body build.
-5. Clothing: fabric, colour.
-6. Each arm and hand placed, then legs.
-7. Background: named objects with their side.
-8. Lighting with its direction and shadows.
-9. A closing sentence on the capture or medium.
-
-## Another part
-
-1. Not of the list.
-"""
-
+PICTURE_NODES = ("LoadImage", "VAEEncode", "Krea2EditModelPatch", "Krea2EditGroundedEncode")
 
 def recipe(**over) -> dict:
     """A whole recipe as the workspace's loader keeps them."""
@@ -95,8 +32,8 @@ def recipe(**over) -> dict:
     return {**r, **over}
 
 
-def workspace(home: Path, client: bool = True) -> Path:
-    """A folder laid out as the ComfyUI workspace; the model files are empty stand-ins."""
+def workspace(home: Path) -> Path:
+    """A ComfyUI folder, with the lists some directors keep in one; the model files are empty stand-ins."""
     def put(rel: str, text: str = "") -> None:
         f = home / rel.replace("\\", "/")
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -106,7 +43,6 @@ def workspace(home: Path, client: bool = True) -> Path:
     put("models/diffusion_models/flux/flux_dev.safetensors")  # not a Krea build
     for lo in LORAS:
         put(f"models/loras/{lo}")
-    put("_shared/models/krea/prompting.md", KREA_GUIDE)
     put("models/loras/h3/motion/other_family.safetensors")
     put("models/loras/" + INK.removesuffix(".safetensors") + ".txt", "inkwash style\n")
     put("models/loras/LORA_INDEX.md", "# LoRAs\n\n| path | family | trigger | weight | notes |\n|------|--------|---------|--------|-------|\n"
@@ -120,10 +56,6 @@ def workspace(home: Path, client: bool = True) -> Path:
         "$schema": "comfyui_recipe/v1", "model_family": "krea", "prompts": {"positive": "a mill"}, "loras": []}))
     put("user/default/workflows/recipes/flux/other.json", json.dumps(recipe(model_family="flux")))
     put("user/default/workflows/recipes/krea/broken.json", "{not json")
-    if client:
-        put("scripts/digital_double/__init__.py")
-        put("scripts/digital_double/common.py", COMMON)
-        put("scripts/digital_double/graphs.py", GRAPHS)
     return home
 
 
@@ -137,6 +69,7 @@ class StillComfy:
         self.posts, self.stopped, self.on_specs = [], set(), lambda: None
         self.running, self.pending, self.graphs, self.done_at = [], [], [], {}
         self.picture_nodes = PICTURE_NODES  # the parts a render that starts from a picture needs; () : not installed
+        self.uploads = {}  # name: the picture it was given
         self.ids = []  # of each graph, as it was sent with it
         self.lose_answer = False  # /prompt takes the job and answers 500
         self.mute = 0  # how many asks for a job's record get a 500
@@ -163,7 +96,12 @@ class StillComfy:
                 return self.answer(json.dumps(out if out is not None else {}).encode(), code=200 if out is not None else 404)
 
             def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if self.path == "/upload/image":
+                    name, data = raw.split(b'filename="', 1)[1].split(b'"', 1)
+                    owner.uploads[name.decode()] = data.split(b"\r\n\r\n", 1)[1].split(b"\r\n--", 1)[0]
+                    return self.answer(json.dumps({"name": name.decode(), "subfolder": "", "type": "input"}).encode())
+                body = json.loads(raw or b"{}")
                 if self.path in ("/interrupt", "/queue"):
                     owner.posts.append((self.path, body))
                     for pid in [body.get("prompt_id")] if self.path == "/interrupt" else body["delete"]:

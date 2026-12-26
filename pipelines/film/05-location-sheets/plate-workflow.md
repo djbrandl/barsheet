@@ -7,12 +7,10 @@ Storyboard inspiration stills, not the blockout). So every plate is painted FROM
 horizon and masses as the guide, in the chosen look, with no people or creatures. Approved method, director
 2026-11-04 ("the 0.8 really nails it").
 
-**Tool.** ComfyUI workflow `krea/krea2_blockout_plate.json` (built by `scripts/workflows/build_krea2_blockout_plate.py`;
-card `map/krea/krea2_blockout_plate.md`). Its `🎬 Blockout Shot Depth` node runs Blender on the
-blockout .blend and returns, for one shot camera with the figures hidden: a depth map, a shaded void check, a layout
-draft and the shot's size. The depth drives the Krea 2 depth Control LoRA on the locked look (Kroma + the project's
-style LoRAs + its style text). It saves two plates per run, control 0.8 and 1.0, with an edge overlay and a
-plate-vs-blockout wipe.
+**Tool.** barsheet has no workflow for this step: it takes a picture model guided by depth, in ComfyUI or elsewhere, and
+the plate comes in as a file. What it needs from the blockout .blend, for one shot camera with the figures hidden: a depth
+map, a shaded check for voids and the shot's size. With the Krea 2 depth Control LoRA on the locked look, make two plates,
+control 0.8 and 1.0, and lay the blockout's edges over each.
 
 **Inputs.**
 - The blockout `.blend` (Assets: the blockout), the shot id (camera `CAM_<shot>`) and a frame (0 = middle of the shot).
@@ -23,12 +21,11 @@ plate-vs-blockout wipe.
 - The layout prompt (written per shot, below) and the look (LoRAs + style text) decided in Storyboard.
 - Optional, for a place the blockout has not built: a concept still turned into blocks with
   `scripts/film_production/draft_set.py` (scale from one known-size object). draft_set works in the still's own
-  coordinates; aligning its boxes to the blockout is a hand step (a rotation and offset matched on one shared feature,
-  as `projects/dnd_mv_dragon_waltz/tests/plaza_loop_2026-11-04/build_plaza.py` did), then they are saved as a set
-  additions file.
+  coordinates; aligning its boxes to the blockout is a hand step (a rotation and offset matched on one shared feature),
+  then they are saved as a set additions file.
 
 **The loop, per shot.**
-1. Run the node; look at the void check. Blue where the shot should see ground, a far bank, a wall or a skyline = a
+1. Render the depth and the void check; look at the void check. Blue where the shot should see ground, a far bank, a wall or a skyline = a
    hole: close it with additions boxes and run again ("a bridge to nowhere" otherwise; lessons.md 2026-11-04).
 2. Write the plate layout from the draft: where each mass sits in frame, how big, how far, ending "No people." Name
    the place, never "a grand X" as the subject: Krea paints a named subject huge and close.
@@ -40,4 +37,4 @@ plate-vs-blockout wipe.
    refs folder with the character figures. One image, one purpose: never a collage or a labelled multi-panel sheet.
 
 **Ruled out** (2026-11-04 tests): image-to-image, Identity Edit v1/V2, Kroma + Identity Edit V2 + NAG, embellishment
-passes over the blockout's colour frame. Rules: `_shared/models/krea/depth-plates.md`.
+passes over the blockout's colour frame.

@@ -4,7 +4,7 @@
                                                      no subprocess; never raises on a bad model, it reports
     write_package(L, sc, job) -> (paths, problems)  writes jobs/<jid>/package.json; for a paid model, the runner's
                                                      job.json when the job is model-driven; for a chained h3 job,
-                                                     the long-take runner's spec (longtake_spec.generated.json)
+                                                     the renderer's plan of it (longtake_spec.generated.json)
     fits(L, sc, job) -> [one dict per model]         pure: the same job compiled for every model of TARGETS
 
 A model is a row of TARGETS (its facts and its capability table), an adapter in ADAPTERS, and its key in fp.TARGETS. A paid one
@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from film_production import fp, guide_lint, h3_sounds, prompt_lint  # noqa: E402
+from film_production import fp, guide_lint, h3_render, prompt_lint  # noqa: E402
 from film_production.core import cut, files as files_, h3 as h3_, pace, paid  # noqa: E402
 from film_production.core.paid import PAID  # noqa: E402
 from film_production.core.paid_model import KINDS, ROLES  # noqa: E402
@@ -47,25 +47,23 @@ EXT_KIND = {".png": "image", ".jpg": "image", ".jpeg": "image", ".webp": "image"
             ".wav": "audio", ".mp3": "audio", ".flac": "audio", ".ogg": "audio", ".m4a": "audio",
             ".md": "text", ".txt": "text"}
 
-# --- H3 limits, each from the file named
-H3_MAX_SINGLE_S = 15  # scripts/h3_studio.py cmd_video: "H3 clips must be > 0 and <= 15 s"
-H3_FPS = 24  # scripts/h3_studio.py: length from round(duration * 24); scripts/digital_double/common.py FPS = 24
-H3_SIZE = (1344, 768)  # scripts/h3_studio.py video: --width 1344 --height 768 defaults
-H3_SNAP = 32  # scripts/h3_studio.py: width and height snapped down to /32, at least 32
-H3_STEPS = {False: 10, True: 20}  # scripts/h3_studio.py: 10 steps with the turbo LoRA, --final = 20 steps
+# --- H3 limits: what the renderer takes (h3_render.py)
+H3_RENDER = "scripts/film_production/h3_render.py"
+H3_MAX_SINGLE_S = h3_render.MAX_S
+H3_FPS = h3_render.FPS
+H3_SIZE = (1344, 768)
+H3_SNAP = h3_render.SNAP
+H3_STEPS = {False: 10, True: 20}  # a draft with a speed LoRA, a final without
 H3_MODES = {"t2v": "from the prompt alone", "i2v": "from a first picture", "fl2v": "from a first and a last picture",
-            "ref2v": "from reference pictures"}  # scripts/h3_studio.py: no image / --first / --first --last / --ref
-ASPECT_TOL = 0.01  # the long-take runner's panel tolerance (pipelines/long-take/procedure.md: "more than 1 % off")
-H3_STUDIO = "scripts/h3_studio.py"
-# --- the long-take runner (a chained job), from scripts/workflows/run_longtake.py load_spec and procedure.md
-LT_RUNNER = "scripts/workflows/run_longtake.py"
+            "ref2v": "from reference pictures"}  # no picture / --first / --first --last / --ref
+ASPECT_TOL = 0.01  # a picture whose shape is further off than this would be stretched or cropped
+# --- one long take, a chain of parts
 LT_SPEC = "longtake_spec.generated.json"  # written by write_package beside package.json
-LT_MIN, LT_MAX = 2, 6  # MIN_SCENES, MAX_PANELS: the canvas has six Load/Tag Panel pairs
-LT_SIZE = (512, 1024)  # load_spec defaults; the proven pilot size
-LT_MIN_SIDE = 256  # load_spec: multiples of 32 and at least 256
-LT_FRAMES, LT_STEPS = 209, 20  # load_spec defaults; procedure.md: 209 standard, 20 steps
-LT_CARRY = 39  # CARRY: the fixed 39-frame carried window; frames_per_scene must exceed twice it
-GEIRU = "the Geiru chain canvases, map/h3/geiru.md, started with the suite's Chain button"
+LT_MIN, LT_MAX = 2, 6
+LT_SIZE = (512, 1024)
+LT_MIN_SIDE = 256
+LT_FRAMES, LT_STEPS = 209, 20
+LT_CARRY = h3_render.CARRY  # the frames two parts share; a part has more than twice as many
 
 # --- the paid models: each one's numbers are its own file's (core/paid.py lists them)
 KLING_ROUTES = ("fal-kling", "fal", "wavespeed", "replicate")  # the runner's other routes (its ROUTES; a test holds them)
@@ -98,7 +96,7 @@ TARGETS = {
            "max_single_s": H3_MAX_SINGLE_S,
            "can": capability({
                "Length": f"up to {H3_MAX_SINGLE_S} s",
-               "A longer take": (f"a chain of {LT_MIN} to {LT_MAX} segments, each from its own panel", LT_RUNNER),
+               "A longer take": (f"a chain of {LT_MIN} to {LT_MAX} segments, each from its own panel", H3_RENDER),
                "Pictures": "in mode ref2v, 1 or more as references; the runner states no most",
                "First and last picture": "a first, a first and a last, or pictures held at set times; not in mode ref2v",
                "Guide video": "no",
@@ -107,7 +105,7 @@ TARGETS = {
                                        "else none, or one soundtrack"),
                "Picture size": f"{H3_SIZE[0]}x{H3_SIZE[1]} unless the job sets one, in steps of {H3_SNAP}",
                "Cost": "no charge: this PC's own graphics card",
-           }, H3_STUDIO)},
+           }, H3_RENDER)},
 }
 
 
@@ -131,10 +129,7 @@ def job_dir_inside(L, job: dict) -> bool:
 
 
 def h3_frames(duration_s: float) -> int:
-    """scripts/h3_studio.py: valid_h3_length(max(5, round(duration * 24))); the 17k+5 snap is
-    scripts/digital_double/common.py valid_h3_length."""
-    n = max(5, round(duration_s * H3_FPS))
-    return n if (n - 5) % 17 == 0 else n + (17 - (n - 5) % 17)
+    return h3_render.length_of(round(duration_s * H3_FPS))
 
 
 def png_size(path: Path) -> tuple[int, int] | None:
@@ -435,8 +430,8 @@ def prompt_blocks(text: str) -> tuple[dict, list[str]]:
 
 
 def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: list[str]) -> None:
-    """One continuous take through the long-take runner: its spec, checked as the runner's load_spec and
-    pipelines/long-take/procedure.md's spec rules check it, so the runner never refuses what compiled clean."""
+    """One continuous take of several parts: the renderer's plan of it, checked here, so that what compiled clean is not refused
+    there."""
     jid, sid = job["id"], sc["id"]
     setp, segp = f"fp job {L.cli} {sid} set {jid}", f"fp job {L.cli} {sid} segment {jid}"
     h3 = job.get("h3") or {}  # nothing set: the runner's defaults
@@ -546,7 +541,7 @@ def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems:
                  "joins_s": [round((frames + j * (frames - LT_CARRY)) / H3_FPS, 2) for j in range(n - 1)]
                  if delivered else []})
     pkg["h3"] = {"mode": "chain", "width": w, "height": h, "final": None, "steps": steps, "frames": frames,
-                 "duration_s": job.get("duration_s"), "args": [], "runner": LT_RUNNER}
+                 "duration_s": job.get("duration_s"), "args": [], "runner": H3_RENDER}
 
 
 def mode_from(refs: list[dict]) -> str:
@@ -583,7 +578,7 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
     if ctx_from and not find_take_ref(L.data, ctx_from):
         problems.append(f"the take this job carries on from does not exist: {ctx_from} ({setp} --context-from JID/N)")
     if cont == "context":
-        problems.append(f"carrying on from an earlier take's frames is not built: H3 takes stills only ({H3_STUDIO}). For "
+        problems.append(f"carrying on from an earlier take's frames is not built: H3 takes stills only ({H3_RENDER}). For "
                         f"one long take, make it one chained job ({setp} --continuity chain); to carry on from a still, "
                         "add the earlier take's last frame to the library and use it as the first picture")
     elif cont == "chain":
@@ -594,7 +589,7 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
 
     for e in refs:
         if e["role"] == "guide":
-            problems.append(f"H3 takes no guide video: {e['id']} would not be sent (a guided local run is {GEIRU})")
+            problems.append(f"H3 takes no guide video: {e['id']} would not be sent")
         elif e["role"] == "panel":
             problems.append(f"{e['id']} is a panel, which only a chained take uses, one for each segment "
                             f"(fp job {L.cli} {sid} segment {jid} add --panel {e['id']}): change what it is used as, or "
@@ -624,7 +619,7 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
         problems.append(f"this job has no length yet ({setp} --duration S)")
     elif d > H3_MAX_SINGLE_S:
         problems.append(f"{num_text(d)} s is too long for one H3 take, which is {H3_MAX_SINGLE_S} s at most: shorten it, "
-                        f"split it into jobs, or make it one long take, a chain ({H3_STUDIO})")
+                        f"split it into jobs, or make it one long take, a chain ({H3_RENDER})")
     else:
         frames = h3_frames(d)
         info["frames"] = frames
@@ -651,7 +646,7 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
         if not pictures:
             problems.append(f"{works}: it needs at least one, of a character, a location, a look or a prop")
         if firsts or lasts or anchors:
-            problems.append(f"{works}: it then takes no first or last picture and none held at a set time ({H3_STUDIO})")
+            problems.append(f"{works}: it then takes no first or last picture and none held at a set time ({H3_RENDER})")
         held = fp.casting.pinned(fp, L, sc, job)
         problems += h3_sounds_refused(L, [e for e in heard if e["id"] not in held])
     elif pictures:
@@ -667,11 +662,11 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
             "--duration", num_text(d) if isinstance(d, (int, float)) else "", "--width", str(sw), "--height", str(sh)]
     if mode == "ref2v":
         for i, e in enumerate(pictures, 1):
-            e["label"] = f"Picture {i}"  # scripts/h3_studio.py: <Picture N> = Nth --ref
+            e["label"] = f"Picture {i}"  # h3_render.py: <Picture N> = Nth --ref
             args += ["--ref", str(e["file"])]
         for i, e in enumerate([e for e in heard if e["id"] not in held], 1):
-            e["label"] = f"Audio {i}"  # h3_sounds.py: <Audio N> = Nth --ref-audio
-            args += [h3_sounds.FLAG, str(e["file"])]
+            e["label"] = f"Audio {i}"  # h3_render.py: <Audio N> = Nth --ref-audio
+            args += ["--ref-audio", str(e["file"])]
         lib = {x.get("id"): x for x in L.data.get("library") or []}
         for e in heard:
             for at in held.get(e["id"], ()):
@@ -680,7 +675,7 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
                 if frames is not None and frame >= frames:
                     problems.append(f"{e['id']} is said at {num_text(at)} s, past the end of the take: make the job longer, or move the line")
                 long = lib[e["id"]].get("seconds") or fp.recordings.seconds(e["file"]) or H3_MAX_SINGLE_S
-                args += [h3_sounds.PIN, f"{e['file']}@{frame}+{num_text(round(float(long), 3))}"]
+                args += ["--pin-audio", f"{e['file']}@{frame}+{num_text(round(float(long), 3))}"]
     else:
         if firsts and mode in ("i2v", "fl2v"):
             firsts[0]["label"] = "first"
@@ -688,7 +683,7 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
             size = png_size(firsts[0]["file"])
             if size and sw and sh and abs(size[0] / size[1] - sw / sh) > ASPECT_TOL * (sw / sh):
                 problems.append(f"the first picture {firsts[0]['id']} is {size[0]}x{size[1]} and the take {sw}x{sh}: "
-                                f"H3 would stretch the picture (_shared/models/h3/modes-anchors.md). Give the take the "
+                                f"H3 would stretch the picture. Give the take the "
                                 f"picture's shape, or crop the picture ({setp} --h3-size WxH)")
         if lasts and mode == "fl2v":
             lasts[0]["label"] = "last"
@@ -702,7 +697,7 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
             e["label"] = f"anchor@f{frame}"
             if frames is not None and not 0 <= frame < frames:
                 problems.append(f"{e['id']} is held at {num_text(e['at_s'])} s, past the end of the take "
-                                f"(frame {frame} of 0..{frames - 1}, {H3_STUDIO})")
+                                f"(frame {frame} of 0..{frames - 1}, {H3_RENDER})")
             args += ["--anchor", f"{e['file']}@{frame}"]
         if sound:
             sound[0]["label"] = "soundtrack"
@@ -714,9 +709,8 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
     if h3.get("seed") is not None:
         args += ["--seed", str(h3["seed"])]
     for x in h3.get("loras") or []:
-        file = Path(fp.comfy_home()) / "models" / "loras" / x["lora"]
-        if not file.is_file():
-            problems.append(f"the LoRA {file.stem} is not on this PC any more: take it off the run ({setp} --h3-loras JSON)")
+        if (Path(fp.comfy_home()) / "models/loras").is_dir() and not fp.looks.there(fp.comfy_home(), "loras", x["lora"]):  # else ComfyUI says it
+            problems.append(f"the LoRA {fp.looks.file_name(x['lora'])} is not on this PC any more: take it off the run ({setp} --h3-loras JSON)")
         args += ["--lora", f"{x['lora'].replace('/', os.sep)}:{num_text(x['strength'])}"]
     info["args"] = args
     pkg["audio"] = [public(e) for e in heard]

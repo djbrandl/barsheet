@@ -7,7 +7,7 @@ Enters six different designs of one character or creature, each a wanted picture
 ## Inputs
 
 - **Working:** the cast entry (`fp cast <p> list`), the film's idea and script in use, `fp background <p> [--film F]`, `fp style <p> list --film F`, `fp ref <p> list --tag design`.
-- **Reference:** `pipelines/film/references/craft/design-method.md` (the method, the order of a prompt, the rules). For the prompt's form, by the entry's route: `_shared/models/krea/prompting.md` under `comfy_home`, or `pipelines/film/references/craft/stills-nano-banana.md`.
+- **Reference:** `pipelines/film/references/craft/design-method.md` (the method, the order of a prompt, the rules). For the prompt's form, by the entry's route: `pipelines/film/references/craft/krea-prompting.md`, or `pipelines/film/references/craft/stills-nano-banana.md`.
 
 ## Do NOT load
 

@@ -42,13 +42,20 @@ def own_address(url: str) -> str:
     return url.strip().rstrip("/")
 
 
+def direct(url: str) -> str:
+    """The address as it is asked: Windows tries another meaning of `localhost` for two seconds first, at every single request."""
+    at = urllib.parse.urlsplit(url.strip().rstrip("/"))
+    return urllib.parse.urlunsplit(at._replace(netloc=f"127.0.0.1:{at.port or 80}")) if at.hostname == "localhost" else url.strip().rstrip("/")
+
+
 class Comfy:
     def __init__(self, url: str):
         self.url = own_address(url)
+        self.at = direct(self.url)
         self.net = urllib.request.build_opener(urllib.request.ProxyHandler({}), _Stays)
 
     def _ask(self, path: str, data: bytes | None = None, kind: str | None = None, wait_s: float = 60):
-        req = urllib.request.Request(self.url + path, data=data, headers={"Content-Type": kind} if kind else {})
+        req = urllib.request.Request(self.at + path, data=data, headers={"Content-Type": kind} if kind else {})
         return self.net.open(req, timeout=wait_s)
 
     def _json(self, *a, **k) -> dict:
@@ -165,6 +172,14 @@ class Comfy:
             raise Unreachable(f"the video could not be fetched from ComfyUI ({type(e).__name__})") from None
         if not got or size is not None and size != str(got):
             raise Unreachable("the video did not arrive whole from ComfyUI")
+
+    def size(self, file: dict) -> int | None:
+        """How many bytes a file ComfyUI made has; None when it is not there any more."""
+        try:
+            with self._ask(self.address(file), wait_s=30) as r:
+                return int(r.headers.get("Content-Length") or 0) or None
+        except (OSError, http.client.HTTPException, ValueError):
+            return None
 
     @staticmethod
     def address(file: dict) -> str:

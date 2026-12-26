@@ -13,19 +13,22 @@ import json
 import re
 from pathlib import Path
 
+from film_production import local_comfy
 from film_production.core import files as files_
 
 SCHEMA = "comfyui_recipe/v1"
 ROUTE = "krea2"  # the library route these recipes render on: this PC's ComfyUI
-# The Krea 2 guide's Turbo settings (_shared/models/krea under comfy_home): what applies where no look is chosen.
+# Krea 2 Turbo as its makers set it: what applies where no look is chosen. The files are from huggingface.co/Comfy-Org/Krea-2, each found
+# by its name, whatever folder it is in and however its weights are kept (local_comfy.same_model).
 GUIDE = {"$schema": SCHEMA, "model_family": "krea",
-         "model": {"unet": "krea\\krea2_turbo_fp8_scaled.safetensors", "clip": "qwen3vl_4b_bf16.safetensors",
+         "model": {"unet": "krea2_turbo_fp8_scaled.safetensors", "clip": "qwen3vl_4b_fp8_scaled.safetensors",
                    "vae": "qwen_image_vae.safetensors"},
          "prompts": {"positive": "", "negative": ""},
          "sampler": {"steps": 8, "cfg": 1.0, "sampler_name": "euler", "scheduler": "beta"},
          "size": {"width": 1344, "height": 768}, "loras": []}
 GUIDE_TITLE = "the Krea guide's settings"
-RECIPES = "user/default/workflows/recipes"  # under comfy_home; read only
+SOURCE = "huggingface.co/Comfy-Org/Krea-2"
+RECIPES = "user/default/workflows/recipes"  # in ComfyUI's folder, for whoever keeps recipes there; read only
 FOUND_MAX = 60  # rows a search gives back
 WORDS = {"unet": "model build", "clip": "text encoder", "vae": "VAE", "steps": "steps", "cfg": "CFG", "sampler_name": "sampler",
          "scheduler": "scheduler", "width": "width", "height": "height"}
@@ -57,7 +60,7 @@ def look_of(recipe: dict) -> dict:
     return out
 
 
-# ----------------------------------------------------------------------------- the workspace's recipes
+# ----------------------------------------------------------------------------- recipes kept in ComfyUI's folder
 _read: dict[str, tuple] = {}  # {recipe file: (its time and size, the recipe)}, so a search reads a file once
 
 
@@ -80,7 +83,7 @@ def _recipe(f: Path):
 
 
 def find_recipes(home: Path, words: str, limit: int = FOUND_MAX) -> dict:
-    """The workspace's Krea recipes whose folder and name hold every word: {recipes: [{name, settings}], more}. A file
+    """The Krea recipes kept in ComfyUI's folder whose folder and name hold every word: {recipes: [{name, settings}], more}. A file
     that is no Krea recipe, or does not read, is left out."""
     root, want, rows = Path(home) / RECIPES, words.lower().split(), []
     for f in sorted(root.rglob("*.json"), key=lambda f: str(f).lower()) if root.is_dir() else []:
@@ -100,10 +103,10 @@ def find_recipes(home: Path, words: str, limit: int = FOUND_MAX) -> dict:
 
 
 def read_recipe(home: Path, name: str) -> dict:
-    """One recipe by its name in the workspace's recipe folder. ValueError: a sentence for the director."""
+    """One recipe by its name in ComfyUI's recipe folder. ValueError: a sentence for the director."""
     f = files_.resolve_inside(Path(home) / RECIPES, name.strip().replace("\\", "/").removesuffix(".json") + ".json")
     if f is None or not f.is_file():
-        raise ValueError(f"There is no recipe '{name}' in the ComfyUI workspace.")
+        raise ValueError(f"There is no recipe '{name}' in ComfyUI's folder.")
     r = _recipe(f)
     if r is None:
         raise ValueError(f"The recipe '{name}' is not a Krea recipe.")
@@ -215,14 +218,33 @@ def file_name(path) -> str:
 
 def missing_files(recipe: dict, home: Path) -> list[str]:
     """The model files a recipe names that are not on this PC, one sentence each."""
-    models = Path(home) / "models"
-    files = [("model build", "diffusion_models", as_dict(recipe.get("model")).get("unet"))]
-    files += [("LoRA", "loras", x.get("path")) for x in loras_on(recipe)]
-    return [f"The {word} {name} is not on this PC." for word, folder, name in files
-            if isinstance(name, str) and name.strip() and not (models / folder / name.replace("\\", "/")).is_file()]
+    files = [("model build", "diffusion_models", as_dict(recipe.get("model")).get("unet"), local_comfy.same_model)]
+    files += [("LoRA", "loras", x.get("path"), local_comfy.offered) for x in loras_on(recipe)]
+    return [f"The {word} {name} is not on this PC." for word, folder, name, find in files
+            if isinstance(name, str) and name.strip() and not there(home, folder, name, find)]
 
 
-BUILDS = "diffusion_models/krea"  # the Krea family's folder under models
+BUILD_FOLDERS = ("diffusion_models", "unet")  # under models; the second is ComfyUI's older name for the first
+KREA, H3 = re.compile("krea", re.I), re.compile(r"(?:^|[^a-z0-9])h3(?![0-9])|minimax", re.I)  # how a model's files or their folder are called
+
+
+def there(home: Path, folder: str, name: str, find=local_comfy.offered) -> bool:
+    """Whether a model file is on this PC, by its path, else by its name in any folder of its kind."""
+    for root in (Path(home) / "models" / x for x in (BUILD_FOLDERS if folder in BUILD_FOLDERS else (folder,))):
+        if (root / name.replace("\\", "/")).is_file() or root.is_dir() and find([_named(root, f) for f in root.rglob("*.safetensors")], name):
+            return True
+    return False
+
+
+def lora_named(home: Path, starts: tuple[str, ...]) -> str | None:
+    """The LoRA on this PC whose file name starts with the first of these that has one."""
+    root = Path(home) / "models/loras"
+    return first_named([_named(root, f) for f in sorted(root.rglob("*.safetensors"))] if root.is_dir() else [], starts)
+
+
+def first_named(paths, starts: tuple[str, ...]) -> str | None:
+    """The path whose file name starts with the first of these that has one."""
+    return next((x for s in starts for x in paths if file_name(x).startswith(s)), None)
 
 
 def _named(root: Path, f: Path) -> str:
@@ -230,25 +252,33 @@ def _named(root: Path, f: Path) -> str:
     return "\\".join(f.relative_to(root).parts)
 
 
+def _family(root: Path, whose: re.Pattern) -> list[tuple[Path, str]]:
+    """A model's files under a kind's folder and what each is called on the page: those with its name in their own or a folder's, else
+    every one there is, since a file may be called anything. A folder that is the model's own is not said again."""
+    files = [(f, f.relative_to(root).as_posix().removesuffix(".safetensors"))
+             for f in (sorted(root.rglob("*.safetensors"), key=lambda f: str(f).lower()) if root.is_dir() else [])]
+    own = [(f, x) for f, x in files if whose.search(x)]
+
+    def short(x: str) -> str:
+        top, sep, rest = x.partition("/")
+        return rest if sep and whose.search(top) else x
+    return [(f, short(x)) for f, x in own or files]
+
+
 def builds(home: Path, words: str = "") -> dict:
     """The Krea builds on this PC whose folder and name hold every word: {builds: [{path, name, gb}], there}."""
-    root, want = Path(home) / "models" / BUILDS, words.lower().split()
-    rows = []
-    for f in sorted(root.rglob("*.safetensors"), key=lambda f: str(f).lower()) if root.is_dir() else []:
-        name = f.relative_to(root).as_posix().removesuffix(".safetensors")
-        if all(w in name.lower() for w in want):
-            rows.append({"path": _named(root.parent, f), "name": name, "gb": round(f.stat().st_size / 1e9, 1)})
-    return {"builds": rows, "there": root.is_dir()}
+    roots, want = [r for x in BUILD_FOLDERS if (r := Path(home) / "models" / x).is_dir()], words.lower().split()
+    rows = [{"path": _named(root, f), "name": name, "gb": round(f.stat().st_size / 1e9, 1)}
+            for root in roots for f, name in _family(root, KREA) if all(w in name.lower() for w in want)]
+    return {"builds": rows, "there": bool(roots)}
 
 
-LORAS = "loras/krea2"  # the Krea LoRAs, one folder per function, under models
-H3_LORAS = "loras/h3"
-STYLE = "style"  # the function whose LoRAs start on
+STYLE = "style"  # a folder of LoRAs with this name holds looks: those start on
 _tables: dict[str, tuple] = {}
 
 
 def _table(f: Path, read) -> dict:
-    """A table of the workspace, read again only when its file changed; {} when it does not read."""
+    """A table kept beside the LoRAs, read again only when its file changed; {} when it does not read."""
     try:
         mark = f.stat().st_mtime_ns
         if _tables.get(str(f), (None,))[0] != mark:
@@ -302,7 +332,7 @@ def _words_in(note: str) -> tuple[str, bool]:
 
 
 def trigger_of(home: Path, path: str) -> tuple[str, str]:
-    """(a LoRA's trigger words, the note that is unclear). The workspace's index row decides; where it has none, or sends the
+    """(a LoRA's trigger words, the note that is unclear). A row of LORA_INDEX.md beside the LoRAs decides, for whoever keeps one; without, or where it sends the
     reader to the text file beside the LoRA, that file's first line does. Notes that are not clear give no words: a remark
     put in a prompt changes the picture, a missing word is seen on the row."""
     rel, folder = path.replace("\\", "/"), Path(home) / "models/loras"
@@ -317,25 +347,24 @@ def trigger_of(home: Path, path: str) -> tuple[str, str]:
     return words, "" if clear else note[:TRIGGER_MAX]
 
 
-def find_loras(home: Path, words: str = "", limit: int = FOUND_MAX, under: str = LORAS) -> dict:
-    """The Krea LoRAs (or another model's, `under` models) on this PC whose folder and name hold every word, each as the row a look would take: {loras: [{path,
-    name, folder, strength, on, trigger, unclear, about}], more, there}. The strength is the workspace profile's, else 1; a style
+def find_loras(home: Path, words: str = "", limit: int = FOUND_MAX, whose: re.Pattern = KREA) -> dict:
+    """The Krea LoRAs (or another model's, `whose` name) on this PC whose folder and name hold every word, each as the row a look would take: {loras: [{path,
+    name, folder, strength, on, trigger, unclear, about}], more, there}. The strength is the one lora_profiles.json keeps, for whoever has that file, else 1; a style
     LoRA starts on, the others off."""
-    root, want = Path(home) / "models" / under, words.lower().split()
+    root, want = Path(home) / "models/loras", words.lower().split()
     known, rows = _table(Path(home) / "user/default/lora_profiles.json", _profiles), []
-    for f in sorted(root.rglob("*.safetensors"), key=lambda f: str(f).lower()) if root.is_dir() else []:
-        rel = f.relative_to(root).as_posix().removesuffix(".safetensors")
+    for f, rel in _family(root, whose):
         if not all(w in rel.lower() for w in want):
             continue
         if len(rows) == limit:
             return {"loras": rows, "more": True, "there": True}
-        path = _named(root.parent, f)
+        path = _named(root, f)
         p = known.get(path.replace("\\", "/")) or {}
         strength = p.get("default")
         trigger, unclear = trigger_of(home, path)
         plain = isinstance(strength, (int, float)) and not isinstance(strength, bool) and -100 <= strength <= 100
         rows.append({"path": path, "name": f.stem, "folder": rel.rpartition("/")[0], "strength": strength if plain else 1,
-                     "on": rel.split("/")[0].lower() == STYLE, "trigger": trigger, "unclear": unclear,
+                     "on": STYLE in rel.lower().split("/")[:-1], "trigger": trigger, "unclear": unclear,
                      "about": p["summary"] if isinstance(p.get("summary"), str) else ""})
     return {"loras": rows, "more": False, "there": root.is_dir()}
 

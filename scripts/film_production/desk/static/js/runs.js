@@ -162,7 +162,6 @@ function quoteView(kind, q) {
         ["On", `this PC's ComfyUI${q.target ? ` (target ${q.target})` : ""}`],
         ["Cost", "no charge: it runs on this PC's GPU"],
         timeRow(q.time),
-        q.minutes ? ["The runner's own figure", String(q.minutes).replace(/^GPU budget:\s*/, "")] : null,
         ...tail,
       ]),
       toolLines([...detail, ...arr(q.lines).map(String)]),

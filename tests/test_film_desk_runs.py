@@ -1199,12 +1199,12 @@ def test_a_providers_reply_is_told_as_what_is_known(line, said):
 
 
 # =========================================================================== the local H3 render and the Gemini review
-# The real h3_run.py and review_run.py run as the desk runs them, against stand-ins only: the h3_studio and long-take
-# runner stand-ins of tests/test_h3_run.py, a stand-in ComfyUI on an ephemeral port, and the agy, ffprobe, ffmpeg and
+# The real h3_run.py and review_run.py run as the desk runs them, against stand-ins only: the stand-in renderer of
+# tests/test_h3_run.py, a stand-in ComfyUI on an ephemeral port, and the agy, ffprobe, ffmpeg and
 # fp stand-ins of tests/test_review_run.py. No GPU, no port 8000, nothing sent anywhere.
 sys.path.insert(0, str(REPO / "tests"))
 import test_targets as tt  # noqa: E402
-from test_h3_run import STUB as H3_STUB, STUB_LT, Comfy  # noqa: E402
+from test_h3_run import STUB as H3_STUB, Comfy  # noqa: E402
 from test_review_run import AGY, FFMPEG, FFPROBE, FP as FP_STUB, build as review_build  # noqa: E402
 
 SLOW = "import os as _o, time as _t\n_t.sleep(float(_o.environ.get('STUB_SLEEP', '0')))\n"
@@ -1224,16 +1224,13 @@ def lw(tmp_path, monkeypatch):
     """Two h3 projects (job j1 single, c1 a chain) and a manager wired to the stand-ins by its own options."""
     projects = tmp_path / "projects"
     alpha, beta = h3_project(projects, "alpha"), h3_project(projects, "beta")
-    stub = touch(tmp_path / "stub_h3_studio.py", SLOW + H3_STUB)
-    lt = touch(tmp_path / "stub_run_longtake.py", STUB_LT)
+    stub = touch(tmp_path / "stub_h3_render.py", SLOW + H3_STUB)
     marker = tmp_path / "marker.txt"
     comfy = Comfy()
     monkeypatch.setenv("STUB_MARKER", str(marker))
-    monkeypatch.setenv("LT_OUT", str(tmp_path / "output"))
-    for k in ("FILM_DESK_PANEL", "STUB_FAIL", "STUB_NO_FILE", "STUB_SLEEP", "LT_MODE", "FILM_H3_STUDIO",
-              "FILM_LONGTAKE", "COMFY_URL"):
+    for k in ("FILM_DESK_PANEL", "STUB_FAIL", "STUB_NO_FILE", "STUB_SLEEP", "FILM_H3_RENDER", "COMFY_URL"):
         monkeypatch.delenv(k, raising=False)
-    opts = dict(h3_studio=str(stub), longtake=str(lt), comfy=comfy.url)
+    opts = dict(h3_render=str(stub), comfy=comfy.url)
     mgr = runs.RunManager(projects, [sys.executable, str(FAKE)], TOOLS, **opts)
     d = SimpleNamespace(projects=projects, alpha=alpha, beta=beta, comfy=comfy, mgr=mgr, opts=opts, stub=stub,
                         calls=lambda: marker.read_text(encoding="utf-8").splitlines() if marker.exists() else [])
@@ -1267,14 +1264,10 @@ def test_local_prepare_quotes_the_dry_run_and_starts_nothing(lw):
     assert not (lw.alpha / "takes" / "runs" / "going.json").exists()
 
 
-def test_a_chain_quote_carries_the_runners_gpu_budget_and_its_check_only_when_asked(lw):
+def test_a_long_take_is_quoted_in_parts(lw):
     q = lw.mgr.local_prepare("alpha", "c1")
-    assert q["mode"] == "chain" and q["minutes"] == "GPU budget: this job ~9.0 min (stopped at 21 min)"
-    assert lw.calls() == []
-    lw.mgr.local_prepare("alpha", "c1", runner_check=True)
-    assert lw.calls() == [f"longtake {lw.alpha / 'jobs/c1/longtake_spec.generated.json'} --dry-run"]
-    lw.mgr.local_prepare("alpha", "j1", runner_check=True)  # a single job: the runner check does not apply
-    assert len(lw.calls()) == 1
+    assert q["mode"] == "chain" and q["problems"] == [] and lw.calls() == []
+    assert any("chain of 3 segments x 209 frames" in ln for ln in q["lines"])
 
 
 def test_a_package_with_problems_is_refused_with_them(lw):
@@ -1345,7 +1338,7 @@ def test_each_end_of_a_local_render_is_one_sentence(lw, monkeypatch):
     q = lw.mgr.local_prepare("alpha", "j1")
     lw.mgr.local_start("alpha", q["quote"], "j1")
     run = tool_done(lw.mgr, "alpha", "local")
-    assert (run["state"], run["exit"]) == ("failed", 4) and run["said"].startswith("failed: h3_studio exited 2")
+    assert (run["state"], run["exit"]) == ("failed", 4) and run["said"].startswith("failed: ComfyUI is busy, so nothing was queued; log")
     assert h3_takes(lw.alpha) == []
 
 
@@ -1453,8 +1446,7 @@ def test_neither_start_from_a_claude_panel(lw, monkeypatch):
 def test_health_says_live_test_or_none(lw, tmp_path):
     assert lw.mgr.local_kind() == "test"
     assert runs.RunManager(lw.projects, None, TOOLS).local_kind() == "live"  # the tools' defaults: the real ComfyUI
-    real = fp.comfy_home() / "scripts" / "h3_studio.py"  # the ComfyUI workspace's own, when this machine has one
-    assert runs.RunManager(lw.projects, None, TOOLS, **{**lw.opts, "h3_studio": str(real)}).local_kind() == "live"
+    assert runs.RunManager(lw.projects, None, TOOLS, comfy=lw.comfy.url).local_kind() == "live"  # barsheet's own renderer
     assert runs.RunManager(lw.projects, None, TOOLS, **{**lw.opts, "comfy": "http://127.0.0.1:8000"}).local_kind() == "live"
     stub = touch(tmp_path / "agy_stub.py", AGY)
     health = runs.RunManager(lw.projects, None, TOOLS, reviewer_tool=str(stub)).health()

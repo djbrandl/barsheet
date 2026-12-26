@@ -19,11 +19,11 @@ The v3 core below, plus the v4 fields, plus the v5 fields after them.
 ```json
 {
   "schema": "film_production/v5",
-  "project": "dnd_mv_dragon_waltz", "title": "Dragon Waltz", "created": "...", "updated": "...",
+  "project": "night_ball", "title": "The Night Ball", "created": "...", "updated": "...",
   "format": {"aspect": "16:9", "fps": 24, "target_length_s": 40, "bpm": 180, "meter": "3/4", "bar_s": 1.0},
   "route": {"video": "seedance-2.5", "platform": "fal", "stills": "krea2", "previs": "blender-clay"},
-  "bible": {"story": "story.md", "canon": "projects/dnd_campaign/campaign_story.md", "style_recipe": "...",
-            "lessons": ["pipelines/film/references/lessons.md"], "cast": {"Bronson": {"sheet": "...", "voice": "...", "height": "6'8\"",
+  "bible": {"story": "story.md", "canon": "canon.md", "style_recipe": "...",
+            "lessons": ["pipelines/film/references/lessons.md"], "cast": {"Ada": {"sheet": "...", "voice": "...", "height": "6'8\"",
             "colour": "red", "lora": "..."}}, "locations": {"gold ballroom": {"plate": "refs/720p/dance hall gold.png"}}},
   "scenes": [
     {"id": "s01", "name": "...", "order": 1, "purpose": "This scene exists so that ...", "track": "full",
@@ -205,4 +205,4 @@ never change.
 - **v2 -> v3**: an empty `stills` slot on every scene; the derived `status` of a scene approved through blockout now
   stops at `plan` until its stills are approved.
 - **v1 -> v2**: the scene artifact `boards` becomes `legacy_boards` (dropped when empty); empty `beats` and `blockout`
-  slots and `track: null` on every scene. Dragon Waltz was migrated on 2026-11-01 (backup outside `projects/`).
+  slots and `track: null` on every scene.

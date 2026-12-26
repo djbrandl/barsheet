@@ -1,7 +1,7 @@
 """Tests for scripts/film_production/h3_run.py: the local H3 executor.
 
-A stand-in h3_studio script (written into the temp folder) and a stand-in ComfyUI HTTP server on an ephemeral port.
-The real h3_studio is never run, port 8000 is never touched, nothing is sent anywhere.
+A stand-in renderer (written into the temp folder) and a stand-in ComfyUI HTTP server on an ephemeral port.
+The real renderer is never run, port 8000 is never touched, nothing is sent anywhere.
 """
 from __future__ import annotations
 
@@ -20,15 +20,16 @@ sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
 from film_production import fp, h3_run, targets  # noqa: E402
+from standin_h3 import offers  # noqa: E402
 from test_targets import add_chain, add_job, build, load, save, touch  # noqa: E402
 
 STUB = '''import os, sys
 args = sys.argv[1:]
 with open(os.environ["STUB_MARKER"], "a", encoding="utf-8") as fh:
     fh.write(" ".join(args) + " | COMFY_URL=" + os.environ.get("COMFY_URL", "") + "\\n")
-print("grade lock: on")
 if os.environ.get("STUB_FAIL"):
-    print("ComfyUI said no")
+    print("ComfyUI's own words: OutOfMemoryError at C:/x")
+    print("no take: ComfyUI is busy, so nothing was queued")
     sys.exit(2)
 out = args[args.index("--out") + 1]
 if not os.environ.get("STUB_NO_FILE"):
@@ -44,6 +45,7 @@ class Comfy:
     def __init__(self):
         self.running, self.pending, self.other = [], [], []
         self.history = {}
+        self.offers = None
         self.stops = None  # a list: a job may be taken out, and what was asked is kept here
         owner = self
 
@@ -53,6 +55,13 @@ class Comfy:
                     body = json.dumps(dict(list(owner.history.items())[-1:])).encode()
                 elif self.path == "/queue":
                     body = json.dumps({"queue_running": owner.running, "queue_pending": owner.pending}).encode()
+                elif self.path.startswith("/object_info/"):  # what it has; None: it does not say
+                    kind = self.path.rsplit("/", 1)[1]
+                    if owner.offers is None:
+                        self.send_response(404)
+                        self.end_headers()
+                        return
+                    body = json.dumps({kind: owner.offers[kind]} if kind in owner.offers else {}).encode()
                 else:
                     owner.other.append(("GET", self.path))
                     self.send_response(404)
@@ -99,11 +108,11 @@ def env(tmp_path, monkeypatch):
     sc = fp.find_scene(L.data, "s01")
     _, problems = targets.write_package(L, sc, sc["jobs"][0])
     assert problems == []
-    stub = touch(tmp_path / "stub_h3_studio.py", STUB)
+    stub = touch(tmp_path / "stub_h3_render.py", STUB)
     marker = tmp_path / "marker.txt"
     comfy = Comfy()
     monkeypatch.setenv("STUB_MARKER", str(marker))
-    monkeypatch.setenv("FILM_H3_STUDIO", str(stub))
+    monkeypatch.setenv("FILM_H3_RENDER", str(stub))
     monkeypatch.setenv("COMFY_URL", comfy.url)
     for k in ("FILM_DESK_PANEL", "STUB_FAIL", "STUB_NO_FILE"):
         monkeypatch.delenv(k, raising=False)
@@ -147,6 +156,18 @@ def test_dry_run_reports_comfy_down_and_busy(env, capsys, monkeypatch):
     monkeypatch.setenv("COMFY_URL", "http://127.0.0.1:9")
     code, out = run(env, capsys=capsys)
     assert code == 0 and "comfyui: http://127.0.0.1:9 is not reachable" in out
+
+
+def test_what_comfyui_does_not_have_is_named_before_anything_starts(env, capsys):
+    env.comfy.offers = offers()
+    assert "would be refused" not in run(env, capsys=capsys)[1]
+    env.comfy.offers["LoraLoaderModelOnly"]["input"]["required"]["lora_name"] = [[]]
+    want = ("ComfyUI has no minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors. It goes into ComfyUI's models/loras and comes from "
+            "huggingface.co/Comfy-Org/MiniMax-H3.")
+    code, out = run(env, capsys=capsys)
+    assert code == 0 and want in out and "would be refused" in out
+    code, out = run(env, "--go", capsys=capsys)
+    assert code == 3 and want in out and env.calls() == []
 
 
 def test_comfy_option_overrides_the_environment(env, capsys, monkeypatch):
@@ -298,23 +319,23 @@ def test_two_runs_never_share_a_log_or_a_take(env, capsys):
 def test_go_render_failure_exits_4_and_registers_nothing(env, capsys, monkeypatch):
     monkeypatch.setenv("STUB_FAIL", "1")
     code, out = run(env, "--go", capsys=capsys)
-    assert code == h3_run.EXIT_FAILED == 4 and "failed: h3_studio exited 2" in out
-    assert takes(env) == [] and "ComfyUI said no" in logs(env)[0].read_text(encoding="utf-8")
+    assert code == h3_run.EXIT_FAILED == 4 and "failed: ComfyUI is busy, so nothing was queued; log" in out
+    assert takes(env) == [] and "OutOfMemoryError at C:/x" in logs(env)[0].read_text(encoding="utf-8")
 
 
 def job(pid: str, prefix: str, client: str = "x") -> list:
-    return [1, pid, {"9": {"class_type": "VHS_VideoCombine", "inputs": {"filename_prefix": prefix}}}, {"client_id": client}, []]
+    return [1, pid, {"9": {"class_type": "SaveVideo", "inputs": {"filename_prefix": prefix}}}, {"client_id": client}, []]
 
 
 @pytest.mark.parametrize("waits", [False, True])
 def test_a_stop_ends_the_render_and_takes_only_its_own_job_out(env, capsys, waits):
-    env.stub.write_text("import time\nprint('sent', flush=True)\ntime.sleep(60)\n", encoding="utf-8")
+    env.stub.write_text("import time\nprint('ComfyUI job: mine', flush=True)\ntime.sleep(60)\n", encoding="utf-8")
     env.comfy.stops = []
-    stop, mine, other = env.p / "stop", job("mine", "h3_studio/clip"), job("other", "barsheet/clip")
+    stop, mine, other = env.p / "stop", job("mine", "barsheet_h3/clip"), job("other", "barsheet/clip")
 
     def press():
         until = time.monotonic() + 20
-        while time.monotonic() < until and not logs(env):
+        while time.monotonic() < until and not any("ComfyUI job" in f.read_text(encoding="utf-8") for f in logs(env)):
             time.sleep(0.05)
         env.comfy.running, env.comfy.pending = ([other], [mine]) if waits else ([mine], [other])
         stop.touch()
@@ -334,211 +355,61 @@ def test_a_render_that_ended_by_itself_is_a_take_though_stop_was_pressed(env, ca
     assert code == 0 and len(takes(env)) == 1 and not (env.p / "stop").exists()
 
 
-def test_the_jobs_of_a_chain_are_known_by_who_sent_them(env):
-    env.comfy.running, env.comfy.pending = [job("a", "h3_studio/clip")], [job("b", "video/x", "longtake")]
-    c = h3_run.comfy_.Comfy(env.comfy.url)
-    assert h3_run.our_jobs(c, True) == ["b"] and h3_run.our_jobs(c, False) == ["a"]
-
-
-def test_a_job_of_the_same_tool_behind_it_stays(env):
+def test_a_job_of_the_same_name_from_the_canvas_stays(env):
+    """An earlier clip run again by hand has the renderer's own folder in it: only the id says whose a job is."""
     env.comfy.stops = []
-    env.comfy.running, env.comfy.pending = [job("mine", "h3_studio/clip")], [[2, *job("later", "h3_studio/clip")[1:]]]
-    assert h3_run.end_jobs(env.comfy.url, False) is True
-    assert env.comfy.stops == [("/interrupt", {"prompt_id": "mine"})] and [x[1] for x in env.comfy.pending] == ["later"]
+    env.comfy.running, env.comfy.pending = [job("by_hand", "barsheet_h3/part_1")], [[2, *job("mine", "barsheet_h3/part_2")[1:]]]
+    assert h3_run.end_job(env.comfy.url, "mine") is True
+    assert env.comfy.stops == [("/queue", {"delete": ["mine"]})] and [x[1] for x in env.comfy.running] == ["by_hand"]
+    assert h3_run.end_job(env.comfy.url, None) is True and len(env.comfy.stops) == 1  # it had sent nothing yet
 
 
 def test_go_without_an_output_file_is_a_failure(env, capsys, monkeypatch):
     monkeypatch.setenv("STUB_NO_FILE", "1")
     code, out = run(env, "--go", capsys=capsys)
-    assert code == 4 and "h3_studio wrote no take" in out and takes(env) == []
+    assert code == 4 and "the renderer wrote no take" in out and takes(env) == []
 
 
-# --------------------------------------------------------------------------- a chained job (stand-in long-take runner)
-STUB_LT = r'''import json, os, sys
-from pathlib import Path
-
-
-class Stop(Exception):
-    pass
-
-
-def load_spec(path):
-    spec = json.loads(Path(path).read_text(encoding="utf-8"))
-    if os.environ.get("LT_MODE") == "badspec":
-        raise Stop("spec problems:\n  scene 2: beat is empty")
-    return {"n": spec["scene_count"], "start": 1}
-
-
-def budget(pf, args):
-    return f"GPU budget: this job ~{1.2 + 2.6 * pf['n']:.1f} min (stopped at {7 * pf['n']} min)"
-
-
-def main():
-    args = sys.argv[1:]
-    with open(os.environ["STUB_MARKER"], "a", encoding="utf-8") as fh:
-        fh.write("longtake " + " ".join(args) + "\n")
-    mode = os.environ.get("LT_MODE", "ok")
-    pf = load_spec(args[0])
-    print(f"longtake_x: {pf['n']} scenes")
-    if mode == "invalid":
-        print("VALIDATION FAILED:\n  class X missing")
-        sys.exit(2)
-    print("VALIDATION PASSED: 40 nodes, 0 warnings, 0 errors")
-    print(budget(pf, None))
-    if "--dry-run" in args:
-        print("GPU gate right now: free (dry run: nothing freed, nothing queued)")
-        return
-    out = Path(os.environ["LT_OUT"])
-    out.mkdir(parents=True, exist_ok=True)
-    print("=" * 20)
-    if mode == "none":
-        print("stopped: queue became busy before /free")
-        print("HANDOVER: no take to hand over")
-        print("GPU time used: 0.0 min over 0 jobs queued")
-        sys.exit(1)
-    take = out / "run_1.mp4"
-    take.write_bytes(b"24 fps take")
-    (out / "run_1_qc.txt").write_bytes(b"qc report")
-    if mode == "no48":
-        print(f"HANDOVER: {take}  [QC FAIL (first failing scene 2)]")
-        print("  48 fps copy FAILED (cadence): none kept; the deliverable is the 24 fps take below")
-        print(f"  24 fps take: {take}")
-    else:
-        (out / "run_1_48fps.mp4").write_bytes(b"48 fps copy")
-        print(f"HANDOVER: {take}  [QC PASS]")
-        print(f"  deliverable (48 fps, RIFE 4.26 x2 of the 24 fps take below, all 48 fps proofs held): "
-              f"{out / 'run_1_48fps.mp4'}")
-        print(f"  24 fps take: {take}")
-    print(f"  QC report: {out / 'run_1_qc.txt'}")
-    print("GPU time used: 9.3 min over 1 job queued")
-
-
-if __name__ == "__main__":
-    main()
-'''
-
-
+# --------------------------------------------------------------------------- one long take
 @pytest.fixture
-def chain(tmp_path, monkeypatch):
-    p = build(tmp_path)
-    add_chain(p)
-    L = fp.Ledger(str(p)).load()
+def chain(env):
+    add_chain(env.p)
+    L = fp.Ledger(str(env.p)).load()
     sc = fp.find_scene(L.data, "s01")
-    _, problems = targets.write_package(L, sc, sc["jobs"][0])
+    _, problems = targets.write_package(L, sc, next(j for j in sc["jobs"] if j["id"] == "c1"))
     assert problems == []
-    stub = touch(tmp_path / "stub_run_longtake.py", STUB_LT)
-    marker, out = tmp_path / "marker.txt", tmp_path / "output"
-    comfy = Comfy()
-    monkeypatch.setenv("STUB_MARKER", str(marker))
-    monkeypatch.setenv("FILM_LONGTAKE", str(stub))
-    monkeypatch.setenv("COMFY_URL", comfy.url)
-    monkeypatch.setenv("LT_OUT", str(out))
-    for k in ("FILM_DESK_PANEL", "LT_MODE"):
-        monkeypatch.delenv(k, raising=False)
-    e = SimpleNamespace(p=p, jdir=p / "jobs" / "c1", stub=stub, marker=marker, out=out, comfy=comfy,
-                        calls=lambda: marker.read_text(encoding="utf-8").splitlines() if marker.exists() else [])
-    yield e
-    comfy.close()
+    env.jdir = env.p / "jobs" / "c1"
+    env.spec = env.jdir / "longtake_spec.generated.json"
+    return env
 
 
 def chain_takes(e) -> list[dict]:
-    return load(e.p)["scenes"][0]["jobs"][0]["takes"]
+    return next(j for j in load(e.p)["scenes"][0]["jobs"] if j["id"] == "c1")["takes"]
 
 
-def test_chain_dry_run_runs_the_spec_check_not_the_runner(chain, capsys):
+def test_chain_dry_run_says_what_it_makes_and_writes_nothing(chain, capsys):
     before = sorted(x.name for x in chain.jdir.iterdir())
     code, out = run(chain, capsys=capsys)
-    assert code == 0
-    spec = chain.jdir / "longtake_spec.generated.json"
-    assert f"-X utf8 {chain.stub} {spec}" in out and "--auto-reroll" not in out
-    assert "chain of 3 segments x 209 frames at 512x1024, 20 steps -> 549 frames, 22.88 s" in out
-    assert "spec check PASSED (the runner's load_spec)" in out and "GPU budget: this job ~9.0 min" in out
-    assert "runner check: not run (the runner's own dry run reads ComfyUI's /object_info" in out
+    assert code == 0 and f"{chain.stub} chain {chain.spec} --out {chain.jdir / 'take_1.mp4'}" in out
+    assert "chain of 3 segments x 209 frames at 512x1024, 20 steps -> 549 frames, 22.88 s" in out and "would be refused" not in out
     assert chain.calls() == [] and sorted(x.name for x in chain.jdir.iterdir()) == before
 
 
-def test_chain_dry_run_spec_check_failing(chain, capsys, monkeypatch):
-    monkeypatch.setenv("LT_MODE", "badspec")
-    code, out = run(chain, capsys=capsys)
-    assert code == 0 and "spec check FAILED: spec problems:   scene 2: beat is empty" in out
-
-
-def test_chain_runner_check_passing_and_failing(chain, capsys, monkeypatch):
-    code, out = run(chain, "--runner-check", capsys=capsys)
-    assert code == 0
-    assert chain.calls() == [f"longtake {chain.jdir / 'longtake_spec.generated.json'} --dry-run"]
-    assert "runner check: VALIDATION PASSED: 40 nodes, 0 warnings, 0 errors; GPU budget: this job ~9.0 min" in out
-    monkeypatch.setenv("LT_MODE", "invalid")
-    code, out = run(chain, "--runner-check", capsys=capsys)
-    assert code == 0 and "runner check: VALIDATION FAILED:" in out
-    assert chain_takes(chain) == [] and not list(chain.jdir.glob("h3_run_*.log"))
-
-
-def test_chain_runner_check_refused_in_a_panel_turn(chain, capsys, monkeypatch):
-    monkeypatch.setenv("FILM_DESK_PANEL", "")
-    code, out = run(chain, "--runner-check", capsys=capsys)
-    assert code == 3 and "long-take runner's check" in out and chain.calls() == []
-
-
-def test_chain_go_copies_the_handover_deliverable_into_the_job(chain, capsys):
+def test_chain_go_renders_and_registers_its_take(chain, capsys):
     code, out = run(chain, "--go", capsys=capsys)
     assert code == 0, out
-    assert chain.calls() == [f"longtake {chain.jdir / 'longtake_spec.generated.json'}"]  # no --dry-run, no --auto-reroll
+    assert [x.split(" | ")[0] for x in chain.calls()] == [f"chain {chain.spec} --out {chain.jdir / 'take_1.mp4'}"]
     [t] = chain_takes(chain)
-    assert t["path"] == "jobs/c1/take_1.mp4" and t["usd"] == 0
-    assert (chain.jdir / "take_1.mp4").read_bytes() == b"48 fps copy"
-    assert (chain.jdir / "take_1_24fps.mp4").read_bytes() == b"24 fps take"
-    assert (chain.jdir / "take_1_qc.txt").read_bytes() == b"qc report"
-    assert not list(chain.jdir.glob("*.tmp"))
-    note = t["notes"][-1]["text"]
-    assert f"the take take_1.mp4 is a copy of the 48 fps copy, {fp.posix(chain.out / 'run_1_48fps.mp4')}" in note
-    assert f"24 fps take take_1_24fps.mp4 (copy of {fp.posix(chain.out / 'run_1.mp4')})" in note
-    assert f"QC report take_1_qc.txt (copy of {fp.posix(chain.out / 'run_1_qc.txt')})" in note
-    assert "QC PASS" in note and "GPU time used: 9.3 min over 1 job queued" in note
-    [log] = chain.jdir.glob("h3_run_*.log")
-    text = log.read_text(encoding="utf-8")
-    assert "HANDOVER: " in text and "registered (pending)" in text
+    assert t["path"] == "jobs/c1/take_1.mp4" and t["usd"] == 0 and t["verdict"] == "pending"
 
 
-def test_chain_go_never_copies_over_an_existing_take(chain, capsys):
-    touch(chain.jdir / "take_1.mp4", b"older file")
-    assert run(chain, "--go", capsys=capsys)[0] == 0
-    assert (chain.jdir / "take_1.mp4").read_bytes() == b"older file"
-    [t] = chain_takes(chain)
-    assert t["path"] == "jobs/c1/take_2.mp4" and (chain.jdir / "take_2_qc.txt").is_file()
-
-
-def test_chain_go_without_48fps_registers_the_24fps_take(chain, capsys, monkeypatch):
-    monkeypatch.setenv("LT_MODE", "no48")
+def test_a_long_take_needs_ffmpeg_and_the_reference_model(chain, capsys, monkeypatch):
+    monkeypatch.setattr(h3_run.shutil, "which", lambda name: None)
+    chain.comfy.offers = offers()
+    chain.comfy.offers["UNETLoader"]["input"]["required"]["unet_name"] = [["minimax_h3_fl2va_pruned_int8_convrot.safetensors"]]
     code, out = run(chain, "--go", capsys=capsys)
-    assert code == 0, out
-    [t] = chain_takes(chain)
-    assert t["path"] == "jobs/c1/take_1.mp4" and (chain.jdir / "take_1.mp4").read_bytes() == b"24 fps take"
-    note = t["notes"][-1]["text"]
-    assert "a copy of the 24 fps take" in note and "24 fps take: the take itself" in note
-    assert not (chain.jdir / "take_1_24fps.mp4").exists()
-
-
-def test_chain_go_copy_failure_registers_nothing(chain, capsys, monkeypatch):
-    def broken(src, dst):
-        raise OSError("disk full")
-    monkeypatch.setattr(h3_run, "copy_beside", broken)
-    code, out = run(chain, "--go", capsys=capsys)
-    src = fp.posix(chain.out / "run_1_48fps.mp4")
-    assert code == h3_run.EXIT_UNREGISTERED == 5
-    assert f"rendered but not registered: the runner's take {src} could not be copied into the job folder" in out
-    assert chain_takes(chain) == [] and not (chain.jdir / "take_1.mp4").exists()
-    [log] = chain.jdir.glob("h3_run_*.log")
-    assert src in log.read_text(encoding="utf-8") and "disk full" not in out
-
-
-def test_chain_go_with_no_take_registers_nothing(chain, capsys, monkeypatch):
-    monkeypatch.setenv("LT_MODE", "none")
-    code, out = run(chain, "--go", capsys=capsys)
-    assert code == 4 and "the runner handed over no take" in out and chain_takes(chain) == []
-    monkeypatch.setenv("LT_MODE", "invalid")
-    code, out = run(chain, "--go", capsys=capsys)
-    assert code == 4 and "the runner printed no HANDOVER" in out and chain_takes(chain) == []
+    assert code == 3 and "joined with ffmpeg" in out and "ComfyUI has no minimax_h3_ref2va_pruned_int8_convrot.safetensors" in out
+    assert "turbo" not in out and chain.calls() == []  # a part has all its steps
 
 
 def test_chain_go_keeps_every_refusal(chain, capsys):
@@ -552,32 +423,11 @@ def test_chain_go_keeps_every_refusal(chain, capsys):
 
 
 def test_chain_go_refused_when_the_spec_file_was_edited(chain, capsys):
-    spec = chain.jdir / "longtake_spec.generated.json"
-    data = json.loads(spec.read_text(encoding="utf-8"))
+    data = json.loads(chain.spec.read_text(encoding="utf-8"))
     data["steps"] = 30
-    spec.write_text(json.dumps(data), encoding="utf-8")
+    chain.spec.write_text(json.dumps(data), encoding="utf-8")
     code, out = run(chain, "--go", capsys=capsys)
     assert code == 3 and "longtake_spec.generated.json is missing or differs from the package" in out
-
-
-def test_real_runner_refused_on_another_comfy_address(chain, capsys, monkeypatch):
-    monkeypatch.setenv("FILM_LONGTAKE", str(h3_run.real_longtake()))
-    code, out = run(chain, "--go", capsys=capsys)  # COMFY_URL is the stand-in's ephemeral port
-    assert code == 3 and "the long-take runner talks only to http://127.0.0.1:8000" in out
-
-
-def test_parse_handover_shapes():
-    assert h3_run.parse_handover(["x", "y"]) is None
-    assert h3_run.parse_handover(["HANDOVER: no take to hand over", "GPU time used: 0.0 min over 0 jobs queued"]) == \
-        {"take": False, "head": "HANDOVER: no take to hand over", "gpu": "GPU time used: 0.0 min over 0 jobs queued"}
-    ho = h3_run.parse_handover(["HANDOVER (best of 2 takes): C:/o/t.mp4  [no QC verdict]",
-                                "  no 48 fps copy: QC did not finish, and the 48 fps step runs only after it",
-                                "GPU time used: at least 4.0 min over 2 jobs queued"])
-    assert ho["deliverable"] == "C:/o/t.mp4" and ho["verdict"] == "no QC verdict" and "QC did not finish" in ho["kind"]
-    ho = h3_run.parse_handover(["HANDOVER: C:/o/t.mp4  [QC PASS]",
-                                "  24 fps take: C:/o/t_cadence_fixed.mp4 (held-frame repaired copy, all repair proofs held)",
-                                "  QC report: C:/o/t_qc.txt"])
-    assert ho["deliverable"] == "C:/o/t_cadence_fixed.mp4" and ho["qc"] == "C:/o/t_qc.txt"
 
 
 def test_abbreviated_go_is_not_go(env, capsys):

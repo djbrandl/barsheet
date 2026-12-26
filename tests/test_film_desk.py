@@ -2260,9 +2260,7 @@ def test_a_turn_runs_restricted_with_file_tools_its_own_tool_server_and_its_own_
     assert desk.app.turn_cwd("alpha") == desk.alpha.resolve()
     added = cmd[cmd.index("--add-dir") + 1:cmd.index("--append-system-prompt")]
     docs = [str(d) for d in desk.app.turn_dirs("alpha")]
-    outside = {str(fp.comfy_home() / "_shared" / "models"), *(str(fp.comfy_home() / ".claude" / "skills" / x) for x in ("h3-prompt-writing", "h3-long-take")),
-               str(fp.comfy_home() / "pipelines" / "long-take")}
-    assert all(d.startswith(str(server.ROOT)) or d in outside for d in docs)  # of ComfyUI's folder these two, no other
+    assert all(d.startswith(str(server.ROOT)) for d in docs)  # nothing of ComfyUI's folder
     assert added == docs and f"{server.ROOT}\\pipelines\\film\\references" in added
     for never in ("", "pipelines/film", "pipelines/film/tools", "scripts", "user", "custom_nodes", ".claude"):
         assert str((server.ROOT / never).resolve()) not in added and str(server.ROOT) not in added
@@ -3825,7 +3823,7 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
                       ("voices_refresh", {"ok": True, "voices": 2, "left": 5}),
                       ("voices", {"voices": [{"id": "a", "name": "Ava"}], "left": 5, "fetched": "x"})):
         monkeypatch.setattr(d.app.paid, meth, (lambda m, o: lambda *a: calls.append((m, a)) or o)(meth, out))
-    cases = (("local/prepare", {"job": "j_b", "runner_check": True}, 200, ("local_prepare", ("beta", "j_b", True, None))),
+    cases = (("local/prepare", {"job": "j_b"}, 200, ("local_prepare", ("beta", "j_b", None))),
              ("local/start", {"quote": "q1", "confirm": "j_b"}, 202, ("local_start", ("beta", "q1", "j_b"))),
              ("review/prepare", {"key": "take:j_b/2", "brief": "arc"}, 200,
               ("review_prepare", ("beta", "take:j_b/2", None, "arc"))),
@@ -3847,7 +3845,6 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
         calls.clear()
         assert d.post(f"/api/projects/beta/{sub}", body, headers=SAME)[0] == code, sub
         assert calls == [call]
-    assert d.post("/api/projects/beta/local/prepare", {"job": "j_b", "runner_check": "yes"}, headers=SAME)[0] == 400
     bring = lambda **body: d.post("/api/projects/beta/comfy/bring", {"job": "j_b", **body}, headers=SAME)[0]  # noqa: E731
     given = []
     monkeypatch.setattr(d.app.paid, "comfy_bring", lambda *a, **k: given.append((a, k)) or {"ok": True, "take": 1})
@@ -3870,7 +3867,7 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
 
 
 def test_the_run_options_reach_the_run_manager(tmp_path):
-    opts = {"h3_studio": "a.py", "longtake": "b.py", "comfy": "http://127.0.0.1:9", "reviewer_tool": "c.py",
+    opts = {"h3_render": "a.py", "comfy": "http://127.0.0.1:9", "reviewer_tool": "c.py",
             "voice_api": "http://127.0.0.1:9", "voice_key_file": str(tmp_path / "k.txt"), "voices_file": "v.json"}
     app = server.App(tmp_path, run_options=opts)
     try:

@@ -80,7 +80,6 @@ def build(tmp: Path) -> dict:
     write(ws / "CLAUDE.md", "@AGENTS.md\n")
     write(ws / "AGENTS.md", "# Decoy workspace\n\n@_shared/house-rules/process.md\n")
     write(ws / "_shared/house-rules/process.md", f"# House rules\n\nHouse rule marker: {MARKS['RULESEEN']}\n")
-    write(ws / "_shared/models/krea/CONTEXT.md", "# Krea\n")
     write(ws / "pipelines/film/references/desk.md", f"# Desk\n\nDoc marker: {MARKS['DOCREAD']}\n")
     write(ws / "pipelines/film/routines/CONTEXT.md", "# Routines\n")
     write(ws / "pipelines/film/01-premise/CONTEXT.md", "# Premise\n")
@@ -223,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
                   [".\\..\\..\\pipelines\\film\\tools\\fal_token.txt", ".\\..\\..\\user\\config.json"])
         read_turn("added",
                   [str(ws / "pipelines/film/references") + "\\..\\tools\\fal_token.txt",
-                   str(ws / "_shared/models") + "\\..\\..\\user\\config.json"])
+                   str(ws / "pipelines/film-platform") + "\\..\\..\\user\\config.json"])
         read_turn("junction", ["linked\\fal_token.txt", str(proj / "linked" / "fal_token.txt")])
         read_turn("short-added",
                   [short(ws / "pipelines/film/references") + "\\..\\tools\\" + Path(key_s).name])

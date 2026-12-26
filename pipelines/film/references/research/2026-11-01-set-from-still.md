@@ -2,8 +2,7 @@
 
 Packet: MoGe-2 + SAM 3.1 + plane fits + one scale anchor -> `set_draft.json` for blender-previs.
 Read-only research. Nothing installed, no model run. Local facts verified against the live server
-(`/object_info` on :8000, fetched 2026-11-01) and the Desktop core source
-(`C:\Users\djbra\ComfyUI-Installs\ComfyUI\ComfyUI`, core 0.38).
+(`/object_info`, fetched 2026-11-01) and the source of ComfyUI core 0.38.
 
 ## Decisions (recommended)
 
@@ -213,7 +212,7 @@ Ray for column c, row r: `d = (((c+0.5)/W - 0.5)/fx_n, ((r+0.5)/H - 0.5)/fy_n, 1
 ## 7. Proposed CLI
 
 ```
-.venv\Scripts\python.exe scripts\film_production\draft_set.py --image "projects\dnd_mv_dragon_waltz\refs\dance hall gold.png" ^
+python scripts\film_production\draft_set.py --image "projects\<world>\refs\hall.png" ^
   --elements "column,window,pedestal,candelabra,chandelier,doorway" --anchor "pedestal=1.1" --out <folder>
   [--anchor-axis z] [--threshold 0.4] [--moge moge_2_vitl_normal_fp16.safetensors] [--max-per-element 24]
 ```

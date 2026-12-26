@@ -35,7 +35,10 @@ A key is kept in a file of its own in `pipelines/film/tools/`, the other choices
 
 Everything below is optional, and **Tools and keys** says what is there and what is missing.
 
-- Pictures and takes on your own graphics card: ComfyUI. Give its folder and address under **Tools and keys**. The renders themselves run through scripts in that folder (`scripts/h3_studio.py`, `scripts/workflows/run_longtake.py`, `scripts/digital_double/common.py`) that are not part of barsheet or of ComfyUI yet; the page says which are missing. The guides an H3 prompt is written by are read from there too.
+- Pictures and takes on your own graphics card: any ComfyUI that is up to date, with no add-ons. Start it and give its address under **Tools and keys**; its folder is optional and lets the desk list your models. The page names every model file that is missing. They come from Hugging Face:
+  - H3 video, from [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3): `minimax_h3_fl2va_pruned_int8_convrot` (words, first and last picture) and `minimax_h3_ref2va_pruned_int8_convrot` (reference pictures, long takes) in `diffusion_models`; `qwen3vl_32b_minimax_h3_nvfp4_awq` in `text_encoders`; `minimax_h3_video_vae_int8_convrot` and `minimax_h3_audio_vae_fp32` in `vae`; for drafts `minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16` and `minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16` in `loras`.
+  - Krea 2 pictures, from [Comfy-Org/Krea-2](https://huggingface.co/Comfy-Org/Krea-2): `krea2_turbo_fp8_scaled` in `diffusion_models`, `qwen3vl_4b_fp8_scaled` in `text_encoders`, `qwen_image_vae` in `vae`.
+  - Only to change a finished picture with Krea: the add-on [comfyui-krea2edit](https://github.com/lbouaraba/comfyui-krea2edit) and its LoRA.
 - Paid video and pictures (fal, Replicate) and voices (ElevenLabs): a key each, added on the same page. fal and Replicate also need one Python package: `py -m pip install requests`. Without them, every run can be exported, made elsewhere and brought back as a file.
 - Reviews of pictures and video: Google's `agy` program, signed in.
 - ffmpeg, for joining and cutting; Blender, for pre-vis.

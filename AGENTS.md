@@ -30,20 +30,20 @@ One owner per layer. Where two overlap, the owner decides; never average two rul
 | Prompt for a paid Seedance take | skill **seedance-prompt-writing** | hand-off sheet, references | prompt, job inputs, price |
 | Prompt for a paid HappyWan take | skill **happywan-prompt-writing**; `pipelines/film/08-happywan/CONTEXT.md` | the job's brief | prompt |
 | Prompt for a paid MAGI-2 take | skill **magi-prompt-writing**; `pipelines/film/09-magi/CONTEXT.md` | the job's brief | prompt |
-| Prompt and package for a local take | `pipelines/film/07-h3-local/CONTEXT.md` | the same | an H3 package |
+| Prompt and package for a local take | skill **h3-prompt-writing**; `pipelines/film/07-h3-local/CONTEXT.md` | the same | an H3 package |
 | Takes: plan, price, log, review | skill **take-review** | a job, a cap | a logged take, facts for the director |
 
 Precedence when rules conflict: budget and rights, then locked assets and verbatim locks, then performance clarity, then look consistency, then novelty.
 
-## The ComfyUI workspace is an outside tool
+## ComfyUI is an outside tool
 
-Local rendering (Krea stills, H3 video), the H3 and Krea model notes and the H3 prompt and long-take skills live in the ComfyUI workspace, named by `comfy_home` in `barsheet.local.json` (example: `barsheet.example.json`). A path that starts `_shared/models/`, `_shared/environment/`, `map/`, `user/default/`, `scripts/h3_studio.py`, `scripts/workflows/` or `scripts/digital_double/` is under that folder, not this one. Read there; change nothing there from a barsheet task.
+Local rendering runs on any ComfyUI, with its own nodes: H3 video by `scripts/film_production/h3_render.py`, Krea 2 pictures by `render_recipes.py`, both through `local_comfy.py`. Its address and, optionally, its folder are set on the desk under Tools and keys (`barsheet.local.json`; example: `barsheet.example.json`). Change nothing in that folder from a barsheet task.
 
-| Ask | Read, under `comfy_home` |
+| Ask | Read |
 |---|---|
-| An H3 prompt | `.claude/skills/h3-prompt-writing/SKILL.md`, `_shared/models/h3/CONTEXT.md` |
-| A continuous H3 take longer than one job | `.claude/skills/h3-long-take/SKILL.md` |
-| A Krea still | `_shared/models/krea/CONTEXT.md` |
+| An H3 prompt | skill **h3-prompt-writing**, `pipelines/film/07-h3-local/prompt.md` |
+| One H3 take longer than a job | `pipelines/film/07-h3-local/long-take.md` |
+| A Krea picture | `pipelines/film/references/craft/krea-prompting.md` |
 
 ## Never in the repository
 

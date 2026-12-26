@@ -146,7 +146,7 @@ fp style <p> list [--film F] [--json] | add --title T [--note T] [--words T | --
     # sent or laid out, never stored in it; a video prompt carries them itself. How they are written: craft/style-words.md
 fp look <p> list [builds|loras|recipes [--words W]] [--json] | add [--title T] [--recipe <name> | --of <rNNN|LKNNN>] [settings]
     | set <LKNNN> [--title T] [settings] | use <LKNNN|none> [--film F | --for rNNN] | remove <LKNNN>
-    # a saved Krea recipe: from the guide's settings, a recipe of the ComfyUI workspace by its name, a picture made here, a look.
+    # a saved Krea recipe: from the guide's settings, a recipe kept in ComfyUI's folder by its name, a picture made here, a look.
     # settings: --build FILE (one of list builds) --loras JSON (the whole stack: [{"path", "strength", "on", "trigger"}],
     # paths as list loras gives them) --size WxH --steps N --cfg N --sampler S --scheduler S --shift N|"" --clip FILE --vae FILE --negative T.
     # use: the world's look, a film's own, a wanted picture's own; none: no look of its own

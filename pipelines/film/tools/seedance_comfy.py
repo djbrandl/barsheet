@@ -1,4 +1,6 @@
-"""Run one film Seedance job through the local 🎬 Seedance 2.5 (Replicate) node on ComfyUI (this PC, :8000).
+"""Run one film Seedance job through the local 🎬 Seedance 2.5 (Replicate) node on your ComfyUI.
+
+Optional: it needs a ComfyUI node of your own that sends Seedance jobs to Replicate; barsheet has none. fal (seedance_http.py) needs no ComfyUI.
 
     python pipelines/film/tools/seedance_comfy.py <job folder>               # dry run: checks the job, prints what would be sent and the cost
     python pipelines/film/tools/seedance_comfy.py <job folder> --go          # PAID: uploads the refs, queues the node ONCE, waits, saves take_N.mp4
@@ -33,15 +35,15 @@ for folder in (ROOT / "scripts", Path(__file__).resolve().parent):
     if str(folder) not in sys.path:
         sys.path.insert(0, str(folder))
 import seedance_http as http  # noqa: E402
-from film_production.core import base, comfy, files as files_, idents, requests_store as store, sends  # noqa: E402
+from film_production.core import base, comfy, files as files_, idents, requests_store as store, sends, settings  # noqa: E402
 
-API = os.environ.get("COMFY_URL") or "http://localhost:8000"
+API = settings.comfy_url()
 ROUTE = "replicate-seedance"
 RATE = {"480p": 0.1028, "720p": 0.2312}  # $/s with no video input (references/replicate.md, 2026-10-28)
 RATE_VIDEO = {"480p": 0.4304, "720p": 0.9676}  # $/s once any reference video is attached (node README, 2026-10-29)
 # Refs go to the top level of input/ with this prefix: Load Image lists only top-level files, so refs in a subfolder
 # fail the canvas check ("Missing Inputs") even though the server would accept them.
-PREFIX = "waltz_"
+PREFIX = "barsheet_"
 NODE = "100"  # the Seedance node's place in the graph
 KEYS = ("duration", "resolution", "aspect_ratio", "generate_audio", "seed", "model")  # job.json's, as the node takes them
 POLL_S, TIMEOUT_S = 5, 60 * 60

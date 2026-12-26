@@ -1,6 +1,6 @@
 # The live stage
 
-A pre-vis run of a real scene takes minutes (Dragon Waltz s01: 23 shots, 435 s), and every camera nudge used to be a
+A pre-vis run of a real scene takes minutes (23 shots: 435 s), and every camera nudge used to be a
 file edit plus a full run. The stage is the fast loop inside the pre-vis step: a version open in
 Blender, one shot re-directed in a tenth of a second, looked at, checked, and saved as a **layer**. The next run reads
 the layer and builds exactly what the stage showed.
@@ -97,5 +97,5 @@ and check each layered shot again before trusting it.
 
 - `python scripts\blender\tests\stage_smoke\run_smoke.py` (about 3 minutes, headless): two sets of edits on the
   previs_smoke fixture, each compared frame by frame with a run that read the saved layer.
-- On a real scene, `S._build_camera(sid, S.spec(sid))` for every shot reproduces the run's cameras (Dragon Waltz s01
-  v017: 22 cameras, worst difference 1.2e-7).
+- On a real scene, `S._build_camera(sid, S.spec(sid))` for every shot reproduces the run's cameras
+  (22 cameras, worst difference 1.2e-7).

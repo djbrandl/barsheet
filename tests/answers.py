@@ -256,7 +256,7 @@ def child_env(run: Path, home: Path, port: int) -> dict:
             "BARSHEET_COMFY_HOME": str(home / "comfy"), "FILM_PLATFORM_LEARNINGS": str(home / "platform/learnings.jsonl"),
             "FILM_FFPROBE": str(tools / "ffprobe.py"), "FILM_FFMPEG": str(tools / "none.py"), "FAL_KEY": "test",
             "STUB_MARKER": str(home / "temp/stub.txt"), "STUB_FFMPEG_MARKER": str(home / "temp/ffmpeg.txt"),
-            "LT_OUT": str(home / "lt_out"), "FAKE_RUNNER_SECONDS": "0"}
+            "FAKE_RUNNER_SECONDS": "0"}
 
 
 FFPROBE = r'''import json, struct, sys

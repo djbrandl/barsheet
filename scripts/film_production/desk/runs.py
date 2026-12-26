@@ -93,8 +93,8 @@ IN_PANEL = "a paid take cannot be started from a conversation: the director star
 REVIEW_MARKER, REVIEW_LOCK = "review.json", "review.lock"
 LOCAL_QUOTE_S = 600  # contract 9.5: a local render's quote lives 10 minutes
 REVIEW_QUOTE_S = 600
-# A pid-less marker (the pid write failed after the start) stays busy while its log was written this recently: a chain
-# on the long-take runner can go for hours; a review is the tool's 600 s plus a proxy's 900 s and the registration.
+# A pid-less marker (the pid write failed after the start) stays busy while its log was written this recently: a long
+# take can go for hours; a review is the tool's 600 s plus a proxy's 900 s and the registration.
 LOCAL_MAX_S, REVIEW_MAX_S = 6 * 3600, 3600
 KEY_RE = re.compile(r"(take|rung|shot|library|cast|location|film):[^\x00-\x1f\x7f]{1,150}")  # review_run resolves it
 FILE_LINE = re.compile(r"^  (.+) \((\d+(?:\.\d+)?) MB\) as (.+?), (.+)$")  # review_run's "would send:" lines
@@ -740,15 +740,15 @@ def read_kept(pdir: Path, job: str, file_n: int, request_id: str | None) -> dict
 
 class RunManager:
     def __init__(self, projects_root: Path, runner_cmd: list[str] | None, tools_dir: Path, python: str = sys.executable,
-                 lock_for=None, quote_ttl_s: int = 300, h3_studio: str | None = None, longtake: str | None = None,
+                 lock_for=None, quote_ttl_s: int = 300, h3_render: str | None = None,
                  comfy: str | None = None, comfy_output: str | None = None, reviewer_tool: str | None = None, voice_api: str | None = None,
                  voice_key_file: str | None = None, voices_file: str | None = None,
                  picture_runner: str | None = None):
         self.root = Path(projects_root).resolve()
         # Passed through to h3_run.py / review_run.py / voice_run.py when given; otherwise their own defaults and env.
-        self.h3_studio, self.longtake, self.comfy, self.reviewer_tool = h3_studio, longtake, comfy, reviewer_tool
+        self.h3_render, self.comfy, self.reviewer_tool = h3_render, comfy, reviewer_tool
         self.picture_runner = picture_runner  # a stand-in for picture_send.py, which sends a wanted picture to a provider
-        self.comfy_output = comfy_output  # where ComfyUI saves; None: its folder in the workspace (comfy_hand.py)
+        self.comfy_output = comfy_output  # where ComfyUI saves; None: the output of its own folder (comfy_hand.py)
         self.voice_api, self.voice_key_file, self.voices_file = voice_api, voice_key_file, voices_file
         self._local_quotes: dict[str, dict] = {}
         self._review_quotes: dict[str, dict] = {}
@@ -889,18 +889,16 @@ class RunManager:
         return "live"
 
     def local_kind(self) -> str:
-        """test only when h3_studio and the long-take runner are both given and neither is the workspace's real one,
-        and the ComfyUI address is given and not port 8000; anything else may render on the real ComfyUI: live."""
-        real = [fp.comfy_home() / "scripts" / "h3_studio.py", fp.comfy_home() / "scripts" / "workflows" / "run_longtake.py"]
-        if not (self.h3_studio and self.longtake and self.comfy):
+        """test only when a renderer is given that is not the platform's own, and the ComfyUI address is given and not port 8000;
+        anything else may render on the real ComfyUI: live."""
+        if not (self.h3_render and self.comfy):
             return "live"
-        for given, actual in zip((self.h3_studio, self.longtake), real):
-            p = Path(given) if Path(given).is_absolute() else ROOT / given
-            try:
-                if not p.is_file() or os.path.samefile(p, actual):
-                    return "live"
-            except OSError:
-                pass
+        p = Path(self.h3_render) if Path(self.h3_render).is_absolute() else ROOT / self.h3_render
+        try:
+            if not p.is_file() or os.path.samefile(p, ROOT / "scripts/film_production/h3_render.py"):
+                return "live"
+        except OSError:
+            pass
         return self.still_kind()
 
     def still_kind(self) -> str:
@@ -965,9 +963,9 @@ class RunManager:
             log.exception("closing the request of %s %s take %s failed", project, job, take)
             raise RunError(500, "that could not be saved")
 
-    def local_prepare(self, project: str, job, runner_check=False, mark=None) -> dict:
+    def local_prepare(self, project: str, job, mark=None) -> dict:
         try:
-            return self._local_prepare(project, job, runner_check, mark)
+            return self._local_prepare(project, job, mark)
         except RunError:
             raise
         except Exception:
@@ -2324,8 +2322,7 @@ class RunManager:
             del store[key]
 
     def _local_args(self) -> list[str]:
-        return [f"{flag}={v}" for flag, v in (("--h3-studio", self.h3_studio), ("--longtake", self.longtake),
-                                              ("--comfy", self.comfy)) if v]
+        return [f"{flag}={v}" for flag, v in (("--h3-render", self.h3_render), ("--comfy", self.comfy)) if v]
 
     def _local_dir(self, pdir: Path, job, L: fp.Ledger | None = None) -> Path:
         if not isinstance(job, str) or not NAME_RE.fullmatch(job):
@@ -2367,7 +2364,7 @@ class RunManager:
             return "none"
         return digest({k: pkg.get(k) for k in ("target", "duration_s", "h3", "continuity")}) if isinstance(pkg, dict) else "none"
 
-    def _local_prepare(self, project: str, job, runner_check, mark) -> dict:
+    def _local_prepare(self, project: str, job, mark) -> dict:
         pdir = self._gate_tool(project, LOCAL_IN_PANEL)
         with self._op:
             with self._guard:
@@ -2383,9 +2380,7 @@ class RunManager:
             raise RunError(409, g["gate"]["line"])
         rev, pkg_sha = sha1(pdir / fp.LEDGER), sha1(jdir / "package.json")
         facts = self._package_facts(jdir)
-        check = runner_check is True and facts["chain"]  # the runner's own check reads ComfyUI and the GPU: asked only
-        args = [str(jdir), *self._local_args(), *(["--runner-check"] if check else [])]
-        code, text = self._dry("h3_run.py", args)
+        code, text = self._dry("h3_run.py", [str(jdir), *self._local_args()])
         clean = Cleaner(pdir).text(text)
         if code != 0:
             raise RunError(409, self._refusal(clean))
@@ -2396,9 +2391,6 @@ class RunManager:
         out = {"job": job, "target": facts["target"], "grade": facts["grade"], "mode": facts["mode"], "lines": clean,
                "problems": canvas["lines"], **writes_fields(pdir, text, "take"), "sends": g["sends"], "gate_line": g["gate"]["line"],
                "notices": g["notices"], "time": self.time_said("local", facts["size"], self.local_kind())}
-        if facts["chain"]:
-            out["minutes"] = next((hit.group(0).strip() for x in clean if (hit := re.search(r"GPU budget[^;]*", x))),
-                                  None)
         s = g["sends"] or {"prompt": None, "files": []}
         pr = s["prompt"] or {}
         called = fp.named_in(pdir, fp.files_.named(pdir, pr["path"]).file) if pr.get("path") and pr.get("exists") else {}
@@ -2595,7 +2587,7 @@ class RunManager:
         raise RunError(409, sentence(" ".join(Cleaner(pdir).text(said))))
 
     def _hand_args(self) -> list[str]:
-        return [f"{flag}={v}" for flag, v in (("--h3-studio", self.h3_studio), ("--comfy", self.comfy), ("--output", self.comfy_output)) if v]
+        return [f"{flag}={v}" for flag, v in (("--comfy", self.comfy), ("--output", self.comfy_output)) if v]
 
     def comfy_export(self, project: str, job) -> dict:
         """The run's own graph and pictures put into ComfyUI: {folder, name, pictures}. Nothing is queued there."""
@@ -2611,8 +2603,7 @@ class RunManager:
     def comfy_found(self, project: str, job) -> dict:
         """The videos the run's workflow made in ComfyUI that are no takes yet: {videos: [{name, bytes, at}]}."""
         pdir = self._gate_tool(project, LOCAL_IN_PANEL)
-        rows = self._caught("ComfyUI's folder could not be read", self._by_hand, pdir, job, "found")["videos"]
-        return {"videos": [{k: x[k] for k in ("name", "bytes", "at")} for x in rows]}
+        return {"videos": self._caught("ComfyUI's videos could not be read", self._by_hand, pdir, job, "found")["videos"]}
 
     def comfy_bring(self, project: str, job, name=None, file: str | None = None, move: bool = False) -> dict:
         """A video as the run's next take: one of comfy_found by its name, or `file`; with move it leaves its place once it
@@ -2621,14 +2612,10 @@ class RunManager:
         return self._caught("the video could not be brought in", self._bring, pdir, job, name, file, move)
 
     def _bring(self, pdir: Path, job, name, file: str | None, move: bool) -> dict:
-        if file is None:
-            file = next((x["path"] for x in self._by_hand(pdir, job, "found")["videos"] if x["name"] == name), None)
-            if file is None:
-                raise RunError(409, "That video is not there any more, or is a take already.")
         with self._op, self._lock_for(pdir.name):  # no render of this run starts meanwhile
             if any(p.name == pdir.name and m.get("job") == job for p, m in self._present()):  # it has the next take's number
                 raise RunError(409, "A render of this run is going. Bring the video in when it has ended.")
-            return {"ok": True, **self._by_hand(pdir, job, "bring", file, *(["--move"] if move else []))}
+            return {"ok": True, **self._by_hand(pdir, job, "bring", file or f"--made={name}", *(["--move"] if move else []))}
 
     def own_bring(self, project: str, job, file: str, usd: float | None = None, move: bool = False) -> dict:
         """The director's own video as the next take of a run of any model; usd: what they say it cost. -> {take}."""

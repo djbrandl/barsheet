@@ -20,7 +20,7 @@
 - **In:** the prompt in use, the price, the director's go-word for this run.
 - **Work (main session or a Sonnet packet, on the go-word only):** the route's runner. fal:
   `python pipelines/film/tools/seedance_http.py projects/<p>/jobs/<jid>` (dry run) then `... --go`; a lost poll resumes with
-  `--resume <request id>` at no new charge. Replicate through the ComfyUI node:
+  `--resume <request id>` at no new charge. Replicate, optional, through a ComfyUI node of your own:
   `python pipelines/film/tools/seedance_comfy.py projects/<p>/jobs/<jid> [--go]`; `--resume <ComfyUI's id>` fetches its video again
   while ComfyUI runs. By hand both refuse `--go` when the lint fails
   unless `--lint-override "<reason>"` (director's word only; the desk's Start carries it). A ledger job is refused when it
