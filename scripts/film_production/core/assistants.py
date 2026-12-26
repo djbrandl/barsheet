@@ -8,14 +8,12 @@ A key is never in there: it is in a file of its own (Assistant.key_file) or in t
 the same way ("opus", "openai:gpt-..."); one that is not set up on the PC the world is opened on is answered by that PC's own."""
 from __future__ import annotations
 
-import json
 import os
 import re
 import urllib.parse
 from dataclasses import dataclass
-from pathlib import Path
 
-from . import files
+from . import settings
 from .assistant import PROGRAM, SERVICE, Assistant, address, this_pc
 
 CLAUDE, GEMINI = "claude", "gemini"  # the two that are a program of their maker
@@ -43,7 +41,6 @@ ASSISTANTS: dict[str, Assistant] = {a.id: a for a in (
 )}
 CLAUDE_MODELS = ("fable", "opus", "sonnet", "haiku")  # Claude Code's own names for its newest of each kind
 MODEL_NAME = re.compile(r"[A-Za-z0-9][\w./:@+ -]{0,158}")
-LOCAL = Path(__file__).resolve().parents[3] / "barsheet.local.json"
 CONTEXTS = (4096, 2_000_000)
 FIELDS = ("model", "url", "context", "name")  # what the setting of a service can hold; Gemini's own program: a model
 
@@ -90,22 +87,9 @@ def is_one(who) -> bool:
 
 
 # --------------------------------------------------------------------------- this PC's settings
-def local_file() -> Path:
-    return Path(os.environ.get("BARSHEET_LOCAL") or LOCAL)
-
-
-def local() -> dict:
-    """barsheet.local.json, {} when it is not there or does not read."""
-    try:
-        got = json.loads(local_file().read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return {}
-    return got if isinstance(got, dict) else {}
-
-
 def setting(who: str) -> dict:
     """What this PC's setting holds for one assistant: only what is of its kind."""
-    all_ = local().get("assistants")
+    all_ = settings.local().get("assistants")
     got = all_.get(who) if isinstance(all_, dict) else None
     got = got if isinstance(got, dict) else {}
     out = {k: got[k].strip() for k in ("model", "url", "name") if isinstance(got.get(k), str) and got[k].strip()}
@@ -166,26 +150,7 @@ def missing(a: Assistant, model: str = "") -> str | None:
 
 def default() -> Choice | None:
     """The one this PC's setting names, None when it names none."""
-    return named(local().get("assistant"))
-
-
-def _write(change) -> None:
-    """change(settings) in the file, with whatever else it holds kept. A file that does not read is not written over."""
-    f = local_file()
-    while True:
-        try:
-            was = f.read_bytes()
-        except FileNotFoundError:
-            was = None
-        try:
-            now = json.loads(was.decode("utf-8-sig")) if was else {}
-        except ValueError:
-            now = None
-        if not isinstance(now, dict):
-            raise ValueError(f"{f.name} does not read as settings, so nothing was written to it.")
-        change(now)
-        if files.swap_in(f, files.as_json(now) + os.linesep.encode(), was):
-            return
+    return named(settings.local().get("assistant"))
 
 
 def set_default(words: str) -> None:
@@ -197,7 +162,7 @@ def set_default(words: str) -> None:
         now.pop("assistant", None)
         if words:
             now["assistant"] = words
-    _write(change)
+    settings.change(change)
 
 
 def set_up(who: str, given: dict) -> None:
@@ -228,22 +193,14 @@ def set_up(who: str, given: dict) -> None:
         if all_:
             now["assistants"] = all_
     was = url_of(a)
-    _write(change)
+    settings.change(change)
     if urllib.parse.urlsplit(url_of(a)).netloc != urllib.parse.urlsplit(was).netloc and a.key_file.is_file():
         set_key(who, "")  # it was given for the address before
 
 
 def set_key(who: str, key: str) -> None:
     """A service's key in its own file, which git ignores; "" removes it. What was there is not read."""
-    from . import sends  # its rule of what can be a key
     a = ASSISTANTS.get(who)
     if a is None or a.how != SERVICE:
         raise ValueError("That assistant takes no key.")
-    key = key.strip()
-    if key and not (sends.can_be_a_key(key) and 8 <= len(key) <= 500):
-        raise ValueError("That is no key: a key is one long word with no space in it.")
-    if key:
-        a.key_file.parent.mkdir(parents=True, exist_ok=True)
-        files.swap_in(a.key_file, key.encode("ascii"))
-    else:
-        a.key_file.unlink(missing_ok=True)
+    settings.save_key(a.key_file, key)

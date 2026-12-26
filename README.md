@@ -35,8 +35,8 @@ A key is kept in a file of its own in `pipelines/film/tools/`, the other choices
 
 Everything below is optional, and **Tools and keys** says what is there and what is missing.
 
-- Pictures and takes on your own graphics card: a ComfyUI workspace. Copy `barsheet.example.json` to `barsheet.local.json` and set `comfy_home`.
-- Paid video and pictures (fal, Replicate) and voices (ElevenLabs): a key each. Without them, every run can be exported, made elsewhere and brought back as a file.
+- Pictures and takes on your own graphics card: ComfyUI. Give its folder and address under **Tools and keys**. The renders themselves run through scripts in that folder (`scripts/h3_studio.py`, `scripts/workflows/run_longtake.py`, `scripts/digital_double/common.py`) that are not part of barsheet or of ComfyUI yet; the page says which are missing. The guides an H3 prompt is written by are read from there too.
+- Paid video and pictures (fal, Replicate) and voices (ElevenLabs): a key each, added on the same page. fal and Replicate also need one Python package: `py -m pip install requests`. Without them, every run can be exported, made elsewhere and brought back as a file.
 - Reviews of pictures and video: Google's `agy` program, signed in.
 - ffmpeg, for joining and cutting; Blender, for pre-vis.
 

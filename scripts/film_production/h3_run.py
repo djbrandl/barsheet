@@ -44,12 +44,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, h3_sounds, targets  # noqa: E402
-from film_production.core import base, comfy as comfy_, cut, files, requests_store  # noqa: E402
+from film_production.core import base, comfy as comfy_, cut, files, requests_store, settings  # noqa: E402
 
 ROUTE = "h3-local"
-DEFAULT_COMFY = "http://localhost:8000"
 RUNNER_ADDRESSES = ("http://127.0.0.1:8000", "http://localhost:8000")  # run_longtake.py S is fixed at 127.0.0.1:8000
-REAL_LONGTAKE = fp.COMFY_HOME / targets.LT_RUNNER
 PANEL_REFUSAL = "refused: a local render cannot be started from a conversation on the desk. The director starts it."
 CHECK_REFUSAL = ("refused: the long-take runner's check reads ComfyUI and the GPU and cannot be started from the Film "
                  "Desk's Claude panel. The director starts it.")
@@ -59,6 +57,10 @@ EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_UNREGISTERED, 
 STOP_LOOK_S = 0.5  # how often the stop file is looked for
 STOP_WAIT_S = 60  # how long a stopped job may take to leave ComfyUI: it ends at its next step
 SETTLE_S = 3  # how long a job may take to show in the queue when its renderer ended right as it sent it
+
+
+def real_longtake() -> Path:
+    return fp.comfy_home() / targets.LT_RUNNER
 
 
 def comfy_state(url: str) -> dict:
@@ -248,9 +250,9 @@ def run(argv=None) -> int:
                     help="a chained job's dry run also runs the long-take runner's own --dry-run (reads ComfyUI and "
                          "the GPU, copies the panels into ComfyUI's input/)")
     ap.add_argument("--stop-file", type=Path, help="end the render, and its job in ComfyUI, when this file appears")
-    ap.add_argument("--h3-studio", default=os.environ.get("FILM_H3_STUDIO") or str(fp.COMFY_HOME / targets.H3_STUDIO))
-    ap.add_argument("--longtake", default=os.environ.get("FILM_LONGTAKE") or str(REAL_LONGTAKE))
-    ap.add_argument("--comfy", default=os.environ.get("COMFY_URL") or DEFAULT_COMFY)
+    ap.add_argument("--h3-studio", default=os.environ.get("FILM_H3_STUDIO") or str(fp.comfy_home() / targets.H3_STUDIO))
+    ap.add_argument("--longtake", default=os.environ.get("FILM_LONGTAKE") or str(real_longtake()))
+    ap.add_argument("--comfy", default=settings.comfy_url())
     a = ap.parse_args(argv)
     if "FILM_DESK_PANEL" in os.environ and (a.go or a.runner_check):  # set at all, even to nothing; before the job
         print(PANEL_REFUSAL if a.go else CHECK_REFUSAL)
@@ -314,7 +316,7 @@ def run(argv=None) -> int:
         if on_disk != (pkg.get("continuity") or {}).get("spec"):
             blockers.append(f"the long-take spec {targets.LT_SPEC} is missing or differs from the package: "
                             f"fp package <p> {job_dir.name} --write")
-        if (os.path.normcase(str(longtake.resolve())) == os.path.normcase(str(REAL_LONGTAKE.resolve()))
+        if (os.path.normcase(str(longtake.resolve())) == os.path.normcase(str(real_longtake().resolve()))
                 and a.comfy.rstrip("/") not in RUNNER_ADDRESSES):
             blockers.append(f"the long-take runner talks only to http://127.0.0.1:8000, not {a.comfy}")
         cont = pkg["continuity"]

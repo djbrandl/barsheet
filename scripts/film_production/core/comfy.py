@@ -29,17 +29,22 @@ class _Stays(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def own_address(url: str) -> str:
+    """The address of a ComfyUI on this PC as it is used, or UserError."""
+    try:
+        at = urllib.parse.urlsplit(url.strip())
+        here = at.scheme == "http" and (at.hostname or "").lower() in sends.LOOPBACK_HOSTS and at.path in ("", "/") \
+            and not (at.username or at.password or at.query or at.fragment) and at.port != 0
+    except ValueError:
+        here = False
+    if not here:
+        raise base.UserError("the address of ComfyUI must be one of this PC (http://localhost:8000): nothing was sent")
+    return url.strip().rstrip("/")
+
+
 class Comfy:
     def __init__(self, url: str):
-        try:
-            at = urllib.parse.urlsplit(url.strip())
-            here = at.scheme == "http" and (at.hostname or "").lower() in sends.LOOPBACK_HOSTS and at.path in ("", "/") \
-                and not (at.username or at.password or at.query or at.fragment) and at.port != 0
-        except ValueError:
-            here = False
-        if not here:
-            raise base.UserError("the address of ComfyUI must be one of this PC (http://localhost:8000): nothing was sent")
-        self.url = url.strip().rstrip("/")
+        self.url = own_address(url)
         self.net = urllib.request.build_opener(urllib.request.ProxyHandler({}), _Stays)
 
     def _ask(self, path: str, data: bytes | None = None, kind: str | None = None, wait_s: float = 60):

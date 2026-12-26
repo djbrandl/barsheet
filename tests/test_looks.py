@@ -83,7 +83,6 @@ def test_a_wanted_picture_shows_the_guides_settings_until_a_look_is_chosen(pdesk
 def home(tmp_path, monkeypatch):
     h = workspace(tmp_path / "comfy")
     monkeypatch.setenv("BARSHEET_COMFY_HOME", str(h))
-    monkeypatch.setattr(fp, "COMFY_HOME", h)
     return h
 
 

@@ -504,7 +504,7 @@ def test_chain_spec_passes_the_runners_own_load_spec(proj):
     paths, problems = wp(proj, "c1")
     spec_file = proj / "jobs/c1/longtake_spec.generated.json"
     assert problems == [] and fp.posix(spec_file) in paths
-    runner = fp.COMFY_HOME / targets.LT_RUNNER  # the ComfyUI workspace's runner (barsheet.local.json: comfy_home)
+    runner = fp.comfy_home() / targets.LT_RUNNER  # the ComfyUI workspace's runner (barsheet.local.json: comfy_home)
     if not runner.is_file():
         pytest.skip("no ComfyUI workspace on this machine: the long-take runner is not here to read the spec")
     sys.path.insert(0, str(runner.parent))

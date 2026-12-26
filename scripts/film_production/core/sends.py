@@ -218,6 +218,7 @@ class Provider:
     can_poll: Callable  # (record) -> whether it says where to ask
     rec_for_id: Callable  # (request id, app) -> a record, for one that was lost
     address: Callable  # (path) -> what the runner prints
+    key_page: str = ""  # where a key is made
 
 
 @dataclass
@@ -696,16 +697,17 @@ PROVIDERS = {
     "fal": Provider(
         "fal", "fal", FAL_QUEUE, "FAL_KEY", KEYS / "fal_token.txt", cache_days=6, upload=fal_upload, submit=fal_submit, fetch=fal_fetch,  # its CDN keeps files at least 7 days
         can_poll=lambda rec: "status_url" in rec and "response_url" in rec,
-        rec_for_id=lambda pid, app: {"prediction_id": pid, **fal_addresses({"request_id": pid}, app)}, address=lambda path: f"{FAL_QUEUE}/{path}"),
+        rec_for_id=lambda pid, app: {"prediction_id": pid, **fal_addresses({"request_id": pid}, app)}, address=lambda path: f"{FAL_QUEUE}/{path}",
+        key_page="https://fal.ai/dashboard/keys"),
     "replicate": Provider(
         "replicate", "Replicate", RP_API, "REPLICATE_API_TOKEN", KEYS / "replicate_token.txt", cache_days=0, upload=rp_upload,  # its files are not used again across runs
         submit=lambda rq, s, key, body, job, path, app: rp_submit(rq, s, key, body, job), fetch=rp_fetch, can_poll=lambda rec: "poll_url" in rec,
         rec_for_id=lambda pid, app: {"prediction_id": pid, "poll_url": f"{RP_API}/predictions/{in_path(pid)}"},
-        address=lambda path: f"{RP_API}/models/{path}"),
+        address=lambda path: f"{RP_API}/models/{path}", key_page="https://replicate.com/account/api-tokens"),
     "wavespeed": Provider(
         "wavespeed", "WaveSpeed", WS_API, "WAVESPEED_API_KEY", KEYS / "wavespeed_token.txt", cache_days=6, upload=ws_upload,
         submit=lambda rq, s, key, body, job, path, app: ws_submit(rq, s, key, body, job), fetch=ws_fetch, can_poll=lambda rec: "prediction_id" in rec,
-        rec_for_id=lambda pid, app: {"prediction_id": pid}, address=lambda path: path),
+        rec_for_id=lambda pid, app: {"prediction_id": pid}, address=lambda path: path, key_page="https://wavespeed.ai/accesskey"),
 }
 
 # ---------------------------------------------------------------- Kling 4.0: no job is aimed at it; its runner still fetches what was made

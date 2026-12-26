@@ -891,7 +891,7 @@ class RunManager:
     def local_kind(self) -> str:
         """test only when h3_studio and the long-take runner are both given and neither is the workspace's real one,
         and the ComfyUI address is given and not port 8000; anything else may render on the real ComfyUI: live."""
-        real = [fp.COMFY_HOME / "scripts" / "h3_studio.py", fp.COMFY_HOME / "scripts" / "workflows" / "run_longtake.py"]
+        real = [fp.comfy_home() / "scripts" / "h3_studio.py", fp.comfy_home() / "scripts" / "workflows" / "run_longtake.py"]
         if not (self.h3_studio and self.longtake and self.comfy):
             return "live"
         for given, actual in zip((self.h3_studio, self.longtake), real):
@@ -1401,7 +1401,7 @@ class RunManager:
         provider = sends_.ROUTES[j["route"]].provider
         if self.runner != "live" or os.environ.get(provider.key_env, "").strip() or provider.key_file.is_file():
             return []
-        return [f"{provider.name}'s key is missing, and nothing starts without it: put it in pipelines/film/tools/{provider.key_file.name}"]
+        return [f"{provider.name}'s key is missing, and nothing starts without it: add it under Settings, Tools and keys"]
 
     @staticmethod
     def _hashes(j: dict) -> dict:

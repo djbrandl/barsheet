@@ -561,7 +561,7 @@ def test_chain_go_refused_when_the_spec_file_was_edited(chain, capsys):
 
 
 def test_real_runner_refused_on_another_comfy_address(chain, capsys, monkeypatch):
-    monkeypatch.setenv("FILM_LONGTAKE", str(h3_run.REAL_LONGTAKE))
+    monkeypatch.setenv("FILM_LONGTAKE", str(h3_run.real_longtake()))
     code, out = run(chain, "--go", capsys=capsys)  # COMFY_URL is the stand-in's ephemeral port
     assert code == 3 and "the long-take runner talks only to http://127.0.0.1:8000" in out
 

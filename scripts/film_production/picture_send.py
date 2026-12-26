@@ -55,8 +55,8 @@ def there(provider) -> bool:
 
 
 def no_key(provider) -> list[str]:
-    return [] if there(provider) else [f"{provider.name}'s key is missing, and nothing starts without it: put it in "
-                                       f"pipelines/film/tools/{provider.key_file.name}"]
+    return [] if there(provider) else [f"{provider.name}'s key is missing, and nothing starts without it: add it under "
+                                       "Settings, Tools and keys"]
 
 
 def files_of(L, x: dict) -> list[tuple[Path, bytes]]:

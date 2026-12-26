@@ -6,6 +6,7 @@ projects/*
 pipelines/film/tools/*.txt
 *token*.txt
 *_key.txt
+pipelines/film/tools/elevenlabs_voices.json
 barsheet.local.json
 .env
 .env.*

@@ -22,7 +22,7 @@ ROUTINES = ROOT / "pipelines/film/routines"
 def test_every_guide_is_there_and_in_a_folder_a_turn_may_read():
     for g in guides.every():
         assert any(g.startswith(d + "/") for d in server.DOC_DIRS), g
-        home = ROOT if (ROOT / g).exists() else fp.COMFY_HOME
+        home = ROOT if (ROOT / g).exists() else fp.comfy_home()
         if home is not ROOT and (home == ROOT or not (home / "_shared").is_dir()):
             continue  # no ComfyUI workspace on this PC
         assert (home / g).is_file(), g

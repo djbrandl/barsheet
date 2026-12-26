@@ -18,6 +18,7 @@ GET  /api/assistants                {assistants: [{id, name, title, how: program
                                     of a service also url, moves, needs_key, key: whether there is one, key_page, context}], default: this PC's setting,
                                     answers: who answers when none is named, checks: who reads a world for contradictions, claude_models} (core/assistants.py, desk/service_turn.py)
 GET  /api/assistants/models         ?who= -> {models: [{id, name, context, tools, sees}], why}: asked of the service now
+POST /api/tools/<tool>              {key} ("" removes it) | comfyui {folder, url}: what a tool needs on this PC (desk/tool_health.py, save)
 POST /api/assistants/default        {model: an assistant, or assistant:model, or ""} | set {who, model?, url?, context?, name?} | key {who, key} -> the
                                     list again. Kept on this PC (barsheet.local.json; a key in its own file), never in the repository
 GET  /api/health/tools              {tools: [{id, name, use, wired: live|test|none, reach, key, blocked: [{work, why}]}]}:
@@ -354,7 +355,7 @@ DOC_DIRS = (*(f"pipelines/film/{d}" for d in ("00-setup", "01-premise", "02-insp
                                               "04-character-sheets", "05-location-sheets", "07-h3-local", *(Path(m.stage).parent.name for m in paid.PAID.values()),
                                               "references", "routines")),
             PLATFORM_HOME, "_shared/models", "_shared/house-rules", H3_GUIDE, *guides.LONG_TAKE)
-COMFY_DOC_DIRS = ("_shared/models", H3_GUIDE, *guides.LONG_TAKE)  # the model notes and the H3 guides live in the ComfyUI workspace (fp.COMFY_HOME), read from there
+COMFY_DOC_DIRS = ("_shared/models", H3_GUIDE, *guides.LONG_TAKE)  # the model notes and the H3 guides live in the ComfyUI workspace (fp.comfy_home()), read from there
 PROJECT_EDIT_DENY = ("production.json", "**/*.lock", "takes/**", "reviews/**", "discussions/**",
                      "jobs/**/package.json")
 WORKSPACE_EDIT_DENY = ("scripts/**", ".claude/**", "pipelines/film/tools/**", "pipelines/film-platform/discussions/**")
@@ -5263,7 +5264,7 @@ class App:
         """The folders a turn may read besides its working folder (each --add-dir): the documentation folders only.
         The platform turn reads no project folder: it reaches the ledgers through the fp tool."""
         home = self.turn_cwd(name)
-        found = ((fp.COMFY_HOME if x in COMFY_DOC_DIRS and not (self.workspace / x).is_dir() else self.workspace) / x
+        found = ((fp.comfy_home() if x in COMFY_DOC_DIRS and not (self.workspace / x).is_dir() else self.workspace) / x
                  for x in DOC_DIRS)
         return [d for d in found if d.is_dir() and d.resolve() != home]
 
@@ -5356,7 +5357,7 @@ class App:
     def turn_prompt(self, name: str, focus: dict, extra: str = "") -> str:
         """What a turn is told of the desk, the house rules and the item, whoever answers."""
         looking = label_text(focus.get("label")) or label_text(focus.get("view")) or "the project"
-        models = posix(fp.COMFY_HOME if not (self.workspace / "_shared/models").is_dir() else self.workspace)
+        models = posix(fp.comfy_home() if not (self.workspace / "_shared/models").is_dir() else self.workspace)
         return (PLATFORM_PROMPT.format(looking=looking, ws=posix(self.workspace)) if name == PLATFORM
                 else PANEL_PROMPT.format(name=name, looking=looking, ws=posix(self.workspace), models=models)
                 ) + self.prompt_docs() + (" " + extra if extra else "")
@@ -6651,6 +6652,17 @@ class App:
             raise HttpError(500, GENERIC)
         return service_turn.view(self)
 
+    def tool_set(self, tool: str, body: dict) -> dict:
+        """What the director sets up of a tool: {key}, or ComfyUI's {folder, url}. A key goes to its own file, and is in no answer and no log."""
+        try:
+            tool_health.save(self, tool, body)
+        except ValueError as e:
+            raise bad(str(e))
+        except OSError:
+            log.exception("what a tool needs could not be written")  # never what was to be written
+            raise HttpError(500, GENERIC)
+        return {"ok": True}
+
     def look_up(self, turn: Turn, message: str) -> None:
         """Before a line is written: whether another than Claude can take this turn, else HttpError with the sentence."""
         c = turn.choice
@@ -7209,6 +7221,10 @@ def make_handler(app: App):
                 if self.headers.get("Sec-Fetch-Site", "").lower() != "same-origin":
                     raise HttpError(403, "who answers is set from the desk's own page only")
                 return self._json(200, app.assistants_set(path.removeprefix("/api/assistants/"), self._body()))
+            if path.startswith("/api/tools/"):
+                if self.headers.get("Sec-Fetch-Site", "").lower() != "same-origin":
+                    raise HttpError(403, "a tool is set up from the desk's own page only")
+                return self._json(200, app.tool_set(path.removeprefix("/api/tools/"), self._body()))
             queue_posts = {"/api/queue/add": app.queue_add, "/api/queue/move": app.queue_move, "/api/queue/remove": app.queue_remove}
             if path in queue_posts:
                 return self._json(200, queue_posts[path](self._body()))

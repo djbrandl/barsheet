@@ -1453,7 +1453,7 @@ def test_neither_start_from_a_claude_panel(lw, monkeypatch):
 def test_health_says_live_test_or_none(lw, tmp_path):
     assert lw.mgr.local_kind() == "test"
     assert runs.RunManager(lw.projects, None, TOOLS).local_kind() == "live"  # the tools' defaults: the real ComfyUI
-    real = fp.COMFY_HOME / "scripts" / "h3_studio.py"  # the ComfyUI workspace's own, when this machine has one
+    real = fp.comfy_home() / "scripts" / "h3_studio.py"  # the ComfyUI workspace's own, when this machine has one
     assert runs.RunManager(lw.projects, None, TOOLS, **{**lw.opts, "h3_studio": str(real)}).local_kind() == "live"
     assert runs.RunManager(lw.projects, None, TOOLS, **{**lw.opts, "comfy": "http://127.0.0.1:8000"}).local_kind() == "live"
     stub = touch(tmp_path / "agy_stub.py", AGY)

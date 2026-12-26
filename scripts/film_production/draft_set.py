@@ -45,7 +45,7 @@ import numpy as np
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fp  # noqa: E402  only for where the ComfyUI workspace is
-sys.path.insert(0, str(fp.COMFY_HOME / "scripts" / "digital_double"))
+sys.path.insert(0, str(fp.comfy_home() / "scripts" / "digital_double"))
 from common import Comfy  # noqa: E402  the house ComfyUI client (upload / queue / wait / fetch)
 from graphs import G  # noqa: E402  the house API-graph assembler
 

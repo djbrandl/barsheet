@@ -24,7 +24,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 from film_production import fp  # noqa: E402
 
-if not (fp.COMFY_HOME / "scripts" / "digital_double" / "common.py").is_file():
+if not (fp.comfy_home() / "scripts" / "digital_double" / "common.py").is_file():
     pytest.skip("no ComfyUI workspace on this machine (barsheet.local.json: comfy_home)", allow_module_level=True)
 from film_production import draft_set as D  # noqa: E402
 

@@ -46,6 +46,9 @@ def fp_run(p: Path, *argv) -> int:
     return fp.main([argv[0], str(p), *argv[1:]]) or 0
 
 
+WORKSPACE = fp.comfy_home()  # the ComfyUI workspace of this PC, before a test names its own
+
+
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     p = tmp_path / "projects" / "alpha"
@@ -159,7 +162,7 @@ def test_a_picture_made_while_the_entry_was_filled_is_kept_and_said(env):
 
 def test_the_real_client_of_the_workspace_makes_one(env):
     """The workspace's own client and graph builder, copied into the stand-in folder and run against the stand-in server."""
-    real = fp.COMFY_HOME / "scripts" / "digital_double"
+    real = WORKSPACE / "scripts" / "digital_double"
     if not (real / "common.py").is_file():
         pytest.skip("no ComfyUI workspace on this PC")
     for name in ("common.py", "graphs.py"):

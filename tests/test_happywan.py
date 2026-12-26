@@ -256,7 +256,7 @@ def test_a_missing_key_is_said_beside_start_and_nothing_starts(desk, monkeypatch
     provider = desk.runs.sends_.ROUTES["happywan"].provider
     monkeypatch.setattr(provider, "key_file", tmp_path / "replicate_token.txt")
     desk.mgr.runner = "live"
-    said = "Replicate's key is missing, and nothing starts without it: put it in pipelines/film/tools/replicate_token.txt"
+    said = "Replicate's key is missing, and nothing starts without it: add it under Settings, Tools and keys"
     f = desk.mgr.check_facts("alpha", "j")
     assert f["notices"][0] == said
     r = desk.mgr.prepare("alpha", "j", f["mark"])

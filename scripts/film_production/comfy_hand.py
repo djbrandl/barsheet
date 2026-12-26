@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, h3_run, targets  # noqa: E402
-from film_production.core import base, comfy as comfy_, cut, files, names  # noqa: E402
+from film_production.core import base, comfy as comfy_, cut, files, names, settings  # noqa: E402
 
 FOLDER = "barsheet"  # in ComfyUI's workflow list and in its output folder
 VIDEO = (".mp4", ".mov", ".webm", ".m4v")
@@ -381,9 +381,9 @@ def run(argv=None) -> int:
     ap.add_argument("--move", action="store_true", help="bring: the file given goes, once its copy is the take")
     ap.add_argument("--own", action="store_true", help="bring: the director's own file, for a job of any model; nothing of the job made it")
     ap.add_argument("--usd", type=float, help="bring --own: what the director says it cost")
-    ap.add_argument("--h3-studio", default=os.environ.get("FILM_H3_STUDIO") or str(fp.COMFY_HOME / targets.H3_STUDIO))
-    ap.add_argument("--comfy", default=os.environ.get("COMFY_URL") or h3_run.DEFAULT_COMFY)
-    ap.add_argument("--output", type=Path, default=fp.COMFY_HOME / "output")
+    ap.add_argument("--h3-studio", default=os.environ.get("FILM_H3_STUDIO") or str(fp.comfy_home() / targets.H3_STUDIO))
+    ap.add_argument("--comfy", default=settings.comfy_url())
+    ap.add_argument("--output", type=Path, default=fp.comfy_home() / "output")
     a = ap.parse_args(argv)
     if a.act != "found" and "FILM_DESK_PANEL" in os.environ:
         print(h3_run.PANEL_REFUSAL)

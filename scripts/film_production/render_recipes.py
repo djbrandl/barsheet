@@ -28,7 +28,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fp  # noqa: E402  only for where the ComfyUI workspace is
-ROOT = fp.COMFY_HOME  # the recipes, the client library and the render output are the ComfyUI workspace's
+ROOT = fp.comfy_home()  # the recipes, the client library and the render output are the ComfyUI workspace's
 sys.path.insert(0, str(ROOT / "scripts"))
 from digital_double.common import Comfy, utf8_stdout  # noqa: E402
 from digital_double.graphs import G  # noqa: E402

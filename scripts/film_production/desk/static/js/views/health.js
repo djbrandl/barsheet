@@ -1,14 +1,15 @@
 // barsheet: Tools and keys (#/health), outside any world. Who answers on this PC (assistants.js), then one row per tool: what it is for, what it is wired to,
 // whether it answers, whether its key is there, and what cannot run now. The server looks (desk/tool_health.py); this
-// page only shows it. It looks once when opened and again on "Check again", never by itself.
+// page shows it, and sets up what a tool needs: its key, or where ComfyUI is. It looks once when opened, again on "Check again" and
+// after a change, never by itself.
 
 import { act } from "../icons.js";
 import { api } from "../api.js";
 import { whoAnswers } from "../assistants.js";
-import { h, clear, fmt, button, errorText, spinner } from "../ui.js";
+import { h, clear, fmt, button, field, modal, errorText, spinner, toast, confirmDialog } from "../ui.js";
 
 const WIRED = { live: "live", test: "stand-in", none: "not set up" }; // the top bar's words
-const COLUMNS = ["Tool", "Wired to", "Reachable", "Key"];
+const COLUMNS = ["Tool", "Wired to", "Reachable", "Key", ""]; // the last: its set-up
 
 let live = null; // {el, ctx, seq}
 
@@ -32,17 +33,59 @@ export function planWords(p) {
   return `What is left of the plan is not looked up here. ${out.join(" ")}`;
 }
 
-function toolRows(t) {
+/** The dialog that sets a tool up; `again`: look at the tools once more. */
+function setUp(t, again) {
+  const s = t.sets;
+  const problem = h("p", { class: "small red", attrs: { role: "alert" } });
+  const send = async (body, words) => {
+    problem.textContent = "";
+    try {
+      await api.toolSet(t.id, body);
+    } catch (e) {
+      return void (problem.textContent = errorText(e));
+    }
+    box.close();
+    toast(words, "ok");
+    again();
+  };
+  const input = (value, placeholder, type = "text") => {
+    const el = h("input", { class: "input", type, autocomplete: "off", placeholder });
+    el.value = el.defaultValue = value;
+    return el;
+  };
+  let body, save, foot = [];
+  if (s.folder === undefined) {
+    const key = input("", s.key ? "One is in place. Type another to replace it" : "", "password");
+    body = [s.env ? h("p", { class: "warn" }, `The variable ${s.env} is set on this PC, and it goes before a key saved here.`) : null,
+      field("Key", key, h("span", {}, "Kept in a file of its own on this PC, never in a world or a backup. ", h("a", { href: s.page, target: "_blank", rel: "noopener noreferrer" }, "Get a key")))];
+    save = () => (key.value.trim() ? send({ key: key.value.trim() }, `${t.name}: saved.`) : void (problem.textContent = "Type the key first."));
+    if (s.key) foot = [button(act("remove", "Remove the key"), { kind: "ghost small", onClick: async () => {
+      if (await confirmDialog({ title: "Remove this key?", text: `The key for ${t.name} is deleted from this PC. It still works at ${t.name} until you withdraw it there.`, confirmLabel: "Remove the key", kind: "reject" })) send({ key: "" }, "The key is removed.");
+    } })];
+  } else {
+    const folder = input(s.folder, "C:/Users/you/Documents/ComfyUI");
+    const url = input(s.url, "http://localhost:8188");
+    body = [s.env.length ? h("p", { class: "warn" }, `${s.env.join(" and ")} ${s.env.length === 1 ? "is a variable" : "are variables"} set on this PC, which goes before what is saved here.`) : null,
+      field("Folder", folder, "The one that has the folders models and output in it."),
+      field("Address", url, "As ComfyUI says it when it starts: the desktop app's is http://localhost:8000, the other's http://localhost:8188.")];
+    save = () => send({ folder: folder.value, url: url.value }, "ComfyUI: saved.");
+  }
+  const box = modal({ title: t.name, body: h("div", { class: "col" }, h("p", { class: "muted" }, `${t.use}.`), body, problem), foot,
+    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("save"), kind: "primary", onClick: save }] });
+}
+
+function toolRows(t, again) {
   const blocked = Array.isArray(t.blocked) ? t.blocked : [];
   return h("tbody", {},
     h("tr", {},
       h("th", { attrs: { scope: "row" } }, t.name, t.use ? h("div", { class: "small faint" }, t.use) : null),
       h("td", { attrs: { "data-label": COLUMNS[1] } }, WIRED[t.wired] || "not known"),
       fact(COLUMNS[2], t.reach),
-      fact(COLUMNS[3], t.key)),
-    t.build ? h("tr", { class: "hp-plan" }, h("td", { attrs: { colspan: "4" }, class: "small warn" }, t.build)) : null,
-    t.plan ? h("tr", { class: "hp-plan" }, h("td", { attrs: { colspan: "4" }, class: "small" }, planWords(t.plan))) : null,
-    blocked.map((b) => h("tr", { class: "hp-blocked" }, h("td", { attrs: { colspan: "4" } }, h("b", {}, `Cannot run now: ${b.work}. `), b.why.join(" ")))));
+      fact(COLUMNS[3], t.key),
+      h("td", { class: "hp-set" }, t.sets ? button(act("settings", t.sets.key || t.sets.folder ? "Change" : "Set up"), { small: true, onClick: () => setUp(t, again) }) : null)),
+    t.build ? h("tr", { class: "hp-plan" }, h("td", { attrs: { colspan: "5" }, class: "small warn" }, t.build)) : null,
+    t.plan ? h("tr", { class: "hp-plan" }, h("td", { attrs: { colspan: "5" }, class: "small" }, planWords(t.plan))) : null,
+    blocked.map((b) => h("tr", { class: "hp-blocked" }, h("td", { attrs: { colspan: "5" } }, h("b", {}, `Cannot run now: ${b.work}. `), b.why.join(" ")))));
 }
 
 /** All clear only when every tool was looked at: what was not tried or not checked is counted beside it. */
@@ -85,7 +128,7 @@ async function look(L) {
       button(act("refresh", "Check again"), { kind: "small", onClick: () => look(L) })),
     h("table", { class: "hp" },
       h("thead", {}, h("tr", {}, COLUMNS.map((c) => h("th", { attrs: { scope: "col" } }, c)))),
-      tools.map(toolRows)),
+      tools.map((t) => toolRows(t, () => { if (live === L) look(L); }))),
     h("p", { class: "small muted" }, "A service on the internet is tried by opening a connection and closing it: no key, no request, no charge. A key is looked for by name and never opened, so a key in place can still be refused.")));
 }
 

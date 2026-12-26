@@ -45,8 +45,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, krea_edit  # noqa: E402
+from film_production.core import settings  # noqa: E402
 from film_production.desk import comfy_canvas  # noqa: E402
-from film_production.h3_run import (DEFAULT_COMFY, EXIT_FAILED, EXIT_INPUT, EXIT_LEDGER, EXIT_OK, EXIT_REFUSED,  # noqa: E402
+from film_production.h3_run import (EXIT_FAILED, EXIT_INPUT, EXIT_LEDGER, EXIT_OK, EXIT_REFUSED,  # noqa: E402
                                     EXIT_UNREGISTERED, comfy_state, state_line)
 
 looks, pictures = fp.looks, fp.pictures
@@ -83,9 +84,9 @@ def blockers(L, entry: dict, recipe: dict) -> list[str]:
         out.append(alone)
     unread = pictures.blocked(fp, L, entry)
     out += unread or looks.problems(recipe)
-    if not (fp.COMFY_HOME / "models").is_dir():
-        return [*out, f"The ComfyUI workspace was not found (comfy_home in {fp.LOCAL_CONFIG} names it)."]
-    return out + looks.missing_files(recipe, fp.COMFY_HOME)
+    if not (fp.comfy_home() / "models").is_dir():
+        return [*out, "ComfyUI's folder was not found: set it up under Settings, Tools and keys."]
+    return out + looks.missing_files(recipe, fp.comfy_home())
 
 
 def file_mark(L) -> str | None:
@@ -230,7 +231,7 @@ def render(url: str, recipe: dict, stem: str, dest: Path, stop: Path | None = No
         from film_production import render_recipes as rr
     except (ImportError, OSError) as e:
         print(f"the renderer did not load: {one_line(e)}")
-        return "refused", f"the renderer could not be loaded (comfy_home in {fp.LOCAL_CONFIG} names the ComfyUI workspace)"
+        return "refused", "the renderer could not be loaded from ComfyUI's folder (Settings, Tools and keys names it)"
     c = rr.Comfy(url)
     shift_node = recipe["model"].get("shift_node") or looks.SHIFT_NODE
     loras = looks.loras_on(recipe)
@@ -310,7 +311,7 @@ def run(argv=None) -> int:
     ap.add_argument("--like", help="make them from this picture of the entry, cNN")
     ap.add_argument("--rev", help="the ledger's sha1 when this was quoted; refuse when it is another one now")
     ap.add_argument("--stop-file", type=Path, help="end the run, and its job in ComfyUI, when this file appears")
-    ap.add_argument("--comfy", default=os.environ.get("COMFY_URL") or DEFAULT_COMFY)
+    ap.add_argument("--comfy", default=settings.comfy_url())
     a = ap.parse_args(argv)
     if a.go and "FILM_DESK_PANEL" in os.environ:  # set at all, even to nothing; before anything is read
         print(PANEL_REFUSAL)

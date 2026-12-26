@@ -9,9 +9,10 @@ from __future__ import annotations
 import http.client
 import importlib
 import json
-import os
 import urllib.request
 from datetime import datetime
+
+from film_production.core import settings
 
 WAIT_S = 5
 NOT_A_CANVAS = ("longtake",)  # the long-take runner sends its workflow along, as a canvas does
@@ -19,7 +20,7 @@ NOT_A_CANVAS = ("longtake",)  # the long-take runner sends its workflow along, a
 
 def address(paid) -> str:
     """The ComfyUI a local render of this desk goes to."""
-    return paid.comfy or os.environ.get("COMFY_URL") or importlib.import_module("h3_run").DEFAULT_COMFY
+    return paid.comfy or settings.comfy_url()
 
 
 def newest(url: str) -> dict | None:

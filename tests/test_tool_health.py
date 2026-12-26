@@ -18,7 +18,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tests"))
-from test_film_desk import FAKE_CLAUDE, FAKE_RUNNER, Desk, server, touch  # noqa: E402
+from test_film_desk import FAKE_CLAUDE, FAKE_RUNNER, SAME, Desk, server, touch  # noqa: E402
 from test_find import NODE, page_code  # noqa: E402
 from test_h3_run import Comfy  # noqa: E402
 
@@ -130,10 +130,9 @@ def test_live_routes_say_which_key_is_missing_and_what_it_stops(make, comfy, tmp
     d = make(runner_cmd=LIVE_RUNNER, run_options={"comfy": comfy.url, "voice_key_file": str(tmp_path / "none.txt")})
     T = table(d)
     assert (T["fal"]["wired"], T["fal"]["key"]["state"]) == ("live", "no")
-    assert T["fal"]["key"]["note"] == "fal_token.txt, or the variable FAL_KEY"
+    assert T["fal"]["sets"] == {"key": False, "env": "", "page": "https://fal.ai/dashboard/keys"}
     assert whys(T["fal"]) == {"a paid Seedance or MAGI-2 take or a Seedream 5.5 picture": ["Its key is missing."]}
     assert (T["elevenlabs"]["wired"], T["elevenlabs"]["key"]["state"]) == ("none", "no")
-    assert T["elevenlabs"]["key"]["note"] == "none.txt"
     assert whys(T["elevenlabs"]) == {"speaking a scene's lines": ["Its key is missing."]}
     assert whys(T["replicate"]) == {"a paid HappyWan take": ["Its key is missing."]}
     assert sorted(asked) == [("api.elevenlabs.io", 443), ("api.replicate.com", 443), ("queue.fal.run", 443)]
@@ -144,7 +143,7 @@ def test_live_routes_say_which_key_is_missing_and_what_it_stops(make, comfy, tmp
         H["runner"], H["local"], H["reviewer"], H["voice"])
     monkeypatch.setenv("FAL_KEY", "x")  # the variable counts, as it does for the runner
     T = table(d)
-    assert (T["fal"]["key"]["state"], T["fal"]["blocked"]) == ("yes", [])
+    assert (T["fal"]["key"]["state"], T["fal"]["blocked"], T["fal"]["sets"]["env"]) == ("yes", [], "FAL_KEY")
 
 
 def test_a_key_file_is_never_opened(make, comfy, tmp_path, monkeypatch):
@@ -218,8 +217,8 @@ def test_a_corrected_comfy_home_is_seen_by_the_next_look(make, comfy, tmp_path, 
     answers(monkeypatch)
     monkeypatch.delenv("BARSHEET_COMFY_HOME", raising=False)
     h3 = health.importlib.import_module("h3_run")
-    monkeypatch.setattr(h3.fp, "ROOT", tmp_path)
-    config, home = tmp_path / h3.fp.LOCAL_CONFIG, tmp_path / "Comfy"
+    config, home = tmp_path / "barsheet.local.json", tmp_path / "Comfy"
+    monkeypatch.setenv("BARSHEET_LOCAL", str(config))
     config.write_text(json.dumps({"comfy_home": str(tmp_path / "wrong")}), encoding="utf-8")
     touch(home / h3.targets.H3_STUDIO, "")
     touch(home / "scripts/digital_double/common.py", "")
@@ -385,3 +384,76 @@ def test_the_page_says_what_is_known_of_the_plan(tmp_path):
     assert "it said the plan was used up (take 1 of job k, in beta). Since then 1 review has gone through." in one
     assert 'turned a review away for the moment, which says nothing of the plan (take 1 of job k, in beta): "too many requests". Since then no review' in moment
     assert moment.endswith("It has not said so far that the plan is used up.")
+
+
+# --------------------------------------------------------------------------- what the page sets up
+KEY = "made-up-key-0123456789"
+
+
+@pytest.fixture
+def pc(tmp_path, monkeypatch):
+    """This PC's own files, all of them under tmp_path."""
+    monkeypatch.setenv("BARSHEET_LOCAL", str(tmp_path / "pc/barsheet.local.json"))
+    monkeypatch.delenv("BARSHEET_COMFY_HOME", raising=False)
+    for r in health.PAID:
+        monkeypatch.setitem(r, "key", tmp_path / "pc" / f"{r['id']}_token.txt")
+    (tmp_path / "pc").mkdir()
+    return tmp_path / "pc"
+
+
+def sets(d, tool, headers=None, **body):
+    return d.post(f"/api/tools/{tool}", body, headers=SAME if headers is None else headers)
+
+
+@pytest.mark.parametrize("tool", ["fal", "replicate", "elevenlabs"])
+def test_a_key_is_saved_from_the_page_in_a_file_of_its_own_and_is_in_no_answer(make, pc, monkeypatch, tool):
+    answers(monkeypatch)
+    file = pc / ("eleven.txt" if tool == "elevenlabs" else f"{tool}_token.txt")
+    d = make(runner_cmd=LIVE_RUNNER, run_options={"voice_key_file": str(pc / "eleven.txt")})
+    assert table(d)[tool]["sets"]["key"] is False and "Its key is missing." in str(whys(table(d)[tool]))
+    status, out, _ = sets(d, tool, key=f"  {KEY}\n")
+    assert (status, out) == (200, {"ok": True}) and file.read_bytes() == KEY.encode()
+    now = d.get("/api/health/tools")[1]
+    assert KEY not in json.dumps(now) and next(t for t in now["tools"] if t["id"] == tool)["sets"]["key"] is True
+    assert "Its key is missing." not in str(whys(table(d)[tool])) and not (pc / "barsheet.local.json").exists()
+    assert sets(d, tool, key="")[0] == 200 and not file.exists()
+
+
+def test_what_is_no_key_and_a_press_from_elsewhere_write_nothing(make, pc):
+    d = make(runner_cmd=LIVE_RUNNER)
+    for body in ({"key": "two words here"}, {"key": "short"}, {"key": 7}, {}):
+        assert sets(d, "fal", **body)[0] == 400
+    assert sets(d, "ffmpeg", key=KEY)[0] == 400 and sets(d, "nothing", key=KEY)[0] == 400
+    assert sets(d, "fal", headers={}, key=KEY)[0] == 403 and list(pc.iterdir()) == []
+
+
+def test_the_folder_and_address_of_comfyui_are_used_at_once_and_the_other_settings_stay(make, pc, comfy, monkeypatch):
+    answers(monkeypatch)
+    (pc / "barsheet.local.json").write_text('{"assistant": "gemini"}', encoding="utf-8")
+    home = pc / "Comfy UI"
+    (home / "models").mkdir(parents=True)
+    d = make()
+    assert table(d)["comfyui"]["sets"] == {"folder": "", "url": "http://localhost:8000", "env": []}
+    assert sets(d, "comfyui", folder=f'"{home}"', url=comfy.url + "/")[0] == 200  # as Windows copies a path
+    kept = json.loads((pc / "barsheet.local.json").read_text(encoding="utf-8"))
+    assert kept == {"assistant": "gemini", "comfy_home": home.resolve().as_posix(), "comfy_url": comfy.url}
+    row = table(d)["comfyui"]
+    assert row["reach"]["state"] == "yes" and row["reach"]["note"].startswith(comfy.url) and server.fp.comfy_home() == home.resolve()
+    assert sets(d, "comfyui", folder="", url="http://localhost:8000")[0] == 200
+    assert json.loads((pc / "barsheet.local.json").read_text(encoding="utf-8")) == {"assistant": "gemini"}
+
+
+def test_a_wrong_folder_or_address_is_said_and_nothing_is_saved(make, pc):
+    d = make()
+    (pc / "Pictures").mkdir()
+    for folder, url, words in ((pc / "gone", "", "There is no such folder"), ("ComfyUI", "", "There is no such folder"),
+                               (pc / "Pictures", "", "no folder named models"), ("", "https://example.com", "one of this PC")):
+        status, out, _ = sets(d, "comfyui", folder=str(folder), url=url)
+        assert status == 400 and words in out["error"]
+    assert not (pc / "barsheet.local.json").exists()
+
+
+def test_a_stand_in_offers_no_set_up_of_the_real_thing(make, monkeypatch):
+    answers(monkeypatch)
+    d = make(runner_cmd=[sys.executable, str(FAKE_RUNNER)])
+    assert table(d)["fal"]["wired"] == "test" and table(d)["fal"]["sets"] is None

@@ -128,12 +128,14 @@
 .hp tbody th { width: 34%; font-weight: 600; }
 .hp tbody th .small { font-weight: 400; }
 .hp .hp-no { font-weight: 600; }
+.hp .hp-set { text-align: right; padding-right: 0; }
 .hp .hp-blocked td, .hp .hp-plan td { padding-top: 0; color: var(--muted); }
 .hp .hp-blocked b { color: var(--text); font-weight: 600; }
 @media (max-width: 700px) {
   .hp thead { display: none; }
   .hp tr, .hp tbody th, .hp td { display: block; width: auto; padding: 2px 0; }
   .hp tbody { display: block; padding: 10px 0; }
+  .hp .hp-set { text-align: left; }
   .hp td[data-label]::before { content: attr(data-label) ": "; font-size: 13px; color: var(--faint); }
   .hp td[data-label] > div:first-child { display: inline; }
 }

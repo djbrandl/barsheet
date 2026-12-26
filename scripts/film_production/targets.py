@@ -714,7 +714,7 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
     if h3.get("seed") is not None:
         args += ["--seed", str(h3["seed"])]
     for x in h3.get("loras") or []:
-        file = Path(fp.COMFY_HOME) / "models" / "loras" / x["lora"]
+        file = Path(fp.comfy_home()) / "models" / "loras" / x["lora"]
         if not file.is_file():
             problems.append(f"the LoRA {file.stem} is not on this PC any more: take it off the run ({setp} --h3-loras JSON)")
         args += ["--lora", f"{x['lora'].replace('/', os.sep)}:{num_text(x['strength'])}"]

@@ -124,7 +124,7 @@ def test_seedances_preview_shape_and_sound_are_sent_and_priced(p):
 
 
 def test_h3s_steps_seed_and_loras_reach_the_renderer_and_a_missing_one_is_said(p, monkeypatch, tmp_path):
-    monkeypatch.setattr(fp, "COMFY_HOME", tmp_path / "comfy")
+    monkeypatch.setenv("BARSHEET_COMFY_HOME", str(tmp_path / "comfy"))
     touch(tmp_path / "comfy/models/loras/h3/style/ink.safetensors", b"x")
     add_job(p, "j", target="h3", h3="ref2v", refs=[("r002", "character")])
     plain = compiled(p)[0]["h3"]

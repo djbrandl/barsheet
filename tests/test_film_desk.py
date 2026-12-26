@@ -2260,8 +2260,8 @@ def test_a_turn_runs_restricted_with_file_tools_its_own_tool_server_and_its_own_
     assert desk.app.turn_cwd("alpha") == desk.alpha.resolve()
     added = cmd[cmd.index("--add-dir") + 1:cmd.index("--append-system-prompt")]
     docs = [str(d) for d in desk.app.turn_dirs("alpha")]
-    outside = {str(fp.COMFY_HOME / "_shared" / "models"), *(str(fp.COMFY_HOME / ".claude" / "skills" / x) for x in ("h3-prompt-writing", "h3-long-take")),
-               str(fp.COMFY_HOME / "pipelines" / "long-take")}
+    outside = {str(fp.comfy_home() / "_shared" / "models"), *(str(fp.comfy_home() / ".claude" / "skills" / x) for x in ("h3-prompt-writing", "h3-long-take")),
+               str(fp.comfy_home() / "pipelines" / "long-take")}
     assert all(d.startswith(str(server.ROOT)) or d in outside for d in docs)  # of ComfyUI's folder these two, no other
     assert added == docs and f"{server.ROOT}\\pipelines\\film\\references" in added
     for never in ("", "pipelines/film", "pipelines/film/tools", "scripts", "user", "custom_nodes", ".claude"):

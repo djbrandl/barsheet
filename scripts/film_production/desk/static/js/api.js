@@ -60,6 +60,7 @@ export const api = {
   /** The models of one assistant that is a service, asked of it now: {models: [{id, name, context, tools, sees}], why}. */
   assistantModels: (who) => request("GET", `/api/assistants/models?${query({ who })}`),
   /** Who answers on this PC: `what` is default {model}, set {who, model, url, context, name} or key {who, key}. */
+  toolSet: (tool, body) => request("POST", `/api/tools/${tool}`, body),
   assistantSet: (what, body) => request("POST", `/api/assistants/${what}`, body),
   projects: () => request("GET", "/api/projects"),
   /** Takes to pick and runs that failed or are not fetched: {worlds: [{name, title, films, items, error}]}. */

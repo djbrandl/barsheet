@@ -30,26 +30,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import assistants, base, clock, cut, files as files_, idents, kinds, model, names as names_, paid, rehearsals, requests_store, sources, spoken, standing, stills  # noqa: E402
+from film_production.core import assistants, base, clock, cut, files as files_, idents, kinds, model, names as names_, paid, rehearsals, requests_store, settings, sources, spoken, standing, stills  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
-LOCAL_CONFIG = "barsheet.local.json"  # at the root, never in the repository: this machine's own settings
 
 
 def comfy_home() -> Path:
     """The ComfyUI workspace this platform renders through and reads model notes from (scripts/h3_studio.py, the
-    long-take runner, scripts/digital_double, _shared/models): BARSHEET_COMFY_HOME, else "comfy_home" in
-    barsheet.local.json, else this folder, where none of those exist and each tool says so itself."""
-    given = os.environ.get("BARSHEET_COMFY_HOME")
-    if not given:
-        try:
-            given = json.loads((ROOT / LOCAL_CONFIG).read_text(encoding="utf-8")).get("comfy_home")
-        except (OSError, ValueError, AttributeError):
-            given = None
-    return Path(given).resolve() if given else ROOT
+    long-take runner, scripts/digital_double, _shared/models), as this PC is set now (core/settings.py), else this folder,
+    where none of those exist and each tool says so itself."""
+    return settings.comfy_home() or ROOT
 
 
-COMFY_HOME = comfy_home()
 SCHEMA = idents.SCHEMA
 PLAIN = "film_production/v5"  # the same, with the names themselves where v6 has ids; it stays so until `fp names` converts it
 OLD_SCHEMAS = ("film_production/v1", "film_production/v2", "film_production/v3", "film_production/v4")  # migrated on
@@ -7284,7 +7276,7 @@ def look_changes(a, k: dict) -> list[str]:
         recipe[part] = dict(looks.as_dict(recipe.get(part)))
     changed = []
     if a.build is not None and a.build != recipe["model"].get("unet"):
-        if a.build not in [x["path"] for x in looks.builds(COMFY_HOME)["builds"]]:
+        if a.build not in [x["path"] for x in looks.builds(comfy_home())["builds"]]:
             raise refusal(f"The model build '{a.build}' is not among the Krea builds on this PC.")
         recipe["model"]["unet"] = a.build
         changed.append("model build")
@@ -7336,7 +7328,7 @@ def lora_rows(text: str, held: list[dict]) -> list[dict]:
     if len(given) > looks.LORAS_MAX:
         raise refusal(f"A look holds at most {looks.LORAS_MAX} LoRAs.")
     before = {x["path"]: x for x in held}
-    here = {x["path"] for x in looks.find_loras(COMFY_HOME, limit=sys.maxsize)["loras"]} if any(
+    here = {x["path"] for x in looks.find_loras(comfy_home(), limit=sys.maxsize)["loras"]} if any(
         x["path"] not in before for x in given) else set()
     out = []
     for x in given:
@@ -7388,7 +7380,7 @@ def cmd_look(a):
         find = {"builds": looks.builds, "recipes": looks.find_recipes, "loras": looks.find_loras}.get(a.target)
         if find is None:
             raise refusal("The list is of the world's looks, or of what is on this PC: builds, loras, recipes.")
-        got = find(COMFY_HOME, a.words or "")
+        got = find(comfy_home(), a.words or "")
         print(json.dumps(got, indent=2, ensure_ascii=False) if a.json else
               "\n".join(x.get("path") or x["name"] for x in got[a.target]) or "none found")
         return 0
@@ -7420,8 +7412,8 @@ def cmd_look(a):
         recipe = looks.look_of(looks.GUIDE)
         if a.recipe:
             try:
-                recipe, notes = looks.from_recipe(looks.read_recipe(COMFY_HOME, a.recipe))
-                notes += looks.with_triggers(recipe, COMFY_HOME)
+                recipe, notes = looks.from_recipe(looks.read_recipe(comfy_home(), a.recipe))
+                notes += looks.with_triggers(recipe, comfy_home())
             except ValueError as e:
                 raise refusal(str(e))
             name = a.recipe.strip().replace("\\", "/").removesuffix(".json")

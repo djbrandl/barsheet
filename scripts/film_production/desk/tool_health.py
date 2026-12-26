@@ -33,7 +33,7 @@ if str(FP_DIR) not in sys.path:
     sys.path.insert(0, str(FP_DIR))
 import gemini_tool  # noqa: E402
 import review_run  # noqa: E402
-from film_production.core import paid, sends, stills  # noqa: E402  (its table of providers: nothing is sent from here)
+from film_production.core import paid, sends, settings, stills  # noqa: E402  (its table of providers: nothing is sent from here)
 
 log = logging.getLogger("film-desk.health")
 
@@ -54,7 +54,7 @@ def paid_tools() -> tuple[dict, ...]:
             use = [*([f"{' and '.join(makes)} takes"] if makes else []), *([f"{' and '.join(stills_)} pictures"] if stills_ else [])]
             work = [*([f"a paid {' or '.join(makes)} take"] if makes else []), *([f"a {' or '.join(stills_)} picture"] if stills_ else [])]
             out.append({"id": p.id, "name": p.name, "use": f"Paid {', and '.join(use)}", "work": " or ".join(work),
-                        "env": p.key_env, "key": p.key_file, "host": urllib.parse.urlsplit(p.api).hostname})
+                        "env": p.key_env, "key": p.key_file, "page": p.key_page, "host": urllib.parse.urlsplit(p.api).hostname})
     return tuple(out)
 
 
@@ -92,10 +92,8 @@ def connects(host: str, port: int = 443) -> bool:
     return within(CONNECT_S, lambda: touch_address(host, port), False)
 
 
-def short(path) -> str:
-    """A file as the page may name it: inside this folder its path from here, elsewhere its name alone."""
-    p = Path(path)
-    return p.relative_to(ROOT).as_posix() if p.is_relative_to(ROOT) else p.name
+def posix(path) -> str:
+    return path.as_posix() if path else ""
 
 
 def found(program) -> bool:
@@ -139,10 +137,32 @@ def stops(work: str, *why) -> list[dict]:
     return [{"work": work, "why": why}] if why else []
 
 
-def row(id, name, use, wired, reach, key=NO_KEY, blocked=()) -> dict:
-    """blocked: what cannot run now, from stops(). A stand-in's key is never looked at, whatever the tool."""
+def row(id, name, use, wired, reach, key=NO_KEY, blocked=(), sets=None) -> dict:
+    """blocked: what cannot run now, from stops(). A stand-in's key is never looked at, whatever the tool. sets: what the page can
+    set up of it (save): {key: whether one is in place, env: the variable that goes before it, page: where one is made}, or
+    {folder, url, env: the variables that go before them}; none of a
+    stand-in, whose key would be the real one's."""
     return {"id": id, "name": name, "use": use, "wired": wired, "reach": reach,
-            "key": STAND_IN_KEY if wired == "test" else key, "blocked": list(blocked)}
+            "key": STAND_IN_KEY if wired == "test" else key, "blocked": list(blocked), "sets": None if wired == "test" else sets}
+
+
+def key_sets(file: Path, env: str, page: str) -> dict:
+    return {"key": file.is_file(), "env": env if env and os.environ.get(env, "").strip() else "", "page": page}
+
+
+ELEVENLABS_PAGE = "https://elevenlabs.io/app/settings/api-keys"
+
+
+def save(app, tool: str, given: dict) -> None:
+    """What the director sets up of a tool on its page: a key ("" removes it), or where ComfyUI is. ValueError with the sentence."""
+    if tool == "comfyui":
+        if not all(isinstance(given.get(k), str) for k in ("folder", "url")):
+            raise ValueError("ComfyUI is set up with its folder and its address.")
+        return settings.set_comfy(given["folder"], given["url"])
+    file = app.paid._voice_key_path() if tool == "elevenlabs" else next((r["key"] for r in PAID if r["id"] == tool), None)
+    if file is None or not isinstance(given.get("key"), str):
+        raise ValueError("That tool takes no key.")
+    settings.save_key(file, given["key"])
 
 
 # --------------------------------------------------------------------------- the tools
@@ -172,12 +192,13 @@ def paid_route(app, r: dict) -> dict:
     there = bool(os.environ.get(r["env"], "").strip()) or r["key"].is_file()
     runner = ("The paid runner is not set up on this desk." if wired == "none"
               # the runner is started with this same Python
-              else "The Python that runs the desk has no requests package."
+              else "It needs one more Python package. In a terminal: py -m pip install requests (python3 on a Mac or Linux)."
               if importlib.util.find_spec("requests") is None else None)
     ok = connects(r["host"])
     return row(r["id"], r["name"], r["use"], wired, answer(ok, r["host"]),
-               key_fact(there, f"{short(r['key'])}, or the variable {r['env']}"),
-               stops(r["work"], runner, key_reason(there), None if ok else f"{r['host']} does not answer."))
+               key_fact(there, ""),
+               stops(r["work"], runner, key_reason(there), None if ok else f"{r['host']} does not answer."),
+               key_sets(r["key"], r["env"], r["page"]))
 
 
 def comfyui(app) -> dict:
@@ -189,8 +210,8 @@ def comfyui(app) -> dict:
     chain = paid.longtake or os.environ.get("FILM_LONGTAKE") or home / h3.targets.LT_RUNNER
 
     def gone(p):
-        return None if found(p) else (f"{Path(p).name} was not found (comfy_home in {h3.fp.LOCAL_CONFIG} names the "
-                                      f"ComfyUI workspace).")
+        return None if found(p) else (f"{Path(p).name} was not found in ComfyUI's folder." if settings.comfy_home() else
+                                      "Its folder is not set.")
 
     st = within(COMFY_S, lambda: h3.comfy_state(url), {"reachable": False})
     ok = st["reachable"]
@@ -201,7 +222,9 @@ def comfyui(app) -> dict:
         blocked = stops("a local H3 render", away)
     blocked += stops("a picture on this PC (Krea 2)", gone(home / "scripts/digital_double/common.py"), away)
     return row("comfyui", "ComfyUI", "Local H3 renders and Krea 2 pictures on this PC's GPU", paid.local_kind(),
-               answer(ok, f"{url}, {st['running']} running, {st['pending']} waiting" if ok else url), blocked=blocked)
+               answer(ok, f"{url}, {st['running']} running, {st['pending']} waiting" if ok else url), blocked=blocked,
+               sets={"folder": posix(settings.comfy_home()), "url": settings.comfy_url(),
+                     "env": [v for v in (settings.COMFY_HOME, settings.COMFY_URL) if os.environ.get(v)]})
 
 
 REFUSALS = ("quota", "turned", "signin", "credits")
@@ -260,8 +283,8 @@ def elevenlabs(app) -> dict:
         ok = connects(u.hostname, u.port or (443 if u.scheme == "https" else 80))
         reach = answer(ok, u.hostname)
         away = None if ok else f"{u.hostname} does not answer."
-    return row("elevenlabs", "ElevenLabs", "Spoken lines", wired, reach, key_fact(there, short(path)),
-               stops("speaking a scene's lines", key_reason(there), away))
+    return row("elevenlabs", "ElevenLabs", "Spoken lines", wired, reach, key_fact(there, ""),
+               stops("speaking a scene's lines", key_reason(there), away), key_sets(path, "", ELEVENLABS_PAGE))
 
 
 def ffmpeg(app) -> dict:
