@@ -20,6 +20,7 @@ import { notice } from "./notices.js";
 import { tipsOf, setTips, dropTips } from "./tips.js";
 import { ai, setDoer, isWriter, CLAUDE, READS, assistantOf, whyNot, destination, nobody, assistants, isModel, otherThan, checks, costWords, stepOf, answering, goesTo, switched, whoOf, modelName, chosenNow, thisPc } from "./models.js";
 import { nextMessages, WHY } from "./nextmessage.js";
+import { lookedUp } from "./lookedup.js";
 import { renderRich } from "./markdown.js";
 import { known, named, titleOf, told } from "./names.js";
 import { showWork, askedFor, writesPrompt, changeRows, doneWords } from "./work.js";
@@ -164,6 +165,8 @@ function storedReplyNode(turn, opinion = false) {
     if (failed) steps.fail();
     el.appendChild(steps.el);
   }
+  const found = lookedUp(turn.looked_up);
+  if (found) el.appendChild(found);
   if (turn.ended === "stopped") el.appendChild(lineNode("quiet", "stopped"));
   else if (turn.ended === "error") el.appendChild(lineNode("red", errorWords(turn)));
   else if (turn.ended === "timeout") el.appendChild(lineNode("red", "The turn ran out of time and was stopped."));
@@ -270,6 +273,11 @@ export function mountPanel(el, shell) {
   document.addEventListener("mousedown", (e) => { if (more.open && !more.contains(e.target)) closeMore(); });
   // Send, or Send next while a turn of this project runs: the message is held until that turn ends
   const sendBtn = button(act("send"), { kind: "primary", onClick: () => send() });
+
+  // for the next message alone: it is off again once that is sent
+  const onlineBtn = button(act("look_up"), { kind: "small ghost", onClick: () => { const t = cur(); if (t) { t.online = !t.online; updateControls(); } } });
+  onlineBtn.classList.add("rev-cl-online");
+  const onlineSays = h("span", { class: "small muted" });
 
   box.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -380,7 +388,7 @@ export function mountPanel(el, shell) {
     nextBar,
     switchLine,
     about,
-    h("div", { class: "rev-cl-input" }, box, h("div", { class: "rev-cl-by" }, modelSel.el, sendBtn)),
+    h("div", { class: "rev-cl-input" }, box, h("div", { class: "rev-cl-look" }, onlineBtn, onlineSays), h("div", { class: "rev-cl-by" }, modelSel.el, sendBtn)),
     h("details", { class: "rev-cl-modes" }, setWords,
       h("div", { class: "rev-cl-chips", attrs: { role: "group", "aria-label": "What it may do" } }, modeBtns),
       modeLine,
@@ -412,6 +420,7 @@ export function mountPanel(el, shell) {
       label: label || (isPlat(p) ? PLATFORM_LABEL : general ? GENERAL_LABEL : key),
       mode: "do",
       by: null, // the assistant that spoke last
+      online: false, // the next message may look things up online
       once: null, // the model a press chose for the message it put in the box
       picked: null, // the model a press chose for the last turn: an answer to its question goes to the same
       typedFor: null, // the model that would have answered when the words in the box were begun; null: none are there
@@ -602,7 +611,7 @@ export function mountPanel(el, shell) {
     const m = next.of(t.project);
     nextBar.hidden = !m;
     if (!m) return;
-    clear(nextHead).append("Next message", MODE_TAG[m.mode] ? h("span", { class: "rev-cl-mode" }, MODE_TAG[m.mode]) : "", h("span", { class: "rev-cl-mode" }, modelName(m.model)), m.t === t ? "" : `in ${threadName(m.t)}`);
+    clear(nextHead).append("Next message", MODE_TAG[m.mode] ? h("span", { class: "rev-cl-mode" }, MODE_TAG[m.mode]) : "", h("span", { class: "rev-cl-mode" }, modelName(m.model)), m.online ? h("span", { class: "rev-cl-mode" }, "Looks things up online") : "", m.t === t ? "" : `in ${threadName(m.t)}`);
     nextText.textContent = m.text;
     const why = m.why ? WHY[m.why] : destination(m.model) !== destination("") && destination(m.model) ? `Sent to ${whoOf(m.model)}, at ${destination(m.model)}, when the turn ends.` : "Sent when the turn ends.";
     if (nextWhy.textContent !== why) nextWhy.textContent = why;
@@ -716,6 +725,11 @@ export function mountPanel(el, shell) {
     relabel(sendBtn, act("send", r || going ? "Send next" : "Send"));
     sendBtn.disabled = !found || full || !!(r && r.stopping);
     sendBtn.title = !found ? missingNow : full ? "One next message is held already: edit it, or remove it." : r ? "Held until the running turn ends, then sent" : "";
+    const looks = assistantOf(model).looks_up || "";
+    onlineBtn.setAttribute("aria-pressed", String(t.online));
+    onlineBtn.disabled = !looks && !t.online;
+    onlineBtn.title = looks ? `For this message: ${looks} searches the web with a few short questions, never your notes or script. It takes a minute or two more.` : "This takes Claude Code or Google's tool on this PC.";
+    onlineSays.textContent = t.online ? "This message only" : "";
     newBtn.disabled = none || busyHere || t.busy;
     newBtn.title = none ? lacks : t.running ? `${t.status.who} is answering in this conversation.` : busyHere ? BUSY_OTHER : "The next message starts a fresh session. Earlier turns stay in the world's file.";
     quick.hidden = !general || plat || !t.hint.parentNode; // only in a conversation that has not begun
@@ -945,7 +959,7 @@ export function mountPanel(el, shell) {
     const typed = textOverride === undefined;
     if (!t || t.busy) return;
     const how = asked(t, t.mode, typed ? t.once : who);
-    if (typed) how.model = boxGoesTo(t);
+    if (typed) Object.assign(how, { model: boxGoesTo(t), online: t.online });
     if (!canAnswer(how.model)) return;
     const message = (typed ? box.value : textOverride).trim();
     if (!message) return;
@@ -955,7 +969,10 @@ export function mountPanel(el, shell) {
     if (r && (!typed || r.stopping || !holdNext(t, message, true, how))) return;
     if (typed) box.value = "";
     t.draft = "";
-    if (typed) t.typedFor = t.once = null;
+    if (typed) {
+      t.typedFor = t.once = null;
+      t.online = false;
+    }
     if (!r) await runTurn(t, message, t.mode, {}, { typed, ...how });
   }
 
@@ -967,7 +984,7 @@ export function mountPanel(el, shell) {
 
   /** How a message of `t` is asked in `mode`, as chosen now: the mode, the model (`who`: the one chosen for this press alone) and the
    *  page they look at. */
-  const asked = (t, mode = t.mode, who = null) => ({ mode, model: who !== null && !whyNot(who) ? who : answering({ choice: pickOf(t.project), models: defaultsOf(t.project), step: stepFor(t) }), picked: who,
+  const asked = (t, mode = t.mode, who = null) => ({ mode, online: false, model: who !== null && !whyNot(who) ? who : answering({ choice: pickOf(t.project), models: defaultsOf(t.project), step: stepFor(t) }), picked: who,
     choice: pickOf(t.project), once: t.once, focus: t.project === project && !isPlat(t.project) ? focus : null });
 
   /** Send the held message now: his press, whatever it was waiting for. */
@@ -990,6 +1007,7 @@ export function mountPanel(el, shell) {
     m.t.mode = m.mode;
     setPick(m.t.project, m.choice);
     m.t.once = m.once;
+    m.t.online = m.online;
     meant(m.t, m.model, () => putText(m.text));
     updateControls();
   }
@@ -998,11 +1016,11 @@ export function mountPanel(el, shell) {
    * A typed message whose turn never started goes back into its box with its mode. When he is writing something else
    * there, that is left as it is and the message is held, for his press.
    */
-  function giveBack(t, text, mode, { model, picked = null, choice, once = null, focus: page }) {
+  function giveBack(t, text, mode, { model, picked = null, choice, once = null, online = false, focus: page }) {
     const here = t === cur();
     const old = here ? box.value : t.draft;
     if (old.trim()) {
-      if (next.hold(t.project, { t, text, typed: true, mode, model, picked, choice, once, focus: page }, "refused")) return;
+      if (next.hold(t.project, { t, text, typed: true, mode, model, picked, choice, once, online, focus: page }, "refused")) return;
       const at = [box.selectionStart, box.selectionEnd];
       if (here) {
         meant(t, model, () => { box.value = `${old}\n${text}`; }); // another is held already: after his words, the cursor where it was
@@ -1015,6 +1033,7 @@ export function mountPanel(el, shell) {
     t.mode = mode;
     setPick(t.project, choice);
     t.once = once;
+    t.online = online;
     t.typedFor = model;
     updateControls();
   }
@@ -1175,6 +1194,7 @@ export function mountPanel(el, shell) {
         : { project: t.project, thread: t.key, mode, message };
     if (how.model) body.model = how.model;
     if (how.focus) body.focus = how.focus;
+    if (how.online) body.online = true;
 
     t.running = true;
     t.asked = message;
@@ -1252,6 +1272,7 @@ export function mountPanel(el, shell) {
         case "done":
           run = null;
           doneEv = ev;
+          if (ev.looked_up) add(lookedUp(ev.looked_up));
           if (ev.ok === false) {
             steps.fail();
             line("red", errorWords(ev));

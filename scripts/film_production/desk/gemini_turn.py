@@ -116,7 +116,7 @@ def launch(tool_cmd: list[str], job: dict, env: dict) -> tuple:
     about = (f"---\nname: {AGENT}\ndescription: The assistant of this desk.\nmainAgent: true\nsubagent: false\n"
              "excludeDefaultComponents: true\ntools: []\n---\n")
     files_.new(own / "agents" / f"{AGENT}.md", (about + job["system"]).encode("utf-8", "replace"))
-    tools = [t[0] for t in agent_turn.tools_for(job["tools"], bool(job["edits"]))]
+    tools = [t[0] for t in agent_turn.tools_for(job["tools"], bool(job["edits"]), agent_turn.fp_mcp.online(job["lookup"]))]
     if tools:
         given = folder / "job.json"
         files_.new(given, files_.as_json({k: v for k, v in job.items() if k not in ("system", "talk")}))
@@ -393,7 +393,8 @@ class Reader:
     """agy's stream-json lines -> the lines agent_turn writes for a service, which service_turn.Translator tells the page.
     `notices`: the tool's stderr as it comes in, where it says so when it goes on with paid credits."""
 
-    def __init__(self, notices: list[str] | None = None):
+    def __init__(self, notices: list[str] | None = None, own: tuple = ITS_OWN):
+        self.own = own  # the tools of the program's own that may run
         self.notices = [] if notices is None else notices
         self.steps: dict[int, str] = {}  # step -> its text so far
         self.at: int | None = None  # the step whose text came last
@@ -450,7 +451,7 @@ class Reader:
         if x.get("state") == "ACTIVE":
             self.at = None  # the page puts what is said after a tool in a paragraph of its own
             return [{"is": "call", "name": name, "input": info.get("parameters")}] if name != said else []
-        if name == said and said not in ITS_OWN and not info.get("error"):
+        if name == said and said not in self.own and not info.get("error"):
             return self.stop(USED_A_TOOL, f"its own tool {said!r} ran")
         return [{"is": "answered"}]
 

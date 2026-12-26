@@ -31,7 +31,7 @@ WORDS = frozenset("""about action angle background beat blocking change cut_out 
     pause prompt props props_why purpose reaction said scene_props scene_props_why staging state_note story_note surface text time_why title tone turn value want wardrobe
     wardrobe_why why words""".split())
 WORDS_IN = frozenset(("prompt_fields",))  # every value in it is words, whatever its key
-APART = frozenset(("made_with", "held_from", "recipe", "made_by", "brief", "names"))  # what was sent, as it was sent; and what holds no words
+APART = frozenset(("made_with", "held_from", "recipe", "made_by", "brief", "names", "looked_up"))  # what was sent, as it was sent; and what holds no words
 FILE_END = r"(?![\w./\\-]*\.(?:png|jpe?g|webp|gif|mp4|mov|webm|mkv|wav|mp3|flac|ogg|m4a|md|txt|json|safetensors|blend)\b)"
 ONE_OF = re.compile(r"\b(?:an?|any|every|each|no|another)\s$", re.I)  # before a name that is a plain word ("tavern"): any one of them, not this one
 

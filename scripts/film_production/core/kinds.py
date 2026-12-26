@@ -125,6 +125,7 @@ ACTS = {  # key: (words, icon). A menu has its rows in this order; "remove" is t
     "refresh": ("Refresh", "refresh"),
     "copy_text": ("Copy text", "copy"),
     "send": ("Send", "send"),
+    "look_up": ("Look things up online", "world"),
     "show_chat": ("Show chat", "panel"),
     "hide_chat": ("Hide chat", "panel"),
     "more": ("More", "more"),

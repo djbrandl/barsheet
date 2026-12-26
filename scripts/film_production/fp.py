@@ -1088,6 +1088,25 @@ def new_version(L: Ledger, sl: dict, f: Path, note=None, parent=None, v=None, da
     return entry
 
 
+LOOKED_UP_MAX = 6  # questions one version keeps
+
+
+def looked_up(a, entry: dict) -> None:
+    """What was looked up online for this text and where (--looked-up, a file of desk/lookup.py): each question with the pages it was
+    answered from, and not the answers, which stand in the conversation. A version edited in place keeps those it had."""
+    if getattr(a, "looked_up", None) is None:
+        return
+    try:
+        rows = json.loads(Path(a.looked_up).read_text(encoding="utf-8"))
+        new = [{"question": str(x["question"])[:300], "by": str(x["by"])[:40], "sources": [{"title": str(s["title"])[:160], "url": s["url"]} for s in x["sources"]
+                if re.fullmatch(r"https?://[^\s<>\"']{1,500}", s["url"])]} for x in rows if "why" not in x]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise refusal("What was looked up could not be read.")
+    had = entry.get("looked_up") or []
+    if rows := [*had, *(x for x in new if x not in had)][-LOOKED_UP_MAX:]:
+        entry["looked_up"] = rows
+
+
 def add_note(target: dict, text: str, t=None, by: str = "director", date: str | None = None) -> None:
     note = {"t": num(t)} if t is not None else {}
     note.update({"text": text, "by": by, "date": date or now()})
@@ -3170,6 +3189,7 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     copy = prompt_brought_in(L, obj, kind, entry) if raw is None else None
     if a.note and PANEL_MARK in os.environ:  # a desk turn wrote this note: never shown as the director's
         entry["note_by"] = actor()
+    looked_up(a, entry)
     if inputs:
         entry["inputs"] = inputs
     events = [f"{oid(obj)} {kind} {entry['v']} registered: {entry['path']}" + (f" ({a.note})" if a.note else "")
@@ -3559,6 +3579,7 @@ def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         raise UserError("nothing changed")
     entry["sha1"], entry["bytes"] = new_sha, len(new)
     entry["edited"], entry["edited_by"] = now(), who
+    looked_up(a, entry)
     if was == "rejected":
         entry["verdict"] = "pending"
     if a.note:
@@ -9158,6 +9179,7 @@ def build_parser() -> Parser:
     s.add_argument("op", choices=["add"])
     s.add_argument("path")
     s.add_argument("--note")
+    s.add_argument("--looked-up", metavar="FILE", help="what was looked up online for it; the desk adds this by itself")
 
     s = sub("shots", cmd_shots, "sid")
     s.add_argument("op", choices=["import"])
@@ -9213,6 +9235,7 @@ def build_parser() -> Parser:
                                   "pointing at the same beats")
     s.add_argument("--came", help="add, beats: the numbers of the beats put into the list, as they are in it (3 or 3,5-6)")
     s.add_argument("--swapped", type=int, metavar="N", help="add, beats: beats N and N + 1 have changed places; its shots keep pointing at the same beats")
+    s.add_argument("--looked-up", metavar="FILE", help="add, amend: what was looked up online for it; the desk adds this by itself")
     s.add_argument("--expect", help="remove: the versions that go, v1,v2; refused when they are not exactly these")
     s.add_argument("--note")
     s.add_argument("--parent")

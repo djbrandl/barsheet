@@ -6,7 +6,8 @@ The model gets no more than a Claude turn gets, and here that is held by this pr
   Read, Glob, Grep   text files of the turn's folder and of the documentation folders, never one with a key's name or a key in it
   Edit, Write        the files the turn may change (the world's notes; the platform's own pages), nothing else
   fp, learnings, beats_check   the desk's own tools, through fp_mcp.call: the same checks, the director's acts refused
-There is no tool that runs a command or opens a connection. The one connection is to the service's address; its key is read here,
+  look_up            only when the director switched it on for the message: the desk's sealed search (lookup.py)
+There is no tool that runs a command or opens a connection of the model's own. The one connection is to the service's address; its key is read here,
 from the environment or its file, and is in no message, event or log.
 A maker's own program that has the model (Google's agy, desk/gemini_turn.py) is given the same tools by the same code: --serve.
 
@@ -69,6 +70,7 @@ class Job:
     project: str | None = None  # None: the platform's conversation
     inbox: str = ""
     new_versions: list | None = None  # fp_mcp.Config's
+    lookup: str = ""  # fp_mcp.Config's
 
 
 # --------------------------------------------------------------------------- files
@@ -315,11 +317,11 @@ FILE_TOOLS = (
 )
 
 
-def tools_for(which: str, writes: bool = True) -> list[tuple[str, str, dict]]:
+def tools_for(which: str, writes: bool = True, online: bool = False) -> list[tuple[str, str, dict]]:
     if which == NONE:
         return []
     rows = [t for t in FILE_TOOLS if t[0] in READS or which == ALL and writes]
-    return rows + ([(t["name"], t["description"], t["inputSchema"]) for t in fp_mcp.tools_list()] if which == ALL else [])
+    return rows + ([(t["name"], t["description"], t["inputSchema"]) for t in fp_mcp.tools_list(online)] if which == ALL else [])
 
 
 def words_list(args: dict) -> dict:
@@ -349,9 +351,10 @@ class Tools:
         room = int(context * wires.CHARS / 4) if context else READ_MAX
         self.files = Files(job, max(4000, min(READ_MAX, room)))
         self.room = max(4000, room)
-        self.offered = {t[0]: t[2] for t in tools_for(job.tools, bool(job.edits))}
-        self.desk = fp_mcp.Config(Path(job.projects), job.project, Path(job.inbox) if job.inbox else None, who=job.who,
+        self.desk = fp_mcp.Config(Path(job.projects), job.project, Path(job.inbox) if job.inbox else None, who=job.who, lookup=Path(job.lookup) if job.lookup else None,
                                   new_versions=None if job.new_versions is None else [tuple(x) for x in job.new_versions])
+        self.tools = tools_for(job.tools, bool(job.edits), self.desk.online)
+        self.offered = {t[0]: t[2] for t in self.tools}
 
     def carry_out(self, call: wires.Call) -> tuple[str, bool, bool]:
         """(the answer, whether it failed, whether a rule refused it)."""
@@ -377,8 +380,7 @@ class Tools:
 
     # as a tool server answers for them (fp_mcp.serve)
     def listed(self) -> list[dict]:
-        return [{"name": name, "description": said, "inputSchema": takes}
-                for name, said, takes in tools_for(self.job.tools, bool(self.job.edits))]
+        return [{"name": name, "description": said, "inputSchema": takes} for name, said, takes in self.tools]
 
     def called(self, name, args) -> tuple[list[dict], bool]:
         said, failed, _ = self.carry_out(wires.Call("", str(name), args if isinstance(args, dict) else None))
@@ -443,8 +445,9 @@ def answer(job: Job, say) -> None:
         wire = wire_to(assistants.ASSISTANTS[job.who], job.model, job.context, effort=job.effort)
         wire.ready()
         say("begun", model=job.model)
-        wire.begin(job.system, [wires.Said(x["role"], x["text"]) for x in job.talk], tools_for(job.tools, bool(job.edits)))
-        Loop(job, wire, say).run()
+        loop = Loop(job, wire, say)
+        wire.begin(job.system, [wires.Said(x["role"], x["text"]) for x in job.talk], loop.tools)
+        loop.run()
     except wires.Trouble as e:
         ok, why, kind = False, str(e), e.kind
         log.error("%s: %s %s", e.kind, e, e.raw)

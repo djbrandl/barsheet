@@ -3,6 +3,7 @@
 // belongs to it (the film's song beside the idea, the spoken lines beside the script) at the right. Edit opens it where it
 // stands and the bar holds the saves; what is typed and not saved is kept while they look elsewhere.
 
+import { lookedUpList } from "../lookedup.js";
 import { LINKS } from "../schema.js";
 import { act, sign, wordsOf, byAi } from "../icons.js";
 import { api } from "../api.js";
@@ -115,6 +116,7 @@ function facts(L, kind, version) {
       row("Version", versions.length > 1 ? versionSelect([...versions].reverse(), version.v, block.current, `Versions of ${words}`, (picked) => { L.chosen[kind] = picked; draw(L); }) : "The first one"),
       version.date ? row("Written", fmt.datetime(version.date)) : null,
       version.note && !/^from \w+ v\d+$/.test(version.note) ? row("Why", say(version.note)) : null, // that one is said by Made from
+      arr(version.looked_up).length ? row("Looked up online", lookedUpList(version.looked_up)) : null,
       ...arr(version.notes).map((n) => row("Note", say(n.text || "")))]) : null,
     version && block.said ? h("p", { class: "muted" }, say(`${block.said}.`)) : null,
     kind === "story" ? clipLine(L.ctx, versions) : null,

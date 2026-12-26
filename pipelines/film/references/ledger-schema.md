@@ -105,7 +105,7 @@ sent, `{"package_sha1", "prompt": {"v", "sha1"}, "refs": [{"id", "sha1", "role"}
 "segments": [{"panel", "sha1", "seed"}], "compiled", "shots": [{"id", "length_s"}]}` (its shots in the order they lie in
 the file; `length_s` null where a shot had no time; a take without `shots` is laid by its job's until they change: the save that changes them keeps them as they were in the take's `filmed`), a paid one with `"resolution"`, `"draft"` and `"sent": "job"` (a
 job.json the platform wrote) or `"hand"`, or `null` when that is not known (a note on the take says so); a take promoted with its job also holds `promoted: {"from": "draft", "date", "by",
-"waiver"}`. A version note written from the desk panel has `note_by: "claude"`. A take made before v4 has no
+"waiver"}`. A version note written from the desk panel has `note_by: "claude"`. A text version written in a turn that looked things up online has `looked_up: [{"question", "by", "sources": [{"title", "url"}]}]` (at most six questions; an edit in place adds to them). A take made before v4 has no
 `made_with` key. Ids `rNNN`, `LNNN`, `FNNN`, `RNNN` are never reused (`library_seq`, `learnings_seq`,
 `flags_seq`, `reports_seq`). A missing `grade` reads as `final`. Platform learnings (`PNNNN`) are not in the ledger:
 they live in `pipelines/film-platform/learnings.jsonl`, append-only, written by `scripts/film_production/learnings.py`.

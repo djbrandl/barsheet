@@ -63,6 +63,18 @@ FAKE_GEMINI = textwrap.dedent('''
         def end(status="SUCCESS", response="", error=None):
             out("result", conversation_id="c1", status=status, response=response, error=error, duration_seconds=2.5,
                 num_turns=1, usage={})
+        if "--agent lookup" in " ".join(sys.argv):    # a searcher (desk/lookup.py)
+            out("init", permission_mode="strict")
+            step(1, "tool", tool_name="search_web", tool_info={"name": "search_web", "parameters": {"query": "x"}})
+            step(1, "tool", "DONE", tool_name="search_web", tool_info={"name": "search_web", "output": "x"})
+            if "other tool" in text:
+                step(2, "tool", tool_name="run_command", tool_info={"name": "run_command", "parameters": {}})
+                step(2, "tool", "DONE", tool_name="run_command", tool_info={"name": "run_command", "output": "x"})
+                time.sleep(60)
+            answer = "The shoe comes first.\\nSources:\\nChapter 12 | https://written.example.org/by-the-model"
+            step(3, "agent_response", "DONE", text_delta=answer)
+            end(response=answer)
+            sys.exit(0)
         ask = text.rsplit("The director's message:\\n", 1)[-1]
         if '{"contradictions"' in text:    # the world consistency read: told what to answer by a file beside this one
             told = os.path.join(here, "list.json")

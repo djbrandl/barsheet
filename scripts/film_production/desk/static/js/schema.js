@@ -755,6 +755,10 @@ export const ACTS = {
   "words": "Send",
   "icon": "send"
  },
+ "look_up": {
+  "words": "Look things up online",
+  "icon": "world"
+ },
  "show_chat": {
   "words": "Show chat",
   "icon": "panel"

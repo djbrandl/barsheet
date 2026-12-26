@@ -16,6 +16,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import agent_turn  # noqa: E402
 import gemini_turn  # noqa: E402
+import lookup  # noqa: E402
 import fp  # noqa: E402
 from film_production.core import assistants, model_names, wires  # noqa: E402
 from film_production.core.assistant import Model  # noqa: E402
@@ -77,7 +78,7 @@ def rows(app) -> list[dict]:
         model = own.get("model", "")
         out.append({"id": a.id, "name": assistants.said_name(a), "title": a.title, "how": a.how, "why": why_not(app, c),
                     "why_named": why_not(app, assistants.Choice(a, "x")),  # for one of its models by name
-                    "model": model, "effort": own.get("effort", ""), "first": a.first, "goes_to": assistants.goes_to(c), "cost": assistants.cost_words(c), "paid": a.paid,
+                    "model": model, "effort": own.get("effort", ""), "first": a.first, "goes_to": assistants.goes_to(c), "cost": assistants.cost_words(c), "paid": a.paid, "looks_up": lookup.NAMES[way["by"]] if (way := lookup.way(app, bool(a.agy))) else None,
                     **({"url": assistants.url_of(a), "moves": a.moves, "needs_key": a.needs_key, "key": assistants.key_there(a),
                         "key_page": a.key_page, "context": own.get("context") or a.context or None} if a.how == assistants.SERVICE else {})})
     return out
@@ -145,12 +146,16 @@ def talk(turns: list[dict], message: str, away: bool = False) -> list[dict]:
     return out
 
 
+def model_words(c: assistants.Choice) -> tuple[str, str]:
+    """(the model, the effort) as the one that runs it is told: Google's program takes the two as one name."""
+    model, effort = assistants.model_of(c), assistants.effort_of(c)
+    return (model_names.together(model, effort) if model else "", "") if c.assistant.agy else (model, effort)
+
+
 def job(app, name: str, turn, system: str, said: list[dict], tools: str, only: list | None = None) -> dict:
     """What agent_turn is given: the same folders, files and tools a Claude turn has (App.turn_settings)."""
     c, platform = turn.choice, name == PLATFORM
-    model, effort = assistants.model_of(c), assistants.effort_of(c)
-    if c.assistant.agy:  # its program takes the two as one name
-        model, effort = model_names.together(model, effort) if model else "", ""
+    model, effort = model_words(c)
     own = assistants.setting(c.id)
     writes = tools == agent_turn.ALL and only is None
     # a model of this PC gets the room the setting says, since more of it costs memory; another all it has, as far as that is known
@@ -159,7 +164,7 @@ def job(app, name: str, turn, system: str, said: list[dict], tools: str, only: l
             "edits": list(("**/*.md",) if platform else fp.TURN_FILES) if writes else [],
             "closed": ["discussions/**"] if platform else app.texts_in_notes(name) if writes else [],
             "projects": str(app.root), "project": None if platform else name, "inbox": str(app.platform_inbox),
-            "new_versions": None if only is None else [list(x) for x in only]}
+            "new_versions": None if only is None else [list(x) for x in only], "lookup": str(turn.lookup or "")}
 
 
 def launch(app, given: dict) -> tuple:
