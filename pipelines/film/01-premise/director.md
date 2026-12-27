@@ -24,7 +24,8 @@ never edited once registered: stage 1 writes `beats_vNNN.md`; stage 2 writes a s
 
 ## Inputs (ask only for what is missing)
 1. The scene: what happens, who is present (with relative heights), where.
-2. Song section(s) it covers, BPM and the lyric lines with their timings (from the lyric map). Bar length = 240 / BPM s.
+2. Song section(s) it covers, BPM and the lyric lines with their timings (from the lyric map). The film's tempo, metre and
+   bar length are in its line of `fp status <p>` (after `format`); without a tempo there, bar length = 240 / BPM s in 4/4.
 3. Clip duration (4-30 s; a scene can span several clips).
 4. Tone: comedy, menace, wonder, calm, triumph, grief.
 5. Where it sits on the video's intensity curve: low, rising, peak, release.

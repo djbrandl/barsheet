@@ -21,7 +21,8 @@ const arr = (x) => (Array.isArray(x) ? x : []);
 const takeKey = (job, take) => `take:${job.id}/${take.n}`;
 
 function fpsOf(ctx) {
-  const f = Number(ctx.data && ctx.data.format && ctx.data.format.fps);
+  const d = ctx.data || {};
+  const f = Number(((arr(d.films).find((x) => x.id === (ctx.film || d.film)) || d).format || {}).fps);
   return f > 0 && f <= 240 ? f : DEFAULT_FPS;
 }
 

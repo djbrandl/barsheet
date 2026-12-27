@@ -200,7 +200,7 @@ def test_init(capsys, proj):
     assert d["format"] == {"aspect": "16:9", "fps": 24, "target_length_s": 36, "bpm": 180, "meter": "3/4", "bar_s": 1}
     assert d["route"] == {"video": "seedance-2.5", "platform": "fal", "stills": "krea2", "previs": "blender-clay"}
     assert d["artifacts"] == {"song": {"current": None, "versions": []}} and d["locks"] == []
-    assert [(f["id"], f["title"], f["target_length_s"], f["finish"]) for f in d["films"]] == [("f01", "Test Waltz", None, None)]
+    assert [(f["id"], f["title"], f["target_length_s"], f["finish"]) for f in d["films"]] == [("f01", "Test Waltz", 36, None)]
     assert d["films"][0]["artifacts"] == {k: {"current": None, "versions": []} for k in ("story", "script")}
     assert d["library"] == [] and d["learnings"] == []
     assert d["log"][-1]["event"].startswith("init") and d["updated"].endswith("Z")
@@ -843,7 +843,8 @@ def test_migrate_v1_ledger(capsys, proj):
     assert events[2].startswith("migrate film_production/v2 -> film_production/v3")
     assert events[3].startswith("migrate film_production/v3 -> film_production/v4")
     assert events[4].startswith("migrate film_production/v4 -> film_production/v5: one film f01")
-    assert events[5] == "scene s01 track full"
+    assert events[5] == "migrate: frame size, frames per second, length, tempo and metre are now each film's own, as the world had them: f01"
+    assert events[6] == "scene s01 track full"
     sc1, sc2 = v1["scenes"][0], v2["scenes"][0]
     assert sc2["artifacts"]["legacy_boards"] == sc1["artifacts"]["boards"] and "boards" not in sc2["artifacts"]
     for k in ("previs", "refs"):
@@ -899,7 +900,8 @@ def test_migrate_v2_ledger_adds_stills(capsys, proj):
                          "blockout, refs, prompt, draft, final, finish; empty stills slot added to 2 scene(s)")
     assert events[1].startswith("migrate film_production/v3 -> film_production/v4")
     assert events[2].startswith("migrate film_production/v4 -> film_production/v5")
-    assert events[3].startswith("note on s01")
+    assert events[3] == "migrate: frame size, frames per second, length, tempo and metre are now each film's own, as the world had them: f01"
+    assert events[4].startswith("note on s01")
     for old, new in zip(d["scenes"], v3["scenes"]):
         assert new["artifacts"]["stills"] == {"current": None, "versions": []}
         assert {k: v for k, v in new["artifacts"].items() if k != "stills"} == old["artifacts"]
@@ -2329,7 +2331,7 @@ def test_affected_dates_notes_runtime_and_target(capsys, proj):
             {"item": "timeline:s01", "kind": "length", "cause": "note",
              "text": "a scene note at 25 s is past s01's 20 s: the bow lands here"},
             {"item": "project", "kind": "length", "cause": "target length",
-             "text": "every scene is planned and they run 20 s; the project's target is 36 s"}]
+             "text": "every scene is planned and they run 20 s; the film's target is 36 s"}]
     for x in want:
         assert x in found, x
     assert not any(x["item"] == "job:hist" and x["kind"] == "older-than" for x in found)  # history is not current
@@ -2337,10 +2339,10 @@ def test_affected_dates_notes_runtime_and_target(capsys, proj):
     assert not any(x["item"] == "project" for x in affected(capsys, proj))  # short only once every scene is planned
     ok(capsys, "bible", proj, "set", "story", "story.md")
     d = ledger(proj)
-    d["format"]["target_length_s"] = 10
+    d["films"][0]["target_length_s"] = 10
     (proj / "production.json").write_text(json.dumps(d, indent=2), encoding="utf-8")
     assert {"item": "project", "kind": "length", "cause": "target length",
-            "text": "the scenes run 20 s; the project's target is 10 s"} in affected(capsys, proj)
+            "text": "the scenes run 20 s; the film's target is 10 s"} in affected(capsys, proj)
 
 
 @pytest.mark.parametrize("args,what", [
@@ -2514,7 +2516,7 @@ def test_project_set_edits_every_field_init_sets(capsys, proj, monkeypatch):
         assert got == want, opt
     code, _, err = run(capsys, "project", proj, "set", "--stills", "krea2-raw")
     assert code == 1 and "not one of krea2" in err
-    assert fp.film_facts(fp.Ledger(str(proj)).load(), "f01")["target_length_s"] == 48.5  # a film with no length of its own: the format's
+    assert fp.film_facts(fp.Ledger(str(proj)).load(), "f01")["target_length_s"] == 36  # the film keeps its own
     out = json.loads(ok(capsys, "project", proj, "set", "--bpm", "120", "--json"))
     assert (out["before"]["format"]["bpm"], out["after"]["format"]["bpm"]) == (180, 120)
     assert (out["before"]["format"]["bar_s"], out["after"]["format"]["bar_s"]) == (1, 1.5)

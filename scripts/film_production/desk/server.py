@@ -313,7 +313,7 @@ import redraft  # noqa: E402  (reads a loaded ledger)
 import run_queue  # noqa: E402  (keeps an order; starts nothing)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
 from film_production.core import wires  # noqa: E402  (what went wrong with a service, in a sentence)
-from film_production.core import assistants, cut, files as files_, guides, money as money_, names as names_, pace, paid, sends as sends_, standing, stills  # noqa: E402
+from film_production.core import assistants, cut, files as files_, film_format, guides, money as money_, names as names_, pace, paid, sends as sends_, standing, stills  # noqa: E402
 
 log = logging.getLogger("film-desk")
 
@@ -1360,7 +1360,7 @@ CHANGE_WORDS = {"scenes": "scene", "shots": "shot", "jobs": "job", "takes": "tak
                 "locations": "place", "story": "idea", "bible": "", "artifacts": "", "versions": "", "duration_s": "length",
                 "range_s": "range", "at_s": "at", "in_s": "skip", "target_length_s": "target length", "budget_usd": "budget", "refs": "references",
                 "(order)": "order", "bin_days": "days removed things are kept", "current": "in use", "models": "who answers",
-                "review_arrivals": "review on arrival", "campaign_file": "campaign file", "sessions": "session notes", "made_by": "who made"}
+                "review_arrivals": "review on arrival", "campaign_file": "campaign file", "bpm": "tempo", "meter": "metre", "fps": "frames per second", "sessions": "session notes", "made_by": "who made"}
 
 
 def change_label(path: list, depth: int = 0) -> str:
@@ -1587,8 +1587,10 @@ NEW_LOOK = (_text("change", "--change", fp.pictures.CHANGE_MAX, required=True),
             Arg("route", "choice", "--route", choices=(*fp.STILLS_ROUTES, *(r for r in fp.HAND_ROUTES if r not in fp.STILLS_ROUTES))), _text("seen", "--seen", 400))
 STATE_ARGS = (Arg("state", "choice", required=True, choices=fp.ASSET_STATES), _text("evidence", "--evidence"),
               _text("note", "--note"))
+FORMAT_FIELDS = (_text("aspect", "--aspect", 20), Arg("fps", "int", "--fps", lo=1, hi=1000), Arg("length", "num", "--length", above=True, clear=True),
+                 Arg("bpm", "num", "--bpm", hi=1000, above=True, clear=True), _text("meter", "--meter", 20))  # a film's own, and what the world starts one with
 FILM_FIELDS = (_text("about", "--about"), _text("background", "--background", fp.BACKGROUND_MAX),
-               Arg("length", "num", "--length", above=True, clear=True),
+               *FORMAT_FIELDS,
                Arg("budget", "num", "--budget", hi=1e5, above=True, clear=True),
                Arg("order", "int", "--order", lo=-100000, hi=100000))
 LOCK_FIELDS = (Arg("owner", "name", "--owner"), _text("title", "--title", 200))
@@ -1700,9 +1702,7 @@ def _world(v, b, a):
 # op -> fp command. A new field is one row here.
 FIELD_OPS = {
     "project.set": Op(("project", P, "set"), (  # fp checks each value (fp.project_fields); "" clears length or bpm
-        _text("title", "--title", 200), _text("aspect", "--aspect", 20), Arg("fps", "int", "--fps", lo=1, hi=1000),
-        Arg("length", "num", "--length", above=True, clear=True),
-        Arg("bpm", "num", "--bpm", hi=1000, above=True, clear=True), _text("meter", "--meter", 20),
+        _text("title", "--title", 200), *FORMAT_FIELDS,
         *(_text(k, f"--{k}", 80) for k in fp.PROJECT_ROUTE), _text("background", "--background", fp.BACKGROUND_MAX),
         Arg("bin_days", "int", "--bin-days", lo=0, hi=fp.BIN_MOST), _text("campaign_file", "--campaign-file", 1000)),
         lambda v, b, a: "project"),
@@ -2899,7 +2899,7 @@ class App:
 
     def story_scene(self, L: fp.Ledger, name: str, base: Path, sc: dict) -> dict:
         data = L.data
-        bar_s = positive_number((data.get("format") or {}).get("bar_s"))
+        bar_s = positive_number(film_format.of_scene(data, sc)["bar_s"])
         ladder_ids = {jb["id"] for jb in cut.stands_on(sc)}
 
         def ver(kind):
@@ -3076,7 +3076,7 @@ class App:
             sc = next((s for s in scenes if s["id"] == scene), None)
         if sc is None:
             raise HttpError(404, "no such scene")
-        fmt = L.data.get("format") or {}
+        fmt = film_format.of_scene(L.data, sc)
         bar_s = positive_number(fmt.get("bar_s"))
         story = self.story_scene(L, name, base, sc)
         timed = [s for s in cut.arranged(sc, story["shots"]) if s["range_s"]]
@@ -3158,7 +3158,7 @@ class App:
         elif jobs:
             length = max(j["end_s"] for j in jobs)
         else:
-            length = positive_number(fp.film_target(L.data, film) if film else fmt.get("target_length_s")) or 0
+            length = positive_number(fmt["target_length_s"]) or 0
         return {"scene": {"id": sc["id"], "name": sc.get("name"), "film": sc.get("film")}, "planned_s": story["planned_s"],
                 "film": film["id"] if film else None,
                 "scenes": [{"id": s["id"], "name": s.get("name"), "film": s.get("film")} for s in scenes],
@@ -3174,9 +3174,10 @@ class App:
         the other on one clock. scenes: each with its place on that clock, those without a timed shot too (length_s 0)."""
         L, base = self.load(name)
         film = self.film_of(L, name, fid)
-        fmt, all_ = L.data.get("format") or {}, self.scenes_of(L, film)
+        all_ = self.scenes_of(L, film)
         if scene is not None and not (all_ := [s for s in all_ if s["id"] == scene]):
             raise HttpError(404, "no such scene")
+        fmt = film_format.of_scene(L.data, all_[0]) if scene is not None else film_format.of(L.data, film)
         out = {"scene": {"id": all_[0]["id"], "name": all_[0].get("name")} if scene is not None else None, "fps": fmt.get("fps") or 24,
                "aspect": fmt.get("aspect"), "bar_s": positive_number(fmt.get("bar_s")), "scenes": [], "shots": [], "lines": [], "sounds": [], "reading": []}
         at = 0
@@ -3568,7 +3569,7 @@ class App:
             s["sounds"] = [x for x in s["sounds"] if not x.get("own") or x["sound"]]
         titles = dict.fromkeys((str(L.data.get("title") or name), str(film.get("title") or film["id"])))  # often the same
         out = edit_list.build(": ".join(titles),
-                              positive_number((L.data.get("format") or {}).get("fps")) or 24, scenes)
+                              positive_number(film_format.of(L.data, film)["fps"]) or 24, scenes)
         out["left_out"] = off + out["left_out"]
         if not tool:
             out["left_out"].insert(0, "The lengths and the takes' own sound could not be read: ffprobe is not on this PC.")
@@ -4243,7 +4244,7 @@ class App:
             film = next((f for f in data.get("films") or [] if f.get("id") == fid), None)
             if film is not None and (not sep or k in fp.FILM_KINDS):
                 if not sep:
-                    flatten({x: film.get(x) for x in ("title", "about", "order", "target_length_s", "budget_usd", "look", "style")}
+                    flatten({x: film.get(x) for x in ("title", "about", "order", "budget_usd", "look", "style")} | film_format.of(data, film)
                             | {"review_arrivals": film.get("review_arrivals") and "on"}, "", out)
                     flatten({x: (film.get("finish") or {}).get(x) for x in ("state", "evidence")}, "finish", out)
                     out["background"] = background_value(film)
@@ -4302,7 +4303,7 @@ class App:
             out[CHANGE_WORDS["bin_days"]] = short_value(fp.bin_days(data))
             out[CHANGE_WORDS["campaign_file"]] = short_value(fp.campaign_file(data))
             for f in data.get("films") or []:
-                flatten({k: f.get(k) for k in ("title", "about", "order", "target_length_s", "budget_usd", "look", "style")}
+                flatten({k: f.get(k) for k in ("title", "about", "order", "budget_usd", "look", "style")} | film_format.of(data, f)
                         | {"review_arrivals": f.get("review_arrivals") and "on"}, f"film {f['id']}", out)
                 out[f"film {f['id']}.background"] = background_value(f)
             for k in data.get("locks") or []:
@@ -4607,7 +4608,7 @@ class App:
             film = self.film_of(L, name, fid) or fp.pick_film(L.data, None)
         except fp.UserError as exc:
             raise self.film_refusal(exc, name)
-        song = film.get("song")
+        song = film_format.song_file(film)
         out = {"film": film["id"], "scope": fp.FILM_SCOPE + film["id"], "film_song": song and {
             "label": song.get("label"), "seconds": song.get("seconds"), "file": self.file_obj(name, base, song.get("path"))}}
         for kind in PROJECT_TEXT:

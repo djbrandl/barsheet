@@ -124,8 +124,8 @@ class PaidModel(ABC):
         q = job.get("quality")
         return q if q in self.qualities else self.quality
 
-    def aspect_of(self, job: dict, world: str | None) -> str:
-        return job.get("aspect") or self.aspect or world or "16:9"
+    def aspect_of(self, job: dict, film: str | None) -> str:
+        return job.get("aspect") or self.aspect or film or "16:9"
 
     def charge(self, route: str, res: str, seconds: float, guide: float = 0) -> tuple[float, float | None]:
         """(the seconds that are charged, dollars for each; None: no rate for that size)."""

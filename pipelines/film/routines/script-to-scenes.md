@@ -19,7 +19,7 @@ Turns the script's scene headings into scenes in the ledger, each with its purpo
 2. List the script's `##` headings against the scenes that exist: to add, to rename, in the ledger but not in the script (never removed here: name them).
 3. Ask the one question, as one table of scenes with a recommended track each.
 4. Per new scene: `fp scene <p> add <sid> --name "..." --purpose "<its Purpose line>" --order k --film <fid>`, then `fp scene <p> set <sid> --track <t>`.
-5. Report the scenes added and their tracks, the script lengths against the project's length, and `fp affected <p>`. The next step is each scene's beats (`pipelines/film/01-premise/stage.md`).
+5. Report the scenes added and their tracks, the script lengths against the film's length, and `fp affected <p>`. The next step is each scene's beats (`pipelines/film/01-premise/stage.md`).
 
 ## Outputs
 

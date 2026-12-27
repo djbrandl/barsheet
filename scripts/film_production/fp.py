@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import assistants, base, clock, cut, files as files_, idents, kinds, model, names as names_, paid, rehearsals, requests_store, settings, sources, spoken, standing, stills  # noqa: E402
+from film_production.core import assistants, base, clock, cut, files as files_, film_format, idents, kinds, model, names as names_, paid, rehearsals, requests_store, settings, sources, spoken, standing, stills  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 
@@ -326,7 +326,7 @@ class Ledger:
             raise LedgerError(f"ledger corrupt: {posix(self.path)}: {e}")
         check_shape(data, self.path)
         pass_over_rejected(data)
-        self.migrated = migrate(data)  # read-only commands never write; the first save writes v3 and logs this
+        self.migrated = migrate(data) + film_format.migrate(data)  # read-only commands never write; the first save writes v3 and logs this
         derive_status(data)  # in memory: an older ledger's stored status followed an older ladder
         self.data = data
         self.outside = self.copies = self.makers = None
@@ -490,6 +490,7 @@ class Ledger:
         check_shape(data, self.path)
         pass_over_rejected(data)
         migrate(data)
+        film_format.migrate(data)
         return data
 
 
@@ -1440,11 +1441,8 @@ def spend_parts(s: dict) -> str:
 
 
 def format_line(data) -> str:
-    f, r = data.get("format") or {}, data.get("route") or {}
-    bits = [f.get("aspect"), f.get("fps") and f"{f['fps']} fps",
-            f.get("target_length_s") and f"{num(f['target_length_s'])} s",
-            f.get("bpm") and f"{num(f['bpm'])} bpm", f.get("meter"), f.get("bar_s") and f"bar {num(f['bar_s'])} s"]
-    return (f"format {', '.join(str(b) for b in bits if b)} | route video {r.get('video')} via {r.get('platform')}, "
+    r = data.get("route") or {}
+    return (f"a new film starts with {film_format.words(film_format.of(data, None))} | route video {r.get('video')} via {r.get('platform')}, "
             f"stills {r.get('stills')}, previs {r.get('previs')}")
 
 
@@ -1503,7 +1501,8 @@ def film_line(L: Ledger, film: dict) -> str:
             f" | spend {money(f['spend']['total'])}"
             + (f" of {money(f['budget_usd'])} budget" if f["budget_usd"] is not None else "")
             + (f" | finished song \"{song['label']}\"" + (f", {num(song['seconds'])} s" if song.get("seconds") else "")
-               if (song := film.get("song")) else "")
+               if (song := film_format.song_file(film)) else "")
+            + f" | format {film_format.words(film_format.of(L.data, film), 'target_length_s')}"
             + f" | waiting {f['waiting']}]")
 
 
@@ -1614,7 +1613,7 @@ def film_facts(L: Ledger, fid: str) -> dict:
     st = film_step(L, film)
     return {"id": film["id"], "title": film.get("title"), "about": film.get("about") or "", "order": film.get("order"),
             "background_characters": len(background_of(film)), "forked_from": forks.parent(data, film),
-            "target_length_s": film_target(data, film), "budget_usd": film.get("budget_usd"),
+            "target_length_s": film_target(data, film), "format": film_format.of(data, film), "budget_usd": film.get("budget_usd"),
             "over": over_by(spent["total"], film.get("budget_usd")), "scenes": [sc["id"] for sc in scenes],
             "review_arrivals": reviews_arrivals(L, film),
             "planned_s": num(round(sum(scene_planned_s(L, sc) or 0 for sc in scenes), 3)),
@@ -1687,8 +1686,8 @@ def removed_spend(data) -> list[dict]:
 
 
 def film_target(data, film: dict) -> float | None:
-    """The film's target length: its own, else the format's."""
-    return film.get("target_length_s") or (data.get("format") or {}).get("target_length_s")
+    """The film's target length; None when it has none."""
+    return film_format.of(data, film)["target_length_s"]
 
 
 def state_of(entry: dict | None) -> str | None:
@@ -1853,7 +1852,7 @@ def take_route(data, job: dict, take: dict) -> list[dict]:
                 f"{sc['id']}'s plan or beats, then the pre-vis"
         elif key in ("acting", "artefact"):
             items, where = [f"job:{job['id']}"], f"{prompt}: {s['first'][0].lower()}{s['first'][1:]}"
-        elif key == "sound" and sc and (sc.get("audio") or any(f.get("song") for f in data.get("films") or [] if f["id"] == sc.get("film"))):
+        elif key == "sound" and sc and (sc.get("audio") or any(film_format.song_file(f) for f in data.get("films") or [] if f["id"] == sc.get("film"))):
             items, where = [f"timeline:{sc['id']}"], f"the sound laid under {sc['id']}"
         out.append({"key": key, "label": s["label"], "step": s["step"], "first": s["first"],
                     "where": where or s["first"], "points_at": items})
@@ -2186,7 +2185,7 @@ def parse_shotlist(text: str) -> tuple[list[dict], list[str]]:
 
 
 # --------------------------------------------------------------------------- commands
-PROJECT_FORMAT = ("aspect", "fps", "target_length_s", "bpm", "meter")
+PROJECT_FORMAT = film_format.FIELDS
 PROJECT_ROUTE = ("video", "platform", "stills", "previs")
 
 
@@ -2196,16 +2195,8 @@ def project_fields(title, aspect, fps, length, bpm, meter, video, platform, stil
     title = free_text(str(title or ""), "the title", 200)
     if not title:
         raise UserError("The project needs a title.")
-    m = re.fullmatch(r"(\d+)/(\d+)", str(meter or ""))
-    if not m or int(m.group(1)) < 1 or int(m.group(2)) < 1:
-        raise UserError(f"The metre '{meter}' is not beats over a note value, such as 3/4.")
-    if not re.fullmatch(r"[1-9]\d*:[1-9]\d*", str(aspect or "")):
-        raise UserError(f"The aspect '{aspect}' is not width:height, such as 16:9.")
-    if not isinstance(fps, (int, float)) or isinstance(fps, bool) or fps <= 0 or fps != int(fps):
-        raise UserError("The frame rate must be a whole number above 0.")
-    for what, x in (("target length", length), ("tempo (bpm)", bpm)):
-        if x is not None and (not math.isfinite(x) or x <= 0):
-            raise UserError(f"The {what} must be a number above 0.")
+    given = {"meter": meter, "aspect": aspect, "fps": fps, "target_length_s": length, "bpm": bpm}
+    form = {k: film_format.checked(k, x) for k, x in given.items()}
     route = {}
     for key, x in (("video", video), ("platform", platform), ("stills", stills), ("previs", previs)):
         x = free_text(str(x or ""), f"the {key} route", 80)
@@ -2213,14 +2204,7 @@ def project_fields(title, aspect, fps, length, bpm, meter, video, platform, stil
             raise UserError(f"The {key} route needs a name.")
         route[key] = x
     return {"title": title, "route": route,
-            "format": {"aspect": aspect, "fps": num(fps), "target_length_s": num(length) if length is not None else None,
-                       "bpm": num(bpm) if bpm is not None else None, "meter": meter,
-                       "bar_s": bar_seconds(bpm, meter)}}
-
-
-def bar_seconds(bpm, meter) -> float | None:
-    """The length of a bar: the metre's beats at the tempo; None without a tempo."""
-    return num(round(int(str(meter).split("/")[0]) * 60 / bpm, 4)) if bpm else None
+            "format": {**{k: form[k] for k in PROJECT_FORMAT}, "bar_s": film_format.bar_seconds(form["bpm"], form["meter"])}}
 
 
 def cmd_init(a):
@@ -2230,7 +2214,7 @@ def cmd_init(a):
     pf = project_fields(a.title, a.aspect, a.fps, a.length, a.bpm, a.meter, a.video, a.platform, a.stills, a.previs)
     stills_route(pf["route"]["stills"])
     stamp = now()
-    film = {"id": "f01", "title": pf["title"], "about": "", "order": 1, "target_length_s": None,  # None: the format's
+    film = {"id": "f01", "title": pf["title"], "about": "", "order": 1, **film_format.started(pf),
             "artifacts": {k: empty_slot() for k in FILM_KINDS}, "finish": None, "created": stamp}
     L.data = {"schema": SCHEMA, "names": {}, "project": L.dir.name, "title": pf["title"], "created": stamp, "updated": stamp,
               "format": pf["format"], "route": pf["route"],
@@ -2398,9 +2382,6 @@ def cmd_project(a):
             L.data["bin_days"] = a.bin_days
         if campaign != campaign_file(L.data):
             L.data["campaign_file"] = campaign
-        films = L.data.get("films") or []
-        if len(films) == 1 and films[0].get("target_length_s") == f.get("target_length_s"):
-            films[0]["target_length_s"] = after["format"]["target_length_s"]  # one film keeps the project's length
         L.save(f"project set by {by}: " + said)
     if a.json:
         # the background is reported by its length: the text is read with `fp background`
@@ -2409,6 +2390,9 @@ def cmd_project(a):
                          indent=2, ensure_ascii=False))
     else:
         print(f"project set: {said}" if changed else "project set: nothing changed")
+        if after["format"] != before["format"] and L.data.get("films"):
+            print("note: a new film starts with this; the films there are keep their own: "
+                  f"fp film {L.cli} set FID [--aspect W:H] [--fps N] [--length S] [--bpm N] [--meter B/U]")
     return 0
 
 
@@ -4017,7 +4001,7 @@ def scene_sounds(L: Ledger, sc: dict) -> list[dict]:
     scenes before it have brought it. That one is `film_song`: it is in the ledger once, on the film."""
     laid = sc.get("audio") or []
     film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
-    song = (film or {}).get("song")
+    song = film_format.song_file(film)
     if not song or any(x.get("kind") == "song" for x in laid):
         return laid
     before = 0.0
@@ -4510,7 +4494,7 @@ def _rehearse_job(L: Ledger, sc: dict, job: dict) -> int:
     times = {s["id"]: cut.range_of(s) for s in sc["shots"]}
     timed = sorted((r[0], s, r[1] - r[0]) for s in job["shots"] if (r := times.get(s)))
     pieces = rehearsals.parts([(s, n) for _, s, n in timed] if len(timed) == len(job["shots"]) else [], float(job["duration_s"]), load_targets().H3_MAX_SINGLE_S)
-    there, w_h = rehearsals.of(sc, job["id"]), rehearsals.size((L.data.get("format") or {}).get("aspect"))
+    there, w_h = rehearsals.of(sc, job["id"]), rehearsals.size(film_format.of_scene(L.data, sc)["aspect"])
     ids, said = [jb["id"] for x in L.data["scenes"] for jb in x["jobs"]], []
     pieces = [(shots or list(job["shots"]), secs) for shots, secs in pieces]
     left, found = list(there), {}
@@ -6036,12 +6020,12 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
             for x in clashes[sc["id"]]["clashes"]:
                 add(f"scene:{sc['id']}", "continuity", continuity.sentence(sc, x), x["field"])
     single = len(data.get("films") or []) == 1
-    for f in films_in_order(data):  # each film's scenes against its target length (else the format's)
+    for f in films_in_order(data):  # each film's scenes against its target length
         scenes = film_scenes(data, f)
         target = film_target(data, f)
         lengths = [x for sc in scenes if (x := plan_runtime(L, sc) or scene_length(sc)) is not None]
         planned = bool(scenes) and all(plan_runtime(L, sc) is not None for sc in scenes)
-        whose = "the project's" if single else f"film {f['id']}'s"
+        whose = "the film's" if single else f"film {f['id']}'s"
         if target and lengths and sum(lengths) > float(target) + LENGTH_TOL_S:
             add(PROJECT, "length", f"the scenes run {num(round(sum(lengths), 3))} s; {whose} target is "
                 f"{num(target)} s", "target length")
@@ -7137,13 +7121,13 @@ def cmd_lock(a):
     return 0
 
 
-def new_film(data, title: str, about: str, order: int | None = None, length_s=None) -> dict:
-    """A film of the world, added to the ledger: last in order unless order says."""
+def new_film(data, title: str, about: str, order: int | None = None) -> dict:
+    """A film of the world, added to the ledger: last in order unless order says, in the world's format."""
     films = data.setdefault("films", [])
     fid, data["films_seq"] = next_id(films, "f", data, "films_seq", 2)
     films.append({"id": fid, "title": title, "about": about,
                   "order": order if order is not None else max((f.get("order", 0) for f in films), default=0) + 1,
-                  "target_length_s": length_s, "artifacts": {k: empty_slot() for k in FILM_KINDS}, "finish": None,
+                  **film_format.started(data), "artifacts": {k: empty_slot() for k in FILM_KINDS}, "finish": None,
                   "created": now()})
     return films[-1]
 
@@ -7638,7 +7622,7 @@ def drop_made(L: Ledger, made: list[Path]) -> None:
 def _fork_film(L: Ledger, a, film: dict) -> int:
     """fp film fork: the film again as a variant (forks.py says what goes along). The files first, then one save; a fork that
     cannot be saved leaves no file behind."""
-    if any(x is not None for x in (a.about, a.length, a.budget, a.order, a.background, a.background_file)):
+    if any(x is not None for x in (a.about, *(getattr(a, k) for k in FILM_FORMAT), a.budget, a.order, a.background, a.background_file)):
         raise refusal("A variant starts as its parent is; only its title is given. Change the rest on the variant.",
                       f"fp film {L.cli} fork {film['id']} --title T")
     data, films = L.data, L.data["films"]
@@ -7760,6 +7744,10 @@ def _remove_film(L: Ledger, film: dict) -> int:
     return 0
 
 
+FILM_FORMAT = {"aspect": "aspect", "fps": "fps", "length": "target_length_s", "bpm": "bpm", "meter": "meter"}  # flag: field
+FORMAT_WORDS = {"aspect": "aspect ratio", "fps": "frames per second", "target_length_s": "target length", "bpm": "tempo", "meter": "metre"}
+
+
 def cmd_film(a):
     """The world's films: each one script with its own idea, scenes, shots, takes and cut. An id is never reused."""
     L = Ledger(a.project).load()
@@ -7781,16 +7769,7 @@ def cmd_film(a):
         raise refusal("The JSON form is for the list only.")
     background = text_or_file(L, a.background, a.background_file, "the background", BACKGROUND_MAX)
 
-    def length(text):
-        if text.strip() == "":
-            return None
-        try:
-            x = float(text)
-        except ValueError:
-            raise refusal(f"The target length '{text}' is not a number of seconds.")
-        if not math.isfinite(x) or x <= 0:
-            raise refusal("The target length must be a number above 0.")
-        return num(x)
+    form = {k: film_format.typed(k, x) for flag, k in FILM_FORMAT.items() if (x := getattr(a, flag)) is not None}
 
     def budget(text):
         if text.strip() == "":
@@ -7812,8 +7791,8 @@ def cmd_film(a):
         title = free_text(a.title or "", "the title", 200)
         if not title:
             raise refusal("A new film needs a title.", f"fp film {L.cli} add --title T")
-        film = new_film(data, title, free_text(a.about or "", "the description", ABOUT_MAX), a.order,
-                        length(a.length) if a.length is not None else None)
+        film = new_film(data, title, free_text(a.about or "", "the description", ABOUT_MAX), a.order)
+        film_format.put(film, **form)
         fid = film["id"]
         if a.song is not None:
             raise refusal("Add the film first, then its song.", f"fp film {L.cli} set FID --song FILE")
@@ -7832,7 +7811,7 @@ def cmd_film(a):
     if a.song is not None and a.op != "set":
         raise refusal("A film's song is set on the film.", f"fp film {L.cli} set {film['id']} --song FILE")
     if a.op == "remove":
-        if any(x is not None for x in (a.title, a.about, a.length, a.budget, a.order, background)):
+        if any(x is not None for x in (a.title, a.about, *form, a.budget, a.order, background)):
             raise refusal("Removing a film takes no field.", f"fp film {L.cli} remove {film['id']}")
         return _remove_film(L, film)
     changed = []
@@ -7848,22 +7827,22 @@ def cmd_film(a):
     if background is not None:
         film["background"] = background
         changed.append(f"background ({len(background)} characters)")
-    if a.length is not None:
-        film["target_length_s"] = length(a.length)
-        changed.append(f"target length {film['target_length_s'] if film['target_length_s'] is not None else '-'}")
+    film_format.put(film, **form)
+    changed += [f"{FORMAT_WORDS[k]} {x if x is not None else '-'}" for k, x in form.items()]
     if a.budget is not None:
         film["budget_usd"] = budget(a.budget)
         changed.append(f"budget {money(film['budget_usd']) if film['budget_usd'] is not None else '-'}")
     if a.song is not None:
         if a.song.strip():
-            film["song"] = film_song(L, film, a.song)
+            film["song"] = film_format.with_song(film, film_song(L, film, a.song))
             changed.append(f"song \"{film['song']['label']}\"")
-        elif film.pop("song", None):
+        elif film_format.song_file(film):
+            film["song"] = film_format.with_song(film, None)
             changed.append("song - (the file stays)")
         else:
             raise refusal(f"Film {film['id']} has no song.")
     if a.song_gain is not None:
-        if not film.get("song"):
+        if not film_format.song_file(film):
             raise refusal(f"Film {film['id']} has no song.")
         film["song"]["gain_db"] = num(audio_range("The volume", a.song_gain, *AUDIO_GAIN, "dB"))
         changed.append(f"song volume {film['song']['gain_db']:g} dB")
@@ -7886,7 +7865,7 @@ def cmd_film(a):
         changed.append("review on arrival on: what the director adds from now on is uploaded to Google for Gemini's facts")
     if not changed:
         raise refusal(f"Nothing to change: give film {film['id']} at least one new value.",
-                      "fields: --title, --about, --length, --budget, --song, --order, --background, --background-file, "
+                      "fields: --title, --about, --aspect, --fps, --length, --bpm, --meter, --budget, --song, --order, --background, --background-file, "
                       "--review-arrivals")
     L.save(f"film {film['id']} set: {', '.join(changed)}")
     if a.review_arrivals is not None:
@@ -8376,6 +8355,8 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
             if kind in LOCK_HOLDS and isinstance(entry, dict) and c["path"][depth:depth + 1] not in (["state"], ["state_log"]):
                 check_unlocked(kind, name, entry, c["path"][depth:depth + 1] or None)
     found, said = _beside_current(L, save)
+    then = film_format.from_before(L.data, n, L.migrated)
+    found, said = film_format.as_now(L.data, found, then), said + film_format.notice(found, then)
     data, writes, outside = copy.deepcopy(L.data), [], None
     whole = any("after" not in c and (c["path"][0] == "films" and len(c["path"]) == 2 or c["path"][0] == "scenes" and (
         len(c["path"]) == 2 or c["path"][2] in ("shots", "jobs") and (len(c["path"]) == 4 or len(c["path"]) == 6 and c["path"][4] == "takes")))
@@ -8435,7 +8416,7 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
                 t["made_with"] = naming.sent_then(L, jb, t["made_with"])
     writes += sessions.files_back(here, L, data, save, {p for p, _ in writes})
     if any(c["path"][0] == "format" for c in save["changes"]):
-        data["format"]["bar_s"] = bar_seconds(data["format"].get("bpm"), data["format"].get("meter"))
+        data["format"]["bar_s"] = film_format.bar_seconds(data["format"].get("bpm"), data["format"].get("meter"))
     there = ledger_problems(L, L.data)
     new = [said for key, said in ledger_problems(L, data).items() if key not in there]
     was, ids = ([x["id"] for sc in d["scenes"] for x in (sc, *sc["shots"], *sc["jobs"])] for d in (L.data, data))
@@ -8989,7 +8970,11 @@ def build_parser() -> Parser:
     s.add_argument("fid", nargs="?", help="set, fork, remove: the film id fNN")
     s.add_argument("--title")
     s.add_argument("--about")
+    s.add_argument("--aspect", help="its frame size, width:height; a new film starts with the world's, as with the next four")
+    s.add_argument("--fps", help="its frames per second, a whole number")
     s.add_argument("--length", help="the film's target length in seconds; \"\" clears")
+    s.add_argument("--bpm", help="the tempo of its song, in beats per minute; \"\" clears; the length of a bar follows")
+    s.add_argument("--meter", help="the metre of its song, such as 3/4")
     s.add_argument("--budget", help="the film's budget in dollars (the director's; it warns, a job's cap refuses); \"\" clears")
     s.add_argument("--song", help="set: the film's finished song, a sound file; it plays under every scene that has no song "
                                   "of its own; \"\" takes it off")
@@ -9502,7 +9487,7 @@ def stored_film_held(a) -> bool:
         film = find_film(data, a.fid)
         on_it = [x for k in ("flags", "reports") for x in data.get(k) or []
                  if (item_path(data, x.get("item")) or [None, None])[:2] == ["films", film["id"]]]
-        return (bool(film_scenes(data, film) or on_it or film.get("background") or film.get("budget_usd") or film.get("song"))
+        return (bool(film_scenes(data, film) or on_it or film.get("background") or film.get("budget_usd") or film_format.song_file(film))
                 or any(slot("film", film, k)["versions"] for k in FILM_KINDS))
     except (UserError, LedgerError, OSError):
         return False

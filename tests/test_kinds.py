@@ -204,7 +204,9 @@ def test_a_film_is_saved_and_says_when_the_cut_has_changed_since(p, filmed):
     make()
     now = see()
     assert (now["state"], now["path"], now["changed"]) == ("ready", "cut/f01.mp4", False) and (p / "cut/f01.mp4").read_bytes() == b"film"
-    run(p, "project", "set", "--fps", "25")
+    run(p, "project", "set", "--fps", "25")  # what a new film starts with
+    assert see()["changed"] is False
+    run(p, "film", "set", "f01", "--fps", "25")
     assert see()["changed"] is True
 
 

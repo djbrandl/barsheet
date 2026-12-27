@@ -392,10 +392,15 @@ function madeOf(L) {
 
 function filmProps(L) {
   const f = filmOf(L);
+  const form = f.format || {};
   const set = (key) => (v) => ({ op: "film.set", fid: L.fid, [key]: v });
   return props(L.ctx, `film:${L.fid}`, [
     { key: "about", kind: "area", value: f.about, placeholder: "In a sentence or two", body: set("about") },
+    { key: "aspect", kind: "text", value: form.aspect, body: set("aspect") },
+    { key: "fps", kind: "num", value: form.fps, parse: (v) => { if (!/^[1-9]\d*$/.test(v)) throw new Error("A whole number above 0, such as 24."); return Number(v); }, body: set("fps") },
     { key: "length", kind: "num", value: f.target_length_s, placeholder: "How long it should be, in seconds", body: set("length") },
+    { key: "bpm", kind: "num", value: form.bpm, body: set("bpm") },
+    { key: "meter", kind: "text", value: form.meter, body: set("meter") },
     { key: "background", kind: "area", value: f.background, placeholder: `Anything ${ai()} should know before writing`, body: set("background") },
     { key: "budget", kind: "num", value: f.budget_usd, placeholder: "In dollars", body: set("budget") },
     { key: "arrivals", node: h("div", { class: "props-say" }, arrivalsLine(L.ctx, L.fid, f.review_arrivals, L.film.model)) },

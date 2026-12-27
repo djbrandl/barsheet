@@ -3,16 +3,17 @@
 ## Commands (the contract fp.py implements)
 ```
 fp init <p> --title T [--aspect 16:9] [--fps 24] [--length S] [--bpm N] [--meter 3/4] [--video seedance-2.5] [--platform fal] [--stills krea2|nano-banana-3-plan|nano-banana-3|seedream-5.5] [--previs blender-clay]
-    # also writes film f01 titled as the project
+    # also writes film f01, titled as the project and with the same format
 fp project <p> set [init's flags but --title optional; --length ""/--bpm "" clear] [--json]   # bar_s follows; logs who
+    # aspect, fps, length, bpm and meter are what a new film starts with: it changes no film there is (fp film <p> set <fid> does that)
     # --model STEP=fable|opus|sonnet|haiku|gemini, repeatable ("STEP=" clears): who answers a conversation about the step
     #   first; the director's: a desk turn may not set it
-    # --stills is a picture model of core/stills.py; --length also moves the only film's target when it equalled the old one
+    # --stills is a picture model of core/stills.py
 fp project <p> set --background T | --background-file F               # the world's background: backstory, context; "" clears
 fp project <p> set --bin-days N   # how long what was removed or edited over is kept: 1 to 3650, 0 for good; 30 when never set. A new time counts from today for what is kept already. The director's
 fp project <p> set --campaign-file F   # the director's own campaign file outside the platform, a whole path; "" clears. The director's
-fp film <p> add --title T [--about T] [--length S] [--order k]   # a new film fNN (never reused)
-fp film <p> set <fid> [--title T] [--about T] [--length S|""] [--order k] | remove <fid> | list [--json]   # remove: whole, with all it holds; files stay, its takes' cost stays in the spend
+fp film <p> add --title T [--about T] [--aspect W:H] [--fps N] [--length S] [--bpm N] [--meter B/U] [--order k]   # a new film fNN (never reused); its format is the world's where it is not given
+fp film <p> set <fid> [--title T] [--about T] [--aspect W:H] [--fps N] [--length S|""] [--bpm N|""] [--meter B/U] [--order k] | remove <fid> | list [--json]   # remove: whole, with all it holds; files stay, its takes' cost stays in the spend
 fp film <p> fork <fid> [--title T]                        # the director's: the film again as a variant, "<title> (variant)" by default
     # new ids for its scenes, shots and current jobs, and an own file for each text (idea, script, beats, plan, prompts);
     #   versions keep their mark, jobs start as drafts. Pictures, guides, clips and sounds
@@ -203,7 +204,7 @@ Item keys (flags, reports, `affected`): `project`, `story`, `script` (the only f
 ledger-sound.md); `film list` prints `fp.film_facts`; `ready` prints `fp.readiness`; `symptoms` prints `fp.SYMPTOMS`.
 
 **For the desk** (functions the server calls): `fp.film_facts(data, fid)` -> `{id, title, about, order, background_characters,
-target_length_s (its own, else the format's), budget_usd (or null), over (dollars past it, or null), review_arrivals (since when, or null), scenes [sid in order], planned_s (each scene's planned length: its shot ranges, else its current jobs' lengths, else its plan's runtime), spend {takes, costs
+target_length_s, format {aspect, fps, target_length_s, bpm, meter, bar_s} (`film_format.of`), budget_usd (or null), over (dollars past it, or null), review_arrivals (since when, or null), scenes [sid in order], planned_s (each scene's planned length: its shot ranges, else its current jobs' lengths, else its plan's runtime), spend {takes, costs
 (entries naming its jobs), outside (its jobs' takes the ledger does not hold: `fp.off_ledger`), total, unpriced (no figure, or one that cannot be read)}, waiting (takes to pick), step ("step N/6 name"), step_key, finish, forked_from {film, title, gone} or null}`;
 `fp.film_step(L, film)` (the step of `fp.next_work(L, film)`); `fp.readiness(L, film=None, scene=None, job=None)` -> `{"films": [{id, title, counts,
 scenes: [{id, name, track, counts, needs, shots: [{shot, range_s, job, needs [{key, kind, label, exists, state,
@@ -248,7 +249,7 @@ identity, place, look and voice at the cast, place and locks of the job's shots;
 `made_with` (prompt, reference sha1 or role, chain panel, sha1 or seed, guide, duration) differs from the compile now, or its shots were reordered, re-timed, added or taken out since);
 `stale-package` (`fp.package_drift`: package.json against the whole compile bar `compiled`, `written_by`,
 `generated_by`; unparsable; or missing while the job has v4 takes); `changed-file` (`fp verify`, naming its users); `length` (a job against its shots' span, over 0.5 s; a scene's ladder jobs against the plan's
-runtime; a sound or timed note past the scene; a film's scenes over its target length (its own, else the format's),
+runtime; a sound or timed note past the scene; a film's scenes over its target length,
 or under it once every scene has a plan); `older-than` (script made from another story than the one in use, beats from another script, plan from other beats: by the `sources` each version keeps, else by date; the prompt of a ladder
 job before its plan; history jobs are left out); `older-guide` (pre-vis or blockout made from another plan); `apart` (a scene's or a shot's value set by hand that its plan says otherwise); `missing` (a shot, a library entry or a chain panel a job names);
 `stale-report`; `stale-voice` (ledger-sound.md); `continuity` (two scenes of a film that clash in time of day,

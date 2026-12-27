@@ -12,7 +12,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 
-from . import idents, kinds, pace
+from . import film_format, idents, kinds, pace
 from .paid import PAID
 
 HAND, AI = "hand", "ai"
@@ -559,7 +559,7 @@ class Job(Thing):
         return f"{ln['who']} | the recording of the line \"{ln['text']}\"{long}: this very voice, these words, this timing, once"
 
     def parts(self) -> list[Part]:
-        form, times, shots = self.L.data.get("format") or {}, self.times(), self.shots
+        form, times, shots = film_format.of_scene(self.L.data, self.scene.row), self.times(), self.shots
         own = [Fact("format", "Picture", f"{form.get('aspect') or '16:9'}, {form.get('fps') or 24} fps"),
                Fact("shots", "Shots, in this order", ", ".join(s.short for s in shots))]
         out = [self.part(f"job:{self.id}", own), *self.scene.around(shots), self.pictures()]

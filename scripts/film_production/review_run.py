@@ -64,7 +64,7 @@ from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import arrivals, cut_reel, fp, gemini_tool, review_flags, targets  # noqa: E402
-from film_production.core import cut as cut_, files as files_, idents  # noqa: E402
+from film_production.core import cut as cut_, files as files_, film_format, idents  # noqa: E402
 
 EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_SIGNIN, EXIT_QUOTA, EXIT_UNREGISTERED, EXIT_CREDITS, EXIT_TURNED = range(10)
 DEFAULT_MAX_MB = 20.0
@@ -597,7 +597,7 @@ def plan_cut(L, item: Item, cap: int, ffprobe, ffmpeg) -> tuple[list[dict], list
     left = [f"{clock(a)}-{clock(b)} ({sid}) is black: {why}" for a, b, sid, why in cut["gaps"]] + cut["left_out"]
 
     def join(out: Path) -> tuple[list[list[str]], dict[str, str]]:
-        return cut_reel.commands(tool_cmd(ffmpeg or "ffmpeg"), cut, (L.data.get("format") or {}).get("aspect"), cap, out)
+        return cut_reel.commands(tool_cmd(ffmpeg or "ffmpeg"), cut, film_format.of(L.data, item.ctx["film"])["aspect"], cap, out)
 
     made = [join(Path("cut.mp4")), *(p["sha1"] for p in parts)]
     return [{"src": L.dir / "cut.mp4", "name": "cut.mp4", "bytes": cut_reel.at_most(cut["length_s"], cap), "kind": "video",

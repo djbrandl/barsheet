@@ -14,6 +14,11 @@ A character or a place is named once, in `names`, and everything else says its i
 - A checksum of a text is of its file, marks and all, so another name leaves it as it is. A take keeps the names its prompt was sent with (`made_with.names`), and its prompt is shown in those. A prompt version whose file was rewritten with marks keeps `held_from`: `{sha1 before: {sha1, names, parts}}` (`parts`: the words before, where they held marks already), by which a request sent before finds it.
 - A v5 world works as plain words until it is converted, once: by the desk when it starts, by `fp names <p> --convert`, or by its first rename. Every file that is rewritten is first copied to `backups/<p>/before_names/`. It waits while a run is going. One that was cut off is put back and done again at the next start.
 
+## A film's format (since 2026-12-27)
+Frame size (`aspect`), `fps`, `target_length_s` and the song's `bpm` and `meter` are the film's: `{"aspect", "fps", "target_length_s", "song": {"bpm", "meter"}}`.
+The length of a bar follows from tempo and metre and is not stored on a film. `core/film_format.of(data, film)` is the one answer, `of_scene` for a scene.
+The world's `format` is only what a new film starts with, and what a scene in no film has. The models (`route`) stay the world's; a run's own `aspect` goes before its film's.
+
 ## Schema v5 (`film_production/v5`, since 2026-12-21; v4 on 2026-12-20, v3 `stills` 2026-11-02, v2 2026-11-01)
 The v3 core below, plus the v4 fields, plus the v5 fields after them.
 ```json
@@ -112,7 +117,8 @@ they live in `pipelines/film-platform/learnings.jsonl`, append-only, written by 
 
 v5 adds, at world level:
 ```json
-"films": [{"id": "f01", "title": "...", "about": "", "order": 1, "target_length_s": 40,
+"films": [{"id": "f01", "title": "...", "about": "", "order": 1, "aspect": "16:9", "fps": 24, "target_length_s": 40,
+           "song": {"bpm": 180, "meter": "3/4"},
            "artifacts": {"story": {"current": "v1", "versions": [...]}, "script": {...}},
            "finish": {"state": "passed|failed|pending", "date": "...", "evidence": "..."} or null, "created": "..."}],
 "films_seq": 1,
@@ -129,9 +135,9 @@ no film"; one naming a film the world does not hold, or a film without a title o
 makes the ledger corrupt, exit 2); per cast member, place and library entry the optional `state` (absent reads as `draft`) and
 `state_log: [{"state", "by": "claude|director", "date", "evidence", "note"}]`; a library entry may be `"wanted": true`
 with no `path`, `sha1` or `bytes` (cleared by `fp ref fill`), and a library picture may hold `made_with` (written by `still_run.py`, or by `fp ref fill` on a picture `fp ref prepare` laid out: then `by: "hand"`, `route`, `prompt`, `references` and `prepared`, the date, and no recipe; by `picture_send.py`: `by: "sent"`, `route`, `model`, `prompt` as sent and `plain` as written, `references`, `size`, `width`, `height`, `usd`, `request_id`, and its cost is an entry of `costs` with the same `request_id` and `picture`, or `plan: true` with no `size`, `usd` and `request_id` when it was made on a plan; by the run on this PC: `route`, the whole `recipe` as sent with its prompt and seed, `prompt` as written, `look: {id, title, source, of}`, `references`, `graph`: whether the file carries its ComfyUI graph), `sent_as: {size, aspect}` (what the director chose for a model it is sent to), `prompt_fields` (a Krea 2 prompt as its nine fields, `krea_prompt.FIELDS`, the empty ones left out; they count only while they join to `prompt`, and go when the prompt is set as one text), `fills` (`cast:NAME` or `location:NAME`: what fills the entry also becomes that sheet or plate, when it has none), `candidates: [{"id": "c01", "path", "sha1", "bytes", "date", "made_with", "label", "removed"}]` (pictures made to choose from, in `refs/candidates/`; the one in use is the one whose `path` the entry has; `candidates_seq`, never reused; `made_with.start: {of, path, denoise, steps}` when one started from another), `parent: {of, path, change, sheet_of}` (the library picture a new look starts from, and the cast member whose sheet it was; `made_with.edit: {of, path}` when this PC made it) and `like` (`of`: the picture it was asked for after, with a copy of its `recipe` and `look` when recorded); the world's `looks: [{"id": "LK001", "title", "recipe", "source", "by", "date"}]` (`looks_seq`, never reused; `recipe` is `comfyui_recipe/v1` with an empty positive prompt and no seed, a LoRA row may hold `trigger`, the words that go first in the prompt; absent reads as none) and `look`, the id of the one chosen for the world, a film or a wanted entry (first of entry, `like`, film, world; absent: the Krea guide's settings); a cast member's `sheet` and a place's `plate` are optional: with none the picture is wanted, and a place then has its `about`; `sheet_sha1` and `plate_sha1` beside them are the contents when the picture was set, which a review on arrival holds the file to; a cast member, place or library entry from a real game or world has `"real": "<its name>"` and `"real_refs": ["r004"]` (library pictures of it); per take the optional `symptoms: ["identity", ...]`
-(`fp.SYMPTOMS` keys), held only while the take is rejected (a later verdict replaces or clears them). A film's `target_length_s` null means the format's. `finish` is the director's word on the film's cut (`gates` keeps the
+(`fp.SYMPTOMS` keys), held only while the take is rejected (a later verdict replaces or clears them). A film's `target_length_s` null means that none is set. `finish` is the director's word on the film's cut (`gates` keeps the
 world's, e.g. `method_proof`). Ids `fNN` and `KNNN` are never reused (`films_seq`, `locks_seq`). `removed_films` (absent until a film is removed): `[{id, title, date, ids, jobs: [{id, takes: [{n, usd, path, request_id}]}]}]`, the ids it held and what its takes cost; Undo takes its row out. `removed` (absent until something is) is the same list for a scene, shot, job or take, each row also with its `kind` and `film`; what its takes cost counts in that film's spend. A job's `takes_seq`: the highest take number it had when one was removed. A beats version may hold `came`, the numbers of the beats put into the list, as `out` holds those taken out. `fp init` writes one
-film `f01` titled as the project, target null.
+film `f01` titled as the project, with the same format.
 
 The world may hold `bin_days`: how many days what was removed or edited over is kept in the backups, 0 for good; absent reads as 30, and a value
 that cannot be read empties nothing. `bin_since`: when that was last changed; what was kept before then gets the whole new time from there on
@@ -145,7 +151,7 @@ The world may hold `models`: `{"<step>": "fable|opus|sonnet|haiku|gemini"}`, who
 
 Each film may hold `review_arrivals`: `{"on_since", "go"}` while its review on arrival is on, absent when off (added with no schema bump). It counts only while `go` names a file in `projects/.film_desk_turns/arrivals/` that was made for this very folder (a copy of the folder is another) and the save that wrote it is the director's in `log` (`arrivals.py`). What the desk tried is in `takes/runs/arrivals.json`. A cast entry's `sheet_sha1` and a place's `plate_sha1` are the contents when the picture was named (or when a film's switch went on): a review on arrival sends the picture only while they match.
 
-Each film may hold `song`: `{path, label, sha1, bytes, seconds (null: not known), date}`, its finished song, played under every scene that has no `song` sound of its own (added with no schema bump). Each film may hold `budget_usd`: dollars above 0, or null; absent reads as none (added with no schema bump). A variant holds `forked_from: {"film": "f01", "title": "...", "films": ["f01"]}` (the parent, its title then; the films it comes from, the nearest first, absent in one made before they were kept), its scenes `forked_from: {"film": "f02", "scenes": ["s03", "s01"]}` (the variant it was copied for; the scenes it comes from, the nearest first; added with no schema bump). How long runs took is not in the ledger: `takes/runs/times.jsonl`, one JSON line per run (`{kind, runner, run, item, size, seconds, at}`).
+A film's `song` holds, beside its tempo and metre, `{path, label, sha1, bytes, seconds (null: not known), date}` once there is a file of it: its finished song (`film_format.song_file`), played under every scene that has no `song` sound of its own (added with no schema bump). Each film may hold `budget_usd`: dollars above 0, or null; absent reads as none (added with no schema bump). A variant holds `forked_from: {"film": "f01", "title": "...", "films": ["f01"]}` (the parent, its title then; the films it comes from, the nearest first, absent in one made before they were kept), its scenes `forked_from: {"film": "f02", "scenes": ["s03", "s01"]}` (the variant it was copied for; the scenes it comes from, the nearest first; added with no schema bump). How long runs took is not in the ledger: `takes/runs/times.jsonl`, one JSON line per run (`{kind, runner, run, item, size, seconds, at}`).
 
 Spoken lines and their recordings (`clip`, `cut_from`), cast voices, a voice sound's `made_from` and the song brief: `ledger-sound.md`.
 
@@ -193,6 +199,9 @@ Every older ledger is migrated in memory on every load, chained (v1 -> v2 -> v3 
 commands (`status`, `next`, `verify`, `board`, `handoff`, `affected`, `ready`, `package`, the `list` ops) never write
 it; the first write saves it as v5 and logs one line per step. Versions, verdicts, notes, takes, costs, log and paths
 never change.
+- **A film's format** (2026-12-27, no schema word of its own yet): each film without `aspect` gets the world's frame size, fps, length
+  (where it had none), tempo and metre (`core/film_format.migrate`). Log: `migrate: frame size, frames per second, length, tempo and metre
+  are now each film's own, as the world had them: f01`. `fp revert` tells by that line which changes are from before.
 - **v5 -> v6** is no migration on load: `fp names <p> --convert` does it once ("Names by id", above).
 - **v4 -> v5**: one film `f01` titled as the project (`order` 1, `target_length_s` the format's, `about` ""), holding
   every scene (`film: f01`); the project's `story` and `script` slots move into it (`song` stays); a world

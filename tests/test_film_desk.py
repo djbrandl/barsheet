@@ -4455,10 +4455,10 @@ def test_the_timeline_falls_back_to_the_films_length_and_affected_takes_a_film(p
     ok(d, {"op": "scene.add", "sid": "s02", "name": "Platform", "film": "f02"})
     t = d.get("/api/projects/beta/timeline?film=f02")[1]
     assert t["scene"]["id"] == "s02" and t["shots"] == [] and t["jobs"] == [] and t["length_s"] == 40
-    assert d.get("/api/projects/beta/timeline?scene=s02")[1]["length_s"] == 20          # no film named: the format's
+    assert d.get("/api/projects/beta/timeline?scene=s02")[1]["length_s"] == 40          # no film named: still its own film's
     ok(d, {"op": "film.add", "title": "Third"})
     ok(d, {"op": "scene.add", "sid": "s03", "name": "Yard", "film": "f03"})
-    assert d.get("/api/projects/beta/timeline?film=f03")[1]["length_s"] == 20           # the film has none: the format's
+    assert d.get("/api/projects/beta/timeline?film=f03")[1]["length_s"] == 20           # none was given: it started with the world's
     ok(d, {"op": "flag.add", "item": "job:j_b", "text": "too long"})
     world = d.get("/api/projects/beta/affected")[1]
     assert world["film"] is None

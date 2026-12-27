@@ -854,21 +854,24 @@ export const FIELDS = {
    "help": "The most it may cost, in dollars"
   },
   "aspect": {
-   "label": "Aspect ratio"
+   "label": "Aspect ratio",
+   "help": "What a new film starts with"
   },
   "fps": {
-   "label": "Frames per second"
+   "label": "Frames per second",
+   "help": "What a new film starts with"
   },
   "length": {
    "label": "Length",
-   "help": "In seconds"
+   "help": "What a new film starts with, in seconds"
   },
   "bpm": {
    "label": "Tempo",
-   "help": "Beats per minute"
+   "help": "What a new film starts with, in beats per minute"
   },
   "meter": {
-   "label": "Metre"
+   "label": "Metre",
+   "help": "What a new film starts with"
   },
   "video": {
    "label": "Video model"
@@ -899,9 +902,24 @@ export const FIELDS = {
    "label": "About",
    "help": "In a sentence or two"
   },
+  "aspect": {
+   "label": "Aspect ratio",
+   "help": "Its frame: width to height, such as 16:9 or 9:16"
+  },
+  "fps": {
+   "label": "Frames per second"
+  },
   "length": {
    "label": "Length",
    "help": "In seconds"
+  },
+  "bpm": {
+   "label": "Tempo",
+   "help": "Of its song, in beats per minute"
+  },
+  "meter": {
+   "label": "Metre",
+   "help": "Of its song, such as 3/4"
   },
   "background": {
    "label": "Background",

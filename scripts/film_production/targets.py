@@ -28,7 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, guide_lint, h3_render, prompt_lint  # noqa: E402
-from film_production.core import cut, files as files_, h3 as h3_, pace, paid  # noqa: E402
+from film_production.core import cut, files as files_, film_format, h3 as h3_, pace, paid  # noqa: E402
 from film_production.core.paid import PAID  # noqa: E402
 from film_production.core.paid_model import KINDS, ROLES  # noqa: E402
 from film_production.core.sends import PROVIDERS  # noqa: E402
@@ -306,8 +306,8 @@ def clip_video(L, job: dict, problems: list[str]) -> dict | None:
 
 # --------------------------------------------------------------------------- the paid models
 def aspect_of(L, job: dict, m) -> str:
-    """The picture shape a job asks of a paid model: its own, else the model's or the world's."""
-    return m.aspect_of(job, (L.data.get("format") or {}).get("aspect"))
+    """The picture shape a job asks of a paid model: its own, else the model's or its film's."""
+    return m.aspect_of(job, film_format.of_job(L.data, job)["aspect"])
 
 
 def settings_view(L, job: dict) -> dict:

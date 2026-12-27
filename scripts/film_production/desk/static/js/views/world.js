@@ -35,13 +35,17 @@ const BUDGET = fieldOf("film", "budget").label;
 const FILM_FIELDS = (adding) => [
   { key: "title", kind: "text", required: adding, says: ["title"] },
   { key: "about", kind: "area", rows: 3, hint: "What this film is, in a sentence or two." },
-  { key: "length", kind: "num", clearable: !adding, hint: adding ? "Empty: the world's format length." : "Empty clears it.", says: ["length"] },
+  { key: "aspect", kind: "text", placeholder: "16:9", says: ["aspect"] },
+  { key: "fps", kind: "int", says: ["frame rate"] },
+  { key: "length", kind: "num", clearable: !adding, hint: adding ? "Empty: what the world gives a new film." : "Empty clears it.", says: ["length"] },
+  { key: "bpm", kind: "num", clearable: !adding, hint: `Of its song, in beats per minute; the length of a bar follows. ${adding ? "Empty: what the world gives a new film." : "Empty clears it."}`, says: ["tempo"] },
+  { key: "meter", kind: "text", placeholder: "3/4", says: ["metre"] },
   { key: "budget", kind: "num", clearable: !adding, hint: `What you mean to spend on this film. The desk says when a take goes over it; only a run's own budget refuses one.${adding ? "" : " Empty clears it."}`, says: ["budget"] },
   { key: "order", kind: "int", says: ["order"] },
   ...(adding ? [] : [ARRIVALS_FIELD]),
 ];
 
-const filmValues = (f) => ({ title: f.title || "", about: f.about || "", length: f.target_length_s ?? "", budget: f.budget_usd ?? "", order: f.order ?? "", review_arrivals: !!f.review_arrivals });
+const filmValues = (f) => ({ title: f.title || "", about: f.about || "", aspect: (f.format || {}).aspect || "", fps: (f.format || {}).fps ?? "", length: f.target_length_s ?? "", bpm: (f.format || {}).bpm ?? "", meter: (f.format || {}).meter || "", budget: f.budget_usd ?? "", order: f.order ?? "", review_arrivals: !!f.review_arrivals });
 
 /** A dialog holding one film form, with the dialog's one "What does this touch?" box in its footer; `field`: the label
     of the field to start on. */
@@ -125,14 +129,17 @@ function worldFacts(L) {
   const f = d.format || {};
   const r = d.route || {};
   const row = (k, v) => [h("dt", {}, k), h("dd", {}, v === null || v === undefined || v === "" ? h("span", { class: "faint" }, "not set") : String(v))];
-  return foldSec(L, "Name, shape and tools", String(d.format_line || "").split(" | ")[0].replace(/^format /, "") || "not set", [button(act("write"), { small: true, onClick: () => openProjectFacts(L.ctx) }), moreMenu("this world", [activityItem(L.ctx, "project", d.title || d.name)])],
+  return foldSec(L, "Name, shape and tools", String(d.format_line || "").split(" | ")[0] || "not set", [button(act("write"), { small: true, onClick: () => openProjectFacts(L.ctx) }), moreMenu("this world", [activityItem(L.ctx, "project", d.title || d.name)])],
     h("dl", { class: "fl-facts" },
       row("Title", d.title), row("Folder", d.name),
-      row("Aspect ratio", f.aspect), row("Frames per second", f.fps), row(fieldOf("film", "length").label, f.target_length_s ? `${f.target_length_s} s` : null),
-      row("Tempo", f.bpm ? `${f.bpm} bpm` : null), row("Metre", f.meter), row("Bar", f.bar_s ? `${f.bar_s} s` : null),
       row("Video model", [r.video, r.platform ? `over ${r.platform}` : ""].filter(Boolean).join(" ")), row("Picture model", r.stills), row("Pre-vis tool", r.previs),
       row("Campaign file", d.campaign_file),
-      row("Keep removed for", d.bin_days ? `${d.bin_days} ${d.bin_days === 1 ? "day" : "days"}` : d.bin_days === 0 ? "for good" : "the set time cannot be read")));
+      row("Keep removed for", d.bin_days ? `${d.bin_days} ${d.bin_days === 1 ? "day" : "days"}` : d.bin_days === 0 ? "for good" : "the set time cannot be read")),
+    h("h3", { class: "wd-sub" }, "What a new film starts with"),
+    h("p", { class: "small muted wd-note" }, "The films here keep their own. Change a film's on its page."),
+    h("dl", { class: "fl-facts" },
+      row("Aspect ratio", f.aspect), row("Frames per second", f.fps), row(fieldOf("film", "length").label, f.target_length_s ? `${f.target_length_s} s` : null),
+      row("Tempo", f.bpm ? `${f.bpm} bpm` : null), row("Metre", f.meter), row("Bar", f.bar_s ? `${f.bar_s} s` : null)));
 }
 
 /** "$3.20", or "$3.20 of $50.00" when the film has a budget. Whether it is over is the server's word (film.over). */

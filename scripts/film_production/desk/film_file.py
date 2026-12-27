@@ -16,7 +16,7 @@ import threading
 from pathlib import Path
 
 from film_production import cut_reel, fp, review_run
-from film_production.core import base as base_, files as files_
+from film_production.core import base as base_, files as files_, film_format
 
 log = logging.getLogger("film_desk")
 FOLDER = "cut"
@@ -36,16 +36,16 @@ def tools() -> tuple[list[str], list[str]]:
 
 
 def size_of(sizes: list[tuple[int, int]], aspect) -> tuple[int, int]:
-    """The frame of the film: as tall as its tallest take, in the world's shape. No take is made larger than that."""
+    """The frame of the film: as tall as its tallest take, in the film's shape. No take is made larger than that."""
     w, h = cut_reel.frame_size(aspect, cut_reel.MOST_BPS)
     side = max((min(s) for s in sizes), default=min(w, h))
     even = lambda x: 2 * round(x / 2)  # noqa: E731
     return even(w * side / min(w, h)), even(h * side / min(w, h))
 
 
-def mark(L, cut: dict) -> str:
+def mark(L, film: dict, cut: dict) -> str:
     """What a film file is made of: the cut, and the shape and speed of its picture."""
-    fmt = L.data.get("format") or {}
+    fmt = film_format.of(L.data, film)
     return f"{cut_reel.mark(cut)} {fmt.get('aspect')} {fmt.get('fps')}"
 
 
@@ -69,7 +69,7 @@ class FilmFiles:
         base = {"path": None, "made": None, "length_s": None, "changed": False, "left_out": []}
         if isinstance(kept, dict):
             base.update(path=f"{FOLDER}/{out.name}", made=kept.get("made"), length_s=kept.get("length_s"), left_out=kept.get("left_out") or [],
-                        changed=kept.get("mark") != mark(L, cut_reel.layout(L, film)))
+                        changed=kept.get("mark") != mark(L, film, cut_reel.layout(L, film)))
         return {"state": "making" if making else "failed" if failed else "ready" if base["path"] else "none", "said": failed, **base}
 
     def make(self, L, film: dict) -> None:
@@ -92,8 +92,8 @@ class FilmFiles:
             cut = cut_reel.layout(L, film, probe)
             if not cut["laid"]:
                 raise NoFilm("No take is in the cut yet. Pick one, then save the film.")
-            size = size_of(sizes, (L.data.get("format") or {}).get("aspect"))
-            threading.Thread(target=self._run, args=(world, film["id"], ffmpeg, cut, size, L.dir / FOLDER, mark(L, cut)), daemon=True).start()
+            size = size_of(sizes, film_format.of(L.data, film)["aspect"])
+            threading.Thread(target=self._run, args=(world, film["id"], ffmpeg, cut, size, L.dir / FOLDER, mark(L, film, cut)), daemon=True).start()
         except BaseException:
             with self._lock:
                 self._going.pop(world, None)

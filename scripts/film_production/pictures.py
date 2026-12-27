@@ -14,7 +14,7 @@ import hashlib
 import json
 import re
 
-from film_production.core import stills
+from film_production.core import film_format, stills
 
 BOOKS = {"cast": ("cast", "sheet"), "location": ("locations", "plate")}  # kind: its book in the bible, its picture
 ROLES = {"cast": "character", "location": "location"}  # what its picture is for a job: the tag that "Add to library" gives it
@@ -249,7 +249,7 @@ def shape_of(text) -> float | None:
 
 def sending(fp, L, entry) -> dict:
     """What would be sent for a picture that is made elsewhere: {route, prompt, references: [{what, path}], size, aspect, width,
-    height, usd}. Its shape is its own choice, else that of the picture it changes, else the world's."""
+    height, usd}. Its shape is its own choice, else that of the picture it changes, else its film's (film_format.of_scenes)."""
     m, own = stills.away(entry["route"]), entry.get("sent_as") or {}
     refs = fp.hand_references(L, entry)
     size, aspect = own.get("size") if own.get("size") in m.sizes else m.size, own.get("aspect") if own.get("aspect") in m.aspects else None
@@ -262,7 +262,7 @@ def sending(fp, L, entry) -> dict:
         except (OSError, ValueError):
             shape = 1.0  # sending_blocked() says that it does not read
     if shape is None:
-        aspect = (L.data.get("format") or {}).get("aspect") or "16:9"
+        aspect = film_format.of_scenes(L.data, fp.links(entry, "scenes"))["aspect"] or "16:9"
         shape = shape_of(aspect) or 16 / 9
     aspect, shape = m.shape(aspect, shape)
     w, h = m.frame(size, shape)

@@ -945,7 +945,7 @@ const projectValues = (d) => {
   };
 };
 
-/** The project's own fields (project.set): title, format and route. The bar length follows from the tempo and metre. */
+/** The project's own fields (project.set): title, format (what a new film starts with) and route. The bar length follows from the tempo and metre. */
 export function openProjectFacts(ctx) {
   return formDialog(ctx, "Name, shape and tools", {
     build: (data, again, close, added) => {
@@ -957,8 +957,8 @@ export function openProjectFacts(ctx) {
           { key: "title", kind: "text", says: ["title"] },
           { key: "aspect", kind: "text", placeholder: "16:9", says: ["aspect"] },
           { key: "fps", kind: "int", says: ["frame rate"] },
-          { key: "length", kind: "num", clearable: true, hint: "Empty clears it.", says: ["target length"] },
-          { key: "bpm", kind: "num", clearable: true, hint: "Empty clears it; the bar length follows.", says: ["tempo", "bpm"] },
+          { key: "length", kind: "num", clearable: true, hint: "What a new film starts with, in seconds. Empty clears it.", says: ["target length"] },
+          { key: "bpm", kind: "num", clearable: true, hint: "What a new film starts with, in beats per minute. Empty clears it; the length of a bar follows.", says: ["tempo", "bpm"] },
           { key: "meter", kind: "text", placeholder: "3/4", says: ["metre", "meter"] },
           { key: "video", kind: "text", says: ["video route"] },
           { key: "platform", kind: "text", says: ["platform route"] },

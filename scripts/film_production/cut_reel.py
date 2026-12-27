@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 from film_production import fp
-from film_production.core import cut as cut_, files as files_
+from film_production.core import cut as cut_, files as files_, film_format
 
 LIST_SUFFIX = ".cut.json"  # beside a report: what the cut held, the plan's times and the times seen (note)
 SOUND_BPS = 128_000
@@ -64,8 +64,8 @@ def _file(L, stored, kind: str) -> Path | None:
     return p if p and p.is_file() and p.suffix.lower() in fp.REF_KINDS[kind] else None
 
 
-def fps_of(data) -> float:
-    fps = (data.get("format") or {}).get("fps")
+def fps_of(data, film) -> float:
+    fps = film_format.of(data, film)["fps"]
     return float(fps) if isinstance(fps, (int, float)) and not isinstance(fps, bool) and 0 < fps <= 240 else 24.0
 
 
@@ -75,7 +75,7 @@ def layout(L, film: dict, probe=None) -> dict:
     end_s, sound}; own: the takes' own sound where it starts or ends apart from its picture, a row as those of sounds; sounds: {scene, id, label, words, path, file, src_s, at_s, end_s, gain_db}; gaps: [start, end, scene, why
     it is black]; scene_s: each scene's length; held: what the ledger lays on the cut, whatever the files hold.
     probe(file) -> {duration, sound} or None; without it a take is taken to fill its span and the sounds are not laid."""
-    data, fps = L.data, fps_of(L.data)
+    data, fps = L.data, fps_of(L.data, film)
     at = lambda s: int(s * fps + 0.5)  # noqa: E731
     out = {"fps": fps, "length_s": 0.0, "shots": [], "laid": [], "sounds": [], "gaps": [], "left_out": [], "held": [],
            "own": [], "scene_s": {}}
