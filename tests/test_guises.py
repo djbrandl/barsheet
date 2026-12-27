@@ -577,15 +577,16 @@ def test_what_a_lock_holds_is_the_picture_in_use(capsys, shot_world):
 
 
 # ----------------------------------------------------------------------------- after an Undo a run sends the pictures in use now
-def test_undoing_the_adding_of_a_look_that_is_worn_brings_her_picture_back_to_its_seat(capsys, shot_world):
+def test_undoing_the_adding_of_a_look_that_is_worn_keeps_her_seat_for_her_picture(capsys, shot_world):
     w = shot_world
     before = sent(w)
     ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Gown")
     added = last(w)
     ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
     ok(capsys, "revert", w, added)
-    assert sent(w) == before and "seats" not in of(w)["jobs"][0] and "guises" not in of(w)
-    assert "sends every picture" in ok(capsys, "job", w, "s05", "ref", "j50", "fill") and sent(w) == before
+    assert sent(w) == ["refs/shop.png"] and "guises" not in of(w) and any("Vera" in x for x in gap_lines(w))  # an Undo adds none
+    ok(capsys, "job", w, "s05", "ref", "j50", "fill")
+    assert sent(w) == before and "seats" not in of(w)["jobs"][0]
 
 
 @pytest.mark.parametrize("how", [("fill",), ("add", "r001", "--role", "character")])
@@ -613,7 +614,7 @@ def test_undoing_a_place_sends_the_plate_it_has_now_and_says_so(capsys, shot_wor
     moved = last(w)
     ok(capsys, "location", w, "set", "Shop", "--plate", touch(w / "refs/shop2.png", "shop2"))
     out = ok(capsys, "revert", w, moved)
-    assert sent(w) == ["refs/vera.png", "refs/shop2.png"] and "now with the pictures in use: job j50" in out
+    assert sent(w) == ["refs/vera.png", "refs/shop2.png"] and "with the pictures in use now: job j50 sends r005 for Shop in place of r002" in out
     assert fp.plain_event(ledger(w)["log"][-1]["event"]).startswith(f"Undid change {moved}: ")
     ok(capsys, "revert", w, last(w))
     assert sent(w) == ["refs/vera.png", "refs/barn.png"]
@@ -630,17 +631,14 @@ def test_undoing_a_look_sends_the_sheet_she_has_now(capsys, shot_world):
     assert sent(w) == ["refs/vera2.png", "refs/shop.png"]
 
 
-@pytest.mark.parametrize("what", ["job", "shot", "scene"])
+@pytest.mark.parametrize("what", ["job", "scene"])
 def test_what_was_removed_comes_back_with_the_pictures_in_use_now(capsys, shot_world, what):
     w = shot_world
     ok(capsys, "scene", w, "set", "s05", "--location", "Shop")
     ok(capsys, "location", w, "add", "Barn", "--about", "a barn", "--plate", touch(w / "refs/barn.png", "barn"))
     ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Gown")
     ok(capsys, "guise", w, "set", "cast:Vera/g02", "--picture", "r003")
-    if what == "shot":
-        ok(capsys, "shot", w, "s05", "remove", "s05_sh020")
-        ok(capsys, "shot", w, "s05", "remove", "s05_sh010")
-    elif what == "job":
+    if what == "job":
         ok(capsys, "job", w, "s05", "remove", "j50")
     else:
         ok(capsys, "scene", w, "remove", "s05")
@@ -651,7 +649,7 @@ def test_what_was_removed_comes_back_with_the_pictures_in_use_now(capsys, shot_w
     else:
         ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
         ok(capsys, "scene", w, "set", "s05", "--location", "Barn")
-        now_ = ["refs/gown.png", "refs/barn.png"]
+        now_ = ["refs/gown.png", "refs/shop.png"]  # the shop's picture is still the shop's: who and where the run is now is not asked
     ok(capsys, "revert", w, gone)
     assert sent(w) == now_
 
@@ -698,3 +696,184 @@ def test_a_removed_run_comes_back_right_in_a_world_from_before_and_under_a_new_n
     ok(capsys, "cast", w, "rename", "Vera", "Nora")
     ok(capsys, "revert", w, gone)
     assert sent(w) == ["refs/vera2.png", "refs/shop.png"]
+
+
+# ----------------------------------------------------------------------------- an Undo leaves a run's pictures as they were put back
+@pytest.fixture
+def pair(capsys, shot_world):
+    """Vera and Nora in the first shot, Vera alone in the second, and one run of both, with three pictures."""
+    w = shot_world
+    ok(capsys, "cast", w, "add", "Nora", "--about", "a client", "--sheet", touch(w / "refs/nora.png", "nora"))
+    ok(capsys, "shot", w, "s05", "set", "s05_sh010", "--cast", "Vera,Nora")
+    ok(capsys, "job", w, "s05", "ref", "j50", "clear")
+    for rid, role in (("r001", "character"), ("r004", "character"), ("r002", "location")):
+        ok(capsys, "job", w, "s05", "ref", "j50", "add", rid, "--role", role)
+    assert sent(w) == ["refs/vera.png", "refs/nora.png", "refs/shop.png"]
+    return w
+
+
+def undo(capsys, w):
+    """Undo the last change: what the run sends is as before it, and nothing is said of its pictures."""
+    out = ok(capsys, "revert", w, last(w))
+    assert "pictures in use now" not in out
+    return of(w)["jobs"][0]
+
+
+@pytest.mark.parametrize("picked", [False, True])
+def test_undoing_which_shots_a_run_has_leaves_its_pictures(capsys, pair, picked):
+    w = pair
+    if picked:
+        pick(w)
+    ok(capsys, "job", w, "s05", "set", "j50", "--shots", "s05_sh020")
+    ok(capsys, "job", w, "s05", "set", "j50", "--shots", "s05_sh010,s05_sh020")
+    was = of(w)["jobs"][0]["refs"]
+    assert len(was) == 3
+    for _ in range(3):  # the Undo, its own Undo, and that one's
+        assert undo(capsys, w)["refs"] == was and "seats" not in of(w)["jobs"][0]
+
+
+@pytest.mark.parametrize("picked", [False, True])
+def test_undoing_who_is_in_a_shot_leaves_the_runs_pictures(capsys, pair, picked):
+    w = pair
+    if picked:
+        pick(w)
+    was = of(w)["jobs"][0]["refs"]
+    ok(capsys, "shot", w, "s05", "set", "s05_sh010", "--cast", "Vera")
+    ok(capsys, "shot", w, "s05", "set", "s05_sh020", "--cast", "Vera,Nora")
+    assert undo(capsys, w)["refs"] == was
+    assert undo(capsys, w)["refs"] == was
+
+
+@pytest.mark.parametrize("picked", [False, True])
+def test_undoing_a_sheet_that_was_cleared_and_set_again_leaves_the_runs_pictures(capsys, pair, picked):
+    w = pair
+    if picked:
+        pick(w)
+    was = of(w)["jobs"][0]["refs"]
+    ok(capsys, "cast", w, "set", "Nora", "--sheet", "")
+    ok(capsys, "cast", w, "set", "Nora", "--sheet", "r004")
+    assert undo(capsys, w)["refs"] == was
+    assert undo(capsys, w)["refs"] == was
+
+
+@pytest.mark.parametrize("picked", [False, True])
+@pytest.mark.parametrize("what", ["cast", "prop"])
+def test_a_picture_put_on_by_hand_stays_when_the_shot_change_after_it_is_undone(capsys, shot_world, what, picked):
+    w = shot_world
+    ok(capsys, what, w, "add", "Nora", "--about", "x", "--sheet" if what == "cast" else "--picture", touch(w / "refs/nora.png", "nora"))
+    if picked:
+        pick(w)
+    ok(capsys, "job", w, "s05", "ref", "j50", "add", "r004", "--role", "character" if what == "cast" else "prop", "--pos", "1")
+    ok(capsys, "shot", w, "s05", "set", "s05_sh010", *(("--cast", "Vera,Nora") if what == "cast" else ("--props", "Nora")))
+    undo(capsys, w)
+    assert sent(w) == ["refs/nora.png", "refs/vera.png", "refs/shop.png"]
+
+
+@pytest.mark.parametrize("how", ["shot", "sheet"])
+def test_a_picture_taken_off_by_hand_does_not_come_back_with_an_undo(capsys, pair, how):
+    w = pair
+    ok(capsys, *(("shot", w, "s05", "set", "s05_sh010", "--cast", "Vera") if how == "shot" else ("cast", w, "set", "Nora", "--sheet", "")))
+    n = last(w)
+    ok(capsys, "job", w, "s05", "ref", "j50", "remove", "r004")
+    ok(capsys, "revert", w, n)
+    assert sent(w) == ["refs/vera.png", "refs/shop.png"]
+
+
+def test_a_place_that_comes_back_puts_its_plate_on_no_run(capsys, shot_world):
+    w = shot_world
+    for sh in ("s05_sh010", "s05_sh020"):
+        ok(capsys, "shot", w, "s05", "set", sh, "--location", "")
+    ok(capsys, "job", w, "s05", "ref", "j50", "clear")
+    ok(capsys, "shot", w, "s01", "set", "s01_sh010", "--location", "")
+    ok(capsys, "location", w, "remove", "Shop")
+    undo(capsys, w)
+    assert sent(w) == []
+
+
+def test_a_restored_picture_stays_when_its_subject_has_none_now_or_another_has_it(capsys, shot_world):
+    w = shot_world
+    ok(capsys, "job", w, "s05", "remove", "j50")
+    gone = last(w)
+    ok(capsys, "cast", w, "set", "Vera", "--sheet", "")
+    assert "pictures in use now" not in ok(capsys, "revert", w, gone)
+    assert sent(w) == ["refs/vera.png", "refs/shop.png"]
+    ok(capsys, "job", w, "s05", "remove", "j50")
+    gone = last(w)
+    ok(capsys, "cast", w, "add", "Nora", "--about", "x", "--sheet", "r001")
+    ok(capsys, "revert", w, gone)
+    assert sent(w) == ["refs/vera.png", "refs/shop.png"]
+
+
+# ----------------------------------------------------------------------------- what a plan gave goes back with its Undo
+@pytest.mark.parametrize("old", [False, True])
+def test_the_place_that_shots_gave_a_scene_goes_with_them(capsys, world, old):
+    w = world
+    ok(capsys, "location", w, "add", "Yard", "--about", "a yard")
+    placed = last(w)
+    ok(capsys, "scene", w, "add", "s07", "--name", "Seven")
+    ok(capsys, "shot", w, "s07", "add", "s07_sh010", "--range", "0", "2")
+    ok(capsys, "shot", w, "s07", "set", "s07_sh010", "--location", "Yard")
+    given = last(w)
+    if old:
+        old_shape(w)
+        ok(capsys, "note", w, "s07", "--text", "the first save of today")
+        assert of(w, "s07")["location"] == "Yard"
+    ok(capsys, "revert", w, given)
+    assert of(w, "s07")["location"] is None and guises.place_of(of(w, "s07"), of(w, "s07")["shots"][0]) is None
+    ok(capsys, "revert", w, placed)
+    assert "Yard" not in ledger(w)["bible"]["locations"]
+
+
+def test_an_old_undo_of_one_shots_place_leaves_the_others_where_they_are(capsys, shot_world):
+    w = shot_world
+    ok(capsys, "shot", w, "s05", "set", "s05_sh010", "--location", "")
+    ok(capsys, "shot", w, "s05", "set", "s05_sh010", "--location", "Shop")
+    given = last(w)
+    old_shape(w)
+    ok(capsys, "note", w, "s05", "--text", "the first save of today")
+    assert of(w)["location"] == "Shop"
+    ok(capsys, "revert", w, given)
+    assert [guises.place_of(of(w), x) for x in of(w)["shots"]] == [None, "Shop"]
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_what_a_plans_reading_gave_a_scene_goes_back_with_the_plan(capsys, world, old):
+    from test_casting import PLAN
+    w = world
+    ok(capsys, "cast", w, "add", "Tailor", "--about", "a tailor")
+    ok(capsys, "cast", w, "add", "Client", "--about", "a client")
+    ok(capsys, "location", w, "add", "the shop", "--about", "a small shop")
+    placed = last(w)
+    ok(capsys, "scene", w, "add", "s09", "--name", "Fitting")
+    f = touch(w / "plan_in.md", PLAN)
+    ok(capsys, "plan", w, "s09", "add", f)
+    given = last(w)
+    if old:  # there the plan gave each shot its place, and the scene none
+        old_shape(w)
+        data = ledger(w)
+        save = next(e for e in data["log"] if e.get("n") == given)
+        save["changes"] = [c for c in save["changes"] if c["path"][-1] != "location"]
+        for sh in [*next(s for s in data["scenes"] if s["id"] == "s09")["shots"], *(c["after"] for c in save["changes"] if c["path"][2] == "shots" and c["path"][3] != "(order)")]:
+            sh["location"] = "the shop"
+        (w / fp.LEDGER).write_text(json.dumps(data), encoding="utf-8")
+        ok(capsys, "note", w, "s09", "--text", "the first save of today")
+    assert {guises.place_of(of(w, "s09"), x) for x in of(w, "s09")["shots"]} == {"the shop"}
+    assert of(w, "s09")["location"] == "the shop"
+    ok(capsys, "revert", w, given)
+    assert of(w, "s09")["shots"] == [] and of(w, "s09")["location"] is None
+    ok(capsys, "revert", w, placed)
+    assert "the shop" not in ledger(w)["bible"]["locations"]
+
+
+def test_undoing_an_undo_that_swapped_a_picture_and_doing_it_again(capsys, shot_world):
+    w = shot_world
+    ok(capsys, "job", w, "s05", "remove", "j50")
+    gone = last(w)
+    ok(capsys, "location", w, "set", "Shop", "--plate", touch(w / "refs/shop2.png", "shop2"))
+    out = ok(capsys, "revert", w, gone)
+    now_ = ["refs/vera.png", "refs/shop2.png"]
+    assert sent(w) == now_ and "job j50 sends" in out and "for Shop in place of r002" in out
+    undo_ = last(w)
+    ok(capsys, "revert", w, undo_)
+    assert of(w)["jobs"] == []
+    assert "pictures in use now" not in ok(capsys, "revert", w, last(w)) and sent(w) == now_

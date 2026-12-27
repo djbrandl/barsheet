@@ -8369,8 +8369,8 @@ def _typed_files(key, x):
 
 
 EDITED = re.compile(r"(?:project|film:(\S+)) (story|script|song) (v\d+) (amended|removed) by \w+(?: \(was (\w+))?.*", re.S)
-RESENT = "; now with the pictures in use: "
-UNDONE = re.compile(rf"reverted change (\d+): (?:the revert of change (\d+)|(.*?))({RESENT}jobs? [^;]+)?", re.S)
+SWAPPED = "; with the pictures in use now: "
+UNDONE = re.compile(rf"reverted change (\d+): (?:the revert of change (\d+)|(.*?))({SWAPPED}.+)?", re.S)
 TEXT_WORDS = {"story": "Idea", "script": "Script", "song": "Song brief"}
 
 
@@ -8417,7 +8417,7 @@ def _beside_current(L: Ledger, save: dict) -> tuple[list[dict], list[str]]:
 
 def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[str, bytes]], "sessions.Outside | None", str]:
     """(the ledger's data with change n put back, the change, its notices, the files to write with it and the write of
-    the campaign file, as Ledger.save takes them, and what the change's line says of runs that send other pictures now), or a UserError saying why it cannot be. Nothing is written here. A version comes back only with the
+    the campaign file, as Ledger.save takes them, and what the change's line says of pictures that were swapped), or a UserError saying why it cannot be. Nothing is written here. A version comes back only with the
     file it registered: still there, or kept when an edit in place or a removal took it."""
     save = next((s for s in history(L.data) if s["n"] == n), None)
     if save is None:
@@ -8466,7 +8466,7 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         cut.undone(L.data, data, found, since, old, lambda d, sc: sibling("cut_reel").shots_of(L, sc)[0])
         after = copy.copy(L)
         after.data = data
-        resent = casting.after_undo(here, after, L.data, n, found)
+        swapped = casting.after_undo(here, after, L.data, n)
         if data.get("names") != L.data.get("names"):  # a name goes back: everything is told in it again
             if name := idents.twice(L.data, data["names"]):
                 raise refusal(f"There is another {name} in this world now, so this name cannot go back. Give that one another name first.")
@@ -8532,9 +8532,9 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         if not data.get(key):
             data.pop(key, None)
     check_shape(data, L.path)
-    runs = f"job{'s' if len(resent) > 1 else ''} {', '.join(resent)}"
-    return (data, save, [*said, *revert_notices(L, save), *([f"The pictures in use now go with {runs}, not those of then."] if resent else [])],
-            writes, outside, RESENT + runs if resent else "")
+    more = ", ".join(swapped)
+    return (data, save, [*said, *revert_notices(L, save), *([f"With the pictures in use now, not those of then: {more}."] if swapped else [])],
+            writes, outside, SWAPPED + more if swapped else "")
 
 
 def cmd_history(a):
@@ -8558,13 +8558,13 @@ def cmd_revert(a):
         raise refusal("The world changed since this was shown. Look again.")
     here = sys.modules[__name__]
     sessions.mend(here, L)
-    data, save, notices, writes, outside, resent = revert_plan(L, a.n)
+    data, save, notices, writes, outside, swapped = revert_plan(L, a.n)
     for film in L.data.get("films") or []:  # undoing an Undo takes a film away as Remove does
         if all(f["id"] != film["id"] for f in data.get("films") or []):
             no_film_run(L, film)
     was, L.data = L.data, data
     away = sessions.files_gone(here, L, was)
-    said = f"reverted change {a.n}: " + (f"the revert of change {save['reverts']}" if save["reverts"] else save["events"][0]) + resent
+    said = f"reverted change {a.n}: " + (f"the revert of change {save['reverts']}" if save["reverts"] else save["events"][0]) + swapped
     L.save(said, reverts=a.n, writes=writes, deletes=sessions.may_go(here, L, away), outside=outside)
     sessions.take_away(here, L, away)
     print(said)

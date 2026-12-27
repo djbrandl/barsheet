@@ -2,7 +2,6 @@
 given them is read from the scene's plan. `fp` is the ledger module, handed in by the caller."""
 from __future__ import annotations
 
-import copy
 import functools
 import re
 
@@ -283,56 +282,36 @@ def follow(fp, L, sc: dict, was: dict[str, dict]) -> str:
     return _told([jb["id"] for jb in sc["jobs"] if _change(fp, L, sc, jb, was.get(jb["id"]) or {}, now_[jb["id"]])])
 
 
-def after_undo(fp, L, was: dict, n: int, found: list[dict]) -> list[str]:
-    """After change n was put back in L.data (was: the ledger before that, found: what was put back): each run sends the pictures in use
-    now where it sent those of its people, places and props. One whose pictures or shots came back with the Undo sent those that were in use
-    before change n; any other those of until now. What was put on a run or left out by hand stays. The runs that changed."""
+def after_undo(fp, L, was: dict, n: int) -> list[str]:
+    """After change n was put back in L.data (was: the ledger before that): a picture that came back onto a run with it and was somebody's
+    picture in use then is swapped, in its place, for the one they have in use in this scene now. Nothing else on a run changes: none is
+    added or taken off, whoever is in its shots, and one whose subject has no picture now stays. What was swapped, in words."""
     saves = [e for e in was.get("log") or [] if type(e.get("n")) is int and e["n"] >= n and e.get("changes")]
-    out, before_ = [], copy.copy(L)
-    before_.data = was
-    prior = {sc["id"]: sc for sc in was["scenes"]}
+    prior = {jb["id"]: {(r.get("ref"), r.get("role")) for r in jb.get("refs") or []} for sc in was["scenes"] for jb in sc["jobs"]}
+    out = []
     for sc in L.data["scenes"]:
-        now_ = shown(fp, L, sc)
-        until = shown(fp, before_, prior[sc["id"]]) if sc["id"] in prior else {}
         for job in sc["jobs"]:
-            old, new = until.get(job["id"]) or {}, now_[job["id"]]
-            if any(_came_back(c["path"], sc["id"], job) for c in found):
-                sent = {r.get("ref") for r in job.get("refs") or []}
-                since = {r.get("ref") for e in saves if e["n"] > n for c in e["changes"] if c["path"] == ["scenes", sc["id"], "jobs", job["id"], "refs"]
-                         for r in c.get("after") or [] if r not in (c.get("before") or [])}  # put there after change n
-                for x, rid in _then(fp, L, was, saves, sc, job, {*old, *new}).items():
-                    if rid in sent and rid not in since or old.get(x) not in sent:
-                        old = {**old, x: rid if rid not in since else None}
-            if old != new and _change(fp, L, sc, job, old, new):
-                out.append(job["id"])
+            for r in job.get("refs") or []:
+                if (r.get("ref"), r.get("role")) in prior.get(job["id"], set()):
+                    continue
+                its = {name: (pictured(fp, L, sc, kind, name) or {}).get("id") for kind, (book, _, role) in guises.KINDS.items() if r.get("role") == role
+                       for name, one in (L.data["bible"].get(book) or {}).items() if one and _then(fp, L, was, saves, sc, kind, name) == r["ref"]}
+                name, now_ = next(((k, v) for k, v in its.items() if v), (None, None))
+                if now_ and r["ref"] not in its.values() and all(x.get("ref") != now_ for x in job["refs"]):  # not one that another still has in use
+                    out.append(f"job {job['id']} sends {now_} for {name} in place of {r['ref']}")
+                    r["ref"] = now_
     return out
 
 
-def _came_back(path: list, sid: str, job: dict) -> bool:
-    """Whether a change that was put back holds what a job sends: the job, its references, its shots, or one of those shots itself."""
-    if path[:1] != ["scenes"] or path[1:2] != [sid] or len(path) == 3 and path[2] not in ("jobs", "shots"):
-        return False
-    return len(path) == 2 or path[2:] in (["jobs"], ["shots"]) or path[2] == "jobs" and path[3:4] == [job["id"]] and (
-        len(path) == 4 or path[4] in ("refs", "seats", "shots")) or path[2] == "shots" and len(path) == 4 and path[3] in (job.get("shots") or [])
-
-
-def _then(fp, L, was: dict, saves: list[dict], sc: dict, job: dict, known: set) -> dict:
-    """{subject: the library id of its picture in use} for a job's shots as it was before the first of these saves."""
+def _then(fp, L, was: dict, saves: list[dict], sc: dict, kind: str, name: str) -> str | None:
+    """The library id of the picture somebody had in use in a scene before the first of these saves."""
     ask = lambda *path: fp.changes.then(was, saves, list(path))  # noqa: E731
-    shots = [sh for sh in sc["shots"] if sh["id"] in (job.get("shots") or [])]
-    who, scene = who_in(fp, L, sc), ask("scenes", sc["id"], "location")
-    names_ = {x for x in known if x[0] != "location"} | {("cast", n) for sh in shots for n in who[sh["id"]][0]} | {("prop", n) for sh in shots for n in guises.props_of(sh)}
-    names_ |= {("location", p) for sh in shots if (p := ask("scenes", sc["id"], "shots", sh["id"], "location") or scene or who[sh["id"]][1]) and isinstance(p, str)}
-    out = {}
-    for kind, name in names_:
-        gid = ask("scenes", sc["id"], "guises", guises.KINDS[kind][0], name) or guises.FIRST
-        rid = guises.picture_then(was, saves, kind, name, gid, ask)
-        entry = next((x for x in fp.library_of(L.data) if x["id"] == rid), None)
-        if rid and gid != guises.FIRST and not (entry and fp.picture_there(L, entry.get("path"))):  # as look_sent()
-            rid = guises.picture_then(was, saves, kind, name, guises.FIRST, ask)
-        if rid:
-            out[kind, name] = rid
-    return out
+    gid = ask("scenes", sc["id"], "guises", guises.KINDS[kind][0], name) or guises.FIRST
+    rid = guises.picture_then(was, saves, kind, name, gid, ask)
+    entry = next((x for x in fp.library_of(L.data) if x["id"] == rid), None)
+    if rid and gid != guises.FIRST and not (entry and fp.picture_there(L, entry.get("path"))):  # as look_sent()
+        return guises.picture_then(was, saves, kind, name, guises.FIRST, ask)
+    return rid
 
 
 # ----------------------------------------------------------------------------- the recordings of its lines

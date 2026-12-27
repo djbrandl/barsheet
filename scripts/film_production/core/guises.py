@@ -371,14 +371,24 @@ def _by_scene(changes: list[dict]) -> dict[str, list[dict]]:
     return out
 
 
+def _holds_place(c: dict, sid: str | None = None) -> bool:
+    """Whether a change from before holds the place of a shot (sid; None: of any): with the scene, with the shot, or by itself."""
+    p = c["path"]
+    if len(p) < 3 or p[2] != "shots":
+        return len(p) == 2
+    return len(p) == 3 or (sid is None or p[3] == sid) and p[3] != "(order)" and (len(p) == 4 or p[4] == "location")
+
+
 def _placed(sc: dict, mine: list[dict]) -> list[dict]:
-    """The shots of a scene whose place these changes from before hold: with the shot itself, or by itself."""
-    def holds(c, sid):
-        p = c["path"]
-        if len(p) < 3 or p[2] != "shots":
-            return len(p) == 2
-        return len(p) == 3 or p[3] == sid and (len(p) == 4 or p[4] == "location")
-    return [sh for sh in sc.get("shots") or [] if any(holds(c, sh["id"]) for c in mine)]
+    """The shots of a scene whose place these changes from before hold."""
+    return [sh for sh in sc.get("shots") or [] if any(_holds_place(c, sh["id"]) for c in mine)]
+
+
+def _set_since(data: dict, sc: dict) -> bool:
+    """Whether a scene was given another place after its shots' place became its own."""
+    first = next((c for e in data.get("log") or [] if isinstance(e, dict) and type(e.get("n")) is int and e["n"] > data.get("guises_from", 0)
+                  for c in e.get("changes") or [] if c["path"] == ["scenes", sc["id"], "location"]), None)
+    return first is not None and first.get("before") != sc.get("location")
 
 
 def _pictured(c: dict, name: str) -> bool:
@@ -393,17 +403,28 @@ def _pictured(c: dict, name: str) -> bool:
 
 
 def fold(data: dict, changes: list[dict], n: int) -> None:
-    """After change n from before was undone: a shot it put back says its place only where it is not the scene's, and the place that all
-    shots of the scene have then is the scene's, as migrate() has it, unless the scene was given its place since."""
+    """After change n from before was undone: a shot it put back says its place only where it is not the scene's. The scene's place came from
+    its shots, as migrate() has it: it is the one that all of them have then, and none when the last that was there is gone or somewhere
+    else. One that the scene was given since stays."""
     if n > data.get("guises_from", 0):
         return
     for sid, mine in _by_scene(changes).items():
         sc = next((x for x in data["scenes"] if x["id"] == sid), None)
-        put_back = _placed(sc, mine) if sc else []
-        there = {place_of(sc, sh) for sh in put_back and sc["shots"]}
-        since = any(c["path"][:3] == ["scenes", sid, "location"] for e in data.get("log") or [] if isinstance(e, dict) for c in e.get("changes") or [])
-        if len(there) == 1 and None not in there and not since:
-            sc["location"] = there.pop()
+        if not sc or not any(_holds_place(c) for c in mine):
+            continue
+        put_back = _placed(sc, mine)
+        if sc.get("location") and not _set_since(data, sc):
+            leans = [sh for sh in sc["shots"] if not sh.get("location") and all(sh is not x for x in put_back)]
+            if not leans or any(not sh.get("location") for sh in put_back):  # one that was nowhere is not where the others are
+                for sh in leans:
+                    sh["location"] = sc["location"]
+                there = {sh.get("location") or None for sh in sc["shots"]}
+                sc["location"], put_back = there.pop() if len(there) == 1 else None, sc["shots"]
+        if not sc.get("location"):
+            if len(there := {sh.get("location") or None for sh in sc["shots"]}) == 1 and not _set_since(data, sc):
+                sc["location"], put_back = there.pop(), sc["shots"]
+            if not sc.get("location") and isinstance(sc.get("made_by"), dict) and sc["made_by"].pop("location", None) and not sc["made_by"]:
+                del sc["made_by"]
         for sh in put_back:
             if sh.get("location") == sc.get("location"):
                 sh["location"] = None
