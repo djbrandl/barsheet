@@ -182,7 +182,7 @@ def follow(fp, L, sc: dict, was: dict[str, dict]) -> str:
                 hit["ref"] = new[to]
             else:
                 refs.remove(hit)
-        if not cut.all_picked(job):
+        if not cut.all_picked(L.data, sc, job):
             add(fp, L, sc, job.get("target"), job.setdefault("refs", []), [x for x in unsent(fp, L, sc, job) if x in fresh])
         if before != (job.get("refs") or []):
             told.append(job["id"])
