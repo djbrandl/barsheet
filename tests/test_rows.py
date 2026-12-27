@@ -1,4 +1,5 @@
-"""A scene's beats as rows with ids (core/rows.py): every press on them and its Undo, a text read into rows, a ledger from before."""
+"""A scene's beats as rows with ids, and its shots as the rows of its shot plan (core/rows.py, core/plan.py): every press on them and its Undo, a text
+read into rows and printed from them, a ledger from before."""
 from __future__ import annotations
 
 import copy
@@ -20,7 +21,10 @@ SID, SHOTS = "s01", ("s01_a", "s01_b", "s01_c")
 
 
 def plain(x):
-    """The ledger but for its log, its clock and the numbers that are never given again."""
+    """The ledger but for its log, its clock and the numbers that are never given again; of a cut, which gives a shot that comes back a new piece,
+    what its pieces are and not which."""
+    if isinstance(x, dict) and "pieces" in x:
+        x = {**{k: y for k, y in x.items() if k not in ("gone", "away")}, "pieces": [{k: y for k, y in p.items() if k != "id"} for p in x["pieces"]]}
     return ({k: plain(y) for k, y in x.items() if k not in ("log", "updated", "removed_max") and not k.endswith("_seq")} if isinstance(x, dict)
             else [plain(y) for y in x] if isinstance(x, list) else x)
 
@@ -106,6 +110,29 @@ class World:
                 self.fp("review", self.p, SID, "beats", a[0], "use")
             elif what == "shot":  # the ids of beats, and numbers that are no beat
                 self.fp("shot", self.p, SID, "set", a[0], "--beats", ",".join(x if x.isdigit() else str(n(x)) for x in a[1]))
+            elif what == "plan":  # by Claude, or as the director's own text
+                f = self.p / "new_plan.md"
+                f.write_text(a[0], encoding="utf-8")
+                with pytest.MonkeyPatch.context() as mp:
+                    if a[1] == "claude":
+                        mp.setenv(fp.PANEL_MARK, "claude")
+                        mp.setenv(fp.PRESS_MARK, "")
+                    else:
+                        mp.setenv(fp.PRESS_MARK, "1")
+                    raw = f.read_bytes()
+                    mp.setattr(fp, "called_words", lambda: raw.decode("utf-8"))
+                    self.fp("plan", self.p, SID, "add", fp.WORDS_FROM_CALL)
+                f.unlink()
+            elif what == "use plan":
+                self.fp("review", self.p, SID, "plan", a[0], "use")
+            elif what == "field":
+                self.fp("shot", self.p, SID, "set", a[0], f"--{a[1]}={a[2]}")
+            elif what == "new shot":
+                self.fp("shot", self.p, SID, "add", a[0], "--after", a[1], "--length", "2", "--size", "wide")
+            elif what == "no shot":
+                self.fp("shot", self.p, SID, "remove", a[0])
+            elif what == "tone":
+                self.fp("scene", self.p, "set", SID, "--tone", a[0])
         except (server.HttpError, ValueError, KeyError, StopIteration) as exc:
             raise Refused(str(exc))
 
@@ -152,6 +179,7 @@ def redo(w: World, start: dict, made: list[dict]) -> dict:
         raw = json.loads((w.p / "production.json").read_text(encoding="utf-8"))
         raw["scenes"][0].update(m["seq"])
         raw["scenes"][0]["artifacts"]["beats"]["removed_max"] = m["max"]
+        raw["scenes"][0].setdefault("plan", {"current": None, "versions": []})["removed_max"] = m["plans"]
         (w.p / "production.json").write_text(json.dumps(raw), encoding="utf-8")
         w.press(*m["press"])
     return plain(w.ledger())
@@ -163,10 +191,16 @@ def test_undo_of_any_press_on_the_beats_is_exact_or_names_a_later_change(world, 
     if seed % 2:
         w.press("text", text("A door.", "Vera knocks. [added]", "A dog.", "Morning."))
         w.press("shot", SHOTS[0], ("b01", "b02"))
+    hold(w, rnd, some, 9)
+
+
+def hold(w: World, rnd, some, presses: int) -> None:
+    """Undo of these presses, some(rnd, world, k) each, holds: (a) at once it is exact, (b) newest first too, (c) of an older one it is what the
+    others give without it, or is refused naming a later one that stands, (d) which a refusal of that one never names back."""
     start, first = w.snap(), plain(w.ledger())
     made: list[dict] = []  # the presses that stand
     k = 0
-    while k < 9:
+    while k < presses:
         k += 1
         was, data = w.snap(), w.ledger()
         before = plain(data)
@@ -196,7 +230,8 @@ def test_undo_of_any_press_on_the_beats_is_exact_or_names_a_later_change(world, 
         assert plain(w.ledger()) == before, press  # (a)
         w.back(after)
         sl = sc["artifacts"]["beats"]
-        made.append({"n": n, "press": press, "seq": {"beats_seq": sc.get("beats_seq") or 0}, "max": fp.next_vnum(sl) - 1})
+        made.append({"n": n, "press": press, "seq": {"beats_seq": sc.get("beats_seq") or 0}, "max": fp.next_vnum(sl) - 1,
+                     "plans": fp.next_vnum(fp.slot("scene", sc, "plan")) - 1})
     end = w.snap()
     for m in made:  # (c), (d)
         w.back(end)
@@ -212,6 +247,178 @@ def test_undo_of_any_press_on_the_beats_is_exact_or_names_a_later_change(world, 
     for m in reversed(made):  # (b)
         w.undo(m["n"])
     assert plain(w.ledger()) == first
+
+
+# ----------------------------------------------------------------------------- the shots as the rows of the plan
+def plan(*shots, beats=("A door.", "Vera knocks.", "A dog."), tone="dry", clip="") -> str:
+    """A shot plan that passes its check: (id, beats, size, seconds, action, staging) each."""
+    total = sum(x[3] for x in shots)
+    return (f"# One: plan{clip}\nLocation: the shop\nTrack: full\nPurpose: they meet\nValue: closed -> open | Driver: Vera wants in | Tone: {tone}\n\n"
+            f"## Structure\nD1. opens - setup - beats 1-{len(beats)}\nTURN = none\n\n## Beats\n"
+            + "".join(f"{n}. {b}\n" for n, b in enumerate(beats, 1)) + f"\nCount: {len(beats)} beats\n\n## Shots\n"
+            "| id | beats | size | lens | height | move | dur | intent | cut |\n|---|---|---|---|---|---|---|---|---|\n"
+            + "".join(f"| {i} | {b} | {size} | 35mm | eye | HOLD | {s} | she waits | hard cut |\n" for i, b, size, s, _, _ in shots)
+            + "\n## Floor plan\nThe line runs along the counter.\n" + "".join(f"{i}: {at}\n" for i, *_, at in shots if at)
+            + f"\n## Runtime\nTotal: {total} s | Beats: {len(beats)} | Per beat: {total / len(beats):.2f} s | Budget: 1.6-1.9 s per beat\n\n## Shot notes\n"
+            + "".join(f"[{i} | VERA] {act}\n" for i, *_, act, _ in shots if act) + "\n## Ledger and checks\nRhythm check: pass\n")
+
+
+ONE = plan(("sh010", "1", "wide", 2, "Vera waits. Want: to get in. Because: we meet her.", "by the door"), ("sh020", "2-3", "medium", 3, "She knocks.", ""))
+TWO = plan(("sh010", "1", "full", 2, "Vera waits.", "by the window"), ("sh020", "2", "medium", 4, "", ""), ("sh030", "3", "mcu", 2, "The dog looks up.", ""), tone="warm")
+LESS = plan(("sh020", "1-3", "wide", 5, "All in one.", "far off"))
+
+
+def some_plan(rnd, w: World, k: int) -> tuple:
+    sc = w.scene()
+    versions, shots = [x["v"] for x in fp.slot("scene", sc, "plan")["versions"] if x["v"] != sc["plan"]["current"]], [x["id"] for x in sc["shots"]]
+    what = rnd.choice(("plan", "plan", "use plan", "use plan", "field", "field", "field", "new shot", "no shot", "tone", "shot", "add", "remove"))
+    if what == "plan" or what == "use plan" and not versions:
+        return "plan", rnd.choice((ONE, TWO, LESS)), rnd.choice(("claude", "director"))
+    if what == "use plan":
+        return "use plan", rnd.choice(versions)
+    if what == "field" and shots:
+        return ("field", rnd.choice(shots), *rnd.choice((("size", rnd.choice(("cu", "wide", ""))), ("action", f"Something else, {k}."), ("staging", f"place {k}"),
+                                                         ("length", str(rnd.randint(1, 6))), ("step", rnd.choice(("earlier", "later"))), ("want", ""), ("cast", "Vera"))))
+    if what == "new shot" and shots:
+        return "new shot", f"{SID}_sh{k:02d}5", rnd.choice(shots)
+    if what == "no shot" and shots:
+        return "no shot", rnd.choice(shots)
+    if what == "tone":
+        return "tone", f"tone {k}"
+    ids = w.ids()
+    if what == "remove" and len(ids) > 1:
+        return "remove", rnd.choice(ids)
+    if what == "shot" and shots:
+        return "shot", rnd.choice(shots), tuple(rnd.sample(ids, 1))
+    return "add", rnd.choice(ids), f"Something, {k}."
+
+
+def read_back(w: World) -> None:
+    """The print of the plan in use says what the shots hold, and nothing else."""
+    L = fp.Ledger(str(w.p)).load()
+    sc = L.data["scenes"][0]
+    if not rows.plan_in_use(sc).get("read"):
+        return
+    said, held = fp.plan_words(L, sc, fp.current(fp.slot("scene", sc, "plan"))), rows.planned(sc)
+    bc = fp.beats_check()
+    table, (scene, notes) = {x["id"]: x for x in bc.load_plan(said).shots}, fp.model.of_plan(said)
+    assert list(table) == [rows.short(sc, sh) for sh in held]
+    for sh in held:
+        row, note = table[rows.short(sc, sh)], notes.get(rows.short(sc, sh), {})
+        assert (bc.parse_beat_spec(row["beats"]) or [], row["size"], float(row["dur"])) == (
+            rows.numbers(sc, sh.get("beats")), sh.get("size") or "", sh["range_s"][1] - sh["range_s"][0]), said
+        for k in ("action", "want", "why", "staging"):
+            assert (note.get(k) or "").rstrip(".") == (sh.get(k) or "").rstrip("."), (k, said)
+    assert scene["tone"] == sc["tone"] and [b["text"] for b in rows.of(sc)] == [rows.row(t)["text"] for _, t in bc.load_plan(said).beats]
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_undo_of_any_press_on_the_plan_and_its_shots_is_exact_or_names_a_later_change(world, seed):
+    w, rnd = world, random.Random(seed)
+    w.press("text", text("A door.", "Vera knocks.", "A dog."))
+    if seed % 2:
+        w.press("plan", ONE, "claude")
+    hold(w, rnd, some_plan, 9)
+    read_back(w)
+
+
+def planned_world(w: World) -> None:
+    w.press("text", text("A door.", "Vera knocks.", "A dog."))
+    w.press("plan", ONE, "claude")
+
+
+def test_the_plan_s_file_says_what_the_shots_hold(world):
+    w = world
+    planned_world(w)
+    f = w.p / "scenes/s01/plan_v001.md"
+    came = f.read_bytes()
+    assert w.fp("plan", w.p, SID, "print")[0] == ONE  # nothing was changed: letter for letter
+    w.press("field", "s01_sh010", "size", "cu")
+    w.press("field", "s01_sh020", "action", "She knocks twice.")
+    said = w.fp("plan", w.p, SID, "print")[0]
+    assert said == ONE.replace("| wide |", "| cu |").replace("She knocks.", "She knocks twice.")
+    assert fp.beats_check().words(f) == said and f.read_bytes() == came  # the tools read the print; the file stays as it came
+    assert fp.is_read(fp.build_parser().parse_args(["plan", str(w.p), SID, "print"]))
+    out = w.p / "out/plan.md"
+    w.fp("plan", w.p, SID, "print", "--to", out)
+    assert out.read_text(encoding="utf-8") == said
+    with pytest.raises(Refused, match="a version's own"):
+        w.fp("plan", w.p, SID, "print", "--to", f)
+    w.press("plan", TWO, "director")
+    assert w.fp("plan", w.p, SID, "print", "v1")[0] == said  # as it was when it went out of use
+
+
+def test_going_back_a_version_loses_no_shot(world):
+    w = world
+    planned_world(w)
+    w.press("plan", TWO, "claude")
+    take = w.p / "take.mp4"
+    take.write_bytes(b"a take")
+    w.fp("job", w.p, SID, "add", "j1", "--duration", "2", "--shots", "s01_sh030")
+    w.fp("take", w.p, "j1", "add", take)
+    w.press("field", "s01_sh030", "size", "cu")
+    w.press("use plan", "v1")
+    sc = w.scene()
+    shots = {sh["id"]: sh for sh in sc["shots"]}
+    assert [rows.short(sc, sh) for sh in rows.planned(sc)] == ["sh010", "sh020"] and shots["s01_sh010"]["size"] == "wide"
+    assert shots["s01_sh030"]["beside_plan"] == "v2" and shots["s01_sh030"]["size"] == "cu" and len(sc["jobs"][0]["takes"]) == 1
+    w.press("use plan", "v2")
+    sc = w.scene()
+    assert [(rows.short(sc, sh), sh["size"]) for sh in rows.planned(sc)] == [("sh010", "full"), ("sh020", "medium"), ("sh030", "cu")]
+
+
+def old_plans(w: World) -> None:
+    """The ledger as it was written when a plan's file was a second home: a size by hand that the file does not say, a field it alone says."""
+    planned_world(w)
+    w.press("plan", TWO, "claude")
+    w.press("field", "s01_sh010", "size", "cu")
+    raw = json.loads((w.p / "production.json").read_text(encoding="utf-8"))
+    sc = raw["scenes"][0]
+
+    def strip(x):
+        if isinstance(x, dict):
+            return {k: strip(y) for k, y in x.items() if k not in ("read", "beside_plan") and not (k == "rows" and isinstance(y, dict))}
+        return [strip(y) for y in x] if isinstance(x, list) else x
+    log = raw.pop("log")
+    for e in log:
+        e["changes"] = [strip(c) for c in e.get("changes") or [] if not {"read", "beside_plan"} & set(c["path"]) and c["path"][5:6] != ["rows"]]
+        e["event"] = "size by hand" if "set: size" in e["event"] else e["event"]
+    raw = strip(raw)
+    sc = raw["scenes"][0]
+    sh = next(x for x in sc["shots"] if x["id"] == "s01_sh020")
+    sh["lens"] = None
+    sh["made_by"].pop("lens")
+    n = log[-1]["n"] + 1
+    sc["left_apart"] = {"plan": "x"}
+    log.append({"date": "2026-12-01T00:00:00Z", "event": "left so", "n": n, "by": "director",
+                "changes": [{"path": ["scenes", SID, "left_apart"], "after": {"plan": "x"}}]})
+    (w.p / "production.json").write_text(json.dumps({**raw, "log": log}), encoding="utf-8")
+
+
+def test_a_ledger_from_before_the_plan_s_rows_keeps_what_was_set_by_hand(world):
+    w = world
+    old_plans(w)
+    raw = (w.p / "production.json").read_bytes()
+    for cmd in ("status", "next", "ready"):
+        w.fp(cmd, w.p)
+    assert (w.p / "production.json").read_bytes() == raw
+    data = w.ledger()
+    sc = data["scenes"][0]
+    one, two = sc["plan"]["versions"]
+    shots = {rows.short(sc, sh): sh for sh in rows.planned(sc)}
+    assert (shots["sh010"]["size"], shots["sh020"]["lens"]) == ("cu", 35) and "left_apart" not in sc
+    assert one["read"] and one["rows"]["shots"]["sh010"]["size"] == "wide" and two["read"] and "rows" not in two
+    read_back(w)
+    again = copy.deepcopy(data)
+    assert fp._plans_in(fp.Ledger(str(w.p)).load(), again) == [] and again == data
+    n = {k: number(w, k) for k in ("size by hand", "left so")}
+    with pytest.raises(Refused, match="nothing of this change is left to undo"):
+        w.undo(n["left so"])
+    w.undo(n["size by hand"])
+    assert w.scene()["shots"][3]["size"] == "full"
+    w.undo(next(e["n"] for e in w.ledger()["log"] if "plan v2 registered" in e["event"]))
+    sc = w.scene()
+    assert sc["plan"]["current"] == "v1" and [(rows.short(sc, x), x["size"]) for x in rows.planned(sc)] == [("sh010", "wide"), ("sh020", "medium")]
 
 
 # ----------------------------------------------------------------------------- a text and its rows

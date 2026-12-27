@@ -22,6 +22,7 @@
 - **Out:** `scenes/<sid>/plan_vNNN.md`. The check's cut list (`id start end dur`) is what later stages read.
 - **Audit:** `python scripts/film_production/beats_check.py projects/<p>/scenes/<sid>/plan_vNNN.md` passes.
 - **The director's part:** the track. Quick is their choice, for a plan of at most 15 s, 4 shots and one location.
+- **A plan that is there:** its shots are what holds. Read it with `fp plan <p> <sid> print`, never the version's file, and write the next version from that.
 - **fp:** `fp plan <p> <sid> add scenes/<sid>/plan_v001.md --note "..."` (a desk turn: `-` and `text`, as above; reads `Track:` and sets the scene's track).
   Registering runs `beats_check` on the file and prints what fails, and what puts a `Track: quick` plan over the quick
   limits (a `Location:` header line naming two places counts): notices, nothing is refused. A later switch is `fp scene <p> track <sid> quick`.

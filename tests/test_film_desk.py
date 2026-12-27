@@ -1622,7 +1622,9 @@ def build_beta(root: Path) -> Path:
     ledger_shots = {s["id"]: s for s in sc["shots"]}
     ledger_shots["s01_sh010"]["size"] = "wide"                # the ledger's value wins over the plan row
     ledger_shots["s01_sh020"]["intent"] = None                # a null in the ledger takes the plan row's value
+    ledger_shots["s01_sh020"]["made_by"].pop("intent")
     del ledger_shots["s01_sh005"]["beside_plan"]              # one from before the plan in use
+    sc["plan"]["versions"][0].pop("read")                     # a ledger from before a plan was read into its shots
     ledger_shots["s01_sh010"]["location"] = "subway car"
     ledger_shots["s01_sh010"]["cast"] = ["Bronson"]
     cur = next(v for v in sc["artifacts"]["blockout"]["versions"] if v["v"] == sc["artifacts"]["blockout"]["current"])
@@ -4345,8 +4347,7 @@ def test_each_scene_carries_its_planned_seconds_from_shots_jobs_or_the_plan(pdes
     assert fp.main(["plan", str(beta), "s02", "add", str(beta / "scenes/s02/plan_v001.md")]) in (0, None)
     ok(d, {"op": "scene.add", "sid": "s03", "name": "Yard"})
     L, base = d.app.load("beta")
-    rows, _ = d.app.plan_rows(base, next(s for s in L.data["scenes"] if s["id"] == "s02"))
-    want = {"s01": fp.scene_length(L.data["scenes"][0]), "s02": max(r["range_s"][1] for r in rows), "s03": None}
+    want = {"s01": fp.scene_length(L.data["scenes"][0]), "s02": max(r["fields"]["range_s"][1] for r in fp.parse_plan_shots(BETA_PLAN)[0]), "s03": None}
     assert want["s01"] and want["s02"]
     assert {s["id"]: s["planned_s"] for s in d.get("/api/projects/beta")[1]["scenes"]} == want   # shots; plan; none
     assert {s["id"]: s["planned_s"] for s in d.get("/api/projects/beta/storyboard")[1]["scenes"]} == want

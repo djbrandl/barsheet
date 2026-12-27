@@ -89,12 +89,16 @@ def same_maker(L, data: dict, path: list[str]) -> None:
 
 
 def told_by(L) -> dict:
-    """(path of a property) -> hand | ai, as the ledger's history tells it: for entries from before properties said so."""
+    """(path of a property) -> hand | ai, as the ledger's history tells it: for entries from before properties said so. A change that was undone
+    made nothing, and an Undo made nothing either."""
     if getattr(L, "makers", None) is None:
-        L.makers = out = {}
-        n, by = None, None
-        for e in L.data.get("log") or []:
-            if not e.get("changes"):
+        L.makers, log, undone = {}, L.data.get("log") or [], set()
+        out = L.makers
+        for e in reversed(log):  # newest first: an Undo that was undone itself lets its change stand
+            if e.get("reverts") and e.get("n") not in undone:
+                undone.add(e["reverts"])
+        for e in log:
+            if not e.get("changes") or e.get("reverts") or e.get("n") in undone:
                 continue
             by = AI if e.get("by") != "director" or str(e.get("event")).startswith("shots import") else HAND
             for c in e["changes"]:
@@ -380,8 +384,6 @@ class Shot(Thing):
             who = self.scene.who.get(self.id) or ([], None)
             return who[key == "location"]
         v = self.row.get(key)
-        if v in (None, "") and maker(self.row, key) is None:  # a shot from before its plan's notes were kept on it
-            v = self.scene.planned[1].get(self.short, {}).get(key)
         if key == "beats":
             return rows.shown(self.scene.row, v)
         return " to ".join(f"{x:g}" for x in v) if key == "range_s" and isinstance(v, list) else v
@@ -426,7 +428,7 @@ class Scene(Thing):
 
     def __init__(self, world: World, row: dict, path: tuple):
         super().__init__(world, row, path)
-        self._who = self._beats = self._planned = None
+        self._who = self._beats = None
 
     @property
     def title(self) -> str:
@@ -434,17 +436,6 @@ class Scene(Thing):
 
     def save(self) -> str:
         return f'fp scene {self.L.cli} set {self.id} --tone "..."'
-
-    def value(self, key: str):
-        v = self.row.get(key)
-        return self.planned[0].get(key) if v in (None, "") and maker(self.row, key) is None else v
-
-    @property
-    def planned(self) -> tuple[dict, dict]:
-        """of_plan of the plan in use."""
-        if self._planned is None:
-            self._planned = of_plan(self.text_of("plan"))
-        return self._planned
 
     def text_of(self, kind: str) -> str:
         cur = self.fp.current(self.fp.slot("scene", self.row, kind))

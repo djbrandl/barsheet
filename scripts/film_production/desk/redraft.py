@@ -25,12 +25,11 @@ def version(sl: dict) -> dict | None:
 
 
 def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:
-    """{steps, apart, held, settle} of one film. found: fp affected's entries of it; has(routine): whether its file is there.
+    """{steps, held, settle} of one film. found: fp affected's entries of it; has(routine): whether its file is there.
 
     A step: {key, kind, id, scene, label, current, since, follows, routine, can, why_not}. since: the version it is older
     than {what, v, date, kept}, or for a prompt {what: the parts of its brief that changed, changed: true}; follows: the label of the step above that it comes after, when only that one leaves it
-    behind. An apart row, what the director set by hand under a plan that says otherwise: {scene, label, why: [text], message:
-    what has Claude bring the plan to it}. A held row: {key, act: take | package | voice | review | guide, label, why: [text], job}."""
+    behind. A held row: {key, act: take | package | voice | review | guide, label, why: [text], job}."""
     data, steps, by, held = L.data, [], {}, {}
     older = {x["item"] for x in found if x["kind"] == "older-than"}
 
@@ -84,7 +83,7 @@ def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:
     settle = []
     for x in found:
         act = HOLD.get(x["kind"])
-        if x["kind"] in ("older-than", "apart"):
+        if x["kind"] == "older-than":
             continue
         if act is None:
             settle.append(x)
@@ -113,15 +112,7 @@ def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:
                      jb["id"])
             if ("prompt", jb["id"]) in by and (L.dir / "jobs" / jb["id"] / "package.json").is_file():
                 hold(f"job:{jb['id']}", "package", f"the package of {jb['id']}", "it was written from the prompt as it is now")
-    apart = []
-    for sc in scenes:
-        said = [x for x in found if x["kind"] == "apart" and x["item"] == f"rung:{sc['id']}/plan"]
-        if said:
-            apart.append({"scene": sc["id"], "label": f"the plan of {sc.get('name') or sc['id']}", "why": [x["text"] for x in said],
-                          "message": f"Write the next version of the plan of {sc['id']} so that it says what I set by hand: "
-                          + "; ".join(x["text"] for x in said) + ". The scene and its shots hold my words (fp brief). Keep the rest of the plan "
-                          "as it is. Start nothing."})
-    return {"steps": steps, "apart": apart, "held": list(held.values()), "settle": settle}
+    return {"steps": steps, "held": list(held.values()), "settle": settle}
 
 
 def message(film: dict) -> str:

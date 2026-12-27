@@ -463,11 +463,20 @@ def plan_start(beats_text: str, track: str) -> str:
 
 
 def words(path) -> str:
-    """The text of a plan or a beats file, with the names of the characters and places it speaks of (core/idents.py)."""
+    """The text of a plan or a beats file, with the names of the characters and places it speaks of (core/idents.py). A world's shot plan
+    says what the shots say now, whatever its file came as (fp.plan_words)."""
     if (up := str(Path(__file__).resolve().parents[1])) not in sys.path:
         sys.path.append(up)
-    from film_production.core import idents
-    return idents.read(path)
+    from film_production.core import base, idents
+    text, world = idents.read(path), base.world_of(Path(path).resolve().parent)
+    if world is None:
+        return text
+    from film_production import fp
+    try:
+        said = fp.plan_at(fp.Ledger(str(world)).load(), path)
+    except (fp.LedgerError, fp.UserError):  # a folder whose ledger does not read: its files do
+        return text
+    return text if said is None else said
 
 
 def _read(path: str) -> str | None:

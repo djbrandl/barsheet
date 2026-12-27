@@ -1215,7 +1215,7 @@ MAX_LIST = 100
 MAX_ACTIVITY = 40        # changes in one answer of an item's history
 MAX_VERSIONS = 1000  # versions named in one removal
 AFFECTED_TTL = 30.0      # seconds a read route reuses `fp affected` at the same rev (it hashes every registered file)
-SNAP_NOISE = {"made_by", "looked_up", "sources", "drawn_from", "left_apart", "brief", "beats_seq", "sha1", "sheet_sha1", "plate_sha1", "bytes", "date", "files", "notes", "of_sha1"}
+SNAP_NOISE = {"made_by", "looked_up", "sources", "drawn_from", "brief", "beats_seq", "sha1", "sheet_sha1", "plate_sha1", "bytes", "date", "files", "notes", "of_sha1"}
 TEXT_KINDS = ("story", "script", "song", "beats", "plan", "prompt")
 PROJECT_TEXT = ("story", "script", "song")
 TEXT_VERSION_GLOBS = ("story/**/*.md", "scenes/*/*.md", "jobs/*/prompt*.txt")  # where those and the prompts are
@@ -2662,6 +2662,8 @@ class App:
         except OSError:
             log.exception("could not read %s", res)
             raise HttpError(500, GENERIC)
+        if not take and (plan := fp.plan_at(self.load(name)[0], res)) is not None:
+            return {"path": "/".join(rel_parts), "text": plan, "truncated": False}
         told = fp.idents.as_sent(cut.note_of(self.load(name)[0].data, take) if take else None, data[:MAX_TEXT], base)
         return {"path": "/".join(rel_parts), "text": told.decode("utf-8", "replace"),
                 "truncated": len(data) > MAX_TEXT}
@@ -2867,72 +2869,47 @@ class App:
             out["beats_problem"] = f"beats {cur.get('v')}: no numbered beats under ## Beats"
         return out
 
-    def plan_rows(self, base: Path, sc: dict) -> tuple[list[dict] | None, str | None]:
-        """(rows, None) from the current plan's `## Shots` table; (None, reason) when it does not parse or fails
-        beats_check; (None, None) when the scene has no plan."""
-        cur = fp.current(fp.slot("scene", sc, "plan"))
-        if not cur:
-            return None, None
+    def plan_problem(self, base: Path, sc: dict) -> str | None:
+        """Why the text of the plan in use says nothing of the shots; None when it was read into them, or there is no plan."""
+        cur = beat_rows.plan_in_use(sc)
+        if not cur or cur.get("read"):
+            return None
         text, why = self.read_project_text(base, cur.get("path"))
         if text is None:
-            return None, f"plan {cur.get('v')}: {why}"
+            return f"plan {cur.get('v')}: {why}"
         try:
-            bc = beats_check()
-            plan = bc.load_plan(text)
-            problems, _, _ = bc.check(plan)
-            if problems:
-                return None, f"plan {cur.get('v')}: {problems[0][:160]}"
-            rows = []
-            for row, (_, a, b, _) in zip(plan.shots, bc.cut_list(plan)):
-                lens = bc.LENS_CELL.match(row["lens"])
-                rows.append({"nn": row["id"], "range_s": [a, b], "beats": bc.parse_beat_spec(row["beats"]) or [],
-                             "size": row["size"], "lens": int(lens.group(1)) if lens else None,
-                             "height": row["height"], "move": row["move"], "intent": row["intent"],
-                             "cut_out": row["cut"]})
-            return rows, None
+            problems, _, _ = beats_check().check(beats_check().load_plan(text))
         except Exception:
             log.exception("could not read the plan %s", cur.get("path"))
-            return None, f"plan {cur.get('v')}: the file could not be read"
+            return f"plan {cur.get('v')}: the file could not be read"
+        return f"plan {cur.get('v')}: {problems[0][:160]}" if problems else None
+
+    def version_words(self, base: Path, L: fp.Ledger, kind: str, scope: str, entry: dict) -> tuple[str | None, str | None]:
+        """read_project_text of a version of a text; a shot plan's as its rows say it."""
+        text, why = self.read_project_text(base, entry.get("path"))
+        return (fp.plan_words(L, fp.find_scene(L.data, scope), entry) if kind == "plan" and text is not None else text), why
 
     @staticmethod
-    def shot_fields(sc: dict, led: dict | None, row: dict | None) -> dict:
-        """One shot: the ledger's value where it holds one, else the plan row's."""
-        def pick(key):
-            v = (led or {}).get(key)
-            if v is None or v == "" or v == []:
-                v = (row or {}).get(key)
-            return v
-
-        shot_id = led["id"] if led else f"{sc['id']}_{row['nn']}"
-        short = shot_id[len(sc["id"]) + 1:] if shot_id.startswith(sc["id"] + "_") else shot_id
-        held = (led or {}).get("beats")  # a list: also one that shows none now, whatever the plan says
-        beats = beat_rows.numbers(sc, held) if isinstance(held, list) else pick("beats")
-        if isinstance(beats, str):
-            beats = beats_check().parse_beat_spec(beats)
-        rng = pick("range_s")
+    def shot_fields(sc: dict, sh: dict) -> dict:
+        """One shot, as the page has it."""
+        rng = sh.get("range_s")
         rng = [fp.num(rng[0]), fp.num(rng[1])] if isinstance(rng, list) and len(rng) == 2 and all(
             isinstance(x, (int, float)) and not isinstance(x, bool) for x in rng) else None
-        return {"id": shot_id, "short": short, "range_s": rng, "dur_s": fp.num(rng[1] - rng[0]) if rng else None,
-                "beats": list(beats) if isinstance(beats, list) else [],
-                **{k: pick(k) for k in ("size", "lens", "height", "move", "intent", "cut_out")},
-                "location": (led or {}).get("location"), "place": guises.place_of(sc, led or {}), "cast": list((led or {}).get("cast") or []), "props": guises.props_of(led or {}),
-                "action": (led or {}).get("action"), **{k: (led or {}).get(k) for k in ("why", "staging", *fp.model.ACTING)}}
+        return {"id": sh["id"], "short": beat_rows.short(sc, sh), "range_s": rng, "dur_s": fp.num(rng[1] - rng[0]) if rng else None,
+                "beats": beat_rows.numbers(sc, sh.get("beats")),
+                **{k: sh.get(k) for k in ("size", "lens", "height", "move", "intent", "cut_out")},
+                "location": sh.get("location"), "place": guises.place_of(sc, sh), "cast": list(sh.get("cast") or []), "props": guises.props_of(sh),
+                "action": sh.get("action"), **{k: sh.get(k) for k in ("why", "staging", *fp.model.ACTING)}}
 
     def scene_shots(self, base: Path, sc: dict) -> tuple[list[dict], list[dict], str | None]:
-        """(the scene's shots, the earlier ones, what is wrong with the plan). The scene's are the plan's and those added
-        by hand beside it, in the order of their times; a ledger shot that is neither is an earlier one. Without a usable
-        plan the ledger's own shots stand in."""
-        rows, problem = self.plan_rows(base, sc)
-        if rows is None:
-            return [self.shot_fields(sc, x, None) for x in sc["shots"]], [], problem
-        led = {x["id"]: x for x in sc["shots"]}
-        shots = [self.shot_fields(sc, led.get(f"{sc['id']}_{row['nn']}"), row) for row in rows]
-        seen, v = {f["id"] for f in shots}, fp.current(fp.slot("scene", sc, "plan"))["v"]
-        rest = [x for x in sc["shots"] if x["id"] not in seen]
-        added = [self.shot_fields(sc, x, None) for x in rest if x.get("beside_plan") == v]
-        if added:
+        """(the scene's shots, the earlier ones, what is wrong with the plan). The scene's are the plan's and those added by hand beside
+        it, in the order of their times; the others are earlier ones. A plan whose text says nothing of the shots leaves them all."""
+        mine, v = beat_rows.planned(sc), beat_rows.plan_in_use(sc).get("v")
+        rest = [x for x in sc["shots"] if not any(x is y for y in mine)]
+        shots = [self.shot_fields(sc, x) for x in mine]
+        if added := [self.shot_fields(sc, x) for x in rest if x["beside_plan"] == v]:
             shots = sorted(shots + added, key=lambda f: f["range_s"][0] if f["range_s"] else math.inf)
-        return shots, [self.shot_fields(sc, x, None) for x in rest if x.get("beside_plan") != v], problem
+        return shots, [self.shot_fields(sc, x) for x in rest if x["beside_plan"] != v], self.plan_problem(base, sc)
 
     def story_scene(self, L: fp.Ledger, name: str, base: Path, sc: dict) -> dict:
         data = L.data
@@ -3906,7 +3883,7 @@ class App:
         if op_name not in ("text.new", "text.amend", "text.settle", "beat.set"):
             return ""
         entry = fp.current(self.text_slot(name, L, v["kind"], v["scope"])[2])
-        return (self.read_project_text(base, entry.get("path"))[0] if entry else None) or ""
+        return (self.version_words(base, L, v["kind"], v["scope"], entry)[0] if entry else None) or ""
 
     def find_change(self, name: str, change_id) -> dict | None:
         """A change of the project still kept in memory (the last MAX_CHANGES), or None."""
@@ -4711,7 +4688,7 @@ class App:
         if not a or a == b:
             i = names.index(b)
             a = names[i - 1] if i else names[1]
-        sides = {v: self.read_project_text(base, next(x for x in vs if x["v"] == v).get("path")) for v in (a, b)}
+        sides = {v: self.version_words(base, L, kind, scope, next(x for x in vs if x["v"] == v)) for v in (a, b)}
         found = [text for text, _ in sides.values()]
         return {"scope": scope, "kind": kind, "current": sl.get("current"),
                 "versions": [{**{k: x.get(k) for k in ("v", "date", "edited")}, "mark": fp.mark_of(x, x is fp.current(sl)),

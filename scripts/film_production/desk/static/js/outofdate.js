@@ -1,5 +1,5 @@
 // barsheet: what a change left behind, one line for each cause (For you, the film's page and the world's). A text written
-// before what it follows, a value set by hand that the plan does not have, a length that no longer fits, a voice that is
+// before what it follows, a length that no longer fits, a voice that is
 // missing. Claude rewrites the texts in one turn; the server reads the list again when that turn begins. A take that was
 // made before a change is never in it: it says on its own page what it was made from.
 
@@ -9,8 +9,7 @@ import { h, add, clear, button, spinner, attempt } from "./ui.js";
 import { itemHref } from "./form.js";
 import { stepHref } from "./nav.js";
 import { flag } from "./kinds.js";
-import { sizeWords } from "./words.js";
-import { say, told, titleOf, withNames, inWords, known as named } from "./names.js";
+import { say, told, withNames, inWords, known as named } from "./names.js";
 import { ai, whyNot } from "./models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -63,10 +62,6 @@ function filmRows(L, f, again) {
       [roots.length ? leave(L, roots.map((s) => s.key), again) : null,
         f.press ? ask(L, steps.length === 1 ? "Rewrite it" : "Rewrite them", f.press.message, `${ai()} writes each again, in order. The earlier ones stay. Nothing is started.`) : null],
       steps.map((s) => say(s.label)).join("\n")));
-  }
-  for (const x of arr(f.apart)) {
-    out.push(row(`You changed what the shot plan of ${titleOf(`scene:${x.scene}`)} says`, dot(list(arr(x.why).map((w) => say(w, x.scene).replace(/\b(ecu|cu|mcu|ms|mls|ws|ews)\b/g, (s) => sizeWords(s).toLowerCase())))),
-      [leave(L, [`scene:${x.scene}`], again), ask(L, "Update the plan", x.message, `${ai()} writes the plan again with your values in it`)]));
   }
   const voices = new Map();
   const short = new Set(arr(f.settle).filter((x) => x.kind === "length" && x.item.startsWith("job:")).map((x) => (named(x.item) || {}).scene)); // said by the run itself

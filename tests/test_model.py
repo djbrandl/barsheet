@@ -112,6 +112,7 @@ def test_a_word_read_from_the_plan_is_kept_when_the_director_takes_it(made):
     for row in (sc, *sc["shots"]):  # a scene from before its plan's words were kept on it
         for k in ("tone", "action", "made_by"):
             row.pop(k, None)
+    sc["plan"]["versions"][-1].pop("read")
     save(made, d)
     run(made, "made", "shot:s09_sh010", "action", "hand")
     assert shot(made, "sh010")["action"].startswith("He threads the needle")

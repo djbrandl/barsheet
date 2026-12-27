@@ -74,6 +74,7 @@ fp scene <p> cut <sid> take --shot S --take JOB/N [--piece pcN]   # another take
 fp scene <p> cut <sid> trim --shot S [--from S] [--to S] [--lead S] [--tail S] | whole --shot S   # where the shot starts and ends in its take; its own sound earlier or longer than its picture
 fp cut <p> list | new [--name N] [--note T] | set CUT [--name N] [--note T] | use CUT | remove CUT   [--film F]   # a film's cuts, one in use; new: a copy of it, in use from then on
 fp plan <p> <sid> add <plan.md> [--note "..."]   # reads Track:, sets the track and the shots (the director's own values stay); each beats_check problem is a notice
+fp plan <p> <sid> print [vN] [--to FILE]   # the plan as its shots are now, in the plan's own form; read this, not the version's file. --to: into a file, for a tool
 fp brief <p> <sid|shot|jid|cast:NAME|location:NAME|prop:NAME> [--json]    # all that is known of it and of what it points to; of a job, also what its prompt must hold
 fp made <p> <scene:|shot:|job:|cast:|location:|prop:ID> [<property,...> hand|ai] [--json]   # who made each property; hand is kept as it is, ai may be reworked
 fp shots <p> <sid> import <plan.md | cutlist_vNNN.json | legacy shotlist.md> [--boards-dir D]
@@ -259,9 +260,9 @@ identity, place, look and voice at the cast, place and locks of the job's shots;
 `generated_by`; unparsable; or missing while the job has v4 takes); `changed-file` (`fp verify`, naming its users); `length` (a job against its shots' span, over 0.5 s; a scene's ladder jobs against the plan's
 runtime; a sound or timed note past the scene; a film's scenes over its target length,
 or under it once every scene has a plan); `older-than` (script made from another story than the one in use, beats from another script, plan from other beats: by the `sources` each version keeps, else by date; the prompt of a ladder
-job before its plan; history jobs are left out); `older-guide` (pre-vis or blockout made from another plan); `apart` (a scene's or a shot's value set by hand that its plan says otherwise); `missing` (a shot, a library entry or a chain panel a job names);
+job before its plan; history jobs are left out); `older-guide` (pre-vis or blockout made from another plan); `missing` (a shot, a library entry or a chain panel a job names);
 `stale-report`; `stale-voice` (ledger-sound.md); `continuity` (two scenes of a film that clash in time of day,
-wardrobe, props or injuries, with no reason given). Pictures made before what they show was changed are listed apart, as "worth a look". `fp still-right <p> <item>` (the director's) keeps an item as made from what is in use now; for `scene:<sid>` it leaves what was set by hand beside the plan.
+wardrobe, props or injuries, with no reason given). Pictures made before what they show was changed are listed apart, as "worth a look". `fp still-right <p> <item>` (the director's) keeps an item as made from what is in use now.
 
 **Who changed what**: `fp history <p> [--item KEY] [--limit N] [--json]` lists the changes, newest first, of the world or of
 one item and what is inside it (KEY: an item key as above). `fp revert <p> <n> [--seen N]` puts back what change n

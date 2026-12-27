@@ -12,7 +12,6 @@ import hashlib
 import json
 
 from . import base, guises, idents, model
-from . import rows as beat_rows
 
 ABOVE = {"script": "story", "beats": "script", "plan": "beats", "previs": "plan", "blockout": "plan", "stills": "plan"}
 GUIDES = ("previs", "blockout")
@@ -151,59 +150,6 @@ def pictures_behind(data: dict) -> list[dict]:
     return out
 
 
-# ----------------------------------------------------------------------------- what the director changed under the plan
-def apart(fp, L, sc: dict, plan: bytes | None = None) -> list[dict]:
-    """What the director set by hand on a scene and its shots that the plan in use says otherwise:
-    [{"id", "key", "label", "mine", "plan", "mark"}]. What they said to leave so (fp still-right scene:SID) is not in it.
-    plan: what the plan in use is about to hold."""
-    cur = base.current(slot(sc, "plan"))
-    if not cur:
-        return []
-    try:
-        text = fp.files_.text(fp.files_.named(L.dir, cur["path"]), "replace", L.data) if plan is None else \
-            idents.spelled(plan, L.data).decode("utf-8-sig", "replace").replace("\r\n", "\n")
-        planned, _ = fp.parse_plan_shots(text)
-    except (OSError, fp.files_.Outside, fp.UserError):
-        return []
-    left, out = sc.get("left_apart") or {}, []
-    told = model.told_by(L)
-
-    def look(kind, row, path, ident, says):
-        labels = {k: label for k, label, _ in kind.PROPS}
-        for k, v in says.items():
-            mine = row.get(k)
-            if k == "beats" and kind is model.Shot:  # the shot names its beats by id, the plan by number: both as numbers
-                if (nums := beat_rows.numbers(sc, mine)) and nums == beat_rows.numbers(sc, v):
-                    continue
-                mine = beat_rows.shown(sc, mine)
-            if k not in labels or mine == v or (model.maker(row, k) or told.get((*path, k))) != model.HAND:
-                continue
-            mark = _hash(L.data, [mine, v])
-            if left.get(f"{ident}.{k}") != mark:
-                out.append({"id": ident, "key": k, "label": labels[k].partition(" (")[0].lower(), "mine": _words(mine),
-                            "plan": _words(v), "mark": mark})
-    look(model.Scene, sc, ("scenes", sc["id"]), sc["id"], {k: v for k, v in model.of_plan(text)[0].items() if k != "purpose"})
-    shots = {sh["id"]: sh for sh in sc.get("shots") or []}
-    for r in planned:
-        if sh := shots.get(f"{sc['id']}_{r['nn']}"):
-            look(model.Shot, sh, ("scenes", sc["id"], "shots", sh["id"]), sh["id"], r["fields"])
-    return out
-
-
-def _words(v) -> str:
-    if isinstance(v, list):
-        return " to ".join(f"{x:g}" if isinstance(x, (int, float)) else str(x) for x in v) or "nothing"
-    return " ".join(str(v).split()) if v not in (None, "") else "nothing"
-
-
-def apart_words(sc: dict, row: dict) -> str:
-    """One of them as a sentence."""
-    who = "the scene" if row["id"] == sc["id"] else row["id"].removeprefix(f"{sc['id']}_")
-    if max(len(row["mine"]), len(row["plan"])) > 40:
-        return f"{who}, {row['label']}: your words, not the plan's"
-    return f"{who}, {row['label']}: {row['mine']} by your hand, {row['plan']} in the plan"
-
-
 # ----------------------------------------------------------------------------- still right as it is
 def still_right(fp, L, item: str) -> str | None:
     """Keep what an item is made from as it stands now, on the director's word that it still fits. What was kept, in words;
@@ -231,13 +177,6 @@ def still_right(fp, L, item: str) -> str | None:
         for g in drawn:
             g["drawn_from"] = of_words(data, x, g)
         return f"{ident}'s {word}" if drawn else None
-    elif kind == "scene":
-        sc = next((s for s in data["scenes"] if s["id"] == ident), None)
-        now_ = apart(fp, L, sc) if sc else []
-        if not now_:
-            return None
-        sc["left_apart"] = {**(sc.get("left_apart") or {}), **{f"{r['id']}.{r['key']}": r["mark"] for r in now_}}
-        return f"what you set in {ident} beside its plan"
     elif kind == "shot":
         hit = [(sl, now_) for (who, _), (sl, now_) in found.items() if who == ident]
         for sl, now_ in hit:

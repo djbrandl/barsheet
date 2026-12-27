@@ -48,7 +48,7 @@ def test_every_version_keeps_what_it_was_made_from(p):
     film, sc = data["films"][0], data["scenes"][0]
     assert of(film, "script")["story"]["v"] == "v1" and of(sc, "beats")["script"]["v"] == "v1"
     assert of(sc, "plan")["beats"] == {"v": "v1", "sha1": sources.slot(sc, "beats")["versions"][0]["sha1"]}
-    assert not found(p, "older-than", "apart", "older-guide")
+    assert not found(p, "older-than", "older-guide")
 
 
 def test_going_back_a_version_marks_what_was_written_from_the_newer_one(p):
@@ -77,24 +77,6 @@ def last(p) -> int:
         run("history", p, "--json")
     said = json.loads(out.getvalue())
     return max(x["n"] for x in (said if isinstance(said, list) else said["changes"]))
-
-
-def test_a_shot_set_by_hand_beside_its_plan_is_told_until_left_so(p):
-    run("shot", p, "s01", "set", "s01_sh010", "--size", "close")
-    assert found(p, "apart") == [("rung:s01/plan", "sh010, shot size: close by your hand, medium in the plan")]
-    run("still-right", p, "scene:s01")
-    assert found(p, "apart") == []
-    run("shot", p, "s01", "set", "s01_sh010", "--size", "wide")  # another value: said again
-    assert [x for x, _ in found(p, "apart")] == ["rung:s01/plan"]
-    run("shot", p, "s01", "set", "s01_sh010", "--size", "medium")
-    assert found(p, "apart") == []
-
-
-def test_a_model_s_value_beside_the_plan_is_not_told_as_the_director_s(p, monkeypatch):
-    monkeypatch.delenv("FILM_DESK_PRESS")
-    monkeypatch.setenv("FILM_DESK_PANEL", "1")
-    run("shot", p, "s01", "set", "s01_sh010", "--size", "close")
-    assert found(p, "apart") == []
 
 
 def test_still_right_is_the_directors_and_needs_something_made(p, monkeypatch, capsys):

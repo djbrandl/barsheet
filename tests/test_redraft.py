@@ -253,18 +253,6 @@ def test_what_no_routine_makes_is_held_for_the_directors_press(d):
     assert [x["kind"] for x in f["settle"]] == ["changed-file"]
 
 
-def test_what_he_set_by_hand_under_the_plan_waits_with_a_press_for_the_plan_and_one_to_leave_it(d, monkeypatch):
-    p = d.doors
-    assert fp.main(["art", str(p), "s01", "plan", "add", str(touch(p / "scenes/s01/plan_v002.md", QUICK_PLAN))]) in (0, None)
-    status, out, _ = d.post("/api/projects/doors/set", {"op": "shot.set", "scene": "s01", "id": "s01_sh010", "size": "close"})
-    assert status == 200, out
-    (row,) = ood(d)["apart"]
-    assert row["scene"] == "s01" and row["why"] == ["sh010, shot size: close by your hand, medium in the plan"]
-    assert "sh010, shot size: close by your hand" in row["message"] and "Start nothing." in row["message"]
-    status, out, _ = d.post("/api/projects/doors/set", {"op": "still.right", "item": "scene:s01"})
-    assert status == 200 and ood(d)["apart"] == []
-
-
 def test_each_film_lists_its_own_and_the_world_the_rest(d):
     p = d.doors
     assert fp.main(["film", str(p), "add", "--title", "Later"]) in (0, None)

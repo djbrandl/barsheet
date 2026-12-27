@@ -308,7 +308,6 @@ def settle(fp, L, what: str, name: str, which: str) -> int:
     was = idents.names_of(L.data)[ident]["was"]
     text, gone = idents.settle(was, ident, name, x["text"], x["n"])
     agreed = {k for k, (held, key, now) in _marks(fp, L).items() if held.get(key) == now}
-    apart = {(r["id"], r["key"]) for sc in L.data["scenes"] for r in sources.apart(fp, L, sc)}
     said, writes = f"{what} {name}: \"{x['word']}\" in {x['item']}'s {x['what']} is {name}", []
     if "file" in x:
         entry, new = x["entry"], text.encode("utf-8", "surrogateescape")
@@ -332,12 +331,6 @@ def settle(fp, L, what: str, name: str, which: str) -> int:
     for k, (held, key, now) in _marks(fp, L).items():
         if k in agreed:  # what was made from these words is not behind them: they say the same
             held[key] = now
-    for sc in L.data["scenes"]:
-        plan = next((raw for path, raw in writes if path == (fp.current(sources.slot(sc, "plan")) or {}).get("path")), None) \
-            if sources.slot(sc, "plan") else None
-        for r in sources.apart(fp, L, sc, plan):
-            if (r["id"], r["key"]) not in apart:  # it said what the plan says, and does still
-                sc["left_apart"] = {**(sc.get("left_apart") or {}), f"{r['id']}.{r['key']}": r["mark"]}
     L.save(said, writes=writes, same_words=True)
     print(said)
     return 0

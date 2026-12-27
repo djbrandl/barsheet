@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 from film_production import fp
-from film_production.core import cut as cut_, files as files_, film_format
+from film_production.core import cut as cut_, film_format
 
 LIST_SUFFIX = ".cut.json"  # beside a report: what the cut held, the plan's times and the times seen (note)
 SOUND_BPS = 128_000
@@ -39,22 +39,9 @@ def span_of(sh: dict) -> tuple[float, float] | None:
 
 
 def shots_of(L, sc: dict) -> tuple[list[dict], list[dict]]:
-    """(the plan's shots, the ledger's that the plan does not name), as {id, range_s}: the time the ledger holds, else the
-    plan's, as the Cut page has them; with no plan that reads, the ledger's own shots."""
-    own = [{"id": s["id"], "range_s": s.get("range_s")} for s in sc["shots"]]
-    plan = fp.current(fp.slot("scene", sc, "plan"))
-    try:
-        rows = fp.parse_plan_shots(files_.text(files_.named(L.dir, plan["path"])))[0] if plan else None
-    except (fp.UserError, OSError, ValueError, KeyError, TypeError):
-        rows = None
-    if rows is not None:
-        led, named = {s["id"]: s for s in own}, []
-        for r in rows:
-            sid = f"{sc['id']}_{r['nn']}"
-            named.append({"id": sid, "range_s": (led.pop(sid, None) or {}).get("range_s") or r["fields"]["range_s"]})
-        own, older = named, list(led.values())
-    else:
-        older = []
+    """(the shots of the plan, those that are out of it), as {id, range_s}, as the Cut page has them; with no plan that was read, all of them."""
+    own = fp.rows_.planned(sc)
+    older = [s for s in sc["shots"] if not any(s is x for x in own)]
     fit = lambda xs: [{"id": s["id"], "range_s": list(r) if (r := span_of(s)) else None} for s in xs]  # noqa: E731
     return fit(own), fit(older)
 

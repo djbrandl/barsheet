@@ -249,8 +249,12 @@ class Packet:
     def left_out(self) -> list[str]:
         return [said + next((how for _, how in ways if how), "") for said, ways in self.parts.items() if not any(ok for ok, _ in ways)]
 
-    def file(self, L, base: Path, stored, title: str) -> None:
+    def file(self, L, base: Path, stored, title: str, plan_of: dict | None = None) -> None:
+        """plan_of: the scene whose shot plan it is, sent as its shots are now."""
         name, text, more = readable(L, base, stored)
+        if text is not None and plan_of is not None:
+            said = fp.plan_words(L, plan_of, fp.current(fp.slot("scene", plan_of, "plan")))
+            text, more = None if fp.holds_key(said) else said[:FILE_MAX], len(said) > FILE_MAX
         if text is not None:
             if name not in self.parts:
                 self.add(f"{title}, file {name}", text, name, more=more)
@@ -355,7 +359,7 @@ def world_text(app, p: Packet, name: str, item, focus: dict) -> None:
     def current(owner_kind: str, owner: dict, kind: str, title: str) -> None:
         cur = fp.current(fp.slot(owner_kind, owner, kind))
         if cur:
-            p.file(L, base, cur.get("path"), f"{title} ({fp.version_words(cur)})")
+            p.file(L, base, cur.get("path"), f"{title} ({fp.version_words(cur)})", owner if kind == "plan" else None)
 
     if scene:  # what the question is most likely about goes first: the room is shared
         for kind in ("beats", "plan"):

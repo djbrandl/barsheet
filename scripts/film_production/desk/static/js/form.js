@@ -168,7 +168,6 @@ const AFFECTED_WORDS = {
   length: "lengths disagree",
   "older-than": "older than what it follows",
   "older-guide": "older than its plan",
-  apart: "not what the plan says",
   missing: "missing",
   continuity: "scenes clash",
 };

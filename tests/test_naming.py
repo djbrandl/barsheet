@@ -370,10 +370,9 @@ def test_a_second_one_of_an_old_name_that_is_undone_leaves_no_notice(p):
 
 
 def test_a_settled_word_of_a_scene_is_no_hand_of_the_directors(p):
-    """What the plan gave the scene is the plan's still, and a scene that said what its plan says does not stand apart from it."""
+    """What the plan gave the scene is the plan's still."""
     plan = (p / "scenes/s01/plan_v001.md").read_text(encoding="utf-8")
     run("cast", p, "add", "Mara")
-    was = [x for x in fp.affected(world(p)) if x["kind"] == "apart"]
     first, line = plan.split("\n", 1)
     run("art", p, "s01", "plan", "add", touch(p / "scenes/s01/plan_v002.md", f"{first} | driver: a mara turns\n{line}"))
     assert world(p).data["scenes"][0]["driver"] == "a mara turns"
@@ -383,7 +382,6 @@ def test_a_settled_word_of_a_scene_is_no_hand_of_the_directors(p):
     run("cast", p, "settle", "Vera", m["id"])
     L = world(p)
     assert L.data["scenes"][0]["driver"] == "Vera turns" and fp.model.maker(L.data["scenes"][0], "driver") == who
-    assert [x for x in fp.affected(L) if x["kind"] == "apart"] == was
 
 
 def test_the_conversion_leaves_a_file_that_only_has_the_same_words(p):

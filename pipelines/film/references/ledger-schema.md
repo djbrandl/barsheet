@@ -34,7 +34,7 @@ The v3 core below, plus the v4 fields, plus the v5 fields after them.
     {"id": "s01", "name": "...", "order": 1, "purpose": "This scene exists so that ...", "track": "full",
      "plan": {"current": "v1", "versions": [
         {"v": "v1", "path": "scenes/s01/plan_v001.md", "note": "...", "date": "...", "verdict": "approved",
-         "sha1": "...", "bytes": 0, "track": "full"}]},
+         "sha1": "...", "bytes": 0, "track": "full", "read": true}]},
      "beats_seq": 2, "artifacts": {"beats": {"current": "v1", "versions": [{..., "rows": [{"id": "b01", "text": "..."}, {"id": "b02", "text": "...", "added": true, "why": "..."}]}]}, "stills": {...}, "previs": {...},
                    "blockout": {...}, "refs": {...}, "legacy_boards": {...}},
      "shots": [
@@ -207,9 +207,18 @@ is `round(t x fps)`, derived, not stored.
 Pure functions: `scripts/film_production/core/rows.py`.
 
 - **A beat is a row** of a version of the scene's beats list: `id` (`bNN`, never given twice in the scene: `beats_seq`), `text` (what it says, with every tag but the next), `added` and `why` (the draft's `[added: why]`). The scene's beats are the rows of `current`; an older version keeps its own.
-- **A shot names its beats by id.** The number anybody sees, types or reads in a file is the row's place in the list in use, computed. An id that is not in that list stays on the shot and is not shown, so a beat that comes back is shown again. `null`: nobody said, and the plan's row stands in. A number as text (`"7"`) stands only where there is no such row; it becomes the id when a list with that beat comes into use.
+- **A shot names its beats by id.** The number anybody sees, types or reads in a file is the row's place in the list in use, computed. An id that is not in that list stays on the shot and is not shown, so a beat that comes back is shown again. `null`: nobody said. A number as text (`"7"`) stands only where there is no such row; it becomes the id when a list with that beat comes into use.
 - **A text is read into rows once,** when its version is registered. A press on a beat says whose each one is (`fp art <p> <sid> beats add FILE --rows b01,-,b02`, `-` for a new one); in any other text a beat that says the same as before, or stands or reads much like it, keeps its id. The file is the print: changing it by hand changes no beat, register a new version.
 - **Undo** puts the list in use or a shot's beats back only from what the change left them at, and is refused, naming the later change, when that was changed since or a shot was given a beat that would go.
+
+## The shot plan (`read`, `rows`, `beside_plan`, since 2026-12-27, no schema bump)
+The scene's shots are the only home of what the plan says of them; `core/kinds.py` `PLANNED` names the fields. Pure functions: `core/rows.py`, `core/plan.py`.
+
+- **A plan text is read into the scene's rows once,** when it is registered or adopted: its shots, matched by id, and the scene's value, driver, tone and blocking (its purpose where the scene has none). A model's text leaves what the director set by hand. `read` on the version: true, or false for a text that fails its check, which then says nothing of the shots.
+- **`beside_plan`** on a shot: it is not in the plan in use. The value is the version it was added beside or left from (`v0`: none was before). It keeps its takes, runs and cut pieces.
+- **A version that is not in use keeps its rows:** `rows: {"beats": "v2", "scene": {...}, "shots": {"sh010": {fields, cast, location, made_by}}}`. The one in use has none: they are the shots. Going back puts the kept ones on the shots, those set by hand too, after what is there now was kept on the version left; a shot the older version does not have stays, `beside_plan`.
+- **The file is a print.** It stays as it was registered; what a tool, a page or `fp plan <p> <sid> print [vN] [--to FILE]` reads is that text with every value the rows say otherwise put in (`fp.plan_words`), letter for letter the file where they agree. `beats_check.words` gives it for the path of a registered plan, so the check, the pre-vis and the blockout never read something the shots do not say.
+- **Undo** of a plan is refused, naming the later change, when a plan came into use since, a shot came or went, or a field it wrote was written since; of a planned field, when it was written since or a plan came into use since. The times of one scene are one field.
 
 ## Kinds
 | Scope | Kinds | What a version is |
@@ -234,6 +243,9 @@ never change.
 - **Beats as rows** (2026-12-27, no schema word of its own): each beats version without `rows` is read from its file (one that cannot be read is
   tried again at the next load), a shot's `"1-2"` becomes the ids of these beats, `out`, `came` and `swapped` go (`core/rows.migrate`). Log:
   `migrate: the beats of 3 scenes are rows with ids of their own, and their shots name them by these`.
+- **The plan's rows** (2026-12-27, no schema word of its own, after the beats): each plan version without `read` is read from its file; older ones get
+  `rows`. For the one in use the shots win: only a field that is blank on a shot and that nobody cleared is filled. `left_apart` goes
+  (`core/rows.migrate_plans`). Log: `migrate: the shots of 2 scenes are what the plan says of them`.
 - **A film's format** (2026-12-27, no schema word of its own yet): each film without `aspect` gets the world's frame size, fps, length
   (where it had none), tempo and metre (`core/film_format.migrate`). Log: `migrate: frame size, frames per second, length, tempo and metre
   are now each film's own, as the world had them: f01`. `fp revert` tells by that line which changes are from before.

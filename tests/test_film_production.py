@@ -4009,12 +4009,17 @@ def test_a_take_from_before_its_shots_were_kept_keeps_them_when_they_change(caps
 def test_a_shot_with_no_time_of_its_own_takes_the_plans(proj, capsys):
     init(capsys, proj)
     ok(capsys, "plan", proj, "s01", "add", touch(proj / "plan_quick.md", QUICK_PLAN))
-    L = fp.Ledger(str(proj)).load()
-    sc = L.data["scenes"][0]
+    was = json.loads((proj / "production.json").read_text(encoding="utf-8"))  # a ledger from before a plan was read into its shots
+    was["scenes"][0]["plan"]["versions"][0].pop("read")
+    was["log"] = []
     jb = {"id": "j", "shots": ["sh020", "s01_sh010", "sh099"], "takes": []}
     want = [("sh010", 3), ("sh020", 3)]
     for shots in ([], [{"id": "s01_sh010"}, {"id": "sh020", "range_s": None}], [{"id": "s01_sh010", "range_s": [0, 3]}]):
-        sc["shots"], sc["jobs"] = shots, [jb]
+        was["scenes"][0]["shots"] = [{**fp.new_shot(x["id"]), **x} for x in shots]
+        (proj / "production.json").write_text(json.dumps(was), encoding="utf-8")
+        L = fp.Ledger(str(proj)).load()
+        sc = L.data["scenes"][0]
+        sc["jobs"] = [jb]
         got = [(fp.short_id(sc, x["id"]), x["length_s"]) for x in fp.filmed_now(L, sc, jb)]
         assert got == want
         assert [(fp.short_id(sc, x["id"]), x["length_s"]) for x in fp.shots_made(L, jb)] == [*want, ("sh099", None)]

@@ -416,6 +416,12 @@ FIELDS = {  # {kind: {field: (label, the one line under it or None)}}
     },
 }
 
+PLANNED = {  # what a shot plan says of its scene and of each of its shots: the fields a version of it keeps, and that its print shows
+    "scene": ("purpose", "value", "driver", "tone", "blocking"),
+    "shot": ("range_s", "beats", "size", "lens", "height", "move", "intent", "cut_out", "action", "want", "turn", "reaction", "pause", "why", "staging",
+             "keyframe_candidate", "cast", "location"),
+}
+
 
 def label(kind: str, field: str) -> str:
     return FIELDS[kind][field][0]
