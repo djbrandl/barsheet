@@ -249,6 +249,17 @@ def test_an_address_that_no_browser_opens_is_no_source(url, is_one):
     assert len(lookup.kept([{"question": ORDER[0], "by": "Claude", "text": "x", "sources": [{"title": "t", "url": url}]}])[0]["sources"]) == is_one
 
 
+def test_a_malformed_address_in_what_was_found_costs_that_address_and_not_the_answer(tmp_path):
+    """One stands in what the searcher read (a cut IPv6 address) and three among the sources it names, one of them with no title."""
+    seen = "https://example.org/oz and http://[::1]:8000/x and https://a.org:99999/"
+    told = "The bucket.\n\nSources:\nChapter 12 | https://example.org/oz\nhttps://[bad/x\nPC | http://[::1]:8000/x\nPort | https://a.org:99999/"
+    stub = touch(tmp_path / "searcher.py", "import json, sys\nsys.stdin.buffer.read()\n" + "".join(f"print(json.dumps({x!r}))\n" for x in (
+        {"type": "user", "message": {"content": [{"type": "tool_result", "content": seen}]}}, {"type": "result", "is_error": False, "result": told})))
+    got = lookup.one({"by": "claude", "cmd": [sys.executable, str(stub)]}, ORDER[0])
+    assert got == {"question": ORDER[0], "by": "Claude", "text": "The bucket.", "sources": [{"title": "Chapter 12", "url": "https://example.org/oz"}]}
+    assert lookup.leads_to("https://[bad/x") is None
+
+
 # --------------------------------------------------------------------------- the page
 @NODE
 def test_a_malformed_address_is_shown_as_it_is_and_breaks_no_page(page):  # noqa: F811

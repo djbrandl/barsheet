@@ -27,7 +27,7 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 HERE = Path(__file__).resolve().parent
 for _p in (HERE.parents[1], HERE.parent, HERE):
@@ -104,6 +104,14 @@ def found(folder: Path) -> list[dict]:
         return []
 
 
+def parts(url: str) -> SplitResult:
+    """An address taken apart; of one that cannot be, nothing."""
+    try:
+        return urlsplit(url)
+    except ValueError:
+        return urlsplit("")
+
+
 def is_page(url) -> bool:
     """An address that a browser can open: a site's name, and a port only when it is one."""
     if not isinstance(url, str) or len(url) > URL_MAX or not _URL.fullmatch(url):
@@ -126,7 +134,7 @@ def split(text: str) -> tuple[str, list[tuple[str, str]]]:
     for r in rows[at + 1:]:
         for url in _URL.findall(r)[:1]:
             title = " ".join(re.sub(r"[|\[\]()<>*`]+", " ", r.replace(url, " ")).split()).strip("-:.,; \u2013\u2014")
-            out.append((title[:TITLE_MAX] or urlsplit(url).hostname or url, url))
+            out.append((title[:TITLE_MAX] or parts(url).hostname or url, url))
     return "\n".join(rows[:at]).strip(), out
 
 
@@ -246,7 +254,7 @@ def by_google(how: dict, question: str, folder: Path) -> tuple[str, list[dict]]:
 def leads_to(url: str) -> str | None:
     """The page that an address of Google's search leads to, as Google says it; that page itself is not opened. None for any other
     address: a model wrote it, and nothing says that it was read."""
-    at = urlsplit(url)
+    at = parts(url)
     if at.scheme != "https" or at.netloc != REDIRECT:
         return None
     line = http.client.HTTPSConnection(REDIRECT, timeout=10)
@@ -262,7 +270,7 @@ def leads_to(url: str) -> str | None:
 
 def plain(url: str) -> str:
     """An address as two of them are compared."""
-    at = urlsplit(url.rstrip(".,;:"))
+    at = parts(url.rstrip(".,;:"))
     return f"{(at.hostname or '').removeprefix('www.')}{at.path.rstrip('/')}?{at.query}"
 
 
@@ -274,7 +282,7 @@ def one(how: dict, question: str) -> dict:
     folder, what = Path(tempfile.mkdtemp(prefix=FOLDER)), {"question": question, "by": NAMES[how["by"]]}
     try:
         text, sources = {CLAUDE: by_claude, GOOGLE: by_google}[how["by"]](how, question, folder)
-        unique = list({s["url"]: s for s in sources}.values())
+        unique = list({s["url"]: s for s in sources if is_page(s["url"])}.values())
         return {**what, "text": gemini_turn.named_only(text)[:TEXT_MAX], "sources": unique[:SOURCES_MAX]}
     except Failed as e:
         return {**what, "why": str(e)}
