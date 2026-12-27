@@ -23,11 +23,13 @@ STANDING = ("current", "verdict", "state", "grade")
 
 
 class ChangedSince(Exception):
-    """What the change touched is no longer as it left it; path is where."""
+    """What the change touched is no longer as it left it; path is where, and by says of a later change whether it did that: one at the path, inside it or
+    around it, unless given."""
 
-    def __init__(self, path):
+    def __init__(self, path, by=None):
         super().__init__("changed since")
         self.path = list(path)
+        self.by = by or (lambda c: c["path"][:len(self.path)] == self.path or self.path[:len(c["path"])] == c["path"])
 
 
 def id_key(*lists) -> str | None:

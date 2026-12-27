@@ -340,13 +340,9 @@ def settle(data: dict, sc: dict, shots: list[dict]) -> None:
     it plays under."""
     cuts.settle(cuts.to_change(data, sc), sc["id"], _timed(shots))
     c = cuts.of(data, sc)
+    ids = {p["id"] for k in ("pieces", "left_out", "gone") for p in c[k]}
     for x in cuts.sounds(data, sc):
-        if at := x.pop("step", None):
-            if any(p["id"] == at["piece"] for p in c["left_out"]):
-                x["held"] = at
-            elif any(p["id"] == at["piece"] for p in c["pieces"]):
-                x.update(at)
-        if not x.get("piece") and not x.get("held"):
+        if not x.get("piece") and not x.get("held") and (x.get("step") or {}).get("piece") not in ids:  # follow finds those for theirs
             hang(data, sc, shots, x, at_s(x))
 
 
@@ -480,20 +476,26 @@ def _shift(c: dict, p: dict, by: float, but=()) -> None:
     """The start of a piece in its file moved: the sounds that lie under it, or did when it was left out, keep their moment in the picture. but: the ids
     of those that do not move."""
     for x in [x for x in c["sounds"] if x["id"] not in but] if by else ():
-        for at in (x, x.get("held") or {}):
+        for at in (x, x.get("held") or {}, x.get("step") or {}):
             if at.get("piece") == p["id"]:
                 at["at_s"] = base.num(round(at_s(at) + by, 6))
 
 
 def follow(data: dict, sc: dict, before: list[tuple], after: list[tuple]) -> None:
     """When what the cut plays changes (before, after: moments): a sound under a piece whose start in its file moved keeps its moment in the
-    picture, and so do the scene's notes. A note under a shot that is gone from the cut stays where it is; one whose moment is trimmed off
+    picture, one that was in step with a piece (`step`) goes under it again when it plays, and stays where it is when it is left out. So do the scene's notes. A note under a shot that is gone from the cut stays where it is; one whose moment is trimmed off
     stays in step with the shot. Both keep whose they were ("under"), so they find their moment again with it, unless moved by hand since."""
     was, first = {x[0]: x for x in before if x[0]}, {}
     for x in after:
         first.setdefault(x[1], x)
         if x[0] in was:
             _shift(cuts.of(data, sc), {"id": x[0]}, was[x[0]][4] - x[4])
+    c = cuts.of(data, sc)
+    for x in cuts.sounds(data, sc):
+        for key in ("pieces", "left_out") if x.get("step") else ():
+            if any(p["id"] == x["step"]["piece"] for p in c[key]):
+                x.update(x.pop("step") if key == "pieces" else {"held": x.pop("step")})
+                break
     now = {x[0]: x for x in after if x[0]}
     for thing in sc.get("notes") or []:
         t = thing.get("t") if isinstance(thing, dict) else None
@@ -601,8 +603,8 @@ def undone(was: dict, data: dict, changes: list[dict], later: list[dict], old: b
                 hang(now, sc, shots_of(data, sc), x, free[(*at, "sounds", x["id"])])
             if (list(at), sc["id"]) in judge:
                 _own_order(c, sc, shots_of(data, sc))
-            hung = {k["path"][-2]: k["before"] for k in changes if tuple(k["path"][:-2]) == (*at, "sounds") and k["path"][-1] == "at_s" and "before" in k
-                    and any(y["path"] == [*k["path"][:-1], "piece"] and "before" not in y for y in changes)}
+            told = {tuple(k["path"][-2:]): k for k in changes if tuple(k["path"][:-2]) == (*at, "sounds")}
+            hung = {x["id"]: told.get((x["id"], "at_s"), {}).get("before", x["at_s"]) for x in c0["sounds"] if "before" not in told.get((x["id"], "piece"), {"before": 0})}
             for x, t in _heard_from(now, sc, shots_of(data, sc)) if hung else ():  # the save only put it under the piece it played under anyway
                 if x["id"] in hung and x.get("piece") and abs(hung[x["id"]] - t) < 1e-6:
                     x["at_s"] = hung[x["id"]]
