@@ -11,7 +11,7 @@ from test_one_press import files, last, log_add, money, plain  # noqa: E402,F401
 from test_assumed import BEATS, assumed, beats_check  # noqa: E402
 from test_targets import fp, load, touch  # noqa: E402
 
-SEQ = ("takes_seq", "filmed")  # a take keeps what it filmed once its run is changed
+SEQ = ("takes_seq", "pieces_seq", "filmed")  # a number is not given twice; a take keeps what it filmed once its run is changed
 
 
 def same(x):

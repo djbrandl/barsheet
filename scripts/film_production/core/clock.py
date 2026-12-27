@@ -15,9 +15,9 @@ def timed(sc: dict) -> list[dict]:
     return sorted((x for x in sc.get("shots") or [] if isinstance(x.get("range_s"), list) and len(x["range_s"]) == 2), key=lambda x: x["range_s"][0])
 
 
-def place(sc: dict, new: dict) -> list[str]:
+def place(sc: dict, new: dict, sounds: list[dict] = ()) -> list[str]:
     """Give shots their new times ({shot id: [start, end]}); the spoken lines in a shot, and the voices made from them, keep
-    their place in it. Returns the ids of the shots that moved."""
+    their place in it; sounds: those laid on the scene (cuts.sounds). Returns the ids of the shots that moved."""
     old = {x["id"]: list(x["range_s"]) for x in timed(sc)}
 
     def moved(t):
@@ -29,8 +29,8 @@ def place(sc: dict, new: dict) -> list[str]:
         if isinstance(ln.get("at_s"), (int, float)):
             ln["at_s"] = moved(ln["at_s"])
             said.add(ln["id"])
-    for x in sc.get("audio") or []:
-        if (x.get("made_from") or {}).get("line") in said and isinstance(x.get("at_s"), (int, float)):
+    for x in sounds:
+        if not x.get("piece") and (x.get("made_from") or {}).get("line") in said and isinstance(x.get("at_s"), (int, float)):
             x["at_s"] = moved(x["at_s"])
     out = []
     for sh in sc.get("shots") or []:

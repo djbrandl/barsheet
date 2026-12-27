@@ -15,6 +15,8 @@ KINDS = {  # key: (word, plural, icon, the kind it belongs to)
     "shot": ("Shot", "Shots", "shot", "scene"),
     "job": ("Run", "Runs", "run", "scene"),
     "take": ("Take", "Takes", "take", "job"),
+    "cut": ("Cut", "Cuts", "cut", "film"),
+    "piece": ("Piece", "Pieces", "take", "cut"),
     "line": ("Line", "Lines", "lines", "scene"),
     "audio": ("Sound", "Sounds", "speaker", "scene"),
     "cast": ("Character", "Characters", "cast", "world"),
@@ -49,6 +51,7 @@ STATES = {  # {kind: {state: (words, mark)}}
     "shot": {"waits": ("a take waits for you", "you"), "in_cut": ("in the cut", "done"), "left_out": ("left out of the cut", "off"), "has_run": ("has a run", "ready"), "no_run": ("no run yet", "none")},
     "job": {"going": ("being made", "going"), "no_answer": ("sent, no answer yet", "you"), "unfetched": ("paid, not here yet", "you"), "failed": ("failed", "failed"), "queued": ("lined up", "going"), "waits": ("a take waits for you", "you"), "replaced": ("replaced", "off"), "in_cut": ("in the cut", "done"), "part": ("partly in the cut", "ready"), "none_picked": ("no take in the cut", "ready"), "rehearsal": ("rehearsed", "off"), "ready": ("ready to start", "ready"), "no_prompt": ("no prompt yet", "none"), "no_video": ("no video yet", "none")},
     "take": {"failed": ("failed", "failed"), "in_cut": ("in the cut", "done"), "not_shown": ("used, but another shows", "off"), "was_in_cut": ("was in the cut", "off"), "aside": ("set aside", "off"), "waits": ("waits for you", "you"), "not_picked": ("not used", "off"), "rehearsal": ("a rehearsal", "off")},
+    "cut": {"finished": ("finished", "done"), "in_use": ("in use", "done"), "not_in_use": ("not in use", "off")},
     "line": {"recorded": ("recorded", "done"), "changed": ("changed since it was recorded", "ready"), "in_take": ("said in the take", "done"), "not_recorded": ("not recorded yet", "none")},
     "cast": {"has_picture": ("has a picture", "done"), "no_picture": ("no picture yet", "none")},
     "location": {"has_picture": ("has a picture", "done"), "no_picture": ("no picture yet", "none")},
@@ -70,6 +73,7 @@ LINKS = {  # {a thing: {what it has to do with: the words before it}}
     "take": {"job": "Made by", "shot": "Shows", "library": "Was sent", "cut": "Plays in"},
     "cast": {"shot": "Seen in", "job": "Filmed by", "take": "Made into", "style": "Drawn in", "world": "Belongs to"},
     "library": {"cast": "Shows", "job": "Sent by"},
+    "cut": {"film": "Belongs to"},
     "voice": {"cast": "Voice of", "line": "Speaks"},
     "recording": {"line": "Cut into"},
     "audio": {"line": "Comes from", "song": "Comes from"},
@@ -100,6 +104,8 @@ ACTS = {  # key: (words, icon). A menu has its rows in this order; "remove" is t
     "move_later": ("Move later", "later"),
     "leave_out": ("Leave out", "strike"),
     "put_back": ("Put back", "backup"),
+    "again": ("Use it again", "copy"),
+    "choose_take": ("Choose take", "take"),
     "cut_line": ("Cut this line", "cut"),
     "start_here": ("Start it here", "startHere"),
     "end_here": ("End it here", "endHere"),
@@ -158,7 +164,7 @@ RUNG_STEP = {  # what is made on the way (a rung, or a part of a film), and the 
 KIND_STEP = {  # the step whose page shows a kind of thing
     "story": "idea", "song": "idea", "script": "script", "line": "script", "scene": "storyboard", "beat": "storyboard", "shot": "storyboard",
     "cast": "assets", "location": "assets", "voice": "assets", "recording": "assets", "library": "assets", "ref": "assets", "look": "assets", "style": "assets", "lock": "assets",
-    "job": "shoot", "take": "shoot", "timeline": "cut", "audio": "cut"}
+    "job": "shoot", "take": "shoot", "cut": "cut", "piece": "cut", "timeline": "cut", "audio": "cut"}
 
 # ----------------------------------------------------------------------------- fields
 FIELDS = {  # {kind: {field: (label, the one line under it or None)}}
@@ -298,6 +304,10 @@ FIELDS = {  # {kind: {field: (label, the one line under it or None)}}
         "note": ("Delivery", "How it is said"),
         "clip": ("Recording", "Its own sound, sent with the runs that film it"),
         "pos": ("Order", None),
+    },
+    "cut": {
+        "name": ("Name", None),
+        "note": ("Note", None),
     },
     "audio": {
         "label": ("Name", None),

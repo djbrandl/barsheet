@@ -38,7 +38,8 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | The guide of a run's model, the acting guide and the design guide named to Claude whatever button or sentence asks for the work | built, unproven | 2026-12-24. Seen in real turns on a test copy: a Seedance and a HappyWan prompt and six designs were each written after reading their guides. No take has been made from them. |
 | Six designs of one cast member to choose from, then merged | built, unproven | 2026-12-24. The six prompts were written by a real turn; no picture has been made of them. |
 | A Seedance job with no guide clip has a prompt form of its own, and the check holds it to that | built, unproven | 2026-12-24. From one published example (P0001); no take of ours. |
-| Shots of a take played in another order, or left out, on the cut alone | built, unproven | 2026-12-24. Clicked through on a test copy. Sounds do not move along. |
+| Several cuts of a film, one in use; a shot twice in a cut; another take for one place in the cut | built, unproven | 2026-12-27. Clicked through on a test copy. A shot moves inside its own scene only. |
+| Shots of a take played in another order, or left out, on the cut alone | built, unproven | 2026-12-24. Clicked through on a test copy. Voices and sounds go with their shot. |
 | A shot trimmed by eye on the cut, its own sound apart from its picture | built, unproven | 2026-12-25. Clicked through on a test copy. |
 | A scene's timing rehearsed from its pictures and lines, with what the clock says of it | built, unproven | 2026-12-25. Clicked through on a test copy. The reading voice is this PC's, so a line's length is an estimate until it is recorded. |
 | The whole film's timing rehearsed: its scenes on one clock, with the song and the laid sounds | built, unproven | 2026-12-26. Clicked through on a made-up film of two scenes without pictures. |

@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from test_film_desk import ok, pdesk, put, refused as op_refused  # noqa: E402,F401
 from test_fp_mcp import refused, touch, world  # noqa: E402,F401
 from test_targets import add_job, build, fp, load, png, save, targets  # noqa: E402
+from film_production.core import cuts  # noqa: E402
 
 
 @pytest.fixture
@@ -53,7 +54,7 @@ def test_a_variant_starts_as_its_parent_and_names_it(p):
     led = load(p)
     new = film(led, "f02")
     assert new["title"].endswith(" (variant)") and new["forked_from"]["film"] == "f01" and new["background"] == "the sea"
-    assert "budget_usd" not in new and new["finish"] is None
+    assert "budget_usd" not in new and cuts.finished(new) is None
     (a, b), old = scenes(led, "f02"), scenes(before, "f01")
     assert [a["name"], b["name"]] == [s["name"] for s in old] and (a["id"], b["id"]) == ("s03", "s04")
     assert a["artifacts"]["beats"]["versions"][0]["verdict"] == "approved" and a["lines"] == old[0]["lines"]

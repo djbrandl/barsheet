@@ -42,6 +42,18 @@ export const KINDS = {
   "icon": "take",
   "of": "job"
  },
+ "cut": {
+  "word": "Cut",
+  "plural": "Cuts",
+  "icon": "cut",
+  "of": "film"
+ },
+ "piece": {
+  "word": "Piece",
+  "plural": "Pieces",
+  "icon": "take",
+  "of": "cut"
+ },
  "line": {
   "word": "Line",
   "plural": "Lines",
@@ -337,6 +349,20 @@ export const STATES = {
    "mark": "off"
   }
  },
+ "cut": {
+  "finished": {
+   "words": "finished",
+   "mark": "done"
+  },
+  "in_use": {
+   "words": "in use",
+   "mark": "done"
+  },
+  "not_in_use": {
+   "words": "not in use",
+   "mark": "off"
+  }
+ },
  "line": {
   "recorded": {
    "words": "recorded",
@@ -491,6 +517,9 @@ export const LINKS = {
   "cast": "Shows",
   "job": "Sent by"
  },
+ "cut": {
+  "film": "Belongs to"
+ },
  "voice": {
   "cast": "Voice of",
   "line": "Speaks"
@@ -553,6 +582,8 @@ export const KIND_STEP = {
  "lock": "assets",
  "job": "shoot",
  "take": "shoot",
+ "cut": "cut",
+ "piece": "cut",
  "timeline": "cut",
  "audio": "cut"
 };
@@ -654,6 +685,14 @@ export const ACTS = {
  "put_back": {
   "words": "Put back",
   "icon": "backup"
+ },
+ "again": {
+  "words": "Use it again",
+  "icon": "copy"
+ },
+ "choose_take": {
+  "words": "Choose take",
+  "icon": "take"
  },
  "cut_line": {
   "words": "Cut this line",
@@ -1276,6 +1315,14 @@ export const FIELDS = {
   },
   "pos": {
    "label": "Order"
+  }
+ },
+ "cut": {
+  "name": {
+   "label": "Name"
+  },
+  "note": {
+   "label": "Note"
   }
  },
  "audio": {

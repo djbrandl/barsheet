@@ -246,7 +246,7 @@ def test_a_verdict_given_again_since_names_the_later_change(capsys, world):
 
 @pytest.mark.parametrize("setup, later, said", [
     (("cast", "add", "Bo"), ("shot", "s01", "set", "sh020", "--cast", "Bo"), "cast Bo is named by shot sh020"),
-    (("film", "add", "--title", "B"), ("scene", "set", "s01", "--film", "f02"), "scene s01: There is no film f02"),
+    (("film", "add", "--title", "B"), ("scene", "set", "s01", "--film", "f02"), "What this changed was changed again since, by change"),
     (("shot", "s01", "add", "sh030", "--range", "5", "6"), ("job", "s01", "set", "j1", "--shots", "sh010,sh030"),
      "job j1: Scene s01 has no shot sh030"),
     (("line", "s01", "remove", "l01"), None, None),

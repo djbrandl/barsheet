@@ -13,6 +13,10 @@
 .tl-run { justify-content: space-between; gap: 6px 16px; margin-bottom: 8px; }
 .tl-facts-head { display: flex; align-items: baseline; gap: 10px; }
 .tl-facts-head > h1 { flex: 1; min-width: 0; }
+.tl-cuts { gap: 6px 10px; margin-bottom: 12px; }
+.tl-cuts:empty { display: none; }
+.tl-cuts .select { width: auto; max-width: 100%; }
+.tl-choice { justify-content: space-between; }
 
 /* ---------------------------------------------------------------- monitor */
 /* The picture takes the height that is left (its aspect is the film's, set inline), so Play and the lanes are always in view. */

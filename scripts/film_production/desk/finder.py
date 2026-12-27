@@ -21,7 +21,7 @@ def rows(L: fp.Ledger, file_of) -> list[dict]:
         at = {"scene": sc["id"], "film": sc.get("film")}
         out += [{"kind": "shot", "id": sh["id"], **at} for sh in sc["shots"]]
         out += [{"kind": "job", "id": jb["id"], **at} for jb in sc["jobs"]]
-        out += [{"kind": "take", "take": {"job": jb["id"], "n": t.get("n")}, "verdict": t.get("verdict"), **at}
+        out += [{"kind": "take", "take": {"job": jb["id"], "n": t.get("n")}, "verdict": fp.cut.verdict(data, sc, jb, t), **at}
                 for jb in sc["jobs"] for t in jb["takes"]]
 
     def versions(kind_type: str, owner: dict, kind: str, scope: str, at: dict, shown: str) -> None:

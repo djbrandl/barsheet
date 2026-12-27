@@ -391,6 +391,6 @@ def arrived(fp, L, what: str, name: str, before: str | None) -> str:
             if hit and not any(r.get("ref") == entry["id"] for r in refs):
                 hit["ref"] = entry["id"]
                 told.append(job["id"])
-            elif not cut.all_picked(job) and (what, name) in unsent(fp, L, sc, job) and add(fp, L, sc, job.get("target"), job.setdefault("refs", []), [(what, name)])[0]:
+            elif not cut.all_picked(L.data, sc, job) and (what, name) in unsent(fp, L, sc, job) and add(fp, L, sc, job.get("target"), job.setdefault("refs", []), [(what, name)])[0]:
                 told.append(job["id"])
     return f"; sent by job{'s' if len(told) > 1 else ''} {', '.join(told)}" if told else ""

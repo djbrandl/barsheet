@@ -63,8 +63,10 @@ fp scene <p> copy <sid>                                     # behind it, with it
 fp scene <p> remove <sid>                                   # with all it holds and the flags and reports on it. So do shot, job and take remove:
     #   no file is deleted, what the takes cost stays in the film's spend, fp revert brings it back whole; refused while a run of it is going
 fp scene <p> track <sid> quick|full|direct                  # the director's track
-fp scene <p> cut <sid> earlier|later|off|on --shot S | planned   # the order on the cut alone
+fp scene <p> cut <sid> earlier|later|off|on|again --shot S [--piece pcN] | planned   # the order on the cut alone; again: it plays once more, right after. --piece: which one, of a shot that is there twice
+fp scene <p> cut <sid> take --shot S --take JOB/N [--piece pcN]   # another take that shows the shot, for this place alone
 fp scene <p> cut <sid> trim --shot S [--from S] [--to S] [--lead S] [--tail S] | whole --shot S   # where the shot starts and ends in its take; its own sound earlier or longer than its picture
+fp cut <p> list | new [--name N] [--note T] | set CUT [--name N] [--note T] | use CUT | remove CUT   [--film F]   # a film's cuts, one in use; new: a copy of it, in use from then on
 fp plan <p> <sid> add <plan.md> [--note "..."]   # reads Track:, sets the track and the shots (the director's own values stay); each beats_check problem is a notice
 fp brief <p> <sid|shot|jid|cast:NAME|location:NAME> [--json]    # all that is known of it and of what it points to; of a job, also what its prompt must hold
 fp made <p> <scene:|shot:|job:|cast:|location:ID> [<property,...> hand|ai] [--json]   # who made each property; hand is kept as it is, ai may be reworked
@@ -285,7 +287,7 @@ world, never over a folder, and leaves nothing when the archive is damaged; `tak
 unfetched paid requests that stay with the world that sent them.
 
 **A conversation on the desk** (`FILM_DESK_PANEL` set, any value): exit 3, "that is the director's to do on the desk:
-...", for `review`, a take `approve|reject` or `--verdict approved|rejected`, `adopt --verdict approved|rejected`,
+...", for `review`, a take `approve|reject`, `scene cut take`, `cut use|remove` or `--verdict approved|rejected`, `adopt --verdict approved|rejected`,
 `art amend` of a version the director kept, `job grade final`, `job add --grade final`, `job grade draft` of a final job
 ("making final job <jid> a draft"), every `gate` write, every `revert`, `archive`, `open-archive`, `session settle|write|strike|remove`, `project set --campaign-file`, `learn set --state`, `flag set --state addressed|ignored`, `report add --flags`,
 a `cast|location|ref|lock state` to `locked` or of a thing that is locked; takes.py: `log judge`, `log cap`, `log add` with a verdict, `check --cap-usd` or a raised `--cap-takes`. Under it a version's

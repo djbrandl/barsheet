@@ -9,7 +9,7 @@ from __future__ import annotations
 import copy
 import re
 
-from film_production.core import clock, cut, rehearsals
+from film_production.core import clock, cut, cuts, rehearsals
 
 
 def held_by(L, fp, at: list) -> dict[str, list]:
@@ -31,9 +31,10 @@ def remove(fp, L, what: str, ident: str, sc: dict, at: list, jobs: list[dict], i
     costs = cut.costs_of(jobs)
     takes = sum(len(cut.numbers(jb)) for jb in jobs)
     if any(sl["versions"] for key, sl in fp.slots_of(L.data) if key.split("/")[0] in ids) or takes or (
-            what == "scene" and any(sc.get(k) for k in ("shots", "jobs", "lines", "audio"))):  # an empty one leaves its id free
+            what == "scene" and (any(sc.get(k) for k in ("shots", "jobs", "lines")) or cuts.sounds(L.data, sc))):  # an empty one leaves its id free
         data.setdefault("removed", []).append({
             "id": ident, "kind": what, "date": fp.now(), "film": sc.get("film"), "ids": ids, "jobs": costs})
+    cuts.keep(data, L.data)
     there = fp.ledger_problems(L, L.data)
     if new := [said for key, said in fp.ledger_problems(L, data).items() if key not in there]:
         raise fp.refusal(f"This cannot be removed as things stand: {new[0]}", " | ".join(new[1:6]) or None)
@@ -62,7 +63,7 @@ def remove_shot(fp, L, sc: dict, shot: dict) -> int:
             jb["shots"] = [x for x in jb.get("shots") or [] if x != shot["id"]]
         if any(x["id"] == shot["id"] for x in clock.timed(scene)):  # those after it close up
             start, end = shot["range_s"]
-            clock.place(scene, clock.later(scene, end, start - end, shot["id"]))
+            clock.place(scene, clock.later(scene, end, start - end, shot["id"]), cuts.sounds(data, scene))
         scene["shots"] = [x for x in scene["shots"] if x["id"] != shot["id"]]
     return remove(fp, L, "shot", shot["id"], sc, ["scenes", sc["id"], "shots", shot["id"]], [], [shot["id"]], out)
 
@@ -134,7 +135,7 @@ def copy_shot(fp, L, sc: dict, shot: dict) -> int:
         new["beside_plan"] = plan["v"]
     if shot in clock.timed(sc):
         start, end = shot["range_s"]
-        clock.place(sc, clock.later(sc, end, end - start, shot["id"]))
+        clock.place(sc, clock.later(sc, end, end - start, shot["id"]), cuts.sounds(L.data, sc))
         new["range_s"] = [clock.num(end), clock.num(end + end - start)]
     sc["shots"].insert(sc["shots"].index(shot) + 1, new)
     said = f"shot {new['id']} added as a copy of {shot['id']}"
@@ -172,7 +173,7 @@ def copy_named(fp, L, what: str, book: dict, name: str) -> int:
 def copy_scene(fp, L, sc: dict) -> int:
     """Behind the scene, in its film. It shares the pictures made for the first one, as a variant's scene does."""
     taken = fp._taken_ids(L)
-    sid, jobs = fp._fresh_scene_id(L, sc, taken), fp._current_jobs(sc)
+    sid, jobs = fp._fresh_scene_id(L, sc, taken), fp._current_jobs(L.data, sc)
     names, ids = {}, [jb["id"] for x in L.data["scenes"] for jb in x["jobs"]]
     for jb in jobs:
         names[jb["id"]] = fp.free_id(L, [*ids, *names.values()], "j1", taken | set(names.values()))
@@ -187,6 +188,7 @@ def copy_scene(fp, L, sc: dict) -> int:
                 x["order"] = x["order"] + 1
         new["order"] = order + 1
         L.data["scenes"].append(new)
+        cuts.copy_scene(L.data, sc, new, fp.forks.shot_names(sc, sid))
         for x in fp.library_of(L.data):
             if sc["id"] in fp.links(x, "scenes"):
                 x["scenes"] = [*x["scenes"], sid]

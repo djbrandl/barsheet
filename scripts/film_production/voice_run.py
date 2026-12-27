@@ -110,7 +110,7 @@ def plan(L, sc: dict, named: list[str] | None, model: str, voices: dict) -> dict
     else:
         chosen, skipped = [], []
         for ln in lines:
-            cur = [x["id"] for x in fp.line_sounds(sc, ln["id"]) if fp.sound_is_current(data, ln, x)]
+            cur = [x["id"] for x in fp.line_sounds(data, sc, ln["id"]) if fp.sound_is_current(data, ln, x)]
             (skipped if cur else chosen).append((ln, cur) if cur else ln)
     items, problems = [], []
     for ln in chosen:

@@ -28,6 +28,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 from world_file import read_world  # noqa: E402
 from film_production import fp, takes  # noqa: E402
+from film_production.core import cuts  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location(
     "film_desk_server", REPO / "scripts" / "film_production" / "desk" / "server.py")
@@ -785,7 +786,7 @@ def test_take_verdict_goes_through_fp_with_the_note_and_time(desk):
                                                                       "note": "-the hands hold", "t": 2.25})
     assert status == 200 and body["line"] == "take j_a/1 approved"
     take = desk.ledger()["scenes"][0]["jobs"][0]["takes"][0]
-    assert take["verdict"] == "approved" and take["notes"][-1]["text"] == "-the hands hold"
+    assert take["verdict"] == "used" and take["notes"][-1]["text"] == "-the hands hold"
     assert take["notes"][-1]["t"] == 2.25 and take["notes"][-1]["by"] == "director"
     assert desk.get("/api/projects/alpha")[1]["waiting"] == []
     for bad in ({"job": "j_a", "take": 1, "verdict": "maybe"}, {"job": "j_a", "take": "1", "verdict": "approve"},
@@ -965,12 +966,12 @@ def test_a_ledger_command_is_said_to_read_only_when_it_writes_nothing(tmp_path, 
     for rid, route in (("r001", "krea2"), ("r002", "nano-banana-3")):  # one to check, one to lay out
         assert fp.main(["ref", str(p), "want", "--kind", "image", "--about", rid, "--route", route, "--prompt", "a hall"]) == 0
     capsys.readouterr()
-    lists = [[c, "list"] for c in ("cast", "location", "film", "lock", "look", "style", "scene", "ref", "learn", "flag", "report", "session", "continuity")]
+    lists = [[c, "list"] for c in ("cast", "location", "film", "cut", "lock", "look", "style", "scene", "ref", "learn", "flag", "report", "session", "continuity")]
     lists += [["audio", "s01", "list"], ["line", "s01", "list"]]
     reads = [["status"], ["next"], ["ready"], ["affected"], ["background"], ["history"], ["symptoms"], ["sends", "j_a"],
              ["verify"], ["brief", "s01"], ["made", "scene:s01"], ["package", "j_a"], ["ref", "check", "r001"], *lists]
     writes = [["project", "set", "--title", "New"], ["bible", "set", "style", "dry"], ["cast", "add", "list", "--colour", "red"],
-              ["location", "add", "Yard", "--plate", "refs/hall.png"], ["film", "add", "--title", "Two"],
+              ["location", "add", "Yard", "--plate", "refs/hall.png"], ["film", "add", "--title", "Two"], ["cut", "new", "--film", "f01", "--name", "Short"],
               ["lock", "add", "--kind", "lens", "--title", "lens", "--text", "35mm"], ["look", "add", "--title", "dusk"], ["style", "add", "--title", "ink"],
               ["scene", "add", "s02", "--name", "Two", "--film", "f02"], ["made", "scene:s01", "purpose", "ai"],
               ["ref", "want", "--kind", "image", "--about", "a hall", "--route", "nano-banana-3", "--prompt", "a hall"],
@@ -1806,15 +1807,15 @@ def test_a_shot_is_trimmed_on_the_cut_and_its_sound_apart_from_it(pdesk):
     at = lambda: d.get("/api/projects/beta/timeline?scene=s01")[1]
     first = at()
     assert first["heard"] == [] and {k: (x["in_s"], x["out_s"], x["set"]) for k, x in first["trims"].items()} == {
-        "s01_sh010": (0, 4, False), "s01_sh020": (4, 8, False)}
+        "pc1": (0, 4, False), "pc2": (4, 8, False)} and [x["piece"] for x in first["shots"]] == ["pc1", "pc2"]
     ok(d, {"op": "scene.cut", "sid": "s01", "step": "trim", "shot": "s01_sh020", "from": 5, "to": 7.5, "lead": 0.5})
     t = at()
     assert [(s["short"], s["start_s"], s["end_s"]) for s in t["shots"]] == [("sh010", 0, 4), ("sh020", 4, 6.5)] and t["length_s"] == 6.5
     assert [(p["start_s"], p["in_s"], p["lead_s"]) for p in t["cut"]] == [(0, 0, 0), (4, 5, 0.5)]
     assert [(x["start_s"], x["end_s"], x["in_s"], x["of"]) for x in t["heard"]] == [(3.5, 6.5, 4.5, [1])]
-    assert t["by_hand"]["trimmed"] == ["s01_sh020"] and t["trims"]["s01_sh020"]["set"] and t["trims"]["s01_sh020"]["others"][0]["out_s"] == 4
+    assert t["by_hand"]["trimmed"] == ["pc2"] and t["trims"]["pc2"]["set"] and t["trims"]["pc2"]["others"][0]["out_s"] == 4
     ok(d, {"op": "scene.cut", "sid": "s01", "step": "trim", "shot": "s01_sh020", "tail": -1})          # what is not given stays
-    assert {k: at()["trims"]["s01_sh020"][k] for k in ("in_s", "out_s", "lead_s", "tail_s")} == {"in_s": 5, "out_s": 7.5, "lead_s": 0.5, "tail_s": -1}
+    assert {k: at()["trims"]["pc2"][k] for k in ("in_s", "out_s", "lead_s", "tail_s")} == {"in_s": 5, "out_s": 7.5, "lead_s": 0.5, "tail_s": -1}
     assert "at least" in refused(d, {"op": "scene.cut", "sid": "s01", "step": "trim", "shot": "s01_sh020", "from": 7.5})
     assert "where the shot starts" in refused(d, {"op": "scene.cut", "sid": "s01", "step": "trim", "shot": "s01_sh020"})
     ok(d, {"op": "scene.cut", "sid": "s01", "step": "whole", "shot": "s01_sh020"})
@@ -1896,6 +1897,12 @@ def test_board_add_claims_an_inbox_file_into_boards_and_moves_it_back_when_fp_re
         assert desk.post("/api/projects/beta/board", bad_body)[0] == 400, bad_body
 
 
+def sounds_of(desk) -> list[dict]:
+    """The sounds of beta's first scene in the cut in use, by their short ids."""
+    L = fp.Ledger(str(desk.projects / "beta")).load()
+    return fp.laid_sounds(L, L.data["scenes"][0])
+
+
 def test_audio_add_set_and_remove_go_through_fp_and_an_inbox_file_moves_into_audio(desk, beta):
     inbox = beta / "refs" / "_inbox"
     touch(inbox / "sting.ogg", b"OggS" + bytes(40))
@@ -1903,7 +1910,7 @@ def test_audio_add_set_and_remove_go_through_fp_and_an_inbox_file_moves_into_aud
                                                             "kind": "sfx", "label": "Door sting", "at": 5.5})
     assert status == 200 and out["line"] == 'audio a03 added to s01: sfx "Door sting" at 5.5 s', out
     assert (beta / "audio" / "sting.ogg").is_file() and not (inbox / "sting.ogg").exists()
-    entry = desk.ledger("beta")["scenes"][0]["audio"][-1]
+    entry = sounds_of(desk)[-1]
     assert (entry["id"], entry["path"], entry["kind"], entry["at_s"]) == ("a03", "audio/sting.ogg", "sfx", 5.5)
     # a file already in the project is used where it stands, with the default label and time
     status, out, _ = desk.post("/api/projects/beta/audio", {"scene": "s01", "file": "audio/waltz.mp3", "kind": "song"})
@@ -1911,14 +1918,14 @@ def test_audio_add_set_and_remove_go_through_fp_and_an_inbox_file_moves_into_aud
     status, out, _ = desk.post("/api/projects/beta/audio/set", {"scene": "s01", "id": "a03", "at": -1.5, "in": 2,
                                                                 "gain": -6.25, "mute": True, "label": "Sting"})
     assert status == 200 and out["line"] == 'audio a03 set on s01: sfx "Sting" at -1.5 s, skip 2 s, gain -6.25 dB, muted'
-    entry = next(x for x in desk.ledger("beta")["scenes"][0]["audio"] if x["id"] == "a03")
+    entry = next(x for x in sounds_of(desk) if x["id"] == "a03")
     assert (entry["at_s"], entry["in_s"], entry["gain_db"], entry["mute"], entry["label"]) == (-1.5, 2, -6.25, True, "Sting")
     t = desk.get("/api/projects/beta/timeline")[1]
     assert [a["id"] for a in t["audio"]] == ["a02", "a04", "a01", "a03"] and t["audio"][3]["mute"] is True
     assert desk.post("/api/projects/beta/audio/set", {"scene": "s01", "id": "a03", "mute": False})[0] == 200
     status, out, _ = desk.post("/api/projects/beta/audio/remove", {"scene": "s01", "id": "a03"})
     assert status == 200 and out["line"].startswith("audio a03 removed from s01")
-    assert [x["id"] for x in desk.ledger("beta")["scenes"][0]["audio"]] == ["a01", "a02", "a04"]
+    assert [x["id"] for x in sounds_of(desk)] == ["a01", "a02", "a04"]
     assert (beta / "audio" / "sting.ogg").is_file()                               # the file stays on disk
     assert desk.post("/api/projects/beta/audio/remove", {"scene": "s01", "id": "a03"})[0] == 400   # already gone
 
@@ -1944,7 +1951,7 @@ def test_audio_refusals_leave_the_project_as_it_was(desk, beta):
         body = {**base, **patch}
         body = {k: v for k, v in body.items() if v is not None}
         assert desk.post("/api/projects/beta/audio", body)[0] == 400, patch
-    ids = [x["id"] for x in desk.ledger("beta")["scenes"][0]["audio"]]
+    ids = [x["id"] for x in sounds_of(desk)]
     assert ids == ["a01", "a02"]
     for bad_body in ({"scene": "s01", "id": "a01"}, {"scene": "s01", "id": "a01", "gain": 13},
                      {"scene": "s01", "id": "a01", "gain": -61}, {"scene": "s01", "id": "a01", "in": -1},
@@ -1957,7 +1964,7 @@ def test_audio_refusals_leave_the_project_as_it_was(desk, beta):
     assert desk.post("/api/projects/beta/audio/remove", {"scene": "s01"})[0] == 400
     assert desk.post("/api/projects/beta/audio", base, origin=None)[0] == 403
     assert desk.post("/api/projects/beta/audio/set", {"scene": "s01", "id": "a01", "at": 1}, origin=None)[0] == 403
-    assert desk.ledger("beta")["scenes"][0]["audio"][0]["at_s"] == 3
+    assert sounds_of(desk)[0]["at_s"] == 3
 
 
 # --------------------------------------------------------------------------- the paid take (fake runner only)
@@ -4027,7 +4034,7 @@ def test_a_placed_voice_says_what_it_was_made_from_and_whether_that_is_current(p
     touch(beta / "audio/voice/l01.wav", b"RIFF0000WAVE")
     assert fp.main(["audio", str(beta), "s01", "add", str(beta / "audio/voice/l01.wav"), "--kind", "voice",
                     "--line", "l01", "--model", "eleven_v3"]) in (0, None)
-    aid = d.ledger("beta")["scenes"][0]["audio"][-1]["id"]
+    aid = sounds_of(d)[-1]["id"]
 
     def views():
         t = next(a for a in d.get("/api/projects/beta/timeline?scene=s01")[1]["audio"] if a["id"] == aid)
@@ -4308,7 +4315,7 @@ def test_a_verdict_is_taken_back_by_its_change_and_a_rejection_needs_no_reason(p
     verdict = lambda: d.ledger("beta")["scenes"][0]["jobs"][0]["takes"][0]["verdict"]  # noqa: E731
     for say in ("approve", "reject"):
         status, res = d.post("/api/projects/beta/takes/verdict", {"job": "j_b", "take": take["n"], "verdict": say}, headers=SAME)[:2]
-        assert status == 200 and verdict() == {"approve": "approved", "reject": "rejected"}[say], res
+        assert status == 200 and verdict() == {"approve": "used", "reject": "rejected"}[say], res
         p = d.get(f"/api/projects/beta/activity/preview?n={res['change']}")[1]
         assert p["refused"] is None
         ok(d, {"op": "change.revert", "n": res["change"], "seen": p["seen"]})
@@ -4608,8 +4615,8 @@ def test_the_preview_says_what_does_not_come_back(desk):
         L.data["bible"]["cast"]["Zed"]["sheet"] = "refs/new.png"
         L.save("cast Zed updated")
         sheet = L.data["log"][-1]["n"]
-        L.data["scenes"][0].setdefault("audio", []).append(
-            {"id": "a90", "kind": "voice", "label": "x", "path": "x.wav", "made_from": {"line": None, "voice_id": "v"}})
+        cuts.in_use(L.data["films"][0])["sounds"].append(
+            {"id": "s01/a90", "kind": "voice", "label": "x", "path": "x.wav", "made_from": {"line": None, "voice_id": "v"}})
         L.save("audio a90 added")
         sound = L.data["log"][-1]["n"]
     (desk.alpha / "refs" / "old.png").unlink()
@@ -4766,7 +4773,7 @@ def test_an_opened_world_keeps_the_talk_and_starts_a_new_session(claude_desk):
     assert "--resume" in argv_of(d.sse({"project": "alpha_2", "message": "three", "thread": "project"})[1])
 
 
-def test_every_approved_take_is_in_the_edit_list_or_named_with_the_reason(desk, beta, monkeypatch, tmp_path):
+def test_every_take_of_the_cut_is_in_the_edit_list_or_named_with_the_reason(desk, beta, monkeypatch, tmp_path):
     from test_review_run import FFPROBE
     monkeypatch.setenv("FILM_FFPROBE", str(touch(tmp_path / "ffprobe_stub.py", FFPROBE)))
     led = read_world(beta)
@@ -4791,17 +4798,11 @@ def test_every_approved_take_is_in_the_edit_list_or_named_with_the_reason(desk, 
     save = lambda: (beta / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
     save()
     out = desk.get("/api/projects/beta/edit-list?film=f01")[1]
-    approved = {(j["id"], t["n"]) for j in sc["jobs"] for t in j["takes"] if t["verdict"] == "approved"}
+    on = lambda: {tuple(x["take"].split("/")) for x in cuts.in_use(fp.Ledger(str(beta)).load().data["films"][0])["pieces"] if x["take"]}
     named = {(m[1], int(m[0])) for x in out["left_out"] for m in re.findall(r"^s01: take (\d+) of (\w+)", x)}
     listed = {(m[1], int(m[0])) for m in re.findall(r"^\* COMMENT: s01, take (\d+) of (\w+)$", out["text"], re.M)}
-    assert named | listed == approved and not named & listed and listed == {("j_two", 2)}  # the newest job with one
-    assert {x for x in out["left_out"] if "j_two has" not in x} == {
-        "s01: take 2 of j_b: a newer job carries its shots.",
-        "s01: take 1 of j_draft: a newer job carries its shots.",
-        "s01: take 1 of j_noclip: a newer job carries its shots.",
-        "s01: take 1 of j_notime: its shots have no times, or other shots lie over them.",
-        "s01: take 1 of j_gone: its file is not there.",
-        "s01: take 1 of j_two: take 2 of the same job is newer and approved."}
+    assert {(j, str(n)) for j, n in named | listed} == on() and not named & listed and listed == {("j_two", 2)}  # the newest job with one
+    assert [x for x in out["left_out"] if "j_two has" not in x] == ["s01: take 1 of j_notime: its shots have no times, or other shots lie over them."]
     sc["jobs"] = [j for j in sc["jobs"] if j["id"] == "j_draft"]
     save()
     assert ("COMMENT: s01, take 1 of j_draft" in desk.get("/api/projects/beta/edit-list?film=f01")[1]["text"])  # picked is on the cut
@@ -4832,26 +4833,25 @@ def test_cut_the_edit_list_and_the_strip_hold_the_same_take_for_each_shot(desk, 
         assert re.findall(r"^\* COMMENT: s01, take 1 of (\w+)$", out["text"], re.M) == [x[0] for x in cut]
         assert [(x["job"], x["start_s"], x["end_s"]) for x in strip] == [(x[0], x[2], x[3]) for x in cut]
         assert [(x["id"], x["start_s"]) for x in t["jobs"]] == [(x[0], x[2]) for x in cut]
-        return cut, t["said"], out
+        return cut, t["shots"], out
 
     one, two = ["s01_sh010", "sh020"], ["s01_sh010"]
     cut, said, out = read(("j_long", one, "draft"), ("j_new", two, "final"))
     assert cut == [("j_new", 1, 0, 4, 0), ("j_long", 1, 4, 8, 4)] and out["left_out"] == []
-    assert said == ["sh010: take 1 of j_new is on the cut. Also approved: take 1 of j_long."]
+    assert [(x["plays"], x["takes"]) for x in said] == [("j_new/1", ["j_new/1", "j_long/1"]), ("j_long/1", ["j_long/1"])]
     assert "00:00:04:00 00:00:08:00 01:00:04:00 01:00:08:00" in out["text"]  # its place in its own file
     cut, said, out = read(("z_draft", one, "draft"), ("a_final", one, "final"))
-    assert cut == [("a_final", 1, 0, 8, 0)] and out["left_out"] == ["s01: take 1 of z_draft: a newer job carries its shots."]
-    assert said == ["sh010, sh020: take 1 of a_final is on the cut. Also approved: take 1 of z_draft."]
-    assert read(("a_final", one, "final"))[1] == []
-    # nothing is said of a shot that does not play: one with no time, one whose file is gone
+    assert cut == [("a_final", 1, 0, 8, 0)] and out["left_out"] == []
+    assert [(x["plays"], x["takes"]) for x in said] == [("a_final/1", ["a_final/1", "z_draft/1"])] * 2
+    # a shot with no time, and one whose file is gone
     sc["shots"] = [{**x, "range_s": None} if x["id"].endswith("sh020") else x for x in sc["shots"]]
     sc["plan"] = {"current": None, "versions": []}
-    assert read(("j_long", one, "draft"), ("j_new", ["sh020"], "final"))[1] == []
+    assert [x["plays"] for x in read(("j_long", one, "draft"), ("j_new", ["sh020"], "final"))[1]] == ["j_long/1", None]
     (beta / "jobs/j_new/take_1.mp4").unlink()
     led["scenes"][0]["jobs"][1]["shots"] = two
     (beta / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
     t = desk.get("/api/projects/beta/timeline?scene=s01")[1]
-    assert [x["job"] for x in t["cut"]] == ["j_new"] and t["said"] == []
+    assert [x["job"] for x in t["cut"]] == ["j_new"] and t["shots"][0]["takes"] == ["j_new/1", "j_long/1"]
 
 
 def test_an_open_replacement_stands_with_the_live_jobs(desk, beta):
