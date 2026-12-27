@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
-from . import cut, kinds, names, rehearsals
+from . import cut, cuts, kinds, names, rehearsals
 
 LIVE = ("going", "no_answer", "unfetched", "failed", "queued")
 GOING = ("going", "no_answer", "unfetched", "failed")  # one that is lined up is begun by nobody but the director
@@ -83,28 +83,34 @@ class Things:
         cast, place = self.who(sc).get(shot_id) or ([], None)
         return [*(f"cast:{n}" for n in cast), *([f"location:{place}"] if place else [])]
 
+    def off(self, sc: dict) -> set[str]:
+        """The shots that were left out of the cut."""
+        return self._once("off", sc["id"], lambda: cut.left_off(self.data, sc, sc["shots"]))
+
+    def on(self, sc: dict, shot_id: str):
+        """(run, take) of what the cut shows for a shot, or None."""
+        return self._once("on", shot_id, lambda: cut.on_the_cut(self.data, sc, shot_id))
+
     def open_shots(self, sc: dict) -> list[str]:
         """The shots the cut still lacks: with no picked take that shows them, and not left out by hand. All the work is for these."""
-        off = set(sc.get("cut_off") or [])
         return self._once("open", sc["id"], lambda: [
-            sh["id"] for sh in sc["shots"] if cut.short_id(sc, sh["id"]) not in off and not cut.on_the_cut(sc, sh["id"])])
+            sh["id"] for sh in sc["shots"] if sh["id"] not in self.off(sc) and not self.on(sc, sh["id"])])
 
     def waits(self, sc: dict, jb: dict) -> list[dict]:
         """The takes of a run that wait for the director's word."""
-        return self._once("waits", jb["id"], lambda: cut.to_pick(sc, jb))
+        return self._once("waits", jb["id"], lambda: cut.to_pick(self.data, sc, jb))
 
     # ------------------------------------------------------------------------- where each thing stands
     def take(self, sc: dict, jb: dict, t: dict) -> str:
-        said = t.get("verdict") or "pending"
+        said = cut.verdict(self.data, sc, jb, t) or "pending"
         if said == "rejected":
             return "aside"
         if cut.no_video(t):
             return "failed"
-        if said == cut.PICKED and t is cut.picked_take(jb):
-            off = set(sc.get("cut_off") or [])
-            on = any(cut.short_id(sc, s) not in off and (at := cut.on_the_cut(sc, s)) and at[1] is t for s in jb.get("shots") or [])
+        if said == cut.PICKED:
+            on = any(p["take"] == cuts.ref(jb, t) and cut.shows(sc, t, p["shot"]) for p in cuts.pieces(cuts.of(self.data, sc), sc["id"]))
             return "in_cut" if on else "not_shown"
-        if said in (cut.PICKED, cut.WAS_PICKED):
+        if said == cut.WAS_PICKED:
             return "was_in_cut"
         return "rehearsal" if jb.get("rehearses") else "waits" if any(x is t for x in self.waits(sc, jb)) else "not_picked"
 
@@ -116,9 +122,9 @@ class Things:
             return "failed"
         if self.waits(sc, jb):
             return "waits"
-        if not any(x is jb for x in cut.standing(sc)):
+        if not any(x is jb for x in cut.standing(self.data, sc)):
             return "replaced"
-        if t := cut.picked_take(jb):
+        if t := cut.picked_take(self.data, sc, jb):
             if self.take(sc, jb, t) == "in_cut":
                 return "part" if set(jb.get("shots") or []) & set(self.open_shots(sc)) else "in_cut"
             return "replaced" if jb.get("shots") else "none_picked"
@@ -154,16 +160,16 @@ class Things:
     def shot(self, sc: dict, sh: dict) -> str:
         if any(cut.holds(sc, jb, sh["id"]) and cut.shows(sc, t, sh["id"]) for jb in sc["jobs"] for t in self.waits(sc, jb)):
             return "waits"
-        if cut.short_id(sc, sh["id"]) in (sc.get("cut_off") or []):
+        if sh["id"] in self.off(sc):
             return "left_out"
-        if cut.on_the_cut(sc, sh["id"]):
+        if self.on(sc, sh["id"]):
             return "in_cut"
-        return "has_run" if cut.shot_job(sc, sh["id"]) else "no_run"
+        return "has_run" if cut.shot_job(self.data, sc, sh["id"]) else "no_run"
 
     def line(self, sc: dict, ln: dict) -> str:
         if self.fp.line_heard(self.data, sc, ln):
             return "recorded"
-        if self.fp.line_sounds(sc, ln["id"]):
+        if self.fp.line_sounds(self.data, sc, ln["id"]):
             return "changed"
         return "in_take" if self.said_in_take(sc, ln) else "not_recorded"
 
@@ -171,7 +177,7 @@ class Things:
         """Whether a run with a sound of its own has the words of a line in its prompt: the model says them."""
         flat = self.fp.model.flat
         text = lambda jb: self._once("prompt", jb["id"], lambda: flat(self.fp.prompt_text(self.L, jb)[0] or ""))  # noqa: E731
-        return bool(ln.get("text")) and any(jb.get("sound") is not False and flat(ln["text"]).strip(" .,!?") in text(jb) for jb in cut.standing(sc))
+        return bool(ln.get("text")) and any(jb.get("sound") is not False and flat(ln["text"]).strip(" .,!?") in text(jb) for jb in cut.standing(self.data, sc))
 
     def scene(self, sc: dict) -> str:
         """The state its first need gives it; being made, while a run of it is."""
@@ -213,7 +219,7 @@ class Things:
     def _work(self, sc: dict) -> list[Need]:
         fp, out = self.fp, []
         key = f"scene:{sc['id']}"
-        jobs, open_ = fp.ladder_jobs(sc), self.open_shots(sc)
+        jobs, open_ = fp.ladder_jobs(self.data, sc), self.open_shots(sc)
         begun = any(cut.videos(jb) for jb in rehearsals.runs(sc))  # the scene is past its preparation
         has = lambda rung: fp.in_use(fp.slot("scene", sc, rung))  # noqa: E731
 
@@ -237,13 +243,13 @@ class Things:
                 if not self.pictured(k):
                     need("refs", "picture", k, f"{self.call(k)} has no picture",
                          passed=all(s in made for s in open_ if k in self.seen_in(sc, s)))
-        bare = [s for s in open_ if cut.shot_job(sc, s) is None]
+        bare = [s for s in open_ if cut.shot_job(self.data, sc, s) is None]
         if bare or not sc["shots"] and not jobs:
             one = f"shot:{bare[0]}" if len(bare) == 1 else key
             need("prompt", "add", one, f"{self.call(one)} has no run" if one != key or not jobs else f"{len(bare)} shots of {self.call(key)} have no run",
                  passed=not sc["shots"] and bool(out))
         for jb in jobs:
-            k, mine = f"job:{jb['id']}", [s for s in open_ if cut.shot_job(sc, s) is jb]
+            k, mine = f"job:{jb['id']}", [s for s in open_ if cut.shot_job(self.data, sc, s) is jb]
             if jb.get("shots") and not mine or self.now(jb["id"]) in GOING or self.waits(sc, jb):
                 continue  # nothing of it is missing, it is on its way, or it waits for a word
             if jb["takes"] and self.take(sc, jb, jb["takes"][-1]) == "failed":
@@ -254,7 +260,7 @@ class Things:
                 need("prompt", "write", k, f"{self.call(k)} has no prompt")
             elif not cut.videos(jb):
                 need("draft", "start", k, f"{self.call(k)} waits for your video" if jb.get("target") == fp.OWN else f"{self.call(k)} has no take")
-            elif not (t := cut.picked_take(jb)):
+            elif not (t := cut.picked_take(self.data, sc, jb)):
                 need("final", "start", k, f"No take of {self.call(k)} is in the cut")
             elif mine:
                 shots = self.call(f"shot:{mine[0]}") if len(mine) == 1 else f"{len(mine)} of its shots"
@@ -288,7 +294,7 @@ class Things:
     def drafts(self, film: dict) -> int:
         """How many of the takes on the film's cut were made as drafts."""
         return len({(jb["id"], t.get("n")) for sc in self.fp.film_scenes(self.data, film) for sh in sc["shots"]
-                    if (at := cut.on_the_cut(sc, sh["id"])) for jb, t in [at] if t.get("grade") == "draft"})
+                    if (at := self.on(sc, sh["id"])) for jb, t in [at] if t.get("grade") == "draft"})
 
     def needs(self, film: dict) -> list[Need]:
         """Everything the film still needs: what waits for the director in any scene, its texts, then scene after scene, then its
@@ -305,7 +311,7 @@ class Things:
                         work.append(n)
                         seen |= {n.key} if n.act == "picture" and not n.passed else set()
             work += self.voices(scenes)
-            if (film.get("finish") or {}).get("state") == "passed":
+            if (cuts.finished(film) or {}).get("state") == "passed":
                 work = [Need(**{**vars(n), "passed": True}) for n in work]
             elif all(n.passed for n in work) and not self.coming(scenes):
                 n = self.drafts(film)
@@ -372,7 +378,7 @@ class Things:
                     put(f"take:{jb['id']}/{t.get('n')}", self.take(sc, jb, t))
             for ln in sc.get("lines") or []:
                 put(f"line:{sid}/{ln['id']}", self.line(sc, ln))
-            for x in sc.get("audio") or []:
+            for x in cuts.named(self.data, sc):
                 put(f"audio:{sid}/{x['id']}", "muted" if x.get("mute") else "in_cut")
         for kind in ("cast", "location"):
             for name in bible.get(self.fp.OWNED[kind][0]) or {}:
@@ -398,5 +404,7 @@ class Things:
                     out[f"{kind}:{ident}"]["locked"] = True
         for f in self.data.get("films") or []:
             need = self.next(f)
-            put(f"film:{f['id']}", "finished" if (f.get("finish") or {}).get("state") == "passed" else "open", need.words if need else "")
+            for c in f.get("cuts") or []:
+                put(f"cut:{f['id']}/{c['id']}", "finished" if (c.get("finished") or {}).get("state") == "passed" else "in_use" if c["id"] == f.get("cut") else "not_in_use")
+            put(f"film:{f['id']}", "finished" if (cuts.finished(f) or {}).get("state") == "passed" else "open", need.words if need else "")
         return out

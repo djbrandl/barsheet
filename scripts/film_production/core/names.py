@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 
+from . import cuts
 from .kinds import KINDS
 
 WORDS = 7
@@ -83,6 +84,8 @@ def book(data: dict) -> dict:
 
     for f in data.get("films") or []:
         out[f"film:{f['id']}"] = {"n": None, "name": f.get("title") or "The film", "own": True, "scene": None}
+        for c in f.get("cuts") or []:
+            out[f"cut:{f['id']}/{c['id']}"] = {"n": None, "name": cuts.called(c), "own": bool(c.get("name")), "scene": None}
     seen: dict = {}
     for sc in sorted((x for x in data.get("scenes") or [] if x.get("id")), key=lambda x: (str(x.get("film")), x.get("order") or 0)):
         sid = sc["id"]
@@ -100,7 +103,7 @@ def book(data: dict) -> dict:
         for i, ln in enumerate(sc.get("lines") or [], 1):
             out[f"line:{sid}/{ln['id']}"] = {"n": i, "name": short(ln.get("text")), "own": True, "scene": sid}
         spoken = {ln["id"]: short(ln.get("text")) for ln in sc.get("lines") or []}
-        for x in sc.get("audio") or []:
+        for x in cuts.named(data, sc):
             of = spoken.get((x.get("made_from") or {}).get("line"))
             file = re.sub(r"\.\w+$", "", str(x.get("path") or "").replace("\\", "/").rpartition("/")[2])
             out[f"audio:{sid}/{x['id']}"] = {"n": None, "name": f"Voice: {of}" if of else str(x.get("label") or x.get("title") or file or x.get("kind") or "Sound"),

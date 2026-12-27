@@ -146,7 +146,9 @@ def _put_back(data, c: dict) -> None:
         else:
             box.pop(k, None)
         return
-    standing = k in STANDING or (k == "sha1" and path[-3:-2] == ["versions"])  # a version's words, edited in place
+    standing = k in STANDING or (k == "sha1" and path[-3:-2] == ["versions"]) or (  # a version's words, edited in place
+        k == "take" and path[-3:-2] in (["pieces"], ["left_out"])) or (  # what a piece plays, and which cut is in use
+        k == "cut" and path[0] == "films" and len(path) == 3)
     if diff(now, after, tuple(path)) and (standing or not all(_plain(x) for x in (now, before, after))):
         raise ChangedSince(path)
     if isinstance(box, dict):
@@ -176,7 +178,7 @@ def removed(a, b, path: tuple = ()) -> list[tuple]:
         for k, x in a.items():
             if path in NAMED[:2] and k not in b:
                 out.append((k, x))
-            elif not _skipped(path, k):
+            elif not _skipped(path, k) and not (path[2:3] == ("cuts",) and k in ("pieces", "left_out")):  # a shot out of the cut is not gone
                 out += removed(x, b.get(k), (*path, k))
         return out
     if not isinstance(a, list) or not a or not all(isinstance(x, dict) for x in a):

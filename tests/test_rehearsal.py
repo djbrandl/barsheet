@@ -87,8 +87,7 @@ def test_the_whole_film_is_its_scenes_on_one_clock_with_the_song_under_them(pdes
     song.write_bytes(b"\0" * 64)
     data = json.loads(L.path.read_text("utf-8"))
     data["films"][0].update(song={"path": str(song), "sha1": "x", "label": "The song", "seconds": 60}, target_length_s=30)
-    for sc in data["scenes"]:
-        sc["audio"] = []
+    data["films"][0]["cuts"][0]["sounds"] = []
     L.path.write_text(json.dumps(data), "utf-8")
     one = d.get(f"/api/projects/beta/rehearsal?scene={second}&film={film['id']}")[1]
     all_ = d.get(f"/api/projects/beta/rehearsal?film={film['id']}")[1]
@@ -132,14 +131,14 @@ def scene_of(d):
 
 def test_a_run_gets_one_rehearsal_and_keeps_everything_it_carries(paid):
     d = paid
-    _, before = scene_of(d)
-    shows = {s["id"]: cut.shot_job(before, s["id"])["id"] for s in before["shots"]}
+    was, before = scene_of(d)
+    shows = {s["id"]: cut.shot_job(was.data, before, s["id"])["id"] for s in before["shots"]}
     ok(d, {"op": "job.rehearse", "scene": "s01", "id": "j_paid"})
     L, sc = scene_of(d)
     jb, = rehearsals.of(sc, "j_paid")
     assert (jb["target"], jb["grade"], jb["shots"], jb["duration_s"], jb["h3"]["width"], jb["takes"]) == ("h3", "draft", ["s01_sh010", "s01_sh020"], 8, 832, [])
-    assert {s["id"]: cut.shot_job(sc, s["id"])["id"] for s in sc["shots"]} == shows           # it carries no shot
-    assert jb["id"] in {x["id"] for x in cut.standing(sc)} and jb["id"] not in {x["id"] for x in cut.stands_on(sc)}
+    assert {s["id"]: cut.shot_job(L.data, sc, s["id"])["id"] for s in sc["shots"]} == shows           # it carries no shot
+    assert jb["id"] in {x["id"] for x in cut.standing(L.data, sc)} and jb["id"] not in {x["id"] for x in cut.stands_on(L.data, sc)}
     assert names.book(L.data)[f"job:{jb['id']}"]["name"] == "Rehearsal of shots 1, 3"
     row = next(j for j in d.get("/api/projects/beta/takes")[1]["jobs"] if j["id"] == jb["id"])
     assert row["rehearses"] == "j_paid" and row["on_ladder"] is False and row["history"] is None
@@ -158,22 +157,22 @@ def test_a_rehearsals_take_waits_for_nobody_and_plays_in_the_rehearsal_until_it_
     ok(d, {"op": "job.rehearse", "scene": "s01", "id": "j_paid"})
     L, sc = scene_of(d)
     jb, = rehearsals.of(sc, "j_paid")
-    on = {s["id"]: cut.on_the_cut(sc, s["id"]) and cut.on_the_cut(sc, s["id"])[0]["id"] for s in sc["shots"]}
+    on = {s["id"]: cut.on_the_cut(L.data, sc, s["id"]) and cut.on_the_cut(L.data, sc, s["id"])[0]["id"] for s in sc["shots"]}
     f = L.dir / "jobs" / jb["id"] / "take_1.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_bytes(b"\0" * 64)
     assert fp.main(["take", str(L.dir), jb["id"], "add", str(f), "--usd", "0"]) in (0, None)
     L, sc = scene_of(d)
     jb, = rehearsals.of(sc, "j_paid")
-    assert cut.to_pick(sc, jb) == [] and cut.replacing(sc, jb) == []
-    assert {s["id"]: cut.on_the_cut(sc, s["id"]) and cut.on_the_cut(sc, s["id"])[0]["id"] for s in sc["shots"]} == on
+    assert cut.to_pick(L.data, sc, jb) == [] and cut.replacing(L.data, sc, jb) == []
+    assert {s["id"]: cut.on_the_cut(L.data, sc, s["id"]) and cut.on_the_cut(L.data, sc, s["id"])[0]["id"] for s in sc["shots"]} == on
     book = d.get("/api/projects/beta")[1]["names"]
     assert book[f"take:{jb['id']}/1"]["state"] == "rehearsal" and book[f"job:{jb['id']}"]["state"] == "rehearsal"
     seen = d.get("/api/projects/beta/rehearsal?scene=s01")[1]["shots"]
     assert [(s["played"]["job"], s["played"]["n"], s["played"]["in_s"]) for s in seen] == [(jb["id"], 1, 0), (jb["id"], 1, 4)]
     assert fp.main(["take", str(L.dir), jb["id"], "1", "approve"]) in (0, None)               # used in the film after all
-    _, sc = scene_of(d)
-    assert rehearsals.of(sc, "j_paid") == [] and cut.on_the_cut(sc, "s01_sh010")[0]["id"] == jb["id"]
+    L, sc = scene_of(d)
+    assert rehearsals.of(sc, "j_paid") == [] and cut.on_the_cut(L.data, sc, "s01_sh010")[0]["id"] == jb["id"]
 
 
 def rehearse(d):

@@ -13,7 +13,7 @@ from test_one_press import last  # noqa: E402
 from test_targets import REPO, fp, load, touch  # noqa: E402
 
 from film_production import cut_reel  # noqa: E402
-from film_production.core import cut, kinds, standing  # noqa: E402
+from film_production.core import cut, cuts, kinds, standing  # noqa: E402
 from film_production.desk import film_file  # noqa: E402
 
 JS = REPO / "scripts/film_production/desk/static/js"
@@ -148,35 +148,38 @@ def test_a_beat_of_a_list_typed_by_hand_can_be_changed(pdesk):
 
 
 # --------------------------------------------------------------------------- the cut, and the film as a file
-def scene(*ranges, takes):
-    return {"id": "s01", "shots": [{"id": f"s01_{n}", "range_s": [a, b]} for n, a, b in ranges],
-            "jobs": [{"id": j, "shots": [f"s01_{n}" for n, _ in held], "takes": [{"n": 1, "verdict": "approved", "path": f"{j}.mp4",
-                      "made_with": {"shots": [{"id": f"s01_{n}", "length_s": s} for n, s in held]}}]} for j, held in takes.items()]}
+def scene(*ranges, takes, **held):
+    sc = {"id": "s01", "film": "f01", "shots": [{"id": f"s01_{n}", "range_s": [a, b]} for n, a, b in ranges],
+            "jobs": [{"id": j, "shots": [f"s01_{n}" for n, _ in of], "takes": [{"n": 1, "verdict": "approved", "path": f"{j}.mp4",
+                      "made_with": {"shots": [{"id": f"s01_{n}", "length_s": s} for n, s in of]}}]} for j, of in takes.items()], **held}
+    data = {"films": [{"id": "f01"}], "scenes": [sc]}
+    cuts.migrate(data)
+    return data, sc
 
 
 def test_a_shot_plays_no_longer_than_it_was_filmed_and_a_shorter_one_ends_sooner():
-    sc = scene(("a", 0, 8), ("b", 8, 11), takes={"j1": [("a", 5)], "j2": [("b", 3)]})
-    length = lambda: [s["range_s"] for s in cut.arranged(sc, sc["shots"])]
+    data, sc = scene(("a", 0, 8), ("b", 8, 11), takes={"j1": [("a", 5)], "j2": [("b", 3)]})
+    length = lambda: [s["range_s"] for s in cut.arranged(data, sc, sc["shots"])]
     assert length() == [[0, 5], [5, 8]]
     sc["shots"][0]["range_s"], sc["shots"][1]["range_s"] = [0, 2], [2, 5]
     assert length() == [[0, 2], [2, 5]]
 
 
 def test_an_older_shots_take_stays_on_the_cut_when_a_length_differs_from_the_plan():
-    sc = scene(("a", 0, 8), takes={"j1": [("a", 5)], "old": [("z", 4)]})
+    runs = {"j1": [("a", 5)], "old": [("z", 4)]}
+    data, sc = scene(("a", 0, 8), takes=runs)
     older = [{"id": "s01_z", "range_s": [10, 14]}]
-    jobs = lambda: [x["job"]["id"] for x in cut.lay(sc, sc["shots"], older)]
+    jobs = lambda: [x["job"]["id"] for x in cut.lay(data, sc, sc["shots"], older)]
     assert jobs() == ["j1", "old"]
-    sc["cut_order"] = ["a"]  # arranged by hand: it plays alone
+    data, sc = scene(("a", 0, 8), takes=runs, cut_order=["a"])  # arranged by hand: it plays alone
     assert jobs() == ["j1"]
 
 
 def test_the_films_song_goes_on_from_where_the_scenes_before_have_brought_it(p, monkeypatch):
     L = fp.Ledger(str(p)).load()
     first, second = fp.film_scenes(L.data, L.data["films"][0])[:2]
-    second["audio"] = []
     L.data["films"][0]["song"] = {"path": "song.mp3", "sha1": "x", "label": "Song", "seconds": 60, "gain_db": -6}
-    monkeypatch.setattr(cut, "played_s", lambda sc, sid, planned: 3.0)
+    monkeypatch.setattr(cut, "played_s", lambda data, sc, p, planned: 3.0)
     (song,) = [x for x in fp.scene_sounds(L, second) if x.get("film_song")]
     assert (song["in_s"], song["gain_db"]) == (3 * len(first["shots"]), -6)
 

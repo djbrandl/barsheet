@@ -148,9 +148,9 @@ def give(fp, L, sc: dict, ln: dict, entry: dict) -> str:
         if hit and was != entry["id"] and not _held(sc, was):
             hit["ref"] = entry["id"]
             told.append(job["id"])
-        elif not cut.all_picked(job) and fp.casting.hear(fp, L, sc, job, [ln]):
+        elif not cut.all_picked(L.data, sc, job) and fp.casting.hear(fp, L, sc, job, [ln]):
             told.append(job["id"])
-        elif cut.all_picked(job) and ("line", f"{sc['id']}/{ln['id']}") in fp.casting.unsent(fp, L, sc, job):
+        elif cut.all_picked(L.data, sc, job) and ("line", f"{sc['id']}/{ln['id']}") in fp.casting.unsent(fp, L, sc, job):
             held.append(job["id"])
     if was and was != entry["id"]:
         _let_go(fp, L, was)

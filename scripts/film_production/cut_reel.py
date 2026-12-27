@@ -82,8 +82,8 @@ def layout(L, film: dict, probe=None) -> dict:
     off = 0.0
     for sc in fp.film_scenes(data, film):
         sid, (shots, older) = sc["id"], shots_of(L, sc)
-        pieces, played = cut_.lay(sc, shots, older), cut_.arranged(sc, shots)
-        ends = [s["range_s"][1] for s in played if s["range_s"]] or [x["end_s"] for x in cut_.lay(sc, shots, older, cut_.carried)]
+        pieces, played = cut_.lay(data, sc, shots, older), cut_.arranged(data, sc, shots)
+        ends = [s["range_s"][1] for s in played if s["range_s"]] or [x["end_s"] for x in cut_.lay(data, sc, shots, older, cut_.carried)]
         last = at(max(ends, default=0.0))  # in frames, as everything up to `off`
         length = last / fps
         out["scene_s"][sid] = length
@@ -96,8 +96,8 @@ def layout(L, film: dict, probe=None) -> dict:
                              for x in fp.scene_sounds(L, sc)]])
         on = {x["job"]["id"] for x in pieces}
         for jb in sc["jobs"]:
-            for t in cut_.all_picked(jb):
-                if not any(x["take"] is t for x in pieces) and (why := cut_.off_the_cut(sc, jb, t, on)):
+            for t in cut_.all_picked(data, sc, jb):
+                if not any(x["take"] is t for x in pieces) and (why := cut_.off_the_cut(data, sc, jb, t, on)):
                     out["left_out"].append(f"{sid}: take {t.get('n')} of {jb['id']}: {why}")
         cur, laid = 0, []
 
@@ -153,7 +153,7 @@ def layout(L, film: dict, probe=None) -> dict:
                 name = f"take {y['take']['n']} of {y['job']['id']}"
                 out["own"].append({"scene": sid, "label": f"{name}, its own sound", "path": y["take"]["path"],
                                    "sha1": y["take"].get("sha1"), "file": f, "src_s": y["in_s"], "at_s": off + y["start_s"], "end_s": off + b, "gain_db": 0.0})
-        for sh in [*played, *cut_.left_over(sc, shots, older)]:
+        for sh in [*played, *cut_.left_over(data, sc, shots, older)]:
             s = sh["range_s"]
             on_ = [(t, min(t["end_s"], off + s[1]) - max(t["at_s"], off + s[0])) for t in laid] if s else []
             on_ = [(t, n) for t, n in on_ if n > EDGE_S]

@@ -1,15 +1,16 @@
-"""Takes and the cut: which job carries a shot, which take is picked, what stands, what a take's file holds and where it lies.
-Each is answered here and nowhere else. A take is an entry of its job in the ledger ({n, path, verdict, usd, ...}) and is read
-as it is; `sc` and `jb` are the ledger's scene and job. Only decide() and keep_filmed() change one, for the save that follows.
+"""Takes and the cut: which job carries a shot, which take is picked, what stands, what a take's file holds, what plays and when.
+Each is answered here and nowhere else, for the cut in use (core/cuts.py holds what is stored of it). A take is an entry of its job in the ledger
+({n, path, verdict, usd, ...}) and is read as it is; `data`, `sc` and `jb` are the ledger, its scene and its job. decide(), choose(), arrange(),
+follow(), hang() and keep_filmed() change something, for the save that follows.
 """
 from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
 
-from . import base, rehearsals
+from . import base, cuts, rehearsals
 
-PICKED, WAS_PICKED = "approved", "superseded"  # how the ledger stores the take in use and one picked before it
+PICKED, WAS_PICKED = "approved", "superseded"  # what is said of a take a cut plays, and of one it played before
 
 
 # --------------------------------------------------------------------------- jobs, takes and shots by their names
@@ -99,25 +100,32 @@ def note_of(data: dict, take: str) -> dict:
     return row.get("made_with") or {}
 
 
-def is_picked(t: dict) -> bool:
-    return t.get("verdict") == PICKED
+def is_picked(data: dict, sc: dict, jb: dict, t: dict) -> bool:
+    """Whether the cut in use holds the take: it plays there, or would were its shot not left out."""
+    return cuts.ref(jb, t) in cuts.takes(data, sc)
 
 
-def all_picked(jb: dict) -> list[dict]:
-    """More than one only in an older ledger: decide() leaves one."""
-    return [t for t in jb["takes"] if is_picked(t)]
+def verdict(data: dict, sc: dict, jb: dict, t: dict) -> str | None:
+    """What is said of a take: approved while the cut in use holds it, superseded when it was used before, else what is stored."""
+    return PICKED if is_picked(data, sc, jb, t) else WAS_PICKED if t.get("verdict") == cuts.USED else t.get("verdict")
 
 
-def picked_take(jb: dict) -> dict | None:
-    """The job's picked take; an older ledger can hold several, and the newest counts."""
-    return max(all_picked(jb), key=lambda t: t.get("n") or 0, default=None)
+def all_picked(data: dict, sc: dict, jb: dict) -> list[dict]:
+    """The job's takes the cut in use holds: more than one when its shots play different ones."""
+    held = cuts.takes(data, sc)
+    return [t for t in jb["takes"] if cuts.ref(jb, t) in held]
 
 
-def shown_take(scenes: list[dict]) -> dict | None:
+def picked_take(data: dict, sc: dict, jb: dict) -> dict | None:
+    """The newest of them."""
+    return max(all_picked(data, sc, jb), key=lambda t: t.get("n") or 0, default=None)
+
+
+def shown_take(data: dict, scenes: list[dict]) -> dict | None:
     """The take a film is shown by: the first scene's pick that is there, else the newest take with a video."""
-    jobs = [jb for sc in scenes for jb in rehearsals.runs(sc)]
-    return next((t for jb in jobs if (t := picked_take(jb))), None) \
-        or next((t for jb in reversed(jobs) for t in reversed(jb["takes"]) if t.get("path") and not no_video(t)), None)
+    jobs = [(sc, jb) for sc in scenes for jb in rehearsals.runs(sc)]
+    return next((t for sc, jb in jobs if (t := picked_take(data, sc, jb))), None) \
+        or next((t for _, jb in reversed(jobs) for t in reversed(jb["takes"]) if t.get("path") and not no_video(t)), None)
 
 
 def no_video(t: dict) -> bool:
@@ -130,36 +138,65 @@ def videos(jb: dict) -> list[dict]:
     return [t for t in jb["takes"] if not no_video(t)]
 
 
-def to_pick(sc: dict, jb: dict) -> list[dict]:
+def to_pick(data: dict, sc: dict, jb: dict) -> list[dict]:
     """The takes that wait for the director: those nothing was said about that came after the job's last pick, but for those
     whose every shot a later take, of another job, already shows on the cut. One that was passed over can still be picked,
     and waits no more. A rehearsal is watched, and nothing of it waits."""
-    return [] if jb.get("rehearses") else [t for t in since_picked(jb) if t.get("verdict") in (None, "pending") and not no_video(t) and not _passed_over(sc, jb, t)]
+    return [] if jb.get("rehearses") else [t for t in since_picked(jb) if t.get("verdict") in (None, "pending") and not no_video(t)
+                                           and not is_picked(data, sc, jb, t) and not _passed_over(data, sc, jb, t)]
 
 
-def _passed_over(sc: dict, jb: dict, t: dict) -> bool:
-    on = [on_the_cut(sc, s) for s in jb.get("shots") or [] if shows(sc, t, s)]
+def _passed_over(data: dict, sc: dict, jb: dict, t: dict) -> bool:
+    on = [on_the_cut(data, sc, s) for s in jb.get("shots") or [] if shows(sc, t, s)]
     return bool(on) and all(x and x[0] is not jb and str(x[1].get("date") or "") > str(t.get("date") or "~") for x in on)
 
 
 def since_picked(jb: dict) -> list[dict]:
     """The takes after the last one that was ever picked."""
-    last = max((i for i, t in enumerate(jb["takes"]) if t.get("verdict") in (PICKED, WAS_PICKED)), default=-1)
+    last = max((i for i, t in enumerate(jb["takes"]) if t.get("verdict") == cuts.USED), default=-1)
     return jb["takes"][last + 1:]
 
 
-def tally(takes) -> dict:
-    n = Counter(t.get("verdict") for t in takes)
+def tally(data: dict, jobs) -> dict:
+    """jobs: (scene, job) pairs."""
+    n = Counter(verdict(data, sc, jb, t) for sc, jb in jobs for t in jb["takes"])
     return {"total": n.total(), **{k: n[k] for k in ("pending", "approved", "rejected")}}
 
 
-def decide(takes: list[dict], take: dict, verdict: str) -> list[dict]:
-    """Set a take's verdict; a picked take supersedes the job's take picked before it."""
-    take["verdict"] = verdict
-    before = [x for x in takes if x is not take and is_picked(x)] if verdict == PICKED else []
-    for x in before:
-        x["verdict"] = WAS_PICKED
-    return before
+def decide(data: dict, sc: dict, jb: dict, take: dict, said: str) -> list[dict]:
+    """The director's word on a take. approved: every piece of a shot it shows plays it from now on, in the cut in use; no piece is made
+    but for a shot that never had one. Anything else takes it out of that cut. Returns the job's takes that left it."""
+    before, me = all_picked(data, sc, jb), cuts.ref(jb, take)
+    c, sid = cuts.to_change(data, sc), sc["id"]
+    if said == PICKED:
+        cuts.fill(c, sc)
+        if not jb.get("shots"):
+            c["left_out"] = [p for p in c["left_out"] if p["shot"] or str(p["take"]).rpartition("/")[0] != jb["id"]]
+            cuts.add(c, sid, None, take=me)
+        for x in (s for s in jb.get("shots") or [] if shows(sc, take, s)):
+            its = [*cuts.pieces(c, sid, x), *cuts.left(c, sid, x)] or [
+                cuts.add(c, sid, f"{sid}_{short_id(sc, x)}", next(iter(cuts.pieces(c, sid)[::-1]), None))]  # the plan's text alone has it
+            for p in its:
+                cuts.point(p, me)
+    else:
+        for p in [*c["pieces"], *c["left_out"]]:
+            if p["take"] == me:
+                cuts.point(p, None)
+        c["left_out"] = [p for p in c["left_out"] if p["shot"] or p["take"]]
+    take["verdict"] = cuts.USED if said == PICKED else said
+    held = all_picked(data, sc, jb)
+    return [t for t in before if t is not take and not any(t is x for x in held)]
+
+
+def takes_of(sc: dict, shot_id: str) -> list[tuple[dict, dict]]:
+    """(job, take) of every take of the scene whose file shows the shot, the newest job and take first."""
+    return [(jb, t) for jb in reversed(sc["jobs"]) for t in reversed(videos(jb)) if shows(sc, t, shot_id) and (filmed(t) or holds(sc, jb, shot_id))]
+
+
+def choose(p: dict, jb: dict, take: dict) -> None:
+    """This piece alone plays the take."""
+    cuts.point(p, cuts.ref(jb, take))
+    take["verdict"] = cuts.USED
 
 
 # --------------------------------------------------------------------------- filmed: what a take's file holds
@@ -237,22 +274,39 @@ def shows(sc: dict, t: dict | None, shot_id: str) -> bool:
     return bool(t) and (not (f := filmed(t)) or short_id(sc, shot_id) in f.starts(sc))
 
 
-def shot_job(sc: dict, shot_id: str) -> dict | None:
-    """The job that carries a shot: the newest whose picked take shows it, else the newest that holds it."""
-    holding = [jb for jb in reversed(rehearsals.runs(sc)) if holds(sc, jb, shot_id)]
-    return next((jb for jb in holding if shows(sc, picked_take(jb), shot_id)), holding[0] if holding else None)
+def playing(data: dict, sc: dict, p: dict | None) -> tuple[dict, dict] | None:
+    """(job, take) of what a piece plays; None: nothing yet, or a take whose file does not show its shot."""
+    jid, _, n = str((p or {}).get("take") or "").rpartition("/")
+    jb = next((x for x in sc["jobs"] if x["id"] == jid), None) if jid else None
+    t = take_of(jb, n) if jb else None
+    return (jb, t) if t and shows(sc, t, p["shot"]) else None
 
 
-def carried(sc: dict, shot_id: str) -> tuple[dict, dict | None] | None:
-    """(job, its picked take or None) of the job that carries a shot, whether or not a take shows it yet."""
-    jb = shot_job(sc, shot_id)
-    return (jb, picked_take(jb)) if jb else None
+def on_the_cut(data: dict, sc: dict, shot_id: str) -> tuple[dict, dict] | None:
+    """(job, take) of the take the film shows for a shot: its first piece's; of one left out, what would play were it put back. None: no
+    take of it is picked."""
+    c = cuts.of(data, sc)
+    return next((on for p in (*cuts.pieces(c, sc["id"], shot_id), *cuts.left(c, sc["id"], shot_id)) if (on := playing(data, sc, p))), None)
 
 
-def on_the_cut(sc: dict, shot_id: str) -> tuple[dict, dict] | None:
-    """(job, take) of the take the film shows for a shot: its job's picked take. None: no take of it is picked."""
-    at = carried(sc, shot_id)
-    return at if at and shows(sc, at[1], shot_id) else None
+def shot_job(data: dict, sc: dict, shot_id: str) -> dict | None:
+    """The job that carries a shot: that of the take the cut shows for it, else the newest that holds it."""
+    if on := on_the_cut(data, sc, shot_id):
+        return on[0]
+    return next((jb for jb in reversed(rehearsals.runs(sc)) if holds(sc, jb, shot_id)), None)
+
+
+def carried(data: dict, sc: dict, row: dict) -> tuple[dict, dict | None] | None:
+    """A carrier for lay: (job, its picked take or None) of the job that carries a shot, whether or not a take shows it yet."""
+    if on := playing(data, sc, row.get("piece")):
+        return on
+    jb = shot_job(data, sc, row["id"])
+    return (jb, picked_take(data, sc, jb)) if jb else None
+
+
+def plays_it(data: dict, sc: dict, row: dict) -> tuple[dict, dict] | None:
+    """The carrier of the cut itself: what the row's piece plays."""
+    return playing(data, sc, row.get("piece"))
 
 
 def newest(sc: dict, shot_id: str, newest_of) -> tuple[dict, dict] | None:
@@ -260,222 +314,285 @@ def newest(sc: dict, shot_id: str, newest_of) -> tuple[dict, dict] | None:
     return next(((jb, t) for jb in reversed(rehearsals.runs(sc)) if holds(sc, jb, shot_id) and shows(sc, t := newest_of(jb), shot_id)), None)
 
 
-def also_picked(sc: dict, shot_id: str, jid: str) -> list[tuple[dict, dict]]:
-    """(job, take) of the picked takes that show a shot too, beside the one of the job jid; the newest job first."""
-    return [(jb, t) for jb in reversed(rehearsals.runs(sc))
-            if jb["id"] != jid and holds(sc, jb, shot_id) and shows(sc, t := picked_take(jb), shot_id)]
-
-
-def off_the_cut(sc: dict, jb: dict, t: dict, laid: set[str]) -> str | None:
+def off_the_cut(data: dict, sc: dict, jb: dict, t: dict, laid: set[str]) -> str | None:
     """Why a picked take whose file plays is not on the cut; None: its job (laid: the jobs with a piece there) has another
     piece on it."""
-    if t is not (used := picked_take(jb)):
-        return f"take {used['n']} of the same job is newer and approved"
     if not jb.get("shots"):
         return "its job names no shots"
-    if all(shot_job(sc, s) is not jb for s in jb["shots"]):
-        return "a newer job carries its shots"
-    if {short_id(sc, s) for s in jb["shots"]} <= set(sc.get("cut_off") or []):
+    if not any(p["take"] == cuts.ref(jb, t) for p in cuts.pieces(cuts.of(data, sc), sc["id"])):
         return "its shots are left out of the cut"
     return None if jb["id"] in laid else "its shots have no times, or other shots lie over them"
 
 
-def cut_order(sc: dict, shots: list[dict]) -> list[str]:
-    """The ids of the shots with a time in the order the cut plays them, those left out included: the plan's, but for what
-    the director moved on the cut (sc["cut_order"], short ids: a variant's scene has another id). A shot the plan gained since then follows the one before it."""
-    timed = sorted((range_of(s), s["id"]) for s in shots if range_of(s))
-    plan = [sid for _, sid in timed]
-    by = {short_id(sc, sid): sid for sid in plan} if sc.get("cut_order") else {}
-    out = [by[x] for x in dict.fromkeys(sc.get("cut_order") or []) if x in by]
-    if out:
-        for i, sid in enumerate(plan):
-            if sid not in out:
-                out.insert(out.index(plan[i - 1]) + 1 if i else 0, sid)
-    return out or plan
+def lined(data: dict, sc: dict, shots: list[dict]) -> list[dict]:
+    """The pieces of the shots with a time in the order the cut plays them. Where the director arranged nothing it is the plan's. A shot
+    only the plan's text has is there too, behind the one before it, as a piece with no id (settle gives it one)."""
+    c, sid = cuts.of(data, sc), sc["id"]
+    plan = [s for _, s in sorted((range_of(s), s["id"]) for s in shots if range_of(s))]
+    at = {short_id(sc, s): i for i, s in enumerate(plan)}
+    out = [p for p in cuts.pieces(c, sid) if short_id(sc, p["shot"]) in at]
+    if sid not in c["arranged"]:
+        out.sort(key=lambda p: at[short_id(sc, p["shot"])])
+    have = {short_id(sc, p["shot"]) for p in (*out, *cuts.left(c, sid))}
+    for i, shot in enumerate(plan):
+        if short_id(sc, shot) not in have:
+            before = max((k for k, p in enumerate(out) if at[short_id(sc, p["shot"])] < i), key=lambda k: (at[short_id(sc, out[k]["shot"])], k), default=-1)
+            out.insert(before + 1, {"id": None, "scene": sid, "shot": shot, "take": None})
+    return out
 
 
-def left_off(sc: dict, shots: list[dict]) -> set[str]:
-    """The ids of the shots the director left out of the cut (sc["cut_off"])."""
-    off = set(sc.get("cut_off") or [])
+def settle(data: dict, sc: dict, shots: list[dict]) -> None:
+    """Before a piece is changed by hand: every shot with a time has its piece, and every voice and sound goes with the one it plays under."""
+    c, last = cuts.to_change(data, sc), None
+    for p in lined(data, sc, shots):
+        last = p if p["id"] else cuts.add(c, sc["id"], p["shot"], last)
+    for x in cuts.sounds(data, sc):
+        if not x.get("piece") and not x.get("held"):
+            hang(data, sc, shots, x, at_s(x))
+
+
+def left_off(data: dict, sc: dict, shots: list[dict]) -> set[str]:
+    """The ids of the shots the director left out of the cut."""
+    off = {short_id(sc, p["shot"]) for p in cuts.left(cuts.of(data, sc), sc["id"])}
     return {s["id"] for s in shots if short_id(sc, s["id"]) in off}
 
 
-def by_hand(sc: dict) -> bool:
-    """Whether the director moved a shot on the cut or left one out."""
-    return bool(sc.get("cut_order") or sc.get("cut_off"))
+def by_hand(data: dict, sc: dict) -> bool:
+    """Whether the director moved a shot on the cut, left one out or used one twice."""
+    c = cuts.of(data, sc)
+    return sc["id"] in c["arranged"] or bool(cuts.left(c, sc["id"]))
 
 
-# --------------------------------------------------------------------------- trimmed: which part of its take a shot plays
-def trim_of(sc: dict, t: dict | None, shot_id: str) -> dict:
-    """What the director set by eye for a shot of a take (take["trim"], by the shot's short id): in_s and out_s, where its picture
-    starts and ends in the file; lead_s and tail_s, how long its own sound is heard before the picture and after it (minus:
-    it starts later, ends sooner). {}: it plays as planned."""
-    return ((t or {}).get("trim") or {}).get(short_id(sc, shot_id)) or {}
+# --------------------------------------------------------------------------- which part of its take a piece plays
+def begins(data: dict, sc: dict, shots: list[dict], p: dict) -> float:
+    """Where in its take's file a piece starts; 0 when no take plays for it or its place in the file is not known."""
+    return (source_of(data, sc, shots, p) or (0.0,))[0]
 
 
-def set_trim(sc: dict, t: dict, shot_id: str, new: dict | None) -> bool:
-    """Set a shot's trim on its take, or take it off; whether anything changed."""
-    was, rows = trim_of(sc, t, shot_id), dict(t.get("trim") or {})
-    if new:
-        rows[short_id(sc, shot_id)] = new
-    else:
-        rows.pop(short_id(sc, shot_id), None)
-    if rows:
-        t["trim"] = rows
-    else:
-        t.pop("trim", None)
-    return was != (new or {})
-
-
-def source_of(sc: dict, shots: list[dict], shot_id: str) -> tuple[float, float] | None:
-    """(start, end) in its take's file of what the cut plays of a shot; None: no take of it is on the cut, or its place in the
-    file is not known."""
-    if not (on := on_the_cut(sc, shot_id)):
+def source_of(data: dict, sc: dict, shots: list[dict], p: dict) -> tuple[float, float] | None:
+    """(start, end) in its take's file of what a piece plays; None: no take plays for it, or its place in the file is not known."""
+    if not (on := playing(data, sc, p)):
         return None
-    if tr := trim_of(sc, on[1], shot_id):
-        return tr["in_s"], tr["out_s"]
-    row = next((r for s in shots if s["id"] == shot_id and (r := range_of(s))), None)
-    at = (filmed(on[1]) or to_film(sc, on[0], shots)).starts(sc).get(short_id(sc, shot_id))
-    return (at, base.num(round(at + played_s(sc, shot_id, row[1] - row[0]), 6))) if row and at is not None else None
+    if "in_s" in p:
+        return p["in_s"], p["out_s"]
+    row = next((r for s in shots if short_id(sc, s["id"]) == short_id(sc, p["shot"]) and (r := range_of(s))), None)
+    at = (filmed(on[1]) or to_film(sc, on[0], shots)).starts(sc).get(short_id(sc, p["shot"]))
+    return (at, base.num(round(at + played_s(data, sc, p, row[1] - row[0]), 6))) if row and at is not None else None
 
 
-def moments(sc: dict, shots: list[dict]) -> list[tuple[str, float, float, float]]:
-    """(shot, start, end, where in its file it starts) as the cut plays them."""
-    return [(s["id"], *r, (source_of(sc, shots, s["id"]) or (0.0,))[0]) for s in arranged(sc, shots) if (r := range_of(s))]
+def moments(data: dict, sc: dict, shots: list[dict]) -> list[tuple[str, str, float, float, float]]:
+    """(piece, shot, start, end, where in its file it starts) as the cut plays them."""
+    return [(s["piece"]["id"], s["id"], *r, begins(data, sc, shots, s["piece"])) for s in arranged(data, sc, shots) if (r := range_of(s))]
 
 
-def follow(sc: dict, before: list[tuple[str, float, float, float]], after: list[tuple[str, float, float, float]]) -> int:
-    """The laid voices and sounds keep their moment in the picture when the cut changes, and so do the notes; a song stays where it
-    is. Under a shot that is gone from the cut a thing stays where it is; one whose moment is trimmed off stays in step with the
-    shot. Both keep whose they were ("under"), so they find their moment again with it, unless moved by hand since. How many
-    sounds moved."""
-    now = {x[0]: x for x in after}
-
-    def move(thing: dict, key: str) -> bool:
-        t = thing.get(key)
-        if not isinstance(t, (int, float)) or isinstance(t, bool):
-            return False
-        held = thing.pop("under", None)
-        if held and held["t"] == t:
-            shot, src = held["shot"], held["src_s"]
-        elif x := next((x for x in before if x[1] - 1e-6 <= t < x[2] - 1e-6), None):
-            shot, src = x[0], x[3] + t - x[1]
-        else:
-            return False
-        y = now.get(shot)
-        if y:
-            thing[key] = base.num(round(max(0.0, y[1] + src - y[3]), 3))
-        if not y or not y[1] - 1e-3 <= y[1] + src - y[3] < y[2] - 1e-3:
-            thing["under"] = {"shot": shot, "src_s": base.num(round(src, 6)), "t": thing[key]}
-        return thing[key] != t
-
-    moved = sum(move(x, "at_s") for x in sc.get("audio") or [] if x.get("kind") != "song")
-    for n in sc.get("notes") or []:
-        if isinstance(n, dict):
-            move(n, "t")
-    return moved
+def played_s(data: dict, sc: dict, p: dict, planned: float) -> float:
+    """How long a piece is on the cut: as it was trimmed, else as planned and never longer than its take has the shot."""
+    if not (on := playing(data, sc, p)):
+        return planned
+    if "in_s" in p:
+        return base.num(round(p["out_s"] - p["in_s"], 6))
+    return min(planned, dict(filmed(on[1]).short(sc)).get(short_id(sc, p["shot"])) or planned)
 
 
-def arranged(sc: dict, shots: list[dict]) -> list[dict]:
-    """The shots as the cut plays them: one after the other in cut_order, each as long as it is planned and filmed (played_s),
-    without those left out. The plan and the runs keep their own times: a shot planned longer after its take was picked plays
-    as it was filmed until another take is picked, one planned shorter ends sooner. The same list when nothing differs from the plan."""
-    order, off = cut_order(sc, shots), left_off(sc, shots)
-    timed = {s["id"]: range_of(s) for s in shots if range_of(s)}
-    long = {sid: played_s(sc, sid, b - a) for sid, (a, b) in timed.items()}
-    as_planned = not off & set(timed) and order == cut_order({}, shots)
-    if as_planned and all(abs(long[sid] - (b - a)) < 1e-6 for sid, (a, b) in timed.items()):
-        return shots
-    by, out = {s["id"]: s for s in shots}, []
-    at, planned = min(r[0] for r in timed.values()), None
-    for sid in order:
-        if sid in off:
-            continue
-        a, b = timed[sid]
+def arranged(data: dict, sc: dict, shots: list[dict]) -> list[dict]:
+    """The shots as the cut plays them, each with its `piece`: one after the other, each as long as it is planned and filmed (played_s),
+    without those left out; a shot that is used twice is there twice. The plan and the runs keep their own times: a shot planned longer after its take
+    was picked plays as it was filmed until another take is picked, one planned shorter ends sooner. Those with no time are in it only while
+    nothing differs from the plan."""
+    line, timed = lined(data, sc, shots), {short_id(sc, s["id"]): range_of(s) for s in shots if range_of(s)}
+    by = {short_id(sc, s["id"]): s for s in shots}
+    long = [played_s(data, sc, p, b - a) for p in line for a, b in [timed[short_id(sc, p["shot"])]]]
+    as_planned = [short_id(sc, p["shot"]) for p in line] == [x for _, x in sorted((r, k) for k, r in timed.items())]
+    if as_planned and all(abs(n - (b - a)) < 1e-6 for p, n in zip(line, long) for a, b in [timed[short_id(sc, p["shot"])]]):
+        its = {short_id(sc, p["shot"]): p for p in line}
+        c = cuts.of(data, sc)
+        return [{**s, "piece": its.get(short_id(sc, s["id"])) or next(iter(cuts.pieces(c, sc["id"], s["id"])), None)} for s in shots]
+    out, at, planned = [], min(r[0] for r in timed.values()), None
+    for p, n in zip(line, long):
+        a, b = timed[short_id(sc, p["shot"])]
         if as_planned:  # what the plan leaves empty between two shots, or lays over each other, stays so
             at += a - (a if planned is None else planned)
-        out.append({**by[sid], "range_s": [base.num(round(x, 6)) for x in (at, at + long[sid])]})
-        at, planned = at + long[sid], b
+        out.append({**by[short_id(sc, p["shot"])], "range_s": [base.num(round(x, 6)) for x in (at, at + n)], "piece": p})
+        at, planned = at + n, b
     return out
 
 
-def left_over(sc: dict, shots: list[dict], older: list[dict]) -> list[dict]:
+def left_over(data: dict, sc: dict, shots: list[dict], older: list[dict]) -> list[dict]:
     """The shots the plan no longer names, at their times on the cut: they move along with what stands before them, as the plan's do.
     None once the director moved or left out a shot."""
-    if by_hand(sc):
+    if by_hand(data, sc):
         return []
     ends = sorted((p[1], r[1]) for s, x in zip(sorted((s for s in shots if range_of(s)), key=lambda s: range_of(s)[0]),
-                                               sorted((s for s in arranged(sc, shots) if range_of(s)), key=lambda s: range_of(s)[0]))
+                                               sorted((s for s in arranged(data, sc, shots) if range_of(s)), key=lambda s: range_of(s)[0]))
                   if (p := range_of(s)) and (r := range_of(x)))
-    out = []
+    out, c = [], cuts.of(data, sc)
     for s in older:
         if r := range_of(s):
             by = next((played - planned for planned, played in reversed(ends) if planned <= r[0] + 1e-6), 0)
-            out.append({**s, "range_s": [base.num(round(x + by, 6)) for x in r]})
+            out.append({**s, "range_s": [base.num(round(x + by, 6)) for x in r], "piece": next(iter(cuts.pieces(c, sc["id"], s["id"])), None)})
     return out
 
 
-def played_s(sc: dict, shot_id: str, planned: float) -> float:
-    """How long a shot is on the cut: as it was trimmed, else as planned and never longer than the take on the cut has it."""
-    on = on_the_cut(sc, shot_id)
-    if on and (tr := trim_of(sc, on[1], shot_id)):
-        return base.num(round(tr["out_s"] - tr["in_s"], 6))
-    return min(planned, dict(filmed(on[1]).short(sc)).get(short_id(sc, shot_id)) or planned) if on else planned
+# --------------------------------------------------------------------------- the laid sounds
+def at_s(x: dict) -> float:
+    """The stored start of a sound; 0 for one that was edited by hand into no number."""
+    t = x.get("at_s")
+    return t if isinstance(t, (int, float)) and not isinstance(t, bool) else 0
 
 
-STEPS = ("earlier", "later", "off", "on", "planned", "trim", "whole")  # trim and whole: set_trim, on the take
+def _heard_from(data: dict, sc: dict, shots: list[dict]) -> list[tuple[dict, float]]:
+    """(a sound laid on the scene, when it starts on the scene's clock)."""
+    laid = cuts.sounds(data, sc)
+    start = {s["piece"]["id"]: r[0] for s in arranged(data, sc, shots) if (r := range_of(s))} if any(x.get("piece") for x in laid) else {}
+    return [(x, base.num(round(max(0.0, start.get(x["piece"], 0) + at_s(x)), 6)) if x.get("piece") else at_s(x)) for x in laid]
+
+
+def sound_times(data: dict, sc: dict, shots: list[dict]) -> dict[str, float]:
+    """{the id of a sound laid on the scene: when it starts, on the scene's clock}."""
+    return {x["id"]: t for x, t in _heard_from(data, sc, shots)}
+
+
+def sounds(data: dict, sc: dict, shots: list[dict]) -> list[dict]:
+    """The sounds laid on a scene as it has them: called a01, at_s on its clock."""
+    return [{**{k: v for k, v in x.items() if k not in ("piece", "held")}, "id": cuts.sound_name(x), "at_s": t}
+            for x, t in _heard_from(data, sc, shots)]
+
+
+def hang(data: dict, sc: dict, shots: list[dict], x: dict, t: float) -> None:
+    """The sound starts at t of the scene, and goes with the piece that plays there; a song goes with none."""
+    for k in ("piece", "held"):
+        x.pop(k, None)
+    x["at_s"] = base.num(t)
+    row = next((s for s in arranged(data, sc, shots) if (r := range_of(s)) and r[0] - 1e-6 <= t < r[1] - 1e-6), None) if x.get("kind") != "song" else None
+    if row and row["piece"]["id"]:
+        x["piece"], x["at_s"] = row["piece"]["id"], base.num(round(t - row["range_s"][0], 6))
+
+
+def let_go(c: dict, off: list[dict], at: dict[str, float]) -> None:
+    """Pieces leave the cut: a sound under one stays where it is, and is under it again when it comes back, unless it was moved since."""
+    ids = {p["id"] for p in off}
+    for x in c["sounds"]:
+        if x.get("piece") in ids:
+            x["held"] = {"piece": x.pop("piece"), "at_s": x["at_s"]}
+            x["at_s"] = at.get(x["id"], x["at_s"])
+
+
+def _take_back(c: dict, p: dict) -> None:
+    for x in c["sounds"]:
+        if (x.get("held") or {}).get("piece") == p["id"]:
+            x.update(x.pop("held"))
+
+
+def follow(data: dict, sc: dict, before: list[tuple], after: list[tuple]) -> None:
+    """When what the cut plays changes (before, after: moments): a sound under a piece whose start in its file moved keeps its moment in the
+    picture, and so do the scene's notes. A note under a shot that is gone from the cut stays where it is; one whose moment is trimmed off
+    stays in step with the shot. Both keep whose they were ("under"), so they find their moment again with it, unless moved by hand since."""
+    was, first = {x[0]: x for x in before if x[0]}, {}
+    for x in after:
+        first.setdefault(x[1], x)
+        if x[0] in was and (by := was[x[0]][4] - x[4]):
+            for y in cuts.of(data, sc)["sounds"]:
+                if y.get("piece") == x[0]:
+                    y["at_s"] = base.num(round(y["at_s"] + by, 6))
+    now = {x[0]: x for x in after if x[0]}
+    for thing in sc.get("notes") or []:
+        t = thing.get("t") if isinstance(thing, dict) else None
+        if not isinstance(t, (int, float)) or isinstance(t, bool):
+            continue
+        held = thing.pop("under", None)
+        if held and held["t"] == t:
+            piece, shot, src = held.get("piece"), held["shot"], held["src_s"]
+        elif x := next((x for x in before if x[2] - 1e-6 <= t < x[3] - 1e-6), None):
+            piece, shot, src = x[0], x[1], x[4] + t - x[2]
+        else:
+            continue
+        y = now.get(piece) or first.get(shot)
+        if y:
+            thing["t"] = base.num(round(max(0.0, y[2] + src - y[4]), 3))
+        if not y or not y[2] - 1e-3 <= y[2] + src - y[4] < y[3] - 1e-3:
+            thing["under"] = {"shot": shot, **({"piece": piece} if piece else {}), "src_s": base.num(round(src, 6)), "t": thing["t"]}
+
+
+# --------------------------------------------------------------------------- changed by hand
+STEPS = ("earlier", "later", "off", "on", "again", "take", "planned", "trim", "whole")
 TRIM_LEAST_S = 0.1  # a shot plays at least this long
 
 
-def arrange(sc: dict, shots: list[dict], step: str, shot_id: str | None) -> bool:
-    """One change of the cut by hand; whether it changed anything. planned: as the plan has it again, the trims of its shots too."""
-    was = (cut_order(sc, shots), left_off(sc, shots))
-    order, off, untrimmed = list(was[0]), set(was[1]), False
+def _own_order(c: dict, sc: dict, shots: list[dict]) -> None:
+    """Whether the scene's order is the director's, or its plan's again."""
+    timed = {short_id(sc, s["id"]): range_of(s) for s in shots if range_of(s)}
+    line = [x for p in cuts.pieces(c, sc["id"]) if (x := short_id(sc, p["shot"])) in timed]
+    c["arranged"] = [x for x in c["arranged"] if x != sc["id"]]
+    if line != sorted(set(line), key=lambda x: timed[x]):
+        c["arranged"].append(sc["id"])
+
+
+def arrange(data: dict, sc: dict, shots: list[dict], step: str, p: dict | None) -> bool:
+    """One change of the cut by hand, of one piece (on: one of left_out); whether it changed anything. planned: as the plan has it again, the trims
+    of its pieces too."""
+    c, sid, at = cuts.to_change(data, sc), sc["id"], sound_times(data, sc, shots)
+    shown = [x for x in lined(data, sc, shots) if x["id"]]
     if step == "planned":
-        order, off = cut_order({}, shots), set()
-        for s in shots:
-            if (on := on_the_cut(sc, s["id"])) and trim_of(sc, on[1], s["id"]):
-                untrimmed |= set_trim(sc, on[1], s["id"], None)
-    elif step in ("off", "on"):
-        (off.add if step == "off" else off.discard)(shot_id)
+        extra = [x for i, x in enumerate(shown) if any(short_id(sc, y["shot"]) == short_id(sc, x["shot"]) for y in shown[:i])]
+        back = cuts.left(c, sid)
+        trimmed = [x for x in (*shown, *back) if cuts.trim(x)]
+        if not trimmed and not extra and not back and sid not in c["arranged"]:
+            return False
+        let_go(c, extra, at)
+        c["pieces"] = [x for x in c["pieces"] if not any(x is y for y in extra)]
+        for x in trimmed:
+            cuts.set_trim(x, None)
+        for x in back:
+            cuts.put_back(c, x)
+            _take_back(c, x)
+        c["arranged"] = [x for x in c["arranged"] if x != sid]
+        cuts.fill(c, {**sc, "shots": shots})
+        return True
+    if step == "on":
+        cuts.put_back(c, p, [s for _, s in sorted((range_of(s), s["id"]) for s in shots if range_of(s))])
+        _take_back(c, p)
+    elif step == "off":
+        let_go(c, [p], at)
+        cuts.leave_out(c, p)
+    elif step == "again":
+        new = cuts.add(c, sid, p["shot"], p, p["take"])
+        new.update(cuts.trim(p))
     else:
-        shown = [x for x in order if x not in off]
-        i = shown.index(shot_id) + (1 if step == "later" else -1) if shot_id in shown else -1
-        if 0 <= i < len(shown):
-            a, b = order.index(shot_id), order.index(shown[i])
-            order[a], order[b] = order[b], order[a]
-    for key, value in (("cut_order", order if order != cut_order({}, shots) else None), ("cut_off", [x for x in order if x in off])):
-        if value:
-            sc[key] = [short_id(sc, x) for x in value]
-        else:
-            sc.pop(key, None)
-    return untrimmed or was != (cut_order(sc, shots), left_off(sc, shots))
+        i = next(k for k, x in enumerate(shown) if x is p) + (1 if step == "later" else -1)
+        if not 0 <= i < len(shown):
+            return False
+        order = [x for x in shown if x is not p]
+        order.insert(i, p)
+        rows = iter(order)
+        c["pieces"] = [next(rows) if any(x is y for y in shown) else x for x in c["pieces"]]
+    _own_order(c, sc, shots)
+    return True
 
 
-def lay(sc: dict, shots: list[dict], older: list[dict] = (), carrier=on_the_cut) -> list[dict]:
-    """The scene's picture, laid per shot: [{job, take, start_s, end_s, in_s, lead_s, tail_s, shots}] in order, on the scene's clock, none
+def lay(data: dict, sc: dict, shots: list[dict], older: list[dict] = (), carrier=plays_it) -> list[dict]:
+    """The scene's picture, laid piece by piece: [{job, take, start_s, end_s, in_s, lead_s, tail_s, shots}] in order, on the scene's clock, none
     over another. The one answer to which take is where: Cut, the edit list, the timeline and the strip read it.
     shots: {id, range_s} of the plan (else the ledger's own); older: shots the plan no longer names, laid only where
-    no shot of the plan is carried. carrier(sc, shot id) -> (job, take) | None. A take's file holds its shots one after
+    no shot of the plan is carried. carrier(data, sc, a row of arranged) -> (job, take) | None. A take's file holds its shots one after
     the other, so a shot starts in it (in_s) after those before it: as kept with the take, else as the job's shots stand; one
     that was trimmed starts where the director set it.
-    Neighbouring shots that also follow each other in the file are one piece. Where two shots share a time, the one that
+    Neighbouring shots that also follow each other in the file are one. Where two shots share a time, the one that
     starts first has it. Shots moved or left out on the cut are laid as arranged() has them, and then alone."""
-    laid, played = [], arranged(sc, shots)
-    for group in (played, left_over(sc, shots, list(older))):
-        for (a, b), sid in sorted((r, s["id"]) for s in group if (r := range_of(s))):
-            if not (got := carrier(sc, sid)):
+    laid, played = [], arranged(data, sc, shots)
+    for group in (played, left_over(data, sc, shots, list(older))):
+        for (a, b), sid, row in sorted(((r, s["id"], s) for s in group if (r := range_of(s))), key=lambda x: x[:2]):
+            if not (got := carrier(data, sc, row)):
                 continue
             starts = (filmed(got[1]) or to_film(sc, got[0], [*shots, *older])).starts(sc)
-            tr = trim_of(sc, got[1], sid)
-            begins = tr["in_s"] if tr else starts.get(short_id(sc, sid))
-            if begins is None:
+            tr = cuts.trim(row["piece"]) if row.get("piece") and got[1] and row["piece"]["take"] == cuts.ref(*got) else {}
+            begins_ = tr["in_s"] if tr else starts.get(short_id(sc, sid))
+            if begins_ is None:
                 continue
             free = [(a, b)]
             for x in laid:
                 free = [(s, e) for lo, hi in free for s, e in ((lo, min(hi, x["start_s"])), (max(lo, x["end_s"]), hi))
                         if e - s > 1e-6]
-            laid += [{"job": got[0], "take": got[1], "start_s": s, "end_s": e, "in_s": begins + s - a, "shots": [sid],
+            laid += [{"job": got[0], "take": got[1], "start_s": s, "end_s": e, "in_s": begins_ + s - a, "shots": [sid],
                       "lead_s": tr.get("lead_s") or 0 if s == a else 0, "tail_s": tr.get("tail_s") or 0 if e == b else 0} for s, e in free]
     out = []
     for x in sorted(laid, key=lambda x: x["start_s"]):
@@ -511,20 +628,20 @@ def heard(pieces: list[dict], length: float) -> list[dict]:
 
 
 # --------------------------------------------------------------------------- standing
-def replacing(sc: dict, jb: dict) -> list[str]:
+def replacing(data: dict, sc: dict, jb: dict) -> list[str]:
     """The shots (short ids) an open replacement would take over: it is newer than the job that carries them, and no take
     of it is picked yet."""
-    if picked_take(jb) or jb.get("rehearses"):
+    if picked_take(data, sc, jb) or jb.get("rehearses"):
         return []
     older = {x["id"] for x in sc["jobs"][:next(i for i, x in enumerate(sc["jobs"]) if x is jb)]}
-    return [short_id(sc, s) for s in jb.get("shots") or [] if (on := on_the_cut(sc, s)) and on[0]["id"] in older]
+    return [short_id(sc, s) for s in jb.get("shots") or [] if (on := on_the_cut(data, sc, s)) and on[0]["id"] in older]
 
 
-def stands_on(sc: dict) -> list[dict]:
+def stands_on(data: dict, sc: dict) -> list[dict]:
     """The jobs the scene stands on, in their order: the one that carries each shot (shot_job). The others are history
     or tries. A scene whose jobs name no shot stands on those cut from the blockout in use, else on them all."""
     ids = dict.fromkeys([sh["id"] for sh in sc["shots"]] + [s for jb in sc["jobs"] for s in jb.get("shots") or []])
-    live = {jb["id"] for s in ids if (jb := shot_job(sc, s))}
+    live = {jb["id"] for s in ids if (jb := shot_job(data, sc, s))}
     arts = sc.get("artifacts")
     bo = base.current(arts.get("blockout")) if isinstance(arts, dict) else None
     unnamed = [jb for jb in sc["jobs"] if not jb.get("shots")]
@@ -532,9 +649,9 @@ def stands_on(sc: dict) -> list[dict]:
     return [jb for jb in sc["jobs"] if jb["id"] in live] or cut or unnamed
 
 
-def standing(sc: dict) -> list[dict]:
+def standing(data: dict, sc: dict) -> list[dict]:
     """What is out of date is asked of these, none of them history: the jobs the scene stands on, the open replacements,
     those that name no shot, and the rehearsals of one the scene stands on."""
-    live = {jb["id"] for jb in stands_on(sc)}
-    live |= {jb["id"] for jb in sc["jobs"] if not jb.get("shots") or replacing(sc, jb)}
+    live = {jb["id"] for jb in stands_on(data, sc)}
+    live |= {jb["id"] for jb in sc["jobs"] if not jb.get("shots") or replacing(data, sc, jb)}
     return [jb for jb in sc["jobs"] if jb["id"] in live or jb.get("rehearses") in live]

@@ -129,7 +129,7 @@ no film"; one naming a film the world does not hold, or a film without a title o
 makes the ledger corrupt, exit 2); per cast member, place and library entry the optional `state` (absent reads as `draft`) and
 `state_log: [{"state", "by": "claude|director", "date", "evidence", "note"}]`; a library entry may be `"wanted": true`
 with no `path`, `sha1` or `bytes` (cleared by `fp ref fill`), and a library picture may hold `made_with` (written by `still_run.py`, or by `fp ref fill` on a picture `fp ref prepare` laid out: then `by: "hand"`, `route`, `prompt`, `references` and `prepared`, the date, and no recipe; by `picture_send.py`: `by: "sent"`, `route`, `model`, `prompt` as sent and `plain` as written, `references`, `size`, `width`, `height`, `usd`, `request_id`, and its cost is an entry of `costs` with the same `request_id` and `picture`, or `plan: true` with no `size`, `usd` and `request_id` when it was made on a plan; by the run on this PC: `route`, the whole `recipe` as sent with its prompt and seed, `prompt` as written, `look: {id, title, source, of}`, `references`, `graph`: whether the file carries its ComfyUI graph), `sent_as: {size, aspect}` (what the director chose for a model it is sent to), `prompt_fields` (a Krea 2 prompt as its nine fields, `krea_prompt.FIELDS`, the empty ones left out; they count only while they join to `prompt`, and go when the prompt is set as one text), `fills` (`cast:NAME` or `location:NAME`: what fills the entry also becomes that sheet or plate, when it has none), `candidates: [{"id": "c01", "path", "sha1", "bytes", "date", "made_with", "label", "removed"}]` (pictures made to choose from, in `refs/candidates/`; the one in use is the one whose `path` the entry has; `candidates_seq`, never reused; `made_with.start: {of, path, denoise, steps}` when one started from another), `parent: {of, path, change, sheet_of}` (the library picture a new look starts from, and the cast member whose sheet it was; `made_with.edit: {of, path}` when this PC made it) and `like` (`of`: the picture it was asked for after, with a copy of its `recipe` and `look` when recorded); the world's `looks: [{"id": "LK001", "title", "recipe", "source", "by", "date"}]` (`looks_seq`, never reused; `recipe` is `comfyui_recipe/v1` with an empty positive prompt and no seed, a LoRA row may hold `trigger`, the words that go first in the prompt; absent reads as none) and `look`, the id of the one chosen for the world, a film or a wanted entry (first of entry, `like`, film, world; absent: the Krea guide's settings); a cast member's `sheet` and a place's `plate` are optional: with none the picture is wanted, and a place then has its `about`; `sheet_sha1` and `plate_sha1` beside them are the contents when the picture was set, which a review on arrival holds the file to; a cast member, place or library entry from a real game or world has `"real": "<its name>"` and `"real_refs": ["r004"]` (library pictures of it); per take the optional `symptoms: ["identity", ...]`
-(`fp.SYMPTOMS` keys), held only while the take is rejected (a later verdict replaces or clears them). A film's `target_length_s` null means the format's. `finish` is the director's word on the film's cut (`gates` keeps the
+(`fp.SYMPTOMS` keys), held only while the take is rejected (a later verdict replaces or clears them). A film's `target_length_s` null means the format's. A cut's `finished` is the director's word on it (`gates` keeps the
 world's, e.g. `method_proof`). Ids `fNN` and `KNNN` are never reused (`films_seq`, `locks_seq`). `removed_films` (absent until a film is removed): `[{id, title, date, ids, jobs: [{id, takes: [{n, usd, path, request_id}]}]}]`, the ids it held and what its takes cost; Undo takes its row out. `removed` (absent until something is) is the same list for a scene, shot, job or take, each row also with its `kind` and `film`; what its takes cost counts in that film's spend. A job's `takes_seq`: the highest take number it had when one was removed. A beats version may hold `came`, the numbers of the beats put into the list, as `out` holds those taken out. `fp init` writes one
 film `f01` titled as the project, target null.
 
@@ -154,21 +154,33 @@ A `story`, `script` or `song` version may hold `edited` (when its file was last 
 (`fp art ... remove`) drops their entries and keeps their numbers in `removed_max`, as above (`edited` and `edited_by` were added with no
 schema bump).
 
-A scene may also hold `audio` (optional, added 2026-12-20 with no schema bump): the sound laid under its cut, one
-entry per file, `{"id": "a01", "kind": "song|voice|sfx", "path", "label", "at_s", "in_s", "gain_db", "mute", "sha1",
-"bytes", "date"}`. `at_s` is where the file starts on the scene's clock, `in_s` the seconds skipped at its head.
-Written by `fp audio`, checked by `fp verify`, placed on the desk's timeline.
+Each film holds its `cuts`, the id of the one in use (`cut`) and `cuts_seq` (`core/cuts.py`; what plays of it and when is `core/cut.py`'s answer, read there, never here):
 
-A take may hold `trim`, by a shot's short id: `{"sh020": {"in_s", "out_s", "lead_s", "tail_s"}}`, where the shot's picture starts and ends in
-the take's file, and how long its own sound is heard before and after it (`core/cut.py`). A laid sound may hold `under`: the shot it was laid
-under, once that shot is gone from the cut, so that it finds its moment when the shot is back. A shot's `want`, `turn`, `reaction` and
+```
+"cut": "cut1", "cuts_seq": 1,
+"cuts": [{"id": "cut1", "name": "", "note": "", "date", "by", "finished": null or {"state": "passed", ...},
+          "pieces": [{"id": "pc1", "scene": "s01", "shot": "s01_sh010", "take": "j01/2" or null,
+                      "in_s", "out_s", "lead_s", "tail_s", "trims": {"j01/1": {...}}}],
+          "left_out": [{...a piece, "after": "pc1" or null}], "arranged": ["s01"], "pieces_seq": 3,
+          "sounds": [{"id": "s01/a01", "kind": "song|voice|sfx", "path", "label", "at_s", "in_s", "gain_db", "mute", "sha1", "bytes", "date",
+                      "piece": "pc1", "held": {"piece", "at_s"}}]}]
+```
+A piece is one shot and the take that plays for it, in the order they play; a shot and a take may be in several. `scene` is the stretch of the film it lies in.
+`in_s` and `out_s` (both or none: as planned) are where it starts and ends in the take's file, `lead_s` and `tail_s` how long its own sound is heard before and
+after it; `trims` is what it had with other takes. Every shot has a piece in every cut, or is in `left_out` with what it had and the piece it stood behind; every
+save sees to it. `left_out` also holds the pick of a run that names no shots (`shot` null). `arranged` names the scenes whose order is the director's; the others
+follow their plan. A sound with a `piece` starts `at_s` after that piece does and goes with it; without one `at_s` is on its scene's clock. `held`: the piece it
+lay under before that one was left out. `in_s` of a sound: the seconds skipped at its file's head. Written by `fp scene cut`, `fp cut`, `fp audio` and `fp take`, checked by `fp verify`.
+A scene in no film holds one cut of its own, `cut`. Before 2026-12-27 a scene held `cut_order`, `cut_off` and `audio`, a take `trim`, a film `finish`; `cuts.migrate` takes them in at every load.
+
+A shot's `want`, `turn`, `reaction` and
 `pause` are how it is played. A job may hold `rehearses`: the id of the job it rehearses; such a job never carries a shot
 (`core/rehearsals.py`). All added 2026-12-25 with no schema bump.
 
 A slot's `current` names the version in use: the newest as it is registered, or the one the director went back to.
 A text's or picture's `verdict` is a mark: `approved` means kept (several may be), anything else no mark. `rejected` and
-`superseded` come from older ledgers and are history; they refuse nothing. A take's `verdict` is `pending | approved |
-rejected`: that is picking. `retired` is history: set by `fp art ... retire vN --note`, the previous mark kept in
+`superseded` come from older ledgers and are history; they refuse nothing. A take's `verdict` is `pending | used |
+rejected`: `used` once a cut plays it or did; whether it plays now is what the pieces say. The commands and the pages say `approved` for a take the cut in use holds and `superseded` for one it held before. `retired` is history: set by `fp art ... retire vN --note`, the previous mark kept in
 `retired_from`, still verified; retiring the version in use hands `current` to the newest one left, or to none. `use` on a
 retired version brings it back. `notes[].t` is the time in seconds inside the artifact; the frame
 is `round(t x fps)`, derived, not stored.

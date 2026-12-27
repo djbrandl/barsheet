@@ -5,12 +5,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "film_production"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import fp  # noqa: E402
-from film_production.core import model, names  # noqa: E402
+from film_production.core import cuts, model, names  # noqa: E402
 
 
 def world():
     shot = lambda i, a, b, **k: {"id": f"s01_{i}", "range_s": [a, b], **k}
-    return {"films": [{"id": "f01", "title": "The Fitting"}], "library": [
+    data = {"films": [{"id": "f01", "title": "The Fitting"}], "library": [
         {"id": "r1", "cast": ["Ann"], "about": "x"}, {"id": "r2", "cast": ["Ann"], "about": "x"}, {"id": "r3", "locations": ["the hall"]}],
         "locks": [{"id": "K1", "kind": "look", "owner": "Ann"}],
         "scenes": [{"id": "s01", "film": "f01", "order": 1, "name": "Door", "lines": [{"id": "l01", "who": "Ann", "text": "Let's begin."}],
@@ -22,6 +22,8 @@ def world():
                         {"n": 2, "target": "happywan"}, {"n": 3, "name": "The one"}]},
                              {"id": "j2", "shots": ["s01_sh020", "s01_sh030"], "takes": []},
                              {"id": "j3", "shots": ["s01_sh030"], "takes": []}, {"id": "j4", "shots": [], "takes": []}]}]}
+    cuts.migrate(data)
+    return data
 
 
 def test_everything_has_its_place_and_a_name():

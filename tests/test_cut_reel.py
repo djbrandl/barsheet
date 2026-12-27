@@ -15,6 +15,7 @@ from test_film_desk import server
 from test_review_run import env, prompt_of, reports, run, touch  # noqa: F401  (env is a fixture)
 
 from film_production import cut_reel, fp, review_flags, review_run
+from film_production.core import cuts
 
 
 def film_of(p, change=lambda d: None):
@@ -73,10 +74,11 @@ def test_a_short_take_ends_where_it_ends_and_a_shot_is_its_newest_jobs(env):
     assert [(t["job"], t["at_s"], t["end_s"], t["src_s"]) for t in c["laid"][:2]] == [("j_a", 0, 4, 0), ("j_c", 4, 8, 0)]
     c = lay(L, film, lambda f: {"duration": 3.0, "sound": False})
     assert [(t["job"], t["at_s"], t["end_s"]) for t in c["laid"]] == [("j_a", 0, 3), ("j_c", 4, 7), ("j_b", 9, 11)] and c["left_out"] == []
-    for t in L.data["scenes"][0]["jobs"][0:1]:
-        t["shots"] = ["s01_02"]
-    c = lay(L, film)
-    assert [t["job"] for t in c["laid"]] == ["j_c", "j_b"] and c["left_out"] == ["s01: take 1 of j_a: a newer job carries its shots"]
+    def left_out(d):  # of the ledger that is there now
+        d["scenes"].pop(1)
+        d["scenes"][0]["cut_off"] = ["s01_01"]
+    c = lay(*film_of(env.p, left_out))
+    assert [t["job"] for t in c["laid"]] == ["j_c", "j_b"] and c["left_out"] == ["s01: take 1 of j_a: its shots are left out of the cut"]
 
 
 def test_the_review_shows_what_the_desks_edit_list_lays(env, tmp_path):
@@ -114,7 +116,7 @@ def test_what_is_no_part_of_the_cut_stays_out(env):
     c = lay(*film_of(env.p, odd))
     assert c["laid"] == [] and c["length_s"] == 4  # the take in use is the newest approved one: no older one stands in for it
     assert c["shots"][1]["plan"] is None and [(x["id"], x["src_s"], x["at_s"]) for x in c["sounds"]] == [("a01", 0, 1), ("a05", 2, 0)]
-    assert c["left_out"] == ["s01: take 1 of j_a: take 2 of the same job is newer and approved", "s01: take 2 of j_a has no file on this PC",
+    assert c["left_out"] == ["s01: take 2 of j_a has no file on this PC",
                              "s01: sound a02 is muted", "s01: sound a03 has no file on this PC",
                              "s01: sound a04 plays outside its scene", "s02: no shot of it has a time yet"]
 
@@ -195,7 +197,7 @@ def test_the_mark_follows_the_ledger_not_the_files_lengths(env):
     L, film = film_of(env.p)
     was = cut_reel.mark(cut_reel.layout(L, film))
     assert was == cut_reel.mark(lay(L, film)) == cut_reel.mark(lay(L, film, lambda f: {"duration": 3.0, "sound": False}))
-    L.data["scenes"][0]["audio"][0]["gain_db"] = 0
+    cuts.in_use(film)["sounds"][0]["gain_db"] = 0
     assert cut_reel.mark(cut_reel.layout(L, film)) != was
 
 
@@ -414,5 +416,5 @@ def test_a_trimmed_shots_sound_comes_in_under_the_shot_before_it(env, tmp_path):
         return float(r.stderr.split("max_volume: ")[1].split(" dB")[0])
     assert loud(0.2, 1.3) < -60 and loud(1.6, 1.9) > -30 and loud(2.2, 2.8) > -30
     was = cut_reel.mark(c)
-    L.data["scenes"][0]["jobs"][1]["takes"][0]["trim"]["02"]["lead_s"] = 0.25
+    cuts.in_use(film)["pieces"][1]["lead_s"] = 0.25
     assert cut_reel.mark(lay(L, film)) != was                                             # a saved film knows that the cut has changed

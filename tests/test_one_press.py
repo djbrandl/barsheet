@@ -12,8 +12,10 @@ from test_film_desk import log_add, ok, pdesk, put, refused  # noqa: E402,F401
 from test_forks import p, run  # noqa: E402,F401
 from test_targets import fp, load, png, save, touch  # noqa: E402
 
+from film_production.core import cuts  # noqa: E402
+
 # numbers that only count on, so that nothing is numbered twice
-COUNTS = ("removed_max", "audio_seq", "lines_seq", "films_seq", "scenes_seq", "library_seq", "flags_seq", "reports_seq")
+COUNTS = ("removed_max", "audio_seq", "lines_seq", "films_seq", "scenes_seq", "library_seq", "flags_seq", "reports_seq", "pieces_seq")
 
 
 def plain(x):
@@ -148,7 +150,7 @@ def test_a_film_stays_while_a_run_of_it_goes(full, capsys, mark, body):
 def test_the_desk_removes_a_film_and_undoes_it_on_one_press_each(pdesk):
     d = pdesk
     before = d.get("/api/projects/beta/spend")[1]
-    was = d.ledger("beta")
+    was = fp.Ledger(str(d.projects / "beta")).load().data
     out = ok(d, {"op": "film.remove", "fid": "f01"})
     after = d.get("/api/projects/beta/spend")[1]
     assert after["total"] == before["total"] and d.get("/api/projects/beta")[1]["films"] == []
@@ -163,16 +165,16 @@ def test_the_desk_removes_a_film_and_undoes_it_on_one_press_each(pdesk):
 def test_a_line_goes_with_its_sounds_in_one_change_and_comes_back(p):
     run(p, "audio", "s01", "add", str(touch(p / "audio/l01.wav", b"RIFF")), "--kind", "voice")
     led = load(p)
-    led["scenes"][0]["audio"][0]["made_from"] = {"line": "l01", "text_sha1": fp.text_sha1("Once.")}
+    cuts.in_use(led["films"][0])["sounds"][0]["made_from"] = {"line": "l01", "text_sha1": fp.text_sha1("Once.")}
     save(p, led)
     was, n = load(p), len(load(p)["log"])
     run(p, "line", "s01", "remove", "l01", code=1)  # neither way was said
     run(p, "line", "s01", "remove", "l01", "--with-audio")
     led = load(p)
-    assert led["scenes"][0]["lines"] == [] and led["scenes"][0]["audio"] == [] and (p / "audio/l01.wav").is_file()
+    assert led["scenes"][0]["lines"] == [] and cuts.in_use(led["films"][0])["sounds"] == [] and (p / "audio/l01.wav").is_file()
     assert len(led["log"]) == n + 1
     run(p, "revert", last(p))
-    assert plain(load(p)["scenes"]) == plain(was["scenes"])
+    assert plain(load(p)["scenes"]) == plain(was["scenes"]) and plain(load(p)["films"]) == plain(was["films"])
 
 
 # --------------------------------------------------------------------------- the library entry of a sheet or plate
