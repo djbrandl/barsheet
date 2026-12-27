@@ -6570,7 +6570,8 @@ def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
             at = at if at >= 0 else len(words)
             for x in pictures.faces(L.data, name) if kind == "cast" else ():
                 put(f"{name}'s face", x.get("path"), at)
-            put(f"{name}'s {what}", one.get(what), at)
+            if pictures.fills(entry) != ("cast" if kind == "cast" else "location", name):  # a new sheet is made from the words, not from the old one
+                put(f"{name}'s {what}", one.get(what), at)
             for rid in real_designs.refs(one):
                 put(f"source picture {rid}", (lib.get(rid) or {}).get("path"), at)
     for rid in real_designs.refs(entry):
@@ -6944,8 +6945,9 @@ def cmd_ref(a):
             raise refusal(f"Library {entry['id']} is an example picture of the style {', '.join(shown)}. Take it off there first.",
                           f"fp style {L.cli} set {shown[0]} --refs \"\"")
         check_real_kept(L.data, "library", entry["id"], entry, None)
+        also = pictures.let_go(sys.modules[__name__], L, entry)
         L.data["library"] = [x for x in lib if x is not entry]
-        L.save(f"library {entry['id']} removed: {entry.get('path') or 'wanted'} (the file stays)")
+        L.save(f"library {entry['id']} removed: {entry.get('path') or 'wanted'} (the file stays){also}")
         print(f"library {entry['id']} removed (the file stays): {entry.get('path') or 'wanted'}")
         return 0
     changed = ref_fields(L, a, entry)
@@ -9125,12 +9127,13 @@ def build_parser() -> Parser:
 
     s = sub("picture", lambda a: pictures.command(sys.modules[__name__], a))
     s.add_argument("op", choices=pictures.OPS)
-    s.add_argument("target", help="want: cast:NAME | location:NAME; make: the wanted entry rNNN; new: cast:NAME | library:rNNN; "
+    s.add_argument("target", help="want, add: cast:NAME | location:NAME; make: the wanted entry rNNN; new: cast:NAME | library:rNNN; "
                                   "keep, remove, restore: the library entry rNNN")
     s.add_argument("value", nargs="?", help="keep, remove, restore: the picture made to choose from, cNN")
+    s.add_argument("--about", help="add: what the picture shows of them; without it their sheet or plate")
     s.add_argument("--change", help="new: what is different in the new picture")
     s.add_argument("--seen", help="new: the picture it starts from, as it was shown; refused when it is another one now")
-    s.add_argument("--route", help="want, make, new: how it is made: " + " | ".join(LIB_ROUTES))
+    s.add_argument("--route", help="want, add, make, new: how it is made: " + " | ".join(LIB_ROUTES))
 
     s = sub("learn", cmd_learn)
     s.add_argument("op", choices=["add", "set", "list"])

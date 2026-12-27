@@ -204,11 +204,11 @@ def test_a_picture_made_by_hand_can_be_made_on_the_plan(env):
     hand = next(r for r in stills.STILLS if HAND(r))
     assert fp_run(env.p, "ref", "set", "r001", "--route", hand) == 0
     L = fp.Ledger(str(env.p)).load()
-    x = fp.pictures.make_view(fp, L, "cast", "Ada", L.data["bible"]["cast"]["Ada"])
-    assert x["by_hand"] and x["on_plan"]["route"] == ROUTE and x["on_plan"]["blocked"] == []
+    x = fp.pictures.on_plan(fp, L, L.data["library"][0])
+    assert x["route"] == ROUTE and x["blocked"] == []
     assert fp_run(env.p, "picture", "make", "r001", "--route", ROUTE) == 0
     L = fp.Ledger(str(env.p)).load()
-    q = env.desk().still_prepare("alpha", "r001", x["on_plan"]["mark"])
+    q = env.desk().still_prepare("alpha", "r001", x["mark"])
     assert q["one_press"] and not q["changed"]
 
 

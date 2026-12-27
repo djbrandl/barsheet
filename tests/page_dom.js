@@ -33,7 +33,7 @@ class Text extends Node {
 class Element extends Node {
   constructor(tag) {
     super();
-    Object.assign(this, { tagName: tag.toUpperCase(), attrs: {}, dataset: {}, style: {}, className: "", title: "", scrollTop: 0, disabled: false, hidden: false, open: false, value: "", id: "" });
+    Object.assign(this, { nodeType: 1, tagName: tag.toUpperCase(), attrs: {}, dataset: {}, style: {}, className: "", title: "", scrollTop: 0, disabled: false, hidden: false, open: false, value: "", id: "" });
     const names = () => this.className.split(/\s+/).filter(Boolean);
     this.classList = {
       contains: (c) => names().includes(c),

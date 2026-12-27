@@ -383,7 +383,7 @@ class Things:
         heard = {ln.get("clip") for sc in self.data["scenes"] for ln in sc.get("lines") or []}
         sent |= heard | {(e.get("cut_from") or {}).get("ref") for e in self.data.get("library") or [] if e["id"] in heard}  # what lines are cut from
         for e in self.data.get("library") or []:
-            put(f"library:{e['id']}", "not_made" if e.get("wanted") else "missing" if not self.fp.picture_there(self.L, e.get("path")) else
+            put(f"library:{e['id']}", ("to_choose" if any(not c.get("removed") for c in self.fp.pictures.listed(e)) else "not_made") if e.get("wanted") else "missing" if not self.fp.picture_there(self.L, e.get("path")) else
                 "in_use" if e["id"] in sent or e.get("path") in faces else "not_in_use")
         for k in self.data.get("locks") or []:
             put(f"lock:{k['id']}", "in_use" if any(self.fp.lock_goes(self.data, k, jb) for sc in self.data["scenes"] for jb in sc["jobs"]) else "not_in_use")

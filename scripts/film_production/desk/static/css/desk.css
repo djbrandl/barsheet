@@ -121,6 +121,25 @@ select.f { padding-right: 28px; cursor: pointer; background-image: linear-gradie
 
 .pic-big { display: block; width: 100%; max-height: 56vh; object-fit: contain; background: #000; border-radius: var(--radius); cursor: zoom-in; }
 .pic-none { aspect-ratio: 16 / 9; max-height: 46vh; width: 100%; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 16px; background: var(--bg); border: 1px dashed var(--line); border-radius: var(--radius); color: var(--muted); text-align: center; }
+.pic-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 20px 16px; align-items: start; }
+.pic-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; }
+.pic-card.used { grid-column: 1 / -1; }
+.pic-open { display: block; width: 100%; padding: 0; border: 0; border-radius: var(--radius); background: none; color: inherit; cursor: pointer; }
+.pic-card img, .pic-blank { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; border-radius: var(--radius); background: #000; }
+.pic-card.used img { aspect-ratio: auto; max-height: 50vh; }
+.pic-blank { display: grid; place-content: center; border: 1px dashed var(--line); background: none; }
+.pic-blank .mk, .pic-blank .mk .ico { width: 28px; height: 28px; stroke-width: 1.5; }
+.pic-card figcaption { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.pic-card p { margin: 0; }
+.pic-add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; aspect-ratio: 4 / 3; padding: 12px; border: 1px dashed var(--line); border-radius: var(--radius); background: none; color: var(--text); font: inherit; cursor: pointer; }
+.pic-add:hover { border-color: var(--grey); background: var(--hover); }
+.pic-add:only-child { grid-column: 1 / -1; aspect-ratio: 16 / 9; }
+.made-withs { display: grid; gap: 2px; margin: 0 0 8px; padding: 0; border: 0; }
+.made-withs legend { padding: 0; margin-bottom: 6px; }
+.made-with { display: flex; align-items: flex-start; gap: 10px; padding: 8px; border-radius: var(--radius); cursor: pointer; }
+.made-with:hover { background: var(--hover); }
+.made-with input { margin-top: 4px; }
+.made-with span { display: flex; flex-direction: column; }
 .pic-say { margin-top: 8px; font-size: 13px; color: var(--muted); }
 .prompt-box { width: 100%; min-height: 220px; padding: 14px 16px; background: var(--bg); border: 1px solid transparent; border-radius: var(--radius); font-size: 16px; line-height: 26px; resize: vertical; }
 .prompt-box:focus { border-color: var(--text); outline: 0; }

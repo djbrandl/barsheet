@@ -135,6 +135,8 @@ fp ref <p> set <rNNN> [add's flags; "" clears] | state <rNNN> draft|tested|locke
 fp ref <p> another <rNNN> | same-look <rNNN> --about T [want's flags]   # a wanted picture like one that is there: its words
     #   and look, or its look alone; `python scripts/film_production/still_run.py <p> <rNNN>` shows what making it here would send, `picture_send.py` the same for a model it is sent to, with its price or on the Google plan
 fp picture <p> want cast:NAME | location:NAME [--route R]   # the wanted entry for a missing sheet or plate, its prompt from the world's words; filling it sets the sheet or plate
+fp picture <p> add cast:NAME | location:NAME [--about T] [--route R]   # one more picture of them, also when one is in use: --about says what it shows (none: the whole
+    #   figure or the wide place). The first is the one in use when made; a later one joins their pictures, and the one in use goes along as its reference
 fp picture <p> make <rNNN> [--route R]   # gives a wanted picture the route (krea2) and the prompt it lacks; makes nothing by itself. krea2 sends words only, so it is refused for a real design (also in fp ref want and set)
 fp picture <p> keep|remove|restore <rNNN> <cNN>   # the director's choice between pictures made for an entry; keep fills it, or takes the place of its picture; no file goes
     # `still_run.py <p> <rNNN> --n 4 [--like cNN]` shows what making several, or more like one, would send

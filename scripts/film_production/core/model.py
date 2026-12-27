@@ -323,6 +323,14 @@ class Character(Thing):
     def save(self) -> str:
         return f'fp {self.WHAT} {self.L.cli} set "{self.id}" --about "..."'
 
+    def pictures(self) -> dict:
+        """Its pictures, each a library entry of its own: {pictures: their ids, the one in use first; in_use: that one's id; wanted: the
+        one still to be made that becomes the one in use}."""
+        its, used = self.fp.pictures.of(self.fp, self.L, self.WHAT, self.id)
+        there = self.fp.picture_there(self.L, self.row.get(self.fp.pictures.BOOKS[self.WHAT][1]))
+        return {"pictures": [x["id"] for x in its], "in_use": used and used["id"],
+                "wanted": None if there else (self.fp.pictures.wanted_for(self.world.data, self.WHAT, self.id) or {}).get("id")}
+
 
 class Place(Character):
     BOOK, WHAT = "locations", "location"

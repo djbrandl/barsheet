@@ -1785,10 +1785,10 @@ FIELD_OPS = {
     "ref.samelook": Op(("ref", P, "same-look", "{id}"),
                        (JOB_ID, _text("about", "--about", required=True),
                         *(a for a in REF_FIELDS if a.key not in ("about", "route"))), _added_ref),
-    # making pictures (pictures.py): the entry for a missing sheet or plate, one's prompt from its own words, a choice
-    **{f"{kind}.want": Op(("picture", P, "want", "{of}"),
-                          (Arg("name", "name", required=True), Arg("route", "choice", "--route", choices=fp.LIB_ROUTES)),
-                          lambda v, b, a, kind=kind: f"{kind}:{v['name']}",
+    # making pictures (pictures.py): one more of a character or place, one's prompt from its own words, a choice
+    **{f"{kind}.picture": Op(("picture", P, "add", "{of}"),
+                          (Arg("name", "name", required=True), _text("about", "--about"), Arg("route", "choice", "--route", choices=fp.LIB_ROUTES)),
+                          _added_ref,
                           pick=lambda v, L, kind=kind: {"of": f"{kind}:{v['name']}"}) for kind in fp.pictures.BOOKS},
     "cast.newlook": Op(("picture", P, "new", "{of}"), (Arg("name", "name", required=True), *NEW_LOOK), _added_ref,
                        pick=lambda v, L: {"of": f"cast:{v['name']}"}),
@@ -4552,15 +4552,15 @@ class App:
             return {"id": i, "was": was, "mentions": fp.naming.mentions(fp, L, kind, n) if was else []}
 
         world = fp.model.World(fp, L)
+        pictures = lambda kind, n: x.pictures() if (x := world.named(kind, n)) else {"pictures": [], "in_use": None, "wanted": None}
         makers = lambda kind, n: x.makers() if (x := world.named(kind, n)) else {}
         cast = [{"name": who, **called("cast", who), "made": makers(fp.model.Character, who), "about": (e or {}).get("about") or "", "height": (e or {}).get("height"),
                  "colour": (e or {}).get("colour"), "sheet": self.file_obj(name, base, (e or {}).get("sheet")),
-                 **fp.real_designs.view(e), **state(e), "locks": owned(who, ("behaviour", "voice", "other")),
-                 "make": fp.pictures.make_view(fp, L, "cast", who, e or {})}
+                 **fp.real_designs.view(e), **state(e), "locks": owned(who, ("behaviour", "voice", "other")), **pictures(fp.model.Character, who)}
                 for who, e in (bible.get("cast") or {}).items()]
         places = [{"name": where, **called("location", where), "made": makers(fp.model.Place, where), "about": (e or {}).get("about") or "",
                    "plate": self.file_obj(name, base, (e or {}).get("plate")), **fp.real_designs.view(e), **state(e),
-                   "locks": owned(where, ("light", "other")), "make": fp.pictures.make_view(fp, L, "location", where, e or {})}
+                   "locks": owned(where, ("light", "other")), **pictures(fp.model.Place, where)}
                   for where, e in (bible.get("locations") or {}).items()]
         voices = [{"name": who, **dict(zip(("id", "was"), ids.get(("c", who), (None, [])))), "voice_id": (e or {}).get("voice_id"), "voice_name": (e or {}).get("voice_name"),
                    "voice": self.file_obj(name, base, (e or {}).get("voice")), "state": fp.state_of(e or {}),

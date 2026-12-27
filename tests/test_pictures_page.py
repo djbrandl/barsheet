@@ -9,6 +9,7 @@ import subprocess
 import pytest
 
 from test_find import NODE, REPO
+from film_production import fp  # noqa: E402
 from film_production.core import stills  # noqa: E402
 from test_film_desk import ok, pdesk, touch  # noqa: F401  (pdesk is a fixture)
 
@@ -502,7 +503,9 @@ def test_a_sheet_the_library_lacks_says_a_run_cannot_send_it_until_it_is_added(p
     d = pdesk
     touch(d.projects / "beta/refs/ana.png", b"\x89PNG\r\n\x1a\nana")
     ok(d, {"op": "cast.set", "name": "Ana", "sheet": "refs/ana.png"})
-    ok(d, {"op": "ref.remove", "id": "r001"})  # a sheet set before a save gave it its entry has none
+    led = d.ledger("beta")  # a sheet set before a save gave it its entry has none
+    led["library"] = []
+    (d.projects / "beta" / fp.LEDGER).write_text(json.dumps(led), encoding="utf-8")
     sheet = d.get("/api/projects/beta/assets")[1]["cast"][0]
     before = answers(d)
     ok(d, {"op": "ref.add", "file": sheet["sheet"]["path"], "tags": ["character"], "cast": [sheet["name"]]})
@@ -514,7 +517,74 @@ def test_a_sheet_the_library_lacks_says_a_run_cannot_send_it_until_it_is_added(p
       out({ first, then: text(el) });
     """, {**before, "after": answers(d)})
     assert "a run cannot send it yet" in got["first"] and "Add to library" in got["first"]
-    assert "a run cannot send it" not in got["then"] and "In use. No run sends it yet." in got["then"]
+    assert "a run cannot send it" not in got["then"] and "No run sends it yet." in got["then"]
+
+
+def test_a_character_has_its_pictures_side_by_side_with_the_same_presses_on_each(pdesk, page):  # noqa: F811
+    d = pdesk
+    for name in ("ana", "side"):
+        touch(d.projects / f"beta/refs/{name}.png", b"\x89PNG\r\n\x1a\n" + name.encode())
+    ok(d, {"op": "cast.set", "name": "Ana", "about": "a tall woman", "sheet": "refs/ana.png"})
+    ok(d, {"op": "ref.add", "file": "refs/side.png", "cast": ["Ana"], "name": "From the side"})
+    ok(d, {"op": "cast.picture", "name": "Ana", "about": "Her face, from the front", "route": "nano-banana-3-plan"})
+    ok(d, {"op": "ref.want", "kind": "image", "about": "the mill at night", "route": "krea2"})  # nobody's: not on her page
+    got = page(PAGE + """
+      await page.mount(el, ctx('cast:Ana'));
+      const cards = el.querySelectorAll('.pic-card').map((x) => ({ item: x.dataset.item, used: x.classList.contains('used'), name: text(x.querySelector('figcaption')),
+        mark: (x.querySelector('figcaption .mk') || { getAttribute: () => null }).getAttribute('aria-label'),
+        presses: x.all.filter((y) => y.tagName === 'BUTTON' && !y.classList.contains('pic-open')).map(text) }));
+      out({ head: el.all.filter((x) => x.tagName === 'H2').map(text).includes('Pictures') ? 'Pictures' : '', cards, tile: text(el.querySelector('.pic-add')), bar: presses(),
+        rows: el.querySelectorAll('.as-row').filter((x) => x.getAttribute('aria-current') === 'true').map(text) });
+    """, answers(d))
+    assert got["head"] == "Pictures" and got["tile"].startswith("Add picture") and got["bar"][:2] == ["Use my own picture", "Add picture"]
+    assert [(c["item"], c["used"], c["mark"]) for c in got["cards"]] == [("library:r001", True, "In use"), ("library:r002", False, None), ("library:r003", False, "not made yet")]
+    assert [c["name"] for c in got["cards"]][1:] == ["From the side", "Her face, from the front"]
+    assert got["cards"][1]["presses"][0] == "Use this" and "Make a new version" in got["cards"][1]["presses"] and got["cards"][1]["presses"][-1] == "Remove this picture"
+    assert got["cards"][2]["presses"][0] == "Make it with Nano Banana 3" or got["cards"][2]["presses"][0].startswith("Make it")
+    assert all(c["presses"][-1] == "Remove this picture" for c in got["cards"]) and got["rows"] == ["Ana3"]  # her row counts them
+
+
+def test_add_picture_asks_what_it_shows_and_what_makes_it(pdesk, page):  # noqa: F811
+    d = pdesk
+    touch(d.projects / "beta/refs/ana.png", b"\x89PNG\r\n\x1a\nana")
+    ok(d, {"op": "cast.set", "name": "Ana", "about": "a tall woman", "sheet": "refs/ana.png"})
+    got = page(PAGE + """
+      for (const id of ['overlays', 'toasts']) document.body.appendChild(Object.assign(document.createElement('div'), { id }));
+      const sent = [], asked = [];
+      serve([['/set', (b) => { sent.push(b); return { ok: true, lines: [], change: { item: 'library:r002', n: 9, fields: [] }, affected: [] }; }],
+        ['/still/prepare', (b) => { asked.push(b.id); return { quote: 'q', entry: b.id, prompt: 'p', one_press: false, changed: false, blocked: [], notices: [], look: {}, settings: {} }; }],
+        ['/run', { still: { run: null, busy: null } }], ['/assets', () => DATA.assets], ['/refs', () => DATA.refs], ['/model', () => DATA.model]]);
+      await page.mount(el, ctx('cast:Ana'));
+      el.querySelector('.pic-add').fire('click');
+      await settle();
+      const box = document.body.querySelector('.modal');
+      const areas = box.querySelectorAll('textarea');
+      const makers = box.querySelectorAll('.made-with').map(text);
+      const said = () => text(box.querySelector('[role=status]'));
+      const first = said();
+      areas[1].value = 'Her face, from the front'; areas[1].fire('input');
+      const krea = said();
+      const plan = box.querySelectorAll('.made-with input').find((x) => x.value === 'nano-banana-3-plan');
+      plan.checked = true; plan.fire('change');
+      const google = said();
+      const buttons = () => box.querySelectorAll('.modal-foot .btn').filter((x) => !x.hidden).map(text);
+      const offered = buttons();
+      const hand = box.querySelectorAll('.made-with input').find((x) => x.value === 'nano-banana-3');
+      hand.checked = true; hand.fire('change');
+      const byHand = buttons();
+      plan.checked = true; plan.fire('change');
+      areas[0].value = 'a tall woman in a red coat';
+      find(box, 'Make it').click();
+      await settle(80);
+      out({ title: text(box.querySelector('.modal-head')), look: areas[0].defaultValue || 'a tall woman', makers, first, krea, google, offered, byHand, sent, asked });
+    """, answers(d))
+    assert got["title"].startswith("Add a picture of Ana") and len(got["makers"]) == len(stills.rows())
+    assert [m for m in got["makers"] if "No charge" in m][:2] == [f"{x['label']}{x['means']}" for x in stills.rows() if x["how"] in ("local", "plan")]
+    assert "not sent along" in got["first"] and "reads words only" in got["krea"] and "is sent along" in got["google"]
+    assert got["offered"] == ["Use my own picture", "Make 4 to choose from", "Make it"] and got["byHand"] == ["Use my own picture", "Make it by hand"]
+    assert got["sent"] == [{"op": "cast.set", "name": "Ana", "about": "a tall woman in a red coat"},
+                           {"op": "cast.picture", "name": "Ana", "route": "nano-banana-3-plan", "about": "Her face, from the front"}]
+    assert got["asked"] == ["r002"]  # the same press goes on to make it; what would be sent is shown first
 
 
 def test_words_typed_in_any_form_while_it_is_saved_stay_unsaved(pdesk, page):  # noqa: F811

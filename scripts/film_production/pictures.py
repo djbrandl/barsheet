@@ -19,6 +19,7 @@ from film_production.core import stills
 BOOKS = {"cast": ("cast", "sheet"), "location": ("locations", "plate")}  # kind: its book in the bible, its picture
 ROLES = {"cast": "character", "location": "location"}  # what its picture is for a job: the tag that "Add to library" gives it
 FOLDER = "refs/candidates"
+SHOT_TAG = "shot-"  # names.shot_mark: the tag of a picture made for one shot
 SET, FACE = "reference-set", "face"  # tags: a picture of the set planned for one member or place, and the face of the set
 MANY = 4  # how many are made to choose from
 MOST = 12  # at most, in one press
@@ -75,6 +76,17 @@ def parent(entry) -> dict | None:
 def wanted_for(data, kind: str, name: str) -> dict | None:
     """The wanted entry that already stands for a sheet or plate."""
     return next((x for x in data.get("library") or [] if x.get("wanted") and fills(x) == (kind, name)), None)
+
+
+def of(fp, L, kind: str, name: str) -> tuple[list[dict], dict | None]:
+    """(the pictures of a cast member or place, the one in use): the library's pictures that show them, the one in use first, then
+    those that are there, then those still to be made. One made for a shot is the shot's, and is not among them."""
+    book, key = BOOKS[kind]
+    path = ((L.data["bible"].get(book) or {}).get(name) or {}).get(key)
+    its = [x for x in fp.library_of(L.data) if x.get("kind") == "image" and name in fp.links(x, book)
+           and not any(str(t).startswith(SHOT_TAG) for t in x.get("tags") or [])]
+    used = next((x for x in fp.library_of(L.data) if path and x.get("path") == path and not x.get("wanted")), None)
+    return [*([used] if used else []), *(x for x in its if x is not used and not x.get("wanted")), *(x for x in its if x.get("wanted"))], used
 
 
 def has_set(fp, data, kind: str, name: str) -> bool:
@@ -331,19 +343,55 @@ def spent(L, cost: dict | None) -> str:
 
 
 # ----------------------------------------------------------------------------- the entry for a missing sheet or plate
-def entry_for(fp, data, kind: str, name: str, rid: str = "r000") -> dict:
-    """The wanted entry for a sheet or plate, its prompt written from the member's or place's own words. It is made the way the
-    world's pictures are; a real design by a model that takes its source pictures along."""
+def entry_for(fp, data, kind: str, name: str, rid: str = "r000", route: str | None = None, shows: str | None = None) -> dict:
+    """The wanted entry for a picture of a cast member or place, its prompt written from their own words: the sheet or plate,
+    or what `shows` says it shows of them. It is made by `route`, else the way the world's pictures are; a real design by a model
+    that takes its source pictures along."""
     book, key = BOOKS[kind]
     one = (data["bible"].get(book) or {}).get(name) or {}
-    route = (data.get("route") or {}).get("stills")
-    route = route if stills.of(route) else fp.looks.ROUTE
+    if not route:
+        route = (data.get("route") or {}).get("stills")
+        route = route if stills.of(route) else fp.looks.ROUTE
+        route = stills.with_pictures(route) if fp.real_designs.source(one) else route
     entry = {"id": rid, "kind": "image", "wanted": True, "tags": [ROLES[kind]], "about": f"{name}'s {key}",
              "cast": [], "locations": [], "scenes": [], "state": "draft", "date": fp.now(),
-             "route": stills.with_pictures(route) if fp.real_designs.source(one) else route, "fills": f"{kind}:{name}"}
+             "route": route, "fills": f"{kind}:{name}"}
     entry[book] = [name]
-    write(fp, data, entry)
+    if shows:
+        entry.update(about=shows, name=shows[:80])
+        del entry["fills"]  # its prompt opens with what it shows, not as a sheet or plate does
+        fields = words(fp, data, entry)
+        if kind == "cast":
+            fields = {**{k: v for k, v in fp.krea_prompt.OPENS[kind].items() if k != "camera"}, **fields}
+        say(fp, entry, fields)
+    else:
+        write(fp, data, entry)
     return entry
+
+
+def added(fp, L, kind: str, name: str, one: dict, rid: str, shows: str, route: str | None) -> dict:
+    """One more picture of a cast member or place. A sheet or plate, or the first picture they have, becomes the one in use
+    when none is by then."""
+    entry = entry_for(fp, L.data, kind, name, rid, route, shows)
+    entry.pop("fills", None)
+    if fp.state_of(one) != "locked" and (not shows or not fp.picture_there(L, one.get(BOOKS[kind][1])) and not wanted_for(L.data, kind, name)):
+        entry["fills"] = f"{kind}:{name}"
+    return entry
+
+
+def let_go(fp, L, entry) -> str:
+    """Before a picture leaves the library: whoever has it in use has none then. What to add to the change's line."""
+    out = ""
+    for kind, (book, key) in BOOKS.items():
+        for name, one in (L.data["bible"].get(book) or {}).items():
+            if entry.get("path") and isinstance(one, dict) and one.get(key) == entry["path"]:
+                fp.check_unlocked(kind, name, one, [key])
+                was = dict(one)
+                del one[key]
+                fp.mark_picture(L, one, key)
+                fp.check_real_kept(L.data, kind, name, was, one)
+                out += f"; {name} has no {key} now"
+    return out
 
 
 def words(fp, data, entry) -> dict:
@@ -358,10 +406,15 @@ def write(fp, data, entry) -> bool:
     fields = words(fp, data, entry)
     if not fields:
         return False
+    say(fp, entry, fields)
+    return True
+
+
+def say(fp, entry, fields: dict) -> None:
+    """Make these fields an entry's prompt."""
     entry["prompt"] = fp.krea_prompt.join(fields)
     if entry.get("route") == fp.looks.ROUTE:
         entry["prompt_fields"] = fields
-    return True
 
 
 def ready(fp, data, entry) -> dict:
@@ -580,27 +633,8 @@ def view(fp, L, entry, file_of) -> dict:
     return out
 
 
-def make_view(fp, L, kind: str, name: str, one: dict) -> dict | None:
-    """For a cast member or place without its picture: the entry that stands for it, or the prompt the press would write
-    (None: nothing is written about it yet) and whether it goes by hand. None when it has its picture."""
-    if fp.picture_there(L, one.get(BOOKS[kind][1])):
-        return None
-    at = wanted_for(L.data, kind, name)
-    if at:
-        hand = at.get("route") in fp.HAND_ROUTES
-        alone = None if stills.takes_pictures(at.get("route")) else words_alone(fp, L.data, at)
-        return {"entry": at["id"], "prompt": sent_words(fp, L, {**at, "route": fp.HAND_ROUTES[0]} if alone else at), "by_hand": hand or bool(alone),
-                "move": bool(alone), "how": stills.how(at.get("route")), "mark": page_mark(fp, L, at),  # move: its route is not that yet
-                "on_plan": on_plan(fp, L, at) if hand or alone else None}
-    if not said_of(fp, L.data, kind, name):
-        return {"entry": None, "prompt": None, "by_hand": bool(fp.real_designs.source(one))}
-    new = entry_for(fp, L.data, kind, name)
-    return {"entry": None, "prompt": new.get("prompt") and sent_words(fp, L, new), "by_hand": (hand := new["route"] in fp.HAND_ROUTES), "how": stills.how(new["route"]),
-            "mark": page_mark(fp, L, new), "on_plan": on_plan(fp, L, new) if hand else None}
-
-
 # ----------------------------------------------------------------------------- the command
-OPS = ("want", "make", "new", "keep", "remove", "restore")
+OPS = ("want", "add", "make", "new", "keep", "remove", "restore")
 DIRECTORS = ("keep", "remove", "restore")  # a choice between pictures is the director's
 
 
@@ -613,7 +647,7 @@ def check_route(fp, data, entry) -> None:
 
 
 def command(fp, a) -> int:
-    """fp picture <project> want cast:Ada|location:Hall | make rNNN | new cast:Ada|library:rNNN --change T --route R |
+    """fp picture <project> want cast:Ada|location:Hall | add cast:Ada|location:Hall [--about T] | make rNNN | new cast:Ada|library:rNNN --change T --route R |
     keep|remove|restore rNNN cNN."""
     L = fp.Ledger(a.project).load()
     lib = L.data.setdefault("library", [])
@@ -621,9 +655,11 @@ def command(fp, a) -> int:
         raise fp.UserError(f"unexpected argument '{a.value}'")
     if a.op != "new" and (a.change is not None or a.seen is not None):
         raise fp.refusal("A change is what a new version says.", f"fp picture {L.cli} new cast:NAME --change T --route R")
+    if a.op != "add" and a.about is not None:
+        raise fp.refusal("What a picture shows is said when it is added.", f"fp picture {L.cli} add cast:NAME --about T")
     if a.route is not None and a.route not in fp.LIB_ROUTES:
         raise fp.refusal(f"The route '{a.route}' is not one of: {', '.join(fp.LIB_ROUTES)}.")
-    if a.op == "want":
+    if a.op in ("want", "add"):
         kind, _, name = a.target.partition(":")
         if kind not in BOOKS or not name:
             raise fp.refusal("Name the cast member or place whose picture is wanted.", "cast:NAME or location:NAME")
@@ -631,24 +667,24 @@ def command(fp, a) -> int:
         one = (L.data["bible"].get(book) or {}).get(name)
         if one is None:
             raise fp.refusal(f"There is no {'cast member' if kind == 'cast' else 'place'} {name} in this world.")
-        if fp.picture_there(L, (one or {}).get(key)):
-            raise fp.refusal(f"The {key} of {name} is there already: {one[key]}.")
-        fp.check_unlocked(kind, name, one, [key])
-        at = wanted_for(L.data, kind, name)
-        if at:
-            print(f"library {at['id']} is wanted for it already: {fp.ref_cell(at)}")
-            return 0
+        if a.op == "want":
+            if fp.picture_there(L, (one or {}).get(key)):
+                raise fp.refusal(f"The {key} of {name} is there already: {one[key]}.", f"fp picture {L.cli} add {kind}:{name} [--about T]")
+            fp.check_unlocked(kind, name, one, [key])
+            at = wanted_for(L.data, kind, name)
+            if at:
+                print(f"library {at['id']} is wanted for it already: {fp.ref_cell(at)}")
+                return 0
         if not said_of(fp, L.data, kind, name):
             raise fp.refusal(f"Nothing is written about {name} yet. Say what a camera sees of "
                              f"{'them' if kind == 'cast' else 'it'}, then make the picture.")
         rid, n = fp.next_id(lib, "r", L.data, "library_seq")
-        entry = entry_for(fp, L.data, kind, name, rid)
-        if a.route:
-            entry["route"] = a.route
-            check_route(fp, L.data, entry)
+        shows = fp.free_text(a.about or "", "the description", fp.ABOUT_MAX)
+        entry = added(fp, L, kind, name, one or {}, rid, shows, a.route) if a.op == "add" else entry_for(fp, L.data, kind, name, rid, a.route)
+        check_route(fp, L.data, entry)
         lib.append(entry)
         L.data["library_seq"] = n
-        L.save(f"library {rid} wanted: {name}'s {key}, route {entry['route']}")
+        L.save(f"library {rid} wanted: " + (f"{name}, \"{shows}\"" if shows else f"{name}'s {key}") + f", route {entry['route']}")
         print(f"library {rid} wanted: {fp.ref_cell(entry)}")
         return 0
     if a.op == "new":

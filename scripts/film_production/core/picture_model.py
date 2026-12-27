@@ -15,6 +15,9 @@ from pathlib import Path
 from .paid_model import Way
 
 LOCAL, HAND, SENT, PLAN = "local", "hand", "sent", "plan"
+MEANS = {LOCAL: "A press makes it here. No charge.", PLAN: "A press sends the words and the reference pictures there and brings the picture back. No charge.",
+         HAND: "You make it yourself: the prompt is copied, and a folder opens with the pictures to attach.",
+         SENT: "A press shows the price first. Nothing is sent before you agree."}  # what each way is for the director
 
 
 def dollars(usd: float) -> str:
@@ -37,7 +40,8 @@ class PictureModel(ABC):
 
     def row(self) -> dict:
         """What the pages know of it."""
-        return {"route": self.route, "name": self.name, "label": self.label(), "how": self.how, "pictures": self.takes_pictures}
+        return {"route": self.route, "name": self.name, "label": self.label(), "how": self.how, "pictures": self.takes_pictures,
+                "where": self.where, "means": MEANS[self.how]}
 
 
 class AwayPicture(PictureModel):

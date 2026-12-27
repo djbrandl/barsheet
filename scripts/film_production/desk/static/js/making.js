@@ -1,12 +1,13 @@
-// barsheet desk: making the pictures a world still wants. The one press for a cast member or place without its picture,
+// barsheet desk: making the pictures a world still wants. One more picture of a character or a place,
 // the pictures made to choose from, and a new version of a picture that is there. What each press does is the server's
 // (scripts/film_production/pictures.py); assets.js and views/pictures.js show these blocks in their rows.
 
 import { inWords } from "./names.js";
-import { act } from "./icons.js";
-import { flag } from "./kinds.js";
+import { act, relabel } from "./icons.js";
+import { flag, fieldOf } from "./kinds.js";
+import { KINDS } from "./schema.js";
 import { api } from "./api.js";
-import { h, add, clear, button, moreMenu, toast, mediaThumb, openFile, errorText } from "./ui.js";
+import { h, add, clear, button, moreMenu, toast, mediaThumb, openFile, errorText, modal, field } from "./ui.js";
 import { runOp, fieldForm } from "./form.js";
 import { formDialog, makersOf, makerOf, firstMaker, worldMaker, routeWords } from "./forms.js";
 import { cents, openRun, reviewItem, leftWords } from "./runs.js";
@@ -88,42 +89,67 @@ function thenTo(ctx, to) {
 }
 
 /**
- * What makes the picture a cast member (kind cast) or place (location) has none of: {label, title, by_hand, press(more)},
- * for the bar. It makes the wanted entry with the prompt its own words give, and then the picture; a real design is made
- * on the plan or by hand, for its source pictures have to go along. `hand`: the by-hand press, beside one on the plan. Null when
- * nothing is written about it, or it is locked.
+ * One more picture of a character or a place (kind location): what they look like, what this picture shows, and what makes it, in one
+ * dialog; or a file from this PC. inUse: they have a picture. upload(): asks for the file.
  */
-export function makeMissing(ctx, kind, x, { model, out, href }) {
-  const m = x.make;
-  if (!m || !m.prompt || x.state === "locked") return null;
+export function openAddPicture(ctx, kind, x, { model, inUse, href, upload }) {
+  const known = makersOf(model).filter((m) => !x.real || m.pictures); // words alone would make up another design
+  const usual = worldMaker(model);
+  let maker = known.find((m) => usual && m.route === usual.route) || known[0];
+  const word = KINDS[kind].word.toLowerCase();
+  const look = h("textarea", { class: "textarea", rows: 4, attrs: { maxlength: "600" } }, x.about || "");
+  look.value = x.about || "";
+  look.disabled = x.state === "locked";
+  const shows = h("textarea", { class: "textarea", rows: 2, attrs: { maxlength: "600" }, placeholder: kind === "cast" ? "A close-up of the face, from the front" : "From the doorway, at night" });
+  const says = h("p", { class: "small muted", attrs: { role: "status" } });
+  const problem = h("div", { class: "fm-out" });
+  const rows = known.map((m) => {
+    const pick = h("input", { type: "radio", name: "made-with", value: m.route });
+    pick.checked = m === maker;
+    pick.addEventListener("change", () => { maker = m; sync(); });
+    return h("label", { class: "made-with" }, pick, h("span", {}, h("b", {}, m.label), h("span", { class: "small muted" }, m.means)));
+  });
+  let dialog = null;
+  const sync = () => {
+    const byHand = maker.how === "hand";
+    relabel(dialog.buttons[2], act(byHand ? "by_hand" : "start", byHand ? "Make it by hand" : "Make it"));
+    dialog.buttons[1].hidden = byHand;
+    says.textContent = !inUse ? "" : !shows.value.trim() ? "Made from the words above. The picture in use is not sent along."
+      : maker.pictures ? `The picture in use is sent along, so the ${word} stays the same.` : `${maker.name} reads words only, so the ${word} may look different.`;
+  };
   let busy = false;
-  const press = (more, byHand = false) => async () => {
+  const go = (more) => async (close) => {
     if (busy) return;
+    clear(problem);
+    const about = look.value.trim();
+    if (!about) { add(problem, h("div", { class: "hint red", attrs: { role: "alert" } }, "Say what it looks like first.")); look.focus(); return; }
     busy = true;
-    if (byHand) await copied(m.prompt); // while the press still counts for the browser
-    let id = m.entry;
-    if (!id) {
-      const res = await runOp(ctx.project, { op: `${kind}.want`, name: x.name }, { host: out, model });
-      id = res && madeOf(res.lines);
-      if (id) clear(out);
+    const said = { host: problem, model };
+    let id = null;
+    if (about === (x.about || "").trim() || await runOp(ctx.project, { op: `${kind}.set`, name: x.name, about }, said)) {
+      x = { ...x, about };
+      const res = await runOp(ctx.project, { op: `${kind}.picture`, name: x.name, route: maker.route, ...(shows.value.trim() ? { about: shows.value.trim() } : {}) }, said);
+      id = res && itemOf(res);
     }
-    const route = byHand ? (m.move ? routeOf(model, "hand") : null) : m.by_hand ? m.on_plan.route : null;
-    if (id && route && !(await runOp(ctx.project, { op: "picture.make", id, route }, { host: out, model }))) id = null;
     busy = false;
     if (!id) return;
-    if (byHand) await openByHand(ctx, id, m.prompt);
-    else start(ctx, id, `${x.name}'s picture`, m.by_hand ? m.on_plan.mark : m.mark, more.n ? { ...more, closed: thenTo(ctx, href("assets", `library:${id}`)) } : more);
-    ctx.refreshAll().catch(() => {});
+    close();
+    await ctx.refreshAll().catch(() => {});
+    const now = await api.model(ctx.project).catch(() => null);
+    const e = arr(now && now.library).find((y) => y.id === id) || {};
+    if (maker.how === "hand") return void openByHand(ctx, id, e.sent || "");
+    start(ctx, id, `${x.name}'s picture`, e.mark || "", more.n ? { ...more, closed: thenTo(ctx, href("assets", `library:${id}`)) } : more);
   };
-  const hand = { label: "Make it by hand", title: "Copies the prompt, and opens a folder with its reference pictures when there are any. Nothing is sent.", press: press({}, true) };
-  if (m.by_hand && !goes(m.on_plan)) return { by_hand: true, label: hand.label, title: hand.title, press: () => hand.press };
-  if (m.by_hand) return { by_hand: false, press, label: `Make it with ${m.on_plan.name}`, title: PLAN, hand };
-  return { by_hand: false, press, label: "Make its picture", title: SAYS[m.how] || ONE };
+  dialog = modal({ title: `Add a picture of ${x.name}`, wide: true, body: [
+    field(`What ${x.name} looks like`, look, x.state === "locked" ? "Locked." : fieldOf(kind, "about").help),
+    field("What this picture shows", shows, kind === "cast" ? "Leave it empty for the whole figure on a white ground." : "Leave it empty for a wide view with nobody in it."),
+    h("fieldset", { class: "made-withs" }, h("legend", {}, fieldOf("library", "route").label), rows), says, problem],
+  actions: [{ label: act("upload", "Use my own picture"), onClick: (close) => { close(); upload(); } },
+    { label: act("start", `Make ${MANY} to choose from`), onClick: go({ n: MANY }) },
+    { label: act("start", "Make it"), kind: "primary", onClick: go({}) }] });
+  shows.addEventListener("input", sync);
+  sync();
 }
-
-/** The words a missing sheet or plate would be made from, folded. */
-export const missingWords = (x) => (x.make && x.make.prompt
-  ? h("details", { class: "small" }, h("summary", {}, "The prompt it is made with"), h("div", { class: "as-madewords" }, x.make.prompt)) : null);
 
 /** Give a wanted entry the route or the prompt it lacks (picture.make); whether it is ready to be made. */
 async function ready(ctx, e, route, { out, model }) {
@@ -252,7 +278,7 @@ export function madeFor(ctx, e, { href, model }) {
   const name = e.fills ? e.fills.slice(e.fills.indexOf(":") + 1) : "";
   const p = e.parent;
   return [
-    e.wanted && name ? h("p", { class: "small muted" }, e.taken ? `${name} has a picture already, so this one goes to the library only.` : `It becomes ${name}'s picture.`) : null,
+    e.wanted && name ? h("p", { class: "small muted" }, e.taken ? `${name} has a picture in use. This one joins the others until you choose it.` : `It becomes ${name}'s picture in use.`) : null,
     p ? h("div", { class: "row as-parent" },
       p.file && p.file.exists ? mediaThumb(p.file, { onClick: () => openFile(p.file) }) : null,
       h("div", { class: "small" }, h("div", {}, h("span", { class: "muted" }, "A new version of "), h("a", { href: href("assets", p.of) }, p.sheet_of ? `${p.sheet_of}'s picture` : "another picture")), h("div", {}, p.change || ""), useAsSheet(ctx, e, { out, model }), out)) : null];
@@ -316,7 +342,7 @@ export function openNewLook(ctx, of, label, file, { href }) {
           { key: "route", label: "Made with", kind: "select", options: makersOf(data.model).map((m) => [m.route, m.label]), hint: "On your Google plan: the picture and the words go to Google. By hand: the prompt is copied and a folder opens with the picture. Paid: its price is shown before anything is sent." }],
         values: { change: "", route: (worldMaker(data.model) || {}).route },
         onSaved: async (res, sent) => {
-          added({ ...res, affected: [] }, { said: "The new version is listed under Not made yet." });
+          added({ ...res, affected: [] }, { said: "The new version stands with the other pictures." });
           const id = madeOf(res.lines) || itemOf(res);
           const to = href("assets", `library:${id}`);
           await ctx.refreshAll().catch(() => {});

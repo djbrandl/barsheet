@@ -379,6 +379,10 @@ export const STATES = {
   }
  },
  "library": {
+  "to_choose": {
+   "words": "waits for your choice",
+   "mark": "you"
+  },
   "not_made": {
    "words": "not made yet",
    "mark": "none"
@@ -478,7 +482,7 @@ export const LINKS = {
  },
  "cast": {
   "shot": "Seen in",
-  "job": "Sent by",
+  "job": "Filmed by",
   "take": "Made into",
   "style": "Drawn in",
   "world": "Belongs to"

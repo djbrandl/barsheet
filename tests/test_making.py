@@ -162,9 +162,7 @@ def test_a_real_design_goes_by_hand(env):
 
 
 def test_a_world_whose_stills_are_made_by_hand_asks_for_its_sheets_that_way(env):
-    assert not server.App(env.projects).assets("alpha")["cast"][0]["make"]["by_hand"]
     edit(env.p, lambda led: led["route"].update(stills="nano-banana-3"))
-    assert server.App(env.projects).assets("alpha")["cast"][0]["make"]["by_hand"]
     assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
     assert entry(env.p)["route"] == "nano-banana-3"
 
@@ -178,7 +176,7 @@ def test_a_real_design_is_never_made_from_words_alone(env, capsys):
         code, out = env.run("r001", *more, "--go")
         assert code == 3 and "It has no source picture yet" in out, out
     a = server.App(env.projects).assets("alpha")
-    assert "words only" in a["library"][0]["by_hand_only"] and a["cast"][0]["make"]["by_hand"] and a["cast"][0]["make"]["move"]
+    assert "words only" in a["library"][0]["by_hand_only"] and a["cast"][0]["wanted"] == "r001"
     assert fp_run(env.p, "picture", "make", "r001", "--route", "nano-banana-3") == 0
     for argv in (("picture", "make", "r001", "--route", "krea2"), ("ref", "set", "r001", "--route", "krea2"),
                  ("ref", "want", "--kind", "image", "--about", "Ada's sheet", "--cast", "Ada", "--route", "krea2")):
@@ -206,16 +204,74 @@ def test_a_wanted_picture_gets_its_route_and_its_words_on_the_press(env, capsys)
     assert "Nothing is written about r002 yet" in no(capsys, env.p, "picture", "make", "r002")
 
 
-def test_the_page_says_what_the_press_would_do(env):
-    assert fp_run(env.p, "cast", "add", "Bo") == 0
+def test_the_page_knows_which_picture_becomes_the_one_in_use(env):
     app = server.App(env.projects)
-    a = app.assets("alpha")
-    ada, bo = a["cast"]
-    assert ada["make"]["entry"] is None and "green wool coat" in ada["make"]["prompt"] and not ada["make"]["by_hand"]
-    assert bo["make"] == {"entry": None, "prompt": None, "by_hand": False}
-    assert ledger(env.p)["library"] == []  # reading makes nothing
+    assert (app.assets("alpha")["cast"][0]["wanted"], app.assets("alpha")["cast"][0]["pictures"]) == (None, []) and ledger(env.p)["library"] == []  # reading makes nothing
     assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
-    assert app.assets("alpha")["cast"][0]["make"]["entry"] == "r001"
+    assert app.assets("alpha")["cast"][0]["wanted"] == "r001"
+
+
+# --------------------------------------------------------------------------- the pictures of a character or a place
+def test_the_first_picture_added_is_the_one_in_use_and_a_later_one_joins_it(env):
+    assert fp_run(env.p, "picture", "add", "cast:Ada", "--route", "nano-banana-3-plan") == 0
+    first = entry(env.p)
+    assert (first["fills"], first["cast"], first["route"]) == ("cast:Ada", ["Ada"], "nano-banana-3-plan")
+    assert first["prompt"].startswith("A full-body shot at eye level") and "green wool coat" in first["prompt"]
+    f = png(env.p / "refs" / "ada.png")
+    assert fp_run(env.p, "ref", "fill", "r001", str(f)) == 0
+    assert ledger(env.p)["bible"]["cast"]["Ada"]["sheet"] == "refs/ada.png"
+    assert fp_run(env.p, "picture", "add", "cast:Ada", "--about", "A close-up of the face, from the front", "--route", "nano-banana-3-plan") == 0
+    e = entry(env.p, "r002")
+    assert "fills" not in e and e["cast"] == ["Ada"] and e["name"] == e["about"] == "A close-up of the face, from the front"
+    assert e["prompt"].startswith("A close-up of the face") and "green wool coat" in e["prompt"] and "full-body" not in e["prompt"]
+    L = fp.Ledger(str(env.p)).load()
+    assert [what for what, _ in fp.hand_references(L, e)] == ["Ada's sheet"]  # the one in use goes along, so she stays the same
+    assert fp_run(env.p, "ref", "fill", "r002", str(png(env.p / "refs" / "face.png"))) == 0
+    assert ledger(env.p)["bible"]["cast"]["Ada"]["sheet"] == "refs/ada.png"  # the one in use stays until another is chosen
+    assert fp_run(env.p, "picture", "add", "cast:Ada") == 0  # the whole figure again, from her words alone
+    L = fp.Ledger(str(env.p)).load()
+    assert entry(env.p, "r003")["fills"] == "cast:Ada" and fp.hand_references(L, entry(env.p, "r003")) == []
+    a = server.App(env.projects).assets("alpha")
+    assert next(x for x in a["library"] if x["id"] == "r003")["taken"]
+    assert (a["cast"][0]["pictures"], a["cast"][0]["in_use"], a["cast"][0]["wanted"]) == (["r001", "r002", "r003"], "r001", None)  # the one in use first, what is not made last
+
+
+def test_a_picture_asked_for_before_any_is_there_is_the_one_in_use_only_once(env):
+    assert fp_run(env.p, "picture", "add", "location:Hall", "--about", "From the doorway, at night") == 0
+    assert fp_run(env.p, "picture", "add", "location:Hall", "--about", "The far wall") == 0
+    a, b = ledger(env.p)["library"]
+    assert a["fills"] == "location:Hall" and "fills" not in b and "pale stone" in a["prompt"] and a["prompt"].startswith("From the doorway")
+
+
+def test_what_stops_one_more_picture(env, capsys):
+    assert fp_run(env.p, "cast", "add", "Bo") == 0
+    assert "Nothing is written about Bo yet" in no(capsys, env.p, "picture", "add", "cast:Bo", "--about", "his face")
+    assert "no cast member Cy" in no(capsys, env.p, "picture", "add", "cast:Cy")
+    assert "said when it is added" in no(capsys, env.p, "picture", "want", "cast:Ada", "--about", "her face")
+    assert fp_run(env.p, "cast", "set", "Ada", "--real", "A Known Game") == 0
+    assert "words only" in no(capsys, env.p, "picture", "add", "cast:Ada", "--route", "krea2")
+    assert ledger(env.p)["library"] == []
+
+
+def test_removing_the_picture_in_use_leaves_none_in_use_and_undo_brings_it_back(env, capsys):
+    png(env.p / "refs" / "ada.png")
+    assert fp_run(env.p, "cast", "set", "Ada", "--sheet", "refs/ada.png") == 0
+    assert fp_run(env.p, "ref", "remove", "r001") == 0
+    led = ledger(env.p)
+    assert "sheet" not in led["bible"]["cast"]["Ada"] and led["library"] == [] and "Ada has no sheet now" in led["log"][-1]["event"]
+    assert (env.p / "refs" / "ada.png").is_file()
+    assert fp_run(env.p, "revert", str(led["log"][-1]["n"])) == 0
+    assert ledger(env.p)["bible"]["cast"]["Ada"]["sheet"] == "refs/ada.png"
+    assert fp_run(env.p, "cast", "state", "Ada", "locked") == 0
+    assert "locked" in no(capsys, env.p, "ref", "remove", "r001")
+
+
+def test_a_picture_with_some_to_choose_from_waits_for_the_choice(env):
+    assert fp_run(env.p, "picture", "add", "cast:Ada") == 0
+    state = lambda: server.App(env.projects).project("alpha")["names"]["library:r001"]["state"]  # noqa: E731
+    assert state() == "not_made"
+    assert env.run("r001", "--n", "2", "--go")[0] == 0
+    assert state() == "to_choose"
 
 
 QUOTE = """
@@ -310,17 +366,20 @@ def test_a_sheet_that_is_missing_and_wanted_is_one_page(pdesk, page):  # noqa: F
     d = pdesk
     ok(d, {"op": "cast.set", "name": "Mara", "about": "sixty, grey plait"})
     was = answers(d)
-    ok(d, {"op": "cast.want", "name": "Mara"})
+    ok(d, {"op": "cast.picture", "name": "Mara"})
     code = PAGE + """
       await page.mount(el, ctx('cast:Mara'));
       const mine = presses();
+      const cards = el.querySelectorAll('.pic-card').map((x) => [x.dataset.item, x.all.filter((y) => y.tagName === 'BUTTON' && !y.classList.contains('pic-open')).map(text)[0]]);
       const now = () => el.querySelectorAll('.as-row').filter((x) => x.getAttribute('aria-current') === 'true').map(text);
+      const tile = !!el.querySelector('.pic-add');
       await page.update({ ...ctx('library:r001'), arrival: 2 });
-      out({ mine, entry: presses(), now: now() });
+      out({ mine, cards, tile, entry: presses(), now: now(), marks: el.querySelectorAll('.as-row-none .mk').map((x) => x.getAttribute('aria-label')) });
     """
     a, b = page(code, was), page(code, answers(d))
-    assert a["mine"] == b["mine"] == b["entry"] and b["now"] == ["Marano picture yet"]  # the wanted entry's address opens her own page
-    assert "Make its picture" in a["mine"] and "Make 4 to choose from" in a["mine"]
+    assert a["mine"] == b["mine"] and a["mine"][:2] == ["Use my own picture", "Add picture"] and a["tile"]
+    assert a["cards"] == [] and b["cards"] == [["library:r001", "Make it"]]  # the picture still to be made is one of hers
+    assert b["now"] == ["Mara"] and b["marks"] == ["no picture yet"] and "Make it" in b["entry"]  # its own page, with her row still marked
 
 
 # --------------------------------------------------------------------------- pictures to choose from
@@ -473,18 +532,16 @@ def test_the_desk_stops_between_two_and_keeps_the_first(desk):
     assert r["state"] == "stopped" and 1 <= n < 4 and r["outcome"].startswith(f"{n} of 4 pictures")
 
 
-def shown(d, kind="library", at=0) -> dict:
-    """What the page gets for a library entry, or for the making of a cast member's sheet."""
-    a = server.App(d.projects).assets("alpha")
-    return a["library"][at] if kind == "library" else a["cast"][at]["make"]
+def shown(d, at=0) -> dict:
+    """What the page gets for a library entry."""
+    return server.App(d.projects).assets("alpha")["library"][at]
 
 
 def test_every_press_starts_only_what_the_card_showed(desk):
     """The mark the page gets is the one the check works out, for each kind of press; any change of it starts nothing."""
     ask = lambda rid, mark, **kw: desk.mgr.still_prepare("alpha", rid, mark, **kw)  # noqa: E731
-    card = shown(desk, "cast")["mark"]  # no entry yet: what the press would write
-    assert fp_run(desk.p, "picture", "want", "cast:Ada") == 0
-    assert shown(desk, "cast")["mark"] == shown(desk)["mark"] == card
+    assert fp_run(desk.p, "picture", "add", "cast:Ada") == 0
+    card = shown(desk)["mark"]
     q = ask("r001", card)
     assert q["one_press"] and not q["changed"]  # none was ever timed: no reason to stop
     assert ask("r001", card, n=4)["one_press"] and not ask("r001", None)["one_press"]
@@ -651,8 +708,8 @@ def test_a_new_look_of_a_library_picture_of_a_real_design_keeps_its_source(sheet
 def test_the_presses_of_the_page(sheet):
     """Each op as the page sends it: its answer names the entry, and the change says what it is on."""
     app = server.App(sheet.projects)
-    res = app.field_set("alpha", {"op": "location.want", "name": "Hall"})
-    assert res["lines"][0].startswith("library r002 wanted: ") and res["change"]["item"] == "location:Hall"
+    res = app.field_set("alpha", {"op": "location.picture", "name": "Hall", "about": "From the doorway", "route": "nano-banana-3-plan"})
+    assert res["lines"][0].startswith("library r002 wanted: ") and res["change"]["item"] == "library:r002"
     res = app.field_set("alpha", {"op": "cast.newlook", "name": "Ada", "change": "a red raincoat", "route": "krea2"})
     assert res["change"]["item"] == "library:r003"
     assert sheet.run("r003", "--go")[0] == 0
