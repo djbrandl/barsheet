@@ -173,17 +173,20 @@ Each film holds its `cuts`, the id of the one in use (`cut`) and `cuts_seq` (`co
 ```
 "cut": "cut1", "cuts_seq": 1,
 "cuts": [{"id": "cut1", "name": "", "note": "", "date", "by", "finished": null or {"state": "passed", ...},
-          "pieces": [{"id": "pc1", "scene": "s01", "shot": "s01_sh010", "take": "j01/2" or null,
-                      "in_s", "out_s", "lead_s", "tail_s", "trims": {"j01/1": {...}}}],
+          "pieces": [{"id": "pc1", "scene": "s01", "shot": "s01_sh010", "take": "j01/2" or null, "takes": ["j01/1", "j01/2"],
+                      "trims": {"j01/2": {"in_s", "out_s", "lead_s", "tail_s"}}}],
           "left_out": [{...a piece, "after": "pc1" or null}], "arranged": ["s01"], "pieces_seq": 3,
           "sounds": [{"id": "s01/a01", "kind": "song|voice|sfx", "path", "label", "at_s", "in_s", "gain_db", "mute", "sha1", "bytes", "date",
-                      "piece": "pc1", "held": {"piece", "at_s"}}]}]
+                      "piece": "pc1", "held": {"piece", "at_s"}}],
+          "gone": [{...a piece, "after"}], "away": [{"id": "s02", "went": false, "arranged": false, "pieces", "left_out", "gone", "sounds"}]}]
 ```
 A piece is one shot and the take that plays for it, in the order they play; a shot and a take may be in several. `scene` is the stretch of the film it lies in.
-`in_s` and `out_s` (both or none: as planned) are where it starts and ends in the take's file, `lead_s` and `tail_s` how long its own sound is heard before and
-after it; `trims` is what it had with other takes. Every shot has a piece in every cut, or is in `left_out` with what it had and the piece it stood behind; every
+`takes` are those the director used for it, the last one used at the end; `take` is worked out from them at every save: the last that is still there and not set aside.
+`trims`, by take: `in_s` and `out_s` (both, or no trim: as planned) are where it starts and ends in that take's file, `lead_s` and `tail_s` how long its own sound is heard
+before and after it. Every shot has a piece in every cut, or is in `left_out` with what it had and the piece it stood behind; every
 save sees to it. `left_out` also holds the pick of a run that names no shots (`shot` null). `arranged` names the scenes whose order is the director's; the others
-follow their plan. A sound with a `piece` starts `at_s` after that piece does and goes with it; without one `at_s` is on its scene's clock. `held`: the piece it
+follow their plan, and so does a piece marked `loose` in an arranged one: nobody placed it yet. `gone` keeps the pieces of removed shots and `away` a removed or moved scene's
+part, so that Undo and a move back bring them back in every cut (`went`: the scene took this cut's part along to another film). A sound with a `piece` starts `at_s` after that piece does and goes with it; without one `at_s` is on its scene's clock. `held`: the piece it
 lay under before that one was left out. `in_s` of a sound: the seconds skipped at its file's head. Written by `fp scene cut`, `fp cut`, `fp audio` and `fp take`, checked by `fp verify`.
 A scene in no film holds one cut of its own, `cut`. Before 2026-12-27 a scene held `cut_order`, `cut_off` and `audio`, a take `trim`, a film `finish`; `cuts.migrate` takes them in at every load.
 
@@ -194,7 +197,7 @@ A shot's `want`, `turn`, `reaction` and
 A slot's `current` names the version in use: the newest as it is registered, or the one the director went back to.
 A text's or picture's `verdict` is a mark: `approved` means kept (several may be), anything else no mark. `rejected` and
 `superseded` come from older ledgers and are history; they refuse nothing. A take's `verdict` is `pending | used |
-rejected`: `used` once a cut plays it or did; whether it plays now is what the pieces say. The commands and the pages say `approved` for a take the cut in use holds and `superseded` for one it held before. `retired` is history: set by `fp art ... retire vN --note`, the previous mark kept in
+rejected`: `used` once a cut plays it or did; a rejected one plays in no cut; whether it plays now is what the pieces say. The commands and the pages say `approved` for a take the cut in use holds and `superseded` for one it held before. `retired` is history: set by `fp art ... retire vN --note`, the previous mark kept in
 `retired_from`, still verified; retiring the version in use hands `current` to the newest one left, or to none. `use` on a
 retired version brings it back. `notes[].t` is the time in seconds inside the artifact; the frame
 is `round(t x fps)`, derived, not stored.

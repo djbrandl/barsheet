@@ -416,5 +416,5 @@ def test_a_trimmed_shots_sound_comes_in_under_the_shot_before_it(env, tmp_path):
         return float(r.stderr.split("max_volume: ")[1].split(" dB")[0])
     assert loud(0.2, 1.3) < -60 and loud(1.6, 1.9) > -30 and loud(2.2, 2.8) > -30
     was = cut_reel.mark(c)
-    cuts.in_use(film)["pieces"][1]["lead_s"] = 0.25
+    cuts.in_use(film)["pieces"][1]["trims"]["j_c/1"]["lead_s"] = 0.25
     assert cut_reel.mark(lay(L, film)) != was                                             # a saved film knows that the cut has changed

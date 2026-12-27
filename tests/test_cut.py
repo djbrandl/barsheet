@@ -66,7 +66,7 @@ def test_one_take_is_picked_and_the_newest_counts_where_an_older_ledger_has_two(
     assert [t["n"] for t in cut.decide(data, sc, jb, jb["takes"][4], "approved")] == [3]
     assert said() == ["superseded"] * 3 + ["rejected", "approved"]
     assert cut.decide(data, sc, jb, jb["takes"][0], "rejected") == [] and cut.picked_take(data, sc, jb)["n"] == 5
-    assert cut.decide(data, sc, jb, jb["takes"][4], "rejected") == [] and cut.picked_take(data, sc, jb) is None  # no older one stands in for it
+    assert cut.decide(data, sc, jb, jb["takes"][4], "rejected") == [] and cut.picked_take(data, sc, jb)["n"] == 3  # the one before plays again
 
 
 def test_a_take_passed_over_by_a_later_pick_waits_no_more():
