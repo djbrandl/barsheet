@@ -82,8 +82,12 @@ def test_every_removing_command_first_keeps_the_ledger_and_names_the_files(capsy
         (None, ("style", world, "add", "--title", "ink"), None),
         (("style", "remove"), ("style", world, "remove", "ST001"), []),
         (None, ("shot", world, "s01", "set", "sh010", "--cast", "", "--location", ""), None),  # cleared fields
-        (("cast", "remove"), ("cast", world, "remove", "Ann"), ["refs/ann.png"]),
-        (("location", "remove"), ("location", world, "remove", "Hall"), ["refs/hall.png"]),
+        (("cast", "remove"), ("cast", world, "remove", "Ann"), []),  # the picture stays, as an entry of the library
+        (("location", "remove"), ("location", world, "remove", "Hall"), []),
+        (None, ("prop", world, "add", "Bell", "--about", "bronze"), None),
+        (None, ("guise", world, "add", "prop:Bell", "--name", "Cracked"), None),
+        (("guise", "remove"), ("guise", world, "remove", "prop:Bell/g02"), []),
+        (("prop", "remove"), ("prop", world, "remove", "Bell"), []),
         (None, ("scene", world, "add", "s02", "--name", "Two"), None),
         (("scene", "remove"), ("scene", world, "remove", "s02"), []),
         (None, ("film", world, "add", "--title", "Second"), None),
@@ -221,7 +225,8 @@ def test_a_file_that_is_gone_or_reads_as_a_key_is_said_and_does_not_stop_a_remov
     (world / "refs/ann.png").unlink()
     ok(capsys, "shot", world, "s01", "set", "sh010", "--cast", "")
     ok(capsys, "line", world, "s01", "remove", "l01")
-    ok(capsys, "cast", world, "remove", "Ann")
+    ok(capsys, "cast", world, "remove", "Ann")  # her picture is the library's: it goes with its entry
+    ok(capsys, "ref", world, "remove", next(x["id"] for x in ledger(world)["library"] if x.get("path") == "refs/ann.png"))
     assert max(kept(world), key=lambda r: r["n"])["files"] == [
         {"path": "refs/ann.png", "kept": None, "why": "it was not there any more"}]
     ok(capsys, "ref", world, "add", touch(world / "refs/my_api_key.txt", A_KEY))

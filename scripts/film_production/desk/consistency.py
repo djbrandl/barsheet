@@ -64,6 +64,8 @@ def sources(L, base) -> tuple[list[dict], list[str]]:
         put(f"cast:{name}", f"Cast: {name}", ("name", name), ("description", c.get("about")), ("height", c.get("height")))
     for name, c in (data["bible"].get("locations") or {}).items():
         put(f"location:{name}", f"Place: {name}", ("name", name), ("description", (c if isinstance(c, dict) else {}).get("about")))
+    for name, c in (data["bible"].get("props") or {}).items():
+        put(f"prop:{name}", f"Prop: {name}", ("name", name), ("description", (c if isinstance(c, dict) else {}).get("about")))
     for k in data.get("locks") or []:
         if k.get("text"):
             whose = k.get("owner") or "the world"

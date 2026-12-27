@@ -3207,7 +3207,7 @@ def test_the_model_read_has_the_forms_fields_and_the_tools_vocabularies(pdesk):
     ok(d, {"op": "job.add", "scene": "s01", "id": "j_new", "duration": 4, "target": "h3"})
     ok(d, {"op": "job.ref.add", "scene": "s01", "id": "j_new", "ref": "r001", "role": "location"})
     m = d.get("/api/projects/beta/model")[1]
-    assert set(m) == {"scenes", "cast", "locations", "route", "library", "learnings", "flags", "reports", "vocab", "next", "film",
+    assert set(m) == {"scenes", "cast", "locations", "props", "route", "library", "learnings", "flags", "reports", "vocab", "next", "film",
                       "films", "locks", "looks", "styles"}
     assert [k for k, _ in m["vocab"]["krea_fields"]] == list(fp.krea_prompt.FIELDS)
     assert (m["film"], [f["id"] for f in m["films"]], m["locks"], m["looks"]) == (None, ["f01"], [], [])
@@ -4088,7 +4088,7 @@ def test_films_split_every_scene_read_and_an_unknown_film_is_a_plain_refusal(pde
     assert [s["id"] for s in p["scenes"]] == ["s01", "s02"] and {s["film"] for s in p["scenes"]} == {"f01", "f02"}
     assert [s["n"] for s in p["steps"]] == list(range(1, 7)) and all(set(s["films"]) == {"f01", "f02"} for s in p["steps"])
     assert all(set(f) == {"state", "waiting"} for s in p["steps"] for f in s["films"].values())
-    assert set(p["assets"]) == {"cast", "places", "locks", "library"} and isinstance(p["notices"], list)
+    assert set(p["assets"]) == {"cast", "places", "props", "locks", "library"} and isinstance(p["notices"], list)
     for sub in ("", "/storyboard", "/model", "/refs"):
         body = d.get(f"/api/projects/beta{sub}?film=f02")[1]
         assert body["film"] == "f02", sub
@@ -4138,7 +4138,7 @@ def test_the_assets_read_locks_states_and_a_wanted_picture_filled_through_the_up
                  "prompt": "a subway car at night, two passengers"})
     assert out["change"]["item"] == "library:r001"
     a = d.get("/api/projects/beta/assets")[1]
-    assert set(a) == {"film", "counts", "make_all", "cast", "places", "locks", "library", "looks", "look_use", "styles", "style_use", "voices", "readiness", "guides", "vocab"}
+    assert set(a) == {"film", "counts", "make_all", "cast", "places", "props", "locks", "library", "looks", "look_use", "styles", "style_use", "voices", "readiness", "guides", "vocab"}
     (bron,) = a["cast"]
     assert (bron["name"], bron["state"], bron["locks"]) == ("Bronson", "tested", ["K001"])
     assert bron["state_log"][-1]["evidence"] == "j_b/2"

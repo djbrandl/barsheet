@@ -179,7 +179,7 @@ def removed(a, b, path: tuple = ()) -> list[tuple]:
     if isinstance(a, dict):
         b, out = b if isinstance(b, dict) else {}, []
         for k, x in a.items():
-            if path in NAMED[:2] and k not in b:
+            if path in NAMED[:-1] and k not in b:  # a gate that is reset holds no entry
                 out.append((k, x))
             elif not _skipped(path, k):
                 out += removed(x, b.get(k), (*path, k))
