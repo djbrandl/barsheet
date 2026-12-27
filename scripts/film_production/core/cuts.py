@@ -129,11 +129,20 @@ def store(c: dict, sid: str, row: list[dict]) -> None:
         if is_one(p, c["gone"]) and p.get("after", p["id"]) in ids - {p["id"]}:
             continue
         if is_one(p, aside):
-            p["after"] = row[i - 1]["id"] if i else None
+            _stands_behind(c, p, row[i - 1]["id"] if i else None)
         else:
             p.pop("after", None)
+            p.pop("stood", None)
     i = next((i for i, p in enumerate(c["pieces"]) if p["scene"] == sid), len(c["pieces"]))
     c["pieces"] = [*c["pieces"][:i], *(p for p in row if not is_one(p, aside)), *(p for p in c["pieces"][i:] if p["scene"] != sid)]
+
+
+def _stands_behind(c: dict, p: dict, to: str | None) -> None:
+    """A piece aside stands behind another one now. One of a removed shot keeps which it stood behind that went (`stood`): with that one it is back there
+    (keep). For one that was left out the change says it."""
+    if p.get("after") and is_one(p, c["gone"]):
+        p["stood"] = [p["after"], *p.get("stood", [])]
+    p["after"] = to
 
 
 def placed(c: dict, sid: str, plan: list[str]) -> list[dict]:
@@ -335,7 +344,7 @@ def _bring(c: dict, to: dict, sid: str, new: str, shots: dict[str, str] | None =
     row = [p for p in line(c, sid) if shots is None or not is_one(p, c["gone"])]
     known, ids, copies = [p for k in ("pieces", "left_out", "gone") for p in (back or {}).get(k) or []], {}, []
     for p in [*row, *(p for p in c["left_out"] if p["scene"] == sid and not p["shot"] and shots is None)]:
-        y = copy.deepcopy(p)
+        y = {k: v for k, v in copy.deepcopy(p).items() if k not in ("after", "stood")}  # store says it, with the ids of there
         was = next((x["id"] for x in known if x["id"] == p.get("from") or x.get("from") == p["id"]), None)
         ids[p["id"]] = i = was if was and was not in ids.values() else _next_id(to)
         origin = None if shots is not None or i == p.get("from") else p["id"]
@@ -476,7 +485,11 @@ def keep(data: dict, was: dict | None = None) -> None:
                 stood = next((x for x, _ in every(was) if x["id"] == c["id"] and _has(x, p["scene"])), None)
                 row = [x["id"] for x in line(stood, p["scene"])] if stood else []
                 row = row[:row.index(p["after"])] if p["after"] in row else []
-                p["after"] = next((x for x in reversed(row) if x in ids and x != p["id"]), None)
+                _stands_behind(c, p, next((x for x in reversed(row) if x in ids and x != p["id"]), None))
+            elif at := next((x for x in p.get("stood", []) if x in ids), None):
+                p["after"], p["stood"] = at, p["stood"][p["stood"].index(at) + 1:]
+                if not p["stood"]:
+                    del p["stood"]
         for sc in scenes:
             old, sid = before.get(sc["id"]), sc["id"]
             if lost := {s["id"] for s in (old or {}).get("shots") or []} - {s["id"] for s in sc["shots"]}:
@@ -497,7 +510,7 @@ def _tidy(c: dict) -> None:
     """What a cut lists by scene stands in one order, whatever went and came back in between: a scene's own keep theirs."""
     c["arranged"] = sorted(set(c["arranged"]))
     c["sounds"].sort(key=lambda x: x["id"].split("/")[0])
-    c["left_out"].sort(key=lambda p: p["scene"])
+    c["left_out"].sort(key=lambda p: (p["scene"], len(p["id"]), p["id"]))  # where one stands is `after`
 
 
 # --------------------------------------------------------------------------- a ledger from before
@@ -723,60 +736,156 @@ def free_then(data: dict, changes: list[dict], later: list[dict]) -> dict[tuple,
     return out
 
 
-def to_undo(data: dict, changes: list[dict], later: list[dict] = ()) -> list[dict]:
+def to_undo(data: dict, changes: list[dict], saves: list[list[dict]] = ()) -> list[dict]:
     """The changes of a save that are put back as they are. What a cut does by itself is not among them, for keep does it again: what a piece plays
-    follows from its takes, and its pieces and sounds from the scenes and shots that are there. A piece that was left out, or put back, since is found
-    where it is now. later: as for free_then."""
-    follows, out = any(_comes_or_goes(c) for c in changes), []
+    follows from its takes, and its pieces and sounds from the scenes and shots that are there. A piece that was left out, or put back, is as it is
+    now but for that. Where the pieces stand is worked out (_stand); when they cannot stand as they did, one entry says so ("changed", as
+    added_before says it). saves: the changes of each save since, the oldest first."""
+    follows, out, later = any(_comes_or_goes(c) for c in changes), [], [c for s in saves for c in s]
     free, step, moved = free_then(data, changes, later), in_step(changes), let_go_or_back(changes)
-    kept = [] if follows else still_arranged(data, changes, later)
+    kept, stand = ([], {}) if follows else (still_arranged(data, changes, later), _stand(data, changes, saves))
+    if no := next((x for x in stand.values() if "changed" in x), None):
+        return [no]
     for c in changes:
         p, at = c["path"], inside(c["path"])
         if _old_start(c) or follows and p[0] == "scenes" and p[2:] == ["cut"]:
             continue
         if at:
-            home = _at(data, p[:len(p) - len(at)])
+            path = p[:len(p) - len(at)]
+            home = _at(data, path)
             row = next((x for x in (home or {}).get(at[0]) or [] if isinstance(x, dict) and x["id"] == at[1]), None) if len(at) > 2 else None
             if at[0] in ("pieces", "left_out"):
-                if follows or at[2:] == ["take"]:
+                if follows or at[2:] == ["take"] or tuple(path) in stand and (at[1:] == [ORDER] or at[2:] == ["after"]):
                     continue
-                if at == ["pieces", ORDER] and home and [x["id"] for x in home["pieces"] if x["id"] in c["after"]] != c["after"]:  # moved since
-                    c = {**c, "before": _one_back(c, [x["id"] for x in home["pieces"]]) or c["before"]}
                 other = "left_out" if at[0] == "pieces" else "pieces"
                 if len(at) > 2 and row is None and any(x["id"] == at[1] for x in (home or {}).get(other) or []):
-                    c = {**c, "path": [*p[:len(p) - len(at)], other, *at[1:]]}
+                    c = {**c, "path": [*path, other, *at[1:]]}
+                elif len(at) == 2 and home:
+                    c = _moved_between(home, changes, c, other)
+                    if at[0] == "left_out" and "before" in c and at[1] in (then := stand.get(tuple(path), {}).get("after", {})):
+                        c = {**c, "before": {**c["before"], "after": then[at[1]]}}
             elif at == ["arranged"] and not follows:
-                c = {**c, "before": [*(c.get("before") or []), *(sid for path, sid in kept if path == p[:-1])]}
+                c = {**c, "before": [*(c.get("before") or []), *(sid for path_, sid in kept if path_ == path)]}
             elif tuple(p[:-1]) in free or step and at[0] == "sounds" and at[1] not in moved:
                 continue
             elif follows and (at[0] != "sounds" or len(at) == 2 or row is None or any(
                     x["path"][:-1] == p[:-1] and row.get(x["path"][-1]) != x.get("after") for x in changes)):
                 continue  # a sound that is no longer as the save left it stays
         out.append(c)
+    for path, x in stand.items():
+        aside = {p["id"]: p for p in _at(data, list(path))["left_out"]}
+        out += [{"path": [*path, "left_out", i, "after"], "before": to, "after": aside[i].get("after")} for i, to in x["after"].items()
+                if i in aside and aside[i].get("after") != to and not any(c["path"] == [*path, "left_out", i] for c in changes)]
+        out.append({"path": [*path, "pieces", ORDER], "before": x["order"], "after": []})
     return out
 
 
-def _one_back(c: dict, now: list[str]) -> list[str] | None:
-    """The order of now with only this change of it taken back: two pieces that changed places do so again, whatever moved since. None: it was
-    more than that."""
-    was, to = ([x for x in c[a] if x in c[b]] for a, b in (("before", "after"), ("after", "before")))
-    off = [i for i, (x, y) in enumerate(zip(was, to)) if x != y]
-    if len(off) != 2 or not {was[off[0]], was[off[1]]} <= set(now):
+def _moved_between(home: dict, changes: list[dict], c: dict, other: str) -> dict:
+    """A change that took a piece out of what plays, or put it back there: the piece is what it is now, and only that is undone."""
+    pair = next((x for x in changes if x["path"] == [*c["path"][:-2], other, c["path"][-1]]), None)
+    if not pair or ("before" in c) == ("before" in pair) or ("after" in c) == ("after" in pair):
+        return c
+    bare = lambda p: {k: v for k, v in p.items() if k not in ("after", "take")}  # noqa: E731
+    gone, came = (c, pair) if "before" in c else (pair, c)
+    row = next((p for k in ("pieces", "left_out") for p in home[k] if p["id"] == c["path"][-1]), None)
+    if row is None or bare(gone["before"]) != bare(came["after"]):
+        return c
+    return {**c, "before": {k: v for k, v in row.items() if k != "after"}} if c is gone else {**c, "after": row}
+
+
+def _before(c: dict | None, path: list, changes: list[dict]) -> dict | None:
+    """The cut at path as it was before a save, of what it was after it: its pieces and those left out. None: there was none."""
+    for x in changes:
+        if x["path"] == path[:len(x["path"])]:  # the cut, or what it is in, came or went whole
+            then = x.get("before")
+            for k in path[len(x["path"]):]:
+                then = then.get(k) if isinstance(then, dict) else next((e for e in then or [] if e.get("id") == k), None)
+            return {**new_cut(), **then} if then else None
+    if c is None:
         return None
-    i, k = now.index(was[off[0]]), now.index(was[off[1]])
-    if i > k:
-        now = [now[k] if x == i else now[i] if x == k else y for x, y in enumerate(now)]
-    return now
+    out = {**new_cut(), "pieces": [*c["pieces"]], "left_out": [*c["left_out"]]}
+    mine = [(x, at) for x in changes if (at := inside(x["path"]))[:1] in (["pieces"], ["left_out"]) and x["path"][:len(path)] == path]
+    for x, at in mine:
+        if len(at) == 2 and at[1] != ORDER and "before" not in x:
+            out[at[0]] = [p for p in out[at[0]] if p["id"] != at[1]]
+    for x, at in mine:  # as changes.diff tells them: by their old places, the first ones first, and the order at the end
+        box = out[at[0]]
+        if at[1:] == [ORDER]:
+            box.sort(key=lambda p: x["before"].index(p["id"]) if p["id"] in x["before"] else len(box))
+        elif len(at) == 2 and "after" not in x and not any(p["id"] == at[1] for p in box):
+            box.insert(x.get("at", len(box)), x["before"])
+        elif at[2:] == ["after"]:
+            out[at[0]] = [{**p, "after": x.get("before")} if p["id"] == at[1] else p for p in box]
+    there = {p["id"] for k in ("pieces", "left_out") for p in out[k]}
+    out["gone"] = [p for p in c["gone"] if p["id"] not in there]  # one that was left out may stand behind one of these
+    return out
+
+
+def _stand(data: dict, changes: list[dict], saves: list[list[dict]]) -> dict[tuple, dict]:
+    """{the path of a cut: {"order": its pieces, "after": {a piece left out: the one it stands behind}}} for each cut a save changed the pieces of, as
+    they stand once it is undone. Every piece stands where it stood before the save, one that came since behind the one it follows, and one that was
+    left out or put back where it is now. {"changed": path, "by": which changes did it} where that would be an order nobody gave: the save moved pieces of
+    a scene, or took one out for good, and they were moved again since. An order that followed the plan is keep's to make."""
+    planned, out = {c["path"][1] for c in changes if c["path"][0] == "scenes" and c["path"][2:3] == ["shots"]}, {}
+    for path in {tuple(c["path"][:len(c["path"]) - len(at)]) for c in changes if (at := inside(c["path"]))[:1] in (["pieces"], ["left_out"])}:
+        home, path = _at(data, list(path)), list(path)
+        then, states = home and {**home}, []
+        for s in reversed(saves):
+            now, then = then, _before(then, path, s)
+            states.append((now, s, then))
+        if then and (own := next((c["after"] for c in changes if c["path"] == [*path, "pieces", ORDER]), None)):  # also when an edit by hand moved them since
+            then["pieces"] = sorted(then["pieces"], key=lambda p: own.index(p["id"]) if p["id"] in own else len(own))
+        was = then and _before(then, path, changes)
+        if not home or not then or not was:
+            continue
+        order, after, gone = [], {}, {p["id"] for p in home["gone"]}
+        aside = {p["id"] for k in ("left_out", "gone") for p in home[k]} | {p["id"] for p in was["left_out"]}
+        aside -= {p["id"] for p in was["pieces"]} & {p["id"] for p in then["left_out"]}
+        for sid in dict.fromkeys(p["scene"] for x in (home, was) for k in ("pieces", "left_out", "gone") for p in x[k]):
+            w, t, n = ([p["id"] for p in line(x, sid)] for x in (was, then, home))
+            both = lambda a, b: [x for x in a if x in b and x not in gone]  # noqa: E731
+            turned, new = both(w, t) != both(t, w), [x for x in w if x not in t and x not in n]
+            row = [x for x in n if x in w or x not in t]
+            if sid not in planned:
+                if (turned or new) and (turned and not both(t, n) or both(t, n) != both(n, t)):
+                    out[tuple(path)] = {"changed": [*path, "pieces", ORDER], "by": _moves(states, sid, {*w, *t})}
+                    break
+                if turned or new:
+                    now, row = row, [x for x in w if x in n or x in new]
+                    for i, x in enumerate(now):
+                        if x not in row:
+                            row.insert(row.index(now[i - 1]) + 1 if i else 0, x)
+            order += [x for x in row if x not in aside]
+            after |= {x: row[i - 1] if i else None for i, x in enumerate(row) if x in aside}
+            if sid not in planned and both(t, n) == both(n, t):  # as it was told then, also behind the piece of a removed shot
+                after |= {p["id"]: p["after"] for p in left(was, sid) if p["id"] in after and p.get("after") in {None, *row}}
+        else:
+            out[tuple(path)] = {"order": order, "after": after}
+    return out
+
+
+def _moves(states: list[tuple], sid: str, ids: set[str]):
+    """Which later changes moved these pieces of a scene, or took all of it out: those of the saves that did. Where the plan's order moved them, a save
+    that made that order the director's own stands in the way first. states: [(the cut after a save, the save's changes, the cut before it)], the newest first."""
+    its = lambda c: [p["id"] for p in line(c, sid) if p["id"] in ids and not is_one(p, c["gone"])]  # noqa: E731
+    did, own = [], []
+    for now, s, was in states:
+        a, b = (its(c) if c else [] for c in (was, now))
+        if now and was and (bool(a) != bool(b) or [x for x in a if x in b] != [x for x in b if x in a]):
+            did += [*s, *(own if not did and any(c["path"][:3] == ["scenes", sid, "shots"] for c in s) else [])]
+        elif any(inside(c["path"]) == ["arranged"] and (sid in (c.get("before") or [])) != (sid in (c.get("after") or [])) for c in s):
+            own += s
+    return lambda c: is_one(c, did)
 
 
 def _reorders(change: dict, ids: set[str]) -> bool:
     """Whether a change of a list's order is one of these in it."""
-    a, b = ([i for i in change.get(k) or [] if i in ids] for k in ("before", "after"))
+    a, b = ([i for i in change.get(k) or [] if i in ids and i in (change.get(o) or [])] for k, o in (("before", "after"), ("after", "before")))
     return change["path"][-1] == ORDER and a != b
 
 
 def still_arranged(data: dict, changes: list[dict], later: list[dict]) -> list[tuple[list, str]]:
-    """[(the path of a cut, scene)] of the scenes a save was the first to arrange, and that were moved in since: their order stays the director's
+    """[(the path of a cut, scene)] of the scenes a save was the first to arrange, and that were changed since: their order stays the director's
     when that save is undone (cut.undone looks whether it is the plan's again)."""
     out = []
     for c in changes:
@@ -784,12 +893,24 @@ def still_arranged(data: dict, changes: list[dict], later: list[dict]) -> list[t
         home = _at(data, path) if at == ["arranged"] else None
         for sid in set(c.get("after") or []) - set(c.get("before") or []) if home else ():
             mine = {p["id"] for p in everything(home) if p["scene"] == sid}
-            moved = [x for x in later if (i := inside(x["path"])) and x["path"][:len(path)] == path and len(i) == 2 and (
-                i[0] == "pieces" and _reorders(x, mine) or i[0] in ("pieces", "left_out") and i[1] in mine)]
-            own = next((x for x in changes if x["path"] == [*path, "pieces", ORDER]), None)
-            if moved and (own is None or _one_back(own, [p["id"] for p in home["pieces"]])):
+            if any((i := inside(x["path"])) and x["path"][:len(path)] == path and len(i) == 2 and (
+                    i[0] == "pieces" and _reorders(x, mine) or i[0] in ("pieces", "left_out") and i[1] in mine) for x in later):
                 out.append((path, sid))
     return out
+
+
+def instead(path: list) -> str:
+    """What to do on the page when no Undo leads back to what stood at a path."""
+    at = inside(path)
+    if len(path) == 2:
+        return "Remove it, or change it, on its page instead."
+    if not at:
+        return "Choose, name or remove the cut on Cut instead." if path[0] == "films" and path[2:3] in (["cuts"], ["cut"]) else "Change it on its page instead."
+    if at[0] == "sounds":
+        return "Change, add or remove the sound on Cut instead."
+    if at[2:3] == ["trims"]:
+        return "Trim the shot on Cut instead."
+    return "Put the shot back on Cut instead." if at[0] == "left_out" and len(at) == 2 else "Move the shot, leave it out or put it back on Cut instead."
 
 
 def part(data: dict, sc: dict) -> tuple:
