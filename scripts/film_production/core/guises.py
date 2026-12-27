@@ -430,20 +430,6 @@ def fold(data: dict, changes: list[dict], n: int) -> None:
                 sh["location"] = None
 
 
-def picture_then(data: dict, saves: list[dict], kind: str, name: str, gid: str, ask) -> str | None:
-    """The library id of a look's picture before the first of these saves (ask: changes.then of a path). One from before migrate() names
-    the first look's picture by its file."""
-    book, word, _ = KINDS[kind]
-    for c in (c for e in saves if e["n"] <= data.get("guises_from", 0) for c in e["changes"]) if gid == FIRST else ():
-        rest = ["bible", book, name, word][len(c["path"]):]
-        if c["path"] == ["bible", book, name, word][:len(c["path"])] and len(c["path"]) > 2:
-            path = c.get("before")
-            for k in rest:
-                path = path.get(k) if isinstance(path, dict) else None
-            return next((x["id"] for x in data.get("library") or [] if _same(x.get("path"), path) and not x.get("wanted")), None)
-    return ask("bible", book, name, "guises", gid, "picture")
-
-
 def unfold(data: dict, changes: list[dict], n: int) -> None:
     """Before change n is undone: when it is from before `migrate`, what it changed stands again where it stood then, so that the undo finds
     it and tells whether it was changed since. migrate() after it brings the outcome back into today's shape."""

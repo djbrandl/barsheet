@@ -282,38 +282,6 @@ def follow(fp, L, sc: dict, was: dict[str, dict]) -> str:
     return _told([jb["id"] for jb in sc["jobs"] if _change(fp, L, sc, jb, was.get(jb["id"]) or {}, now_[jb["id"]])])
 
 
-def after_undo(fp, L, was: dict, n: int) -> list[str]:
-    """After change n was put back in L.data (was: the ledger before that): a picture that came back onto a run with it and was somebody's
-    picture in use then is swapped, in its place, for the one they have in use in this scene now. Nothing else on a run changes: none is
-    added or taken off, whoever is in its shots, and one whose subject has no picture now stays. What was swapped, in words."""
-    saves = [e for e in was.get("log") or [] if type(e.get("n")) is int and e["n"] >= n and e.get("changes")]
-    prior = {jb["id"]: {(r.get("ref"), r.get("role")) for r in jb.get("refs") or []} for sc in was["scenes"] for jb in sc["jobs"]}
-    out = []
-    for sc in L.data["scenes"]:
-        for job in sc["jobs"]:
-            for r in job.get("refs") or []:
-                if (r.get("ref"), r.get("role")) in prior.get(job["id"], set()):
-                    continue
-                its = {name: (pictured(fp, L, sc, kind, name) or {}).get("id") for kind, (book, _, role) in guises.KINDS.items() if r.get("role") == role
-                       for name, one in (L.data["bible"].get(book) or {}).items() if one and _then(fp, L, was, saves, sc, kind, name) == r["ref"]}
-                name, now_ = next(((k, v) for k, v in its.items() if v), (None, None))
-                if now_ and r["ref"] not in its.values() and all(x.get("ref") != now_ for x in job["refs"]):  # not one that another still has in use
-                    out.append(f"job {job['id']} sends {now_} for {name} in place of {r['ref']}")
-                    r["ref"] = now_
-    return out
-
-
-def _then(fp, L, was: dict, saves: list[dict], sc: dict, kind: str, name: str) -> str | None:
-    """The library id of the picture somebody had in use in a scene before the first of these saves."""
-    ask = lambda *path: fp.changes.then(was, saves, list(path))  # noqa: E731
-    gid = ask("scenes", sc["id"], "guises", guises.KINDS[kind][0], name) or guises.FIRST
-    rid = guises.picture_then(was, saves, kind, name, gid, ask)
-    entry = next((x for x in fp.library_of(L.data) if x["id"] == rid), None)
-    if rid and gid != guises.FIRST and not (entry and fp.picture_there(L, entry.get("path"))):  # as look_sent()
-        return guises.picture_then(was, saves, kind, name, guises.FIRST, ask)
-    return rid
-
-
 # ----------------------------------------------------------------------------- the recordings of its lines
 def takes_sound(job: dict) -> bool:
     """Whether the job's model takes a sound with it, and the job makes one: the only runs a line's recording is of use to."""

@@ -113,19 +113,6 @@ def at(data, path):
     return x
 
 
-def then(now, saves: list[dict], path: list):
-    """The plain value at a path before the first of these saves (oldest first, up to now): what the first change of it, or of what holds
-    it, had before; None when there was none."""
-    for e in saves:
-        for c in e.get("changes") or []:
-            p = c["path"]
-            if p == path[:len(p)] and "cut" not in c:
-                x = at(c.get("before"), path[len(p):])
-                return None if x is MISSING else x
-    x = at(now, path)
-    return None if x is MISSING else x
-
-
 def _plain(x) -> bool:
     """A field's value, not an entry or a list of them: an older one can replace it whatever it is now."""
     return not isinstance(x, dict) and not (isinstance(x, list) and any(isinstance(e, dict) for e in x))
