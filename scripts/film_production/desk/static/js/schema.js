@@ -78,6 +78,18 @@ export const KINDS = {
   "icon": "place",
   "of": "world"
  },
+ "prop": {
+  "word": "Prop",
+  "plural": "Props",
+  "icon": "prop",
+  "of": "world"
+ },
+ "guise": {
+  "word": "Look",
+  "plural": "Looks",
+  "icon": "look",
+  "of": "cast"
+ },
  "library": {
   "word": "Picture",
   "plural": "Pictures",
@@ -91,8 +103,8 @@ export const KINDS = {
   "of": "world"
  },
  "look": {
-  "word": "Look",
-  "plural": "Looks",
+  "word": "Recipe",
+  "plural": "Recipes",
   "icon": "look",
   "of": "world"
  },
@@ -404,6 +416,16 @@ export const STATES = {
    "mark": "none"
   }
  },
+ "prop": {
+  "has_picture": {
+   "words": "has a picture",
+   "mark": "done"
+  },
+  "no_picture": {
+   "words": "no picture yet",
+   "mark": "none"
+  }
+ },
  "library": {
   "to_choose": {
    "words": "waits for your choice",
@@ -573,6 +595,8 @@ export const KIND_STEP = {
  "shot": "storyboard",
  "cast": "assets",
  "location": "assets",
+ "prop": "assets",
+ "guise": "assets",
  "voice": "assets",
  "recording": "assets",
  "library": "assets",
@@ -1006,6 +1030,10 @@ export const FIELDS = {
    "label": "Blocking",
    "help": "Who stands and moves where"
   },
+  "location": {
+   "label": "Place",
+   "help": "Where it happens, for each shot that has no place of its own"
+  },
   "order": {
    "label": "Order"
   },
@@ -1056,9 +1084,6 @@ export const FIELDS = {
   },
   "injuries_why": {
    "label": "Reason"
-  },
-  "picture": {
-   "label": "Picture"
   }
  },
  "beat": {
@@ -1098,6 +1123,9 @@ export const FIELDS = {
   },
   "cast": {
    "label": "Characters"
+  },
+  "props": {
+   "label": "Props"
   },
   "action": {
    "label": "Action",
@@ -1414,6 +1442,29 @@ export const FIELDS = {
    "label": "Source pictures"
   }
  },
+ "prop": {
+  "name": {
+   "label": "Name"
+  },
+  "about": {
+   "label": "About",
+   "help": "Shape, size, material, colour: what an eye sees"
+  },
+  "picture": {
+   "label": "Picture"
+  },
+  "locks": {
+   "label": "Fixed words",
+   "help": "Go into every prompt exactly as written"
+  },
+  "real": {
+   "label": "Real source",
+   "help": "The real game or world it belongs to"
+  },
+  "real_refs": {
+   "label": "Source pictures"
+  }
+ },
  "voice": {
   "voice_name": {
    "label": "ElevenLabs voice"
@@ -1449,6 +1500,9 @@ export const FIELDS = {
   },
   "locations": {
    "label": "Places"
+  },
+  "props": {
+   "label": "Props"
   },
   "scenes": {
    "label": "Scenes"
@@ -1528,6 +1582,18 @@ export const FIELDS = {
   },
   "words": {
    "label": "Words"
+  }
+ },
+ "guise": {
+  "name": {
+   "label": "Name"
+  },
+  "about": {
+   "label": "What differs",
+   "help": "From how they are described"
+  },
+  "picture": {
+   "label": "Picture"
   }
  },
  "look": {

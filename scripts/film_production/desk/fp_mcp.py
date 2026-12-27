@@ -70,7 +70,7 @@ PANEL_ENV = "FILM_DESK_PANEL"
 # fp values that name a file or folder (by dest); `target` of ref/audio add and take add's path are handled by command
 FP_PATH_DESTS = ("path", "shotlist", "boards_dir", "file", "of", "sheet", "voice", "plate", "video", "clip",
                  "prompt_file", "background_file", "song")
-STATE_CMDS = ("cast", "location", "ref", "lock")  # their `state` op: locking, and leaving locked, are the director's
+STATE_CMDS = ("cast", "location", "prop", "ref", "lock")  # their `state` op: locking, and leaving locked, are the director's
 LEARNINGS_PLATFORM = ("add", "list", "propose", "close")
 LEARNINGS_PROJECT = ("add", "list")
 CRASH = re.compile(r'Traceback \(most recent call last\)|^\s*File ".*", line \d+', re.M)
@@ -82,7 +82,7 @@ TOOL_DOCS = {
            "project set and film set take --background. "
            "Session notes: [\"session\", \"<project>\", \"list\"]; [\"session\", \"<project>\", \"candidates\", \"n001\", \"-\"] hands in the films and scenes "
            "drafted from them as `text`, campaign and propose a change to the campaign file. "
-           "All that is known of a scene, shot, job, cast member or place: [\"brief\", \"<project>\", \"j1\"], or \"cast:Ann\"; who made "
+           "All that is known of a scene, shot, job, cast member, place or prop: [\"brief\", \"<project>\", \"j1\"], or \"cast:Ann\"; who made "
            "each of its properties: [\"made\", \"<project>\", \"shot:s01_sh010\"]. "
            "Who changed what: [\"history\", \"<project>\", \"--item\", \"job:j1\"]. "
            "A text version is never a file you write: give its whole words as `text` beside args; fp names and writes the file. A new "
@@ -93,7 +93,7 @@ TOOL_DOCS = {
            "the last part; then [\"art\", \"<project>\", SCOPE, KIND, \"amend\", \"vN\", \"-\", \"--base\", \"<base>\"]. "
            "Name the project by its name. A version you register is the one in use, and the next text follows from it. "
            "Picking takes, keeping a version or going back to one, changing a job's grade, locking a cast member, "
-           "place, library entry or lock, changing one that is locked, replacing the words or picture of a design "
+           "place, prop, library entry or lock, changing one that is locked, replacing the words or picture of a design "
            "marked as from a real game or world (--real, --real-refs) or writing a lock of one are the director's on "
            "the desk and are refused here (what such a design has none of yet may be filled in from its source "
            "pictures), as are undoing a change, making a variant of a film, "
@@ -329,8 +329,8 @@ def leaving_locked(a, pdir: Path) -> str | None:
         return None
     try:
         data = fp.Ledger(str(pdir)).load().data
-        if a.cmd in ("cast", "location"):
-            entry = (data["bible"].get("cast" if a.cmd == "cast" else "locations") or {}).get(a.name)
+        if a.cmd in fp.OWNED:
+            entry = (data["bible"].get(fp.OWNED[a.cmd][0]) or {}).get(a.name)
         else:
             entry = next((x for x in (fp.library_of(data) if a.cmd == "ref" else data.get("locks") or [])
                           if x.get("id") == a.target), None)
@@ -433,7 +433,7 @@ def fp_argv(cfg: Config, args: list[str], words=None) -> tuple[list[str], str, b
         checked.append(a.target)
     if a.cmd == "line" and isinstance(a.source, str):  # the recording a line is cut from
         checked.append(a.source)
-    if a.cmd in ("ref", "cast", "location") and a.op == "fill" and isinstance(a.value, str):
+    if a.cmd in ("ref", "cast", "location", "prop") and a.op == "fill" and isinstance(a.value, str):
         checked.append(a.value)
     if a.cmd == "take" and a.args and a.args[0] == "add" and len(a.args) > 1:
         checked.append(a.args[1])

@@ -302,7 +302,7 @@ def not_free(url: str, st: dict) -> str | None:
 def named(entry: dict) -> str:
     """An entry in the director's words: "Ada's sheet", else what it shows."""
     what, about = pictures.fills(entry), one_line(entry.get("about"))
-    if what:
+    if what and not entry.get("guises"):
         return f"{what[1]}'s {pictures.BOOKS[what[0]][1]}"
     return (f'"{about if len(about) <= 80 else about[:77].rstrip() + "..."}"') if about else f"library {entry['id']}"
 

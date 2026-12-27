@@ -18,6 +18,7 @@ from film_production import fp, picture_send, wanted_list, wanted_run  # noqa: E
 from film_production.core import stills  # noqa: E402
 from standin_comfy import StillComfy, workspace  # noqa: E402
 from test_film_desk_runs import FAKE, TOOLS, refused, runs, tool_done, until  # noqa: E402
+from world_file import picture_of  # noqa: E402
 from test_making import entry, fp_run, ledger, png, server  # noqa: E402
 from test_plan_picture import AGY, ROUTE as PLAN  # noqa: E402
 from test_stills import facts  # noqa: E402
@@ -83,7 +84,7 @@ def test_one_run_makes_them_all_and_the_new_picture_goes_along_with_the_next(env
     code, out = env.run("--go")
     assert code == 0 and end(out) == "all 4 pictures are made", out
     assert len(env.comfy.graphs) == 3 and [e["id"] for e in ledger(env.p)["library"] if e.get("wanted")] == ["r004", "r005"]
-    sheet = ledger(env.p)["bible"]["cast"]["Ada"]["sheet"]
+    sheet = picture_of(ledger(env.p), "Ada")
     assert entry(env.p, "r006")["path"] == sheet and entry(env.p)["made_with"]["references"] == [sheet]
     assert "Image 1 is Ada" in env.asked()[0]["ask"]["Prompt"] and ledger(env.p)["costs"] == []
     code, out = env.run("--go")

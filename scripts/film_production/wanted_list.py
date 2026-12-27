@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from film_production.core import stills
+from film_production.core import guises, stills
 from film_production.pictures import FACE
 
 OWN, NEEDS, FILM = "own", "needs", "film"  # it keeps its own press | something is missing first | it is wanted for another film
@@ -24,15 +24,16 @@ ELSEWHERE = {"blender": "it is made in Blender", "elevenlabs": "it is made with 
 
 
 def names_used(data) -> dict[str, dict[str, set]]:
-    """{film id: {cast, locations, scenes: the names its shots use, and its scenes}}."""
+    """{film id: {cast, locations, props, scenes: the names its shots use, and its scenes}}."""
     out: dict[str, dict[str, set]] = {}
     for sc in data["scenes"]:
-        at = out.setdefault(sc.get("film"), {"cast": set(), "locations": set(), "scenes": set()})
+        at = out.setdefault(sc.get("film"), {"cast": set(), "locations": set(), "props": set(), "scenes": set()})
         at["scenes"].add(sc["id"])
         for sh in sc.get("shots") or []:
             at["cast"].update(x for x in sh.get("cast") or [] if isinstance(x, str))
-            if isinstance(sh.get("location"), str):
-                at["locations"].add(sh["location"])
+            if where := guises.place_of(sc, sh):
+                at["locations"].add(where)
+            at["props"].update(guises.props_of(sh))
     return out
 
 
@@ -45,14 +46,14 @@ def elsewhere(used: dict, film: str | None, **named) -> bool:
     scenes = [x for x in named.get("scenes") or [] if isinstance(x, str)]
     if scenes:
         return not any(x in here.get("scenes", ()) for x in scenes) and any(x in o["scenes"] for x in scenes for o in others)
-    all_ = [(k, x) for k in ("cast", "locations") for x in named.get(k) or [] if isinstance(x, str)]
+    all_ = [(k, x) for k in ("cast", "locations", "props") for x in named.get(k) or [] if isinstance(x, str)]
     return bool(all_) and not any(x in here.get(k, ()) for k, x in all_) and any(x in o[k] for k, x in all_ for o in others)
 
 
 def label(fp, entry: dict) -> str:
     what = fp.pictures.fills(entry)
     if what:
-        return f"{what[1]}'s {fp.pictures.BOOKS[what[0]][1]}"
+        return f"{what[1]}'s {fp.pictures.BOOKS[what[0]][1]}" if guises.said(entry, fp.pictures.BOOKS[what[0]][0]).get(what[1]) is None else str(entry.get("about") or what[1])
     about = " ".join(str(entry.get("about") or "").split())
     about = about[:1].upper() + about[1:]
     return about if about and len(about) <= 90 else about[:87].rstrip() + "..." if about else f"library {entry.get('id')}"
@@ -68,7 +69,7 @@ def first(fp, L, entry: dict) -> list[str]:
     faces = [f"{name}'s face" for name in fp.links(entry, "cast") if f"{name}'s face" in wanted]
     return faces + [name for kind, (book, key) in fp.pictures.BOOKS.items() for name in fp.links(entry, book)
                     if own != (kind, name) and f"{name}'s face" not in faces and isinstance(one := (L.data["bible"].get(book) or {}).get(name), dict)
-                    and not fp.picture_there(L, one.get(key))
+                    and not fp.picture_there(L, guises.file(L.data, one))
                     and not (kind == "cast" and any(fp.picture_there(L, x.get("path")) for x in fp.pictures.faces(L.data, name)))]
 
 
@@ -144,13 +145,13 @@ def rows(fp, L, film: str | None = None, tool: str | None = None) -> dict:
 
     def for_entry(x):
         taken.add(x["id"])
-        away = elsewhere(used, film, **{k: x.get(k) if isinstance(x.get(k), list) else [] for k in ("cast", "locations", "scenes")})
+        away = elsewhere(used, film, **{k: x.get(k) if isinstance(x.get(k), list) else [] for k in ("cast", "locations", "props", "scenes")})
         put(f"library:{x['id']}", x, (FILM, "it is for another film") if away else why_not(fp, L, x, tool))
 
     for kind, (book, key) in pictures.BOOKS.items():
         for name, one in (data["bible"].get(book) or {}).items():
             one = one or {}
-            if fp.picture_there(L, one.get(key)):
+            if fp.picture_there(L, guises.file(data, one)):
                 continue
             at = pictures.wanted_for(data, kind, name)
             if at:
@@ -206,7 +207,7 @@ def take_up(fp, proj, row: dict, tool: str | None = None) -> tuple[str | None, s
             one = (L.data["bible"].get(book) or {}).get(name)
             if one is None:
                 return None, f"{name} is not in the world any more"
-            if fp.picture_there(L, one.get(key)):
+            if fp.picture_there(L, guises.file(L.data, one)):
                 return None, FILLED
             entry = pictures.wanted_for(L.data, kind, name)
             if entry is None:

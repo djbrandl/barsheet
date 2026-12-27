@@ -287,7 +287,7 @@ function factsView(job, m) {
   const made = job.made || {};
   const set = (k, op = "job.set") => (v) => ({ op, scene: job.scene, id: job.id, [k]: v });
   const refs = arr(m && m.refs);
-  const people = [...new Set(refs.flatMap((r) => { const e = entryOf(r.ref); return [...arr(e && e.cast).map((n) => `cast:${n}`), ...arr(e && e.locations).map((n) => `place:${n}`)]; }))];
+  const people = [...new Set(refs.flatMap((r) => { const e = entryOf(r.ref); return [...arr(e && e.cast).map((n) => `cast:${n}`), ...arr(e && e.locations).map((n) => `place:${n}`), ...arr(e && e.props).map((n) => `prop:${n}`)]; }))];
   const all = arr((arr(S.model && S.model.scenes).find((x) => x.sid === job.scene) || {}).shots).map((x) => x.id).sort((a, b) => (known(`shot:${a}`) || {}).n - (known(`shot:${b}`) || {}).n);
   return h("div", {},
     job.target === "own" ? null : [h("h2", {}, fieldOf("job", "refs").label), picturesView(job, refs, (m && m.held) || {})],
@@ -340,8 +340,8 @@ const KIND_WORDS = { image: "Image", video: "Video", audio: "Audio" };
 function openSent(job, r, called) {
   const e = entryOf(r.ref);
   const lib = arr(S.model && S.model.library);
-  const same = (x) => x.id !== e.id && x.kind === "image" && !x.wanted && x.file && x.file.exists && (arr(x.cast).some((n) => arr(e.cast).includes(n)) || arr(x.locations).some((n) => arr(e.locations).includes(n)));
-  const inUse = new Set([...arr(S.model.cast).map((c) => c.sheet), ...arr(S.model.locations).map((l) => l.plate)].map((f) => (f && f.path) || f).filter(Boolean));
+  const same = (x) => x.id !== e.id && x.kind === "image" && !x.wanted && x.file && x.file.exists && (arr(x.cast).some((n) => arr(e.cast).includes(n)) || arr(x.locations).some((n) => arr(e.locations).includes(n)) || arr(x.props).some((n) => arr(e.props).includes(n)));
+  const inUse = new Set([...arr(S.model.cast).map((c) => c.sheet), ...arr(S.model.locations).map((l) => l.plate), ...arr(S.model.props).map((p) => p.picture)].map((f) => (f && f.path) || f).filter(Boolean));
   const others = lib.filter(same).sort((a, b) => inUse.has(b.path) - inUse.has(a.path));
   const out = h("div", { class: "hint red", attrs: { role: "alert" } });
   const m = modal({ title: `${called}: ${pictureName(e.id)}`, wide: true, body: [h("img", { class: "pic-big", src: e.file.url, alt: pictureName(e.id) }),

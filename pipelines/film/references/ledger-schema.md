@@ -28,8 +28,8 @@ The v3 core below, plus the v4 fields, plus the v5 fields after them.
   "format": {"aspect": "16:9", "fps": 24, "target_length_s": 40, "bpm": 180, "meter": "3/4", "bar_s": 1.0},
   "route": {"video": "seedance-2.5", "platform": "fal", "stills": "krea2", "previs": "blender-clay"},
   "bible": {"story": "story.md", "canon": "canon.md", "style_recipe": "...",
-            "lessons": ["pipelines/film/references/lessons.md"], "cast": {"Ada": {"sheet": "...", "voice": "...", "height": "6'8\"",
-            "colour": "red", "lora": "..."}}, "locations": {"gold ballroom": {"plate": "refs/720p/dance hall gold.png"}}},
+            "lessons": ["pipelines/film/references/lessons.md"], "cast": {"Ada": {"guises": [{"id": "g01", "picture": "r005"}], "voice": "...", "height": "6'8\"",
+            "colour": "red", "lora": "..."}}, "locations": {"gold ballroom": {"guises": [{"id": "g01", "picture": "r007"}]}}},
   "scenes": [
     {"id": "s01", "name": "...", "order": 1, "purpose": "This scene exists so that ...", "track": "full",
      "plan": {"current": "v1", "versions": [
@@ -60,7 +60,7 @@ The v3 core below, plus the v4 fields, plus the v5 fields after them.
   "log": [{"date": "...", "event": "...", "n": 41, "by": "claude|director|gemini", "changes": [...], "reverts": 38}]
 }
 ```
-`made_by`, on a scene, shot, job, cast member and place: who made each property, the director by hand (`hand`) or a model
+`made_by`, on a scene, shot, job, cast member, place and prop: who made each property, the director by hand (`hand`) or a model
 (`ai`); written by the save itself, read through `core/model.py` (an older entry is told from `log`; the shots' old `who_by` is
 read as it). A scene also holds `value`, `driver`, `tone` and `blocking`. A prompt version holds `brief`: `{part: mark}` of what it
 was written from, so that what changed since is known by name.
@@ -99,7 +99,7 @@ per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may
 "waiver": {"words": "<the director's>", "date": "...", "unmet": ["refs"]} or null,
 "refs": [{"ref": "r001", "role": "character|location|look|prop|first|last|anchor|panel|guide|voice|music|sound",
           "at_s": null}],
-"without": ["cast:Ann"],  # only when there are any: the pictures left out by hand (cast:, location: or style:), not put back by themselves
+"without": ["cast:Ann"],  # only when there are any: the pictures left out by hand (cast:, location:, prop: or style:), not put back by themselves
 "h3": {"mode": "t2v|i2v|fl2v|ref2v", "width": 1280, "height": 720, "final": false, "continuity": "none|context|chain",
        "context_from": "j1/2 or null", "segments": [{"panel": "r004", "seed": 7}], "frames_per_segment": 209,
        "steps": 20} or null
@@ -132,7 +132,7 @@ v5 adds, at world level:
 ```
 per scene `"film": "f01"` (a scene is in exactly one film; one with `film` null is shown with the world as "scenes in
 no film"; one naming a film the world does not hold, or a film without a title or its `story` and `script` slots,
-makes the ledger corrupt, exit 2); per cast member, place and library entry the optional `state` (absent reads as `draft`) and
+makes the ledger corrupt, exit 2); per cast member, place, prop and library entry the optional `state` (absent reads as `draft`) and
 `state_log: [{"state", "by": "claude|director", "date", "evidence", "note"}]`; a library entry may be `"wanted": true`
 with no `path`, `sha1` or `bytes` (cleared by `fp ref fill`), and a library picture may hold `made_with` (written by `still_run.py`, or by `fp ref fill` on a picture `fp ref prepare` laid out: then `by: "hand"`, `route`, `prompt`, `references` and `prepared`, the date, and no recipe; by `picture_send.py`: `by: "sent"`, `route`, `model`, `prompt` as sent and `plain` as written, `references`, `size`, `width`, `height`, `usd`, `request_id`, and its cost is an entry of `costs` with the same `request_id` and `picture`, or `plan: true` with no `size`, `usd` and `request_id` when it was made on a plan; by the run on this PC: `route`, the whole `recipe` as sent with its prompt and seed, `prompt` as written, `look: {id, title, source, of}`, `references`, `graph`: whether the file carries its ComfyUI graph), `sent_as: {size, aspect}` (what the director chose for a model it is sent to), `prompt_fields` (a Krea 2 prompt as its nine fields, `krea_prompt.FIELDS`, the empty ones left out; they count only while they join to `prompt`, and go when the prompt is set as one text), `fills` (`cast:NAME` or `location:NAME`: what fills the entry also becomes that sheet or plate, when it has none), `candidates: [{"id": "c01", "path", "sha1", "bytes", "date", "made_with", "label", "removed"}]` (pictures made to choose from, in `refs/candidates/`; the one in use is the one whose `path` the entry has; `candidates_seq`, never reused; `made_with.start: {of, path, denoise, steps}` when one started from another), `parent: {of, path, change, sheet_of}` (the library picture a new look starts from, and the cast member whose sheet it was; `made_with.edit: {of, path}` when this PC made it) and `like` (`of`: the picture it was asked for after, with a copy of its `recipe` and `look` when recorded); the world's `looks: [{"id": "LK001", "title", "recipe", "source", "by", "date"}]` (`looks_seq`, never reused; `recipe` is `comfyui_recipe/v1` with an empty positive prompt and no seed, a LoRA row may hold `trigger`, the words that go first in the prompt; absent reads as none) and `look`, the id of the one chosen for the world, a film or a wanted entry (first of entry, `like`, film, world; absent: the Krea guide's settings); a cast member's `sheet` and a place's `plate` are optional: with none the picture is wanted, and a place then has its `about`; `sheet_sha1` and `plate_sha1` beside them are the contents when the picture was set, which a review on arrival holds the file to; a cast member, place or library entry from a real game or world has `"real": "<its name>"` and `"real_refs": ["r004"]` (library pictures of it); per take the optional `symptoms: ["identity", ...]`
 (`fp.SYMPTOMS` keys), held only while the take is rejected (a later verdict replaces or clears them). A film's `target_length_s` null means that none is set. A cut's `finished` is the director's word on it (`gates` keeps the
@@ -149,14 +149,21 @@ The world (top level) and each film may hold `background`: free text, at most 12
 
 The world may hold `models`: `{"<step>": "fable|opus|sonnet|haiku|gemini"}`, who answers a conversation about that step first; a step not named has Claude with the account's default. The desk skips an entry the command would refuse (added with no schema bump).
 
-Each film may hold `review_arrivals`: `{"on_since", "go"}` while its review on arrival is on, absent when off (added with no schema bump). It counts only while `go` names a file in `projects/.film_desk_turns/arrivals/` that was made for this very folder (a copy of the folder is another) and the save that wrote it is the director's in `log` (`arrivals.py`). What the desk tried is in `takes/runs/arrivals.json`. A cast entry's `sheet_sha1` and a place's `plate_sha1` are the contents when the picture was named (or when a film's switch went on): a review on arrival sends the picture only while they match.
+Each film may hold `review_arrivals`: `{"on_since", "go"}` while its review on arrival is on, absent when off (added with no schema bump). It counts only while `go` names a file in `projects/.film_desk_turns/arrivals/` that was made for this very folder (a copy of the folder is another) and the save that wrote it is the director's in `log` (`arrivals.py`). What the desk tried is in `takes/runs/arrivals.json`. A library entry's `sha1` is the contents when its file was named (or when a film's switch went on, for one without): a review on arrival sends a picture only while they match.
+
+## Looks (`guises`, since 2026-12-27, no schema bump)
+A character and a place are made of looks (`core/guises.py`; the stored word is `guise`, because `looks` holds the recipes). `guises: [{"id": "g01", "name", "about", "picture": "r005", "drawn_from"}]`, ids never reused (`guises_seq`). The first look is always `g01`: the thing as it is described, there without being stored, never removed. `picture` is the library id of the picture in use, the one pointer there is: no path stands on a character or a place. `drawn_from` is a mark of the description that picture was made for.
+A scene says where it happens and which look each one in it has: `scenes[].location` (a place, or null; a shot's own `location` stands only where it is another place) and `scenes[].guises` (`{"cast": {"Vera": "g02"}, "locations": {...}}`; the first look is not written). A library entry's `guises`, in the same shape, says which look of each one a picture shows. A run sends, and the brief, the reviewer and the standing read, the picture and words of the look the scene names; a look with no picture sends none.
+
+A prop is a third kind beside them, with the same fields as a place: `bible.props` (`{"{{o01}}": {"about": "...", "guises": [...]}}`), ids `oNN` in `names`, `props` on a shot and on a library entry (written only when there are any), `props` in a scene's and a library entry's `guises`. A creature is a cast member; a vehicle is a prop. What somebody carries in one scene stays words, in `continuity`.
+A ledger from before held a path in `sheet` (a character) or `plate` (a place), with `sheet_sha1`/`plate_sha1` and `drawn_from` beside it. Loading brings it into this shape in memory (`guises.migrate`), and the first save writes it: a file the library does not have gets an entry of its own. A `sheet` or `plate` that is written by hand is read the same way. Undo of a change from before works: what it changed is laid back out first (`guises.unfold`). A place that all of a scene's shots named becomes the scene's, and a picture that `continuity.cast.<name>.picture` named for a scene becomes a look of that person which the scene names. `guises_from` is the last change made in the old shape: undoing one of those finds things where they stood then.
 
 A film's `song` holds, beside its tempo and metre, `{path, label, sha1, bytes, seconds (null: not known), date}` once there is a file of it: its finished song (`film_format.song_file`), played under every scene that has no `song` sound of its own (added with no schema bump). Each film may hold `budget_usd`: dollars above 0, or null; absent reads as none (added with no schema bump). A variant holds `forked_from: {"film": "f01", "title": "...", "films": ["f01"]}` (the parent, its title then; the films it comes from, the nearest first, absent in one made before they were kept), its scenes `forked_from: {"film": "f02", "scenes": ["s03", "s01"]}` (the variant it was copied for; the scenes it comes from, the nearest first; added with no schema bump). How long runs took is not in the ledger: `takes/runs/times.jsonl`, one JSON line per run (`{kind, runner, run, item, size, seconds, at}`).
 
 Spoken lines and their recordings (`clip`, `cut_from`), cast voices, a voice sound's `made_from` and the song brief: `ledger-sound.md`.
 
 A `story`, `script` or `song` version may hold `edited` (when its file was last edited in place, `fp art ... amend`) and
-`edited_by` (`claude|director`); `sources` holds what it was made from ({"script": {"v", "sha1"}}; a shot's picture {"shot": mark}), kept by every save (`core/sources.py`); the out-of-date checks compare it, and use the later of `date` and `edited` for a version without it. A sheet or plate has `drawn_from`, a mark of the description it was made for; a scene has `left_apart`, what the director left beside its plan. Removing versions
+`edited_by` (`claude|director`); `sources` holds what it was made from ({"script": {"v", "sha1"}}; a shot's picture {"shot": mark}), kept by every save (`core/sources.py`); the out-of-date checks compare it, and use the later of `date` and `edited` for a version without it. A look has `drawn_from`, a mark of the description its picture was made for; a scene has `left_apart`, what the director left beside its plan. Removing versions
 (`fp art ... remove`) drops their entries and keeps their numbers in `removed_max`, as above (`edited` and `edited_by` were added with no
 schema bump).
 

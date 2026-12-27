@@ -18,7 +18,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
-from world_file import read_world  # noqa: E402
+from world_file import picture_of, read_world  # noqa: E402
 from film_production import fp  # noqa: E402
 from film_production.core import cut as cut_, cuts  # noqa: E402
 
@@ -262,9 +262,10 @@ def test_cast_location_scene_bible(capsys, proj):
     ok(capsys, "bible", proj, "set", "lessons", "tasks/lessons/krea.md")
     ok(capsys, "bible", proj, "set", "story", touch(proj / "story.md"))
     b = ledger(proj)["bible"]
-    assert b["cast"]["Bronson"] == {"sheet": "refs/bronson.png", "sheet_sha1": fp.file_sha1(proj / "refs/bronson.png"), "height": "6'8\"", "colour": "red",
+    assert b["cast"]["Bronson"] == {"guises": [{"id": "g01", "picture": "r001"}], "height": "6'8\"", "colour": "red",
                                     "made_by": {"height": "hand", "colour": "hand"}, "lora": "krea2\\char\\sir_bronson.safetensors", "voice": "voice/b.mp3"}
-    assert b["locations"] == {"gold ballroom": {"plate": "refs/hall.png", "plate_sha1": fp.file_sha1(proj / "refs/hall.png")}}
+    assert b["locations"] == {"gold ballroom": {"guises": [{"id": "g01", "picture": "r002"}]}}
+    assert [(x["path"], x["sha1"]) for x in ledger(proj)["library"]] == [(f"refs/{n}.png", fp.file_sha1(proj / f"refs/{n}.png")) for n in ("bronson", "hall")]
     assert b["canon"] == "memory:project_dnd_campaign_story.md" and b["story"] == "story.md"
     assert b["lessons"] == ["tasks/lessons.md", "tasks/lessons/krea.md"]
     assert [s["id"] for s in ledger(proj)["scenes"]] == ["s01", "s02"]
@@ -1555,9 +1556,9 @@ def test_cast_and_location_set_and_remove(capsys, proj):
         assert code == 1 and msg in err, (bad, err)
     ok(capsys, "location", proj, "add", "hall", "--plate", touch(proj / "refs" / "hall.png"))
     ok(capsys, "location", proj, "set", "hall", "--about", "gold ballroom at dusk")
+    assert picture_of(ledger(proj), "hall", "locations") == "refs/hall.png"
     assert ledger(proj)["bible"]["locations"]["hall"] == {
-        "plate": "refs/hall.png", "plate_sha1": fp.file_sha1(proj / "refs/hall.png"), "about": "gold ballroom at dusk",
-        "made_by": {"about": "hand"}}
+        "guises": [{"id": "g01", "picture": "r001"}], "about": "gold ballroom at dusk", "made_by": {"about": "hand"}}
     ok(capsys, "location", proj, "set", "hall", "--plate", "")  # the words still say what the place is
     assert ledger(proj)["bible"]["locations"]["hall"] == {"about": "gold ballroom at dusk", "made_by": {"about": "hand"}}
     ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "3", "--cast", "Fury", "--location", "hall")
@@ -2924,7 +2925,7 @@ def test_locks_are_text_assets_with_history(capsys, proj, monkeypatch):
     for args, said in ((["--kind", "light", "--text", "x"], "belongs to a place"),
                        (["--kind", "voice", "--owner", "Tavern", "--text", "x"], "belongs to a cast member"),
                        (["--kind", "lens", "--owner", "Fury", "--text", "x"], "it has no owner"),
-                       (["--kind", "other", "--owner", "Nobody", "--text", "x"], "neither a cast member nor a place"),
+                       (["--kind", "other", "--owner", "Nobody", "--text", "x"], "no cast member, place or prop"),
                        (["--kind", "behaviour", "--owner", "Fury"], "exact words")):
         code, _, err = run(capsys, "lock", proj, "add", *args)
         assert code == 1 and said in err, (args, err)
@@ -3378,7 +3379,7 @@ def test_a_sheet_or_plate_whose_file_is_gone_is_wanted_again(capsys, proj):
     assert fp.state_of(ledger(proj)["bible"]["locations"]["Yard"]) == "draft"
     # fill gives the missing picture, and only that
     ok(capsys, "location", proj, "fill", "Hall", new)
-    assert ledger(proj)["bible"]["locations"]["Hall"] == {"plate": "refs/new.png", "plate_sha1": fp.file_sha1(new)}
+    assert picture_of(ledger(proj), "Hall", "locations") == "refs/new.png" and ledger(proj)["library"][-1]["sha1"] == fp.file_sha1(new)
     ok(capsys, "location", proj, "state", "Hall", "tested", "--evidence", "x")
 
 
@@ -3398,7 +3399,7 @@ def test_filling_never_replaces_a_picture_nor_makes_an_entry(capsys, proj):
     assert ok(capsys, "cast", proj, "fill", "Fury", a).strip() == "cast Fury [draft]: about a ranger, sheet refs/a.png; library r001 added"
     code, _, err = run(capsys, "cast", proj, "fill", "Fury", b)
     assert code == 1 and "The sheet of Fury is there already: refs/a.png." in err
-    assert ledger(proj)["bible"]["cast"]["Fury"]["sheet"] == "refs/a.png" and "Hall" not in ledger(proj)["bible"]["locations"]
+    assert picture_of(ledger(proj), "Fury") == "refs/a.png" and "Hall" not in ledger(proj)["bible"]["locations"]
 
 
 # --------------------------------------------------------------------------- background on the world and on a film

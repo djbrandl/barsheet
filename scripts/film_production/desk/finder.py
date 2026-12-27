@@ -15,7 +15,7 @@ def rows(L: fp.Ledger, file_of) -> list[dict]:
     out += [{"kind": "scene", "id": sc["id"], "name": sc.get("name"), "scene": sc["id"], "film": sc.get("film")}
             for sc in scenes]
     bible = data["bible"]
-    out += [{"kind": kind, "name": name} for kind, book in (("cast", "cast"), ("place", "locations"))
+    out += [{"kind": kind, "name": name} for kind, book in (("cast", "cast"), ("place", "locations"), ("prop", "props"))
             for name in bible.get(book) or {}]
     for sc in scenes:
         at = {"scene": sc["id"], "film": sc.get("film")}

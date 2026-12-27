@@ -11,6 +11,7 @@ import { fieldForm, opAction, runOp, reviewButton, withoutReview } from "./form.
 import { afterSave, note, carryNote, fillMessage } from "./bar.js";
 import { fieldOf, flag } from "./kinds.js";
 import { KINDS } from "./schema.js";
+import { OF } from "./subjects.js";
 import { toastUndo } from "./activity.js";
 import { sourceFields } from "./sources.js";
 import { titleOf, shortTitle, nameOf, inWords } from "./names.js";
@@ -130,6 +131,7 @@ function saved(ctx, title, res, close, { said, go, after } = {}) {
 export const vocab = (data, key) => arr(data.model.vocab && data.model.vocab[key]);
 const castNames = (data) => arr(data.model.cast).map((c) => c.name);
 const placeNames = (data) => arr(data.model.locations).map((l) => l.name);
+const propNames = (data) => arr(data.model.props).map((p) => p.name);
 const sceneOf = (data, sid) => arr(data.model.scenes).find((s) => s.sid === sid) || null;
 
 /** Options for a file field: the inbox files of a kind, as [path, label]. The current value stays listed by the form. */
@@ -170,7 +172,7 @@ export function openSceneAdd(ctx, onAdded) {
 }
 
 /** A form of one or two fields: Enter in the first sends it; a refusal is said in it and keeps what was typed. */
-function smallForm({ title, body, first, needs, label, send }) {
+export function smallForm({ title, body, first, needs, label, send }) {
   const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
   let busy = false;
   const go = async (close) => {
@@ -269,7 +271,7 @@ export function openLineForm(ctx, scene, id, onChanged) {
   });
 }
 
-/** Add a character or a place (kind: cast | location): its name, a picture if there is one, and what it looks like. */
+/** Add a character or a place (kind: cast | location | prop): its name, a picture if there is one, and what it looks like. */
 export function openSubjectAdd(ctx, kind, onAdded) {
   const K = KINDS[kind];
   const name = h("input", { class: "input", type: "text", attrs: { maxlength: "80" } });
@@ -304,25 +306,31 @@ export function openCastForm(ctx, name) {
   });
 }
 
-function placeFields(data, name) {
+function thingFields(data, kind, name) {
   return [
-    { key: "about", kind: "area", rows: 3, hint: "What the place looks like. Words are enough to add it." },
-    { key: "plate", kind: "select", options: () => pictureOptions(data, "locations", name), hint: pictureHint(name) },
-    ...sourceFields(data, "locations", name),
+    { key: "about", kind: "area", rows: 3, hint: `What the ${KINDS[kind].word.toLowerCase()} looks like. Words are enough to add it.` },
+    { key: OF[kind].picture, kind: "select", options: () => pictureOptions(data, OF[kind].list, name), hint: pictureHint(name) },
+    ...sourceFields(data, OF[kind].list, name),
   ];
 }
 
 /** Edit a place (location.set); remove (location.remove). */
-export function openLocationForm(ctx, name) {
+export const openLocationForm = (ctx, name) => openThingForm(ctx, "location", name);
+/** Edit a prop (prop.set); remove (prop.remove). */
+export const openPropForm = (ctx, name) => openThingForm(ctx, "prop", name);
+
+function openThingForm(ctx, kind, name) {
+  const entry = (data) => arr(data.model[OF[kind].list]).find((x) => x.name === name) || null;
+  const word = KINDS[kind].word.toLowerCase();
   return formDialog(ctx, name, {
     inbox: true,
     build: (data, again, close, added) => {
-      const l = placeEntry(data, name);
-      if (!l) return { el: h("p", { class: "red" }, `${name} is not a place of this world.`) };
-      const form = fieldForm({ project: ctx.project, op: "location.set", fixed: { name }, fields: placeFields(data, name), values: l, model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
+      const l = entry(data);
+      if (!l) return { el: h("p", { class: "red" }, `${name} is not a ${word} of this world.`) };
+      const form = fieldForm({ project: ctx.project, op: `${kind}.set`, fixed: { name }, fields: thingFields(data, kind, name), values: l, model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
       return {
-        el: h("div", {}, form.el, h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this place", { op: "location.remove", name }, (res) => added(res, { said: `The place ${name} is removed.` })))),
-        refresh: (d) => { const x = placeEntry(d, name); if (x) form.refresh(x); },
+        el: h("div", {}, form.el, h("div", { class: "fm-danger" }, removeAction(ctx, `Remove this ${word}`, { op: `${kind}.remove`, name }, (res) => added(res, { said: `The ${word} ${name} is removed.` })))),
+        refresh: (d) => { const x = entry(d); if (x) form.refresh(x); },
       };
     },
   });
@@ -350,6 +358,7 @@ function libFields(data, { made = true, id = null } = {}) {
     { key: "about", kind: "area", rows: 3 },
     { key: "cast", kind: "checks", options: () => castNames(data), empty: "No cast yet." },
     { key: "locations", kind: "checks", options: () => placeNames(data), empty: "No places yet." },
+    { key: "props", kind: "checks", options: () => propNames(data), empty: "No props yet." },
     { key: "scenes", kind: "checks", options: () => arr(data.model.scenes).map((s) => [s.sid, titleOf(`scene:${s.sid}`)]), empty: "No scenes yet." },
     { key: "route", kind: "select", options: () => routeOptions(data) },
     { key: "prompt", kind: "area", rows: 4 },
@@ -435,7 +444,7 @@ export function openKreaPrompt(ctx, e) {
       return {
         el: h("div", {},
           h("p", { class: "small muted" }, e.write.kept ? "The fields as they were saved." : e.prompt ? "The prompt was written as one text. It is split here; nothing is changed until you save." : "Filled from what is written about the picture, its cast and its places. Nothing is saved yet."),
-          triggers.length ? h("p", { class: "small muted" }, `The look puts its own words in front when the picture is made: ${triggers.join(", ")}.`) : null,
+          triggers.length ? h("p", { class: "small muted" }, `The recipe puts its own words in front when the picture is made: ${triggers.join(", ")}.`) : null,
           guide, form.el),
       };
     },
@@ -480,7 +489,7 @@ export function openWantedAdd(ctx, preset = {}) {
 
 /** A wanted picture with the look of picture `e` and the subject written here (ref.samelook). */
 export function openSameLook(ctx, e, done) {
-  return formDialog(ctx, `The look of ${titleOf(`library:${e.id}`)}, a different subject`, {
+  return formDialog(ctx, `The recipe of ${titleOf(`library:${e.id}`)}, a different subject`, {
     review: false, // a new entry, which nothing uses yet
     build: (data, again, close, added) => {
       const fields = libFields(data, { made: false }).filter((f) => f.key !== "route");
@@ -508,7 +517,7 @@ export const LOCK_WORDS = { lens: "lens", light: "light", voice: "voice", behavi
 const LOCK_OWNER_HINT = "Lens: none. Light: a place. Voice and behaviour: a cast member. Other: anyone, or none.";
 
 function lockFields(data, adding) {
-  const owners = () => [["", "(none)"], ...castNames(data).map((n) => [n, `${n} (cast)`]), ...placeNames(data).map((n) => [n, `${n} (place)`])];
+  const owners = () => [["", "(none)"], ...castNames(data).map((n) => [n, `${n} (cast)`]), ...placeNames(data).map((n) => [n, `${n} (place)`]), ...propNames(data).map((n) => [n, `${n} (prop)`])];
   return [
     { key: "kind", kind: "select", required: adding, options: () => vocab(data, "lock_kinds").map((k) => [k, LOCK_WORDS[k] || k]) },
     { key: "owner", kind: "select", options: owners, hint: LOCK_OWNER_HINT, says: ["owner"] },
@@ -827,13 +836,14 @@ export function openJobForm(ctx, jid) {
   });
 }
 
-/** The sheets, then the plates, of the cast and places of `shots`: [{what, name, file}], what a new job sends at first. */
+/** The pictures of the cast, then the places, then the props of `shots`: [{what, name, file}], what a new job sends at first. */
 function picturesOf(data, sc, shots) {
   const of = arr(sc && sc.shots).filter((x) => shots.includes(x.id));
-  const row = (what, name, file) => (file && file.exists ? [{ what, name, file }] : []);
+  const row = (what, name, all) => { const own = (sc.wears || {})[`${what}:${name}`]; const file = own === undefined ? all : own; return file && file.exists ? [{ what, name, file }] : []; };
   return [
     ...[...new Set(of.flatMap((x) => arr(x.shows.cast)))].flatMap((n) => row("cast", n, (castEntry(data, n) || {}).sheet_file)),
     ...[...new Set(of.map((x) => x.shows.location).filter(Boolean))].flatMap((n) => row("location", n, (placeEntry(data, n) || {}).plate_file)),
+    ...[...new Set(of.flatMap((x) => arr(x.shows.props)))].flatMap((n) => row("prop", n, (arr(data.model.props).find((p) => p.name === n) || {}).picture_file)),
   ];
 }
 
@@ -871,7 +881,7 @@ export function openJobAdd(ctx, scene, onAdded, only) {
       };
       const limit = () => { const n = ((sc() || {}).pictures || {})[at.target]; return n === null || n === undefined ? Infinity : n; };
       const sent = () => picturesOf(data, sc(), at.shots).filter((p) => !at.out.has(key(p))).slice(0, limit());
-      const inShots = () => [...new Set(arr(sc() && sc().shots).filter((x) => at.shots.includes(x.id)).flatMap((x) => [...arr(x.cast), x.location].filter(Boolean)))];
+      const inShots = () => [...new Set(arr(sc() && sc().shots).filter((x) => at.shots.includes(x.id)).flatMap((x) => [...arr(x.cast), x.shows.location, ...arr(x.shows.props)].filter(Boolean)))];
       const paintPictures = () => {
         const all = picturesOf(data, sc(), at.shots);
         const go = sent().map(key);

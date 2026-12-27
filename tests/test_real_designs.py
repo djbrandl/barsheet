@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from world_file import read_world  # noqa: E402
+from world_file import picture_of, read_world  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -113,7 +113,7 @@ def test_what_a_turn_may_do(w):
     w.ok("cast", "set", "Wren", "--colour", "teal", "--about", "a diver in a green helmet", turn=True)  # words unchanged
     w.ok("location", "set", "Pier", "--real", GAME, "--real-refs", "r002", turn=True)
     w.ok("location", "fill", "Pier", str(w.path / "refs/other.png"), turn=True)  # the picture it is missing
-    assert w.data["bible"]["locations"]["Pier"]["plate"] == "refs/other.png"
+    assert picture_of(w.data, "Pier", "locations") == "refs/other.png"
     assert "is not changed" in w.no("location", "set", "Pier", "--plate", "refs/sheet.png", turn=True)
 
 

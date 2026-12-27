@@ -9,6 +9,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from test_film_desk import log_add, ok, pdesk, put, refused  # noqa: E402,F401
+from test_guises import old_shape
 from test_forks import p, run  # noqa: E402,F401
 from test_targets import fp, load, png, save, touch  # noqa: E402
 
@@ -268,7 +269,7 @@ def test_what_the_model_does_not_take_is_left_out_and_said(drawn, capsys, monkey
 
 def test_a_picture_whose_entry_is_missing_gets_it_with_the_job(drawn):
     p = drawn
-    led = load(p)  # a world from before a sheet got its entry by itself
+    led = old_shape(p)  # a world from before a sheet got its entry by itself
     led["library"] = [e for e in led["library"] if e["path"] not in ("refs/ann.png", "refs/yard.png")]
     save(p, led)
     run(p, "job", "s01", "add", "j2", "--duration", "5", "--shots", "s01_sh010")
@@ -277,7 +278,7 @@ def test_a_picture_whose_entry_is_missing_gets_it_with_the_job(drawn):
 
 def test_an_older_world_reads_as_it_was_and_is_not_written(drawn, capsys):
     p = drawn
-    led = load(p)
+    led = old_shape(p)
     led["library"] = [e for e in led["library"] if e["path"] != "refs/ann.png"]
     assert "removed_films" not in led
     save(p, led)

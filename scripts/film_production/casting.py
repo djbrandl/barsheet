@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import re
 
-from film_production.core import cut, h3, model, names
+from film_production.core import cut, guises, h3, model, names
 from film_production.core.paid import PAID
 
 HEARS = {**PAID, "h3": h3.MODEL}  # the models that can be sent a sound
@@ -64,7 +64,7 @@ def from_plan(fp, L, sc: dict, text: str | None = None) -> dict:
     beats, rows = dict(plan.beats), {r["id"]: r for r in plan.shots if r.get("id")}
     names_in = finder(people + places, text)
     head = names_in(", ".join(bc.location_names("\n".join(plan.head))))
-    here = [x for x in places if x in head]
+    here = [sc["location"]] if sc.get("location") and model.maker(sc, "location") == model.HAND else [x for x in places if x in head]
     everyone = [x for x in names_in(" ".join(beats.values())) if x in people]
     out, seen, notes = {}, [], model.of_plan(text)[1]
     for sh in sc["shots"]:
@@ -85,11 +85,12 @@ def from_plan(fp, L, sc: dict, text: str | None = None) -> dict:
 
 
 def who_in(fp, L, sc: dict) -> dict:
-    """{shot id: (cast, place)}: what each shot holds, and from the plan what it was never given."""
+    """{shot id: (cast, place)}: what each shot holds, the place of its scene where it has none of its own, and from the plan what it was
+    never given."""
     told = None
     out = {}
     for sh in sc["shots"]:
-        cast, place = list(sh.get("cast") or []), sh.get("location")
+        cast, place = list(sh.get("cast") or []), guises.place_of(sc, sh)
         by = [k for k in KEYS if model.maker(sh, k)]
         if (not cast and "cast" not in by) or (not place and "location" not in by):
             told = from_plan(fp, L, sc) if told is None else told
@@ -102,66 +103,90 @@ def who_in(fp, L, sc: dict) -> dict:
 
 def write_down(fp, L, sc: dict, text: str | None = None) -> int:
     """Give the scene's shots the cast and place its plan tells: those never given any, and those the plan before gave. What
-    the director set stays, cleared or not. Returns how many shots changed."""
-    told, n = from_plan(fp, L, sc, text), 0
+    the director set stays, cleared or not. A place they all have is the scene's. Returns how many shots changed."""
+    told = from_plan(fp, L, sc, text)
+    is_ = lambda sh: (sh.get("cast"), guises.place_of(sc, sh))  # noqa: E731
+    before = {sh["id"]: is_(sh) for sh in sc["shots"]}
     for sh in sc["shots"]:
         if sh["id"] not in told:
             continue
-        was = (sh.get("cast"), sh.get("location"))
         for key, x in zip(KEYS, told[sh["id"]]):
             made = model.maker(sh, key)
             if x and (made == model.AI or made is None and not sh.get(key)):
                 sh[key] = x
                 model.mark(sh, [key], model.AI)
                 L.made.add((id(sh), key))
-        n += was != (sh.get("cast"), sh.get("location"))
-    return n
+    there = {guises.place_of(sc, sh) for sh in sc["shots"]}
+    if len(there) == 1 and None not in there and sc.get("location") not in there and model.maker(sc, "location") != model.HAND:
+        sc["location"] = there.pop()
+        model.mark(sc, ["location"], model.AI)
+        L.made.add((id(sc), "location"))
+    in_scene(sc)
+    return sum(before[sh["id"]] != is_(sh) for sh in sc["shots"])
+
+
+def in_scene(sc: dict) -> None:
+    """A shot says its place only where it is not the scene's."""
+    for sh in sc["shots"]:
+        if sh.get("location") and sh["location"] == sc.get("location"):
+            sh["location"] = None
 
 
 # ----------------------------------------------------------------------------- the pictures of a job
 def subjects(fp, L, sc: dict, shots: list[str], job: dict | None = None) -> list[tuple[str, str]]:
-    """What the shots show that has a picture: ("cast" | "location", name), the cast first, then ("style", rNNN) for the
-    example pictures of the style in use. With nobody and no place in any of them, those the job's prompt names."""
+    """What the shots show that has a picture: ("cast" | "location" | "prop", name), in that order, then ("style", rNNN) for the
+    example pictures of the style in use. With nobody, no place and no prop in any of them, those the job's prompt names."""
     who = who_in(fp, L, sc)
     mine = [who[s] for s in shots if s in who]
     cast, places = [n for c, _ in mine for n in c], [p for _, p in mine if p]
+    things = [n for sh in sc["shots"] if sh["id"] in shots for n in guises.props_of(sh)]
     book = L.data["bible"]
-    if not cast and not places and job is not None:
+    if not cast and not places and not things and job is not None:
         text = fp.prompt_text(L, job)[0] or ""
-        known = [*(book.get("cast") or {}), *(book.get("locations") or {})]
+        known = [*(book.get("cast") or {}), *(book.get("locations") or {}), *(book.get("props") or {})]
         said = finder(known, text)(text)
         cast, places = [x for x in said if x in (book.get("cast") or {})], [x for x in said if x in (book.get("locations") or {})]
-    there = [(what, x) for what, x in dict.fromkeys([("cast", x) for x in cast] + [("location", x) for x in places])
-             if what == "cast" and scene_picture(fp, L, sc, x) or fp.picture_there(L, ((book.get(fp.OWNED[what][0]) or {}).get(x) or {}).get(fp.OWNED[what][1]))]
+        things = [x for x in said if x in (book.get("props") or {})]
+    there = [(what, x) for what, x in dict.fromkeys([("cast", x) for x in cast] + [("location", x) for x in places] + [("prop", x) for x in things])
+             if fp.picture_there(L, guises.file(L.data, guises.member(L.data, what, x), guises.worn(L.data, sc, what, x)))]
     film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
     style = fp.styles.chosen(L.data, film)[0]
     lib = {e["id"]: e for e in fp.library_of(L.data)}
     return there + [("style", r) for r in (style or {}).get("refs") or [] if r in lib and fp.picture_there(L, lib[r].get("path"))]
 
 
-def scene_picture(fp, L, sc: dict, name: str) -> dict | None:
-    """The library picture of a cast member the director chose for this scene; None: their sheet, as everywhere."""
-    rid = (fp.continuity.view(sc)["cast"].get(name) or {}).get("picture")
-    return next((e for e in fp.library_of(L.data) if rid and e["id"] == rid and e.get("kind") == "image" and not e.get("wanted")
-                 and name in fp.links(e, "cast") and fp.picture_there(L, e.get("path"))), None)
-
-
 def pictured(fp, L, sc: dict, what: str, name: str) -> dict | None:
-    """The library entry a run of this scene sends for a subject."""
-    return (scene_picture(fp, L, sc, name) if what == "cast" else None) or fp.owned_entry(L, what, name)[0]
+    """The library entry a run of this scene sends for a subject: the picture in use of the look it has there."""
+    return fp.owned_entry(L, what, name, guises.worn(L.data, sc, what, name))
 
 
-def swap(fp, L, sc: dict, name: str, was: dict | None) -> list[str]:
-    """After another picture was chosen for the scene: its runs send that one where they sent the one before, in the same
-    place. A take keeps its own record of what it was made with. Their ids."""
-    new, told = pictured(fp, L, sc, "cast", name), []
-    for job in sc["jobs"] if new and was and new["id"] != was["id"] else []:
-        refs = job.get("refs") or []
-        hit = next((r for r in refs if r.get("ref") == was["id"] and r.get("role") == fp.OWNED["cast"][2]), None)
-        if hit and not any(r.get("ref") == new["id"] for r in refs):
-            hit["ref"] = new["id"]
+def shown(fp, L, sc: dict) -> dict[str, dict]:
+    """{job: {subject: the library entry of its picture}} as the scene stands."""
+    return {jb["id"]: {x: pictured(fp, L, sc, *x)["id"] for x in subjects(fp, L, sc, jb.get("shots") or []) if x[0] in fp.OWNED} for jb in sc["jobs"]}
+
+
+def follow(fp, L, sc: dict, was: dict[str, dict]) -> str:
+    """After the scene names another place or another look (was: shown() before): its runs send the picture of now where they sent the one
+    before, in the same place among the others, and none where there is none now. A take keeps its own record of what it was made with. A
+    run gets one it never sent as arrived() gives it. What to add to the change's line."""
+    now_, told = shown(fp, L, sc), []
+    for job in sc["jobs"]:
+        old, new, refs = was.get(job["id"]) or {}, now_[job["id"]], job.get("refs") or []
+        fresh, before = [x for x in new if x not in old], [dict(r) for r in refs]
+        for x, rid in old.items():
+            hit = next((r for r in refs if r.get("ref") == rid and r.get("role") == fp.OWNED[x[0]][2]), None)
+            if not hit or rid in new.values():
+                continue
+            to = x if x in new else next((y for y in fresh if y[0] == x[0] == "location"), None)
+            if to and all(r.get("ref") != new[to] for r in refs):
+                hit["ref"] = new[to]
+            else:
+                refs.remove(hit)
+        if not cut.all_picked(job):
+            add(fp, L, sc, job.get("target"), job.setdefault("refs", []), [x for x in unsent(fp, L, sc, job) if x in fresh])
+        if before != (job.get("refs") or []):
             told.append(job["id"])
-    return told
+    return f"; sent by job{'s' if len(told) > 1 else ''} {', '.join(told)}" if told else ""
 
 
 # ----------------------------------------------------------------------------- the recordings of its lines
@@ -265,7 +290,7 @@ def shows(fp, data, rid: str) -> set[str]:
         return {key("line", f"{sc['id']}/{ln['id']}") for sc in data["scenes"] for ln in sc.get("lines") or [] if ln.get("clip") == rid}
     if e.get("kind") != "image":
         return set()
-    return {key("style", rid), *(key("cast", n) for n in fp.links(e, "cast")), *(key("location", n) for n in fp.links(e, "locations"))}
+    return {key("style", rid), *(key("cast", n) for n in fp.links(e, "cast")), *(key("location", n) for n in fp.links(e, "locations")), *(key("prop", n) for n in fp.links(e, "props"))}
 
 
 def takes_pictures(sc: dict, job: dict) -> bool:
@@ -290,7 +315,7 @@ def words(fp, L, what: str, name: str) -> str:
     if what == "line":
         sid, _, lid = name.partition("/")
         return f"the recording of \"{names.short(fp.find_line(fp.find_scene(L.data, sid), lid)['text'])}\""
-    return f"the style's example {name}" if what == "style" else f"{name}'s {'sheet' if what == 'cast' else 'plate'}"
+    return f"the style's example {name}" if what == "style" else f"{name}'s {guises.KINDS[what][1]}"
 
 
 def unnamed(fp, L, sc: dict, job: dict) -> list[str]:
@@ -305,7 +330,7 @@ def unnamed(fp, L, sc: dict, job: dict) -> list[str]:
         for i, r in enumerate([r for r in job.get("refs") or [] if r.get("role") in roles and r.get("ref") not in held], 1):
             if not re.search(rf"\b{word}\s*{i}\b", text, re.I):
                 e = lib.get(r.get("ref")) or {}
-                of = ", ".join([*fp.links(e, "cast"), *fp.links(e, "locations")]) or r.get("ref")
+                of = ", ".join([*fp.links(e, "cast"), *fp.links(e, "locations"), *fp.links(e, "props")]) or r.get("ref")
                 out.append(f"<{word} {i}> ({of})")
     return out
 
@@ -375,17 +400,18 @@ def left_out(fp, L, sc: dict, job: dict, rids=()) -> None:
         job.pop("without", None)
 
 
-def arrived(fp, L, what: str, name: str, before: str | None) -> str:
-    """A sheet or plate is new: the jobs that sent the one before it send this one in its place, picked take or not (a take
-    keeps its own record of what it was made with), and those whose shots show its subject and send none get it, but for a job
-    with a picked take, whose prompt would not name one more. What to add to the change's line."""
-    entry, _ = fp.owned_entry(L, what, name)
+def arrived(fp, L, what: str, name: str, before: str | None, gid: str = guises.FIRST) -> str:
+    """The picture of a look is new (before: the library id of the one until now): the jobs of the scenes that have this look and sent the
+    one before it send this one in its place, picked take or not (a take keeps its own record of what it was made with), and those whose
+    shots show its subject and send none get it, but for a job with a picked take, whose prompt would not name one more. What to add to
+    the change's line."""
+    entry = fp.owned_entry(L, what, name, gid)
     if not entry:
         return ""
-    old = next((e["id"] for e in fp.library_of(L.data) if before and e.get("path") == before and e["id"] != entry["id"]), None)
+    old = before if before != entry["id"] else None
     told = []
     for sc in L.data["scenes"]:
-        for job in sc["jobs"]:
+        for job in sc["jobs"] if guises.worn(L.data, sc, what, name) == gid else []:
             refs = job.get("refs") or []
             hit = next((r for r in refs if old and r.get("ref") == old and r.get("role") == fp.OWNED[what][2]), None)
             if hit and not any(r.get("ref") == entry["id"] for r in refs):

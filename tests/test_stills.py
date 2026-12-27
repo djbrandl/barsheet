@@ -18,6 +18,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 from film_production import fp  # noqa: E402
+from world_file import picture_of  # noqa: E402
 from film_production.core import guides, paid, requests_store as store, sends, stills  # noqa: E402
 from film_production.core.picture_model import HAND, LOCAL, PLAN, SENT, PictureModel, SentPicture  # noqa: E402
 from test_film_desk_runs import FAKE, TOOLS, refused, runs, tool_done  # noqa: E402
@@ -233,7 +234,7 @@ def test_the_sheet_is_made_and_its_cost_stands_with_the_worlds(env):
     code, out = env.run("r001", "--go")
     assert code == 0, out
     e, led = entry(env.p), ledger(env.p)
-    assert e["path"] == f"refs/r001_{ROUTE}_1.png" and "wanted" not in e and e["state"] == "draft" and led["bible"]["cast"]["Ada"]["sheet"] == e["path"]
+    assert e["path"] == f"refs/r001_{ROUTE}_1.png" and "wanted" not in e and e["state"] == "draft" and picture_of(led, "Ada") == e["path"]
     m = e["made_with"]
     assert (m["by"], m["route"], m["usd"], m["request_id"], m["width"]) == ("sent", ROUTE, 0.0525, "req1", 64)
     assert [(c["usd"], c["picture"], c["request_id"]) for c in led["costs"]] == [(0.0525, "r001", "req1")]

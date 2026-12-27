@@ -134,7 +134,7 @@ export const budgetOver = (b) => `This take goes ${fmt.money(b.over)} over the b
 /** A look in words: its id and name, and where it comes from. */
 export function lookWords(look) {
   const name = [look.id, look.title].filter(Boolean).join(" ");
-  const from = { picture: "chosen for this picture", like: `as ${look.of} was made`, film: `the look of film ${look.of}`, world: "the world's default" }[look.source];
+  const from = { picture: "chosen for this picture", like: `as ${look.of} was made`, film: `the recipe of film ${look.of}`, world: "the world's default" }[look.source];
   return [name, from].filter(Boolean).join(", ");
 }
 
@@ -203,10 +203,10 @@ function quoteView(kind, q) {
     const s = q.settings || {};
     return [
       facts([
-        ["Picture", [q.choose ? (q.n > 1 ? `${q.n} pictures to choose from, for ` : "one picture to choose from, for ") : "", q.about || q.entry, q.changed ? h("div", { class: "warn" }, "Its words or look changed since the page was read. This is what they are now.") : null]],
+        ["Picture", [q.choose ? (q.n > 1 ? `${q.n} pictures to choose from, for ` : "one picture to choose from, for ") : "", q.about || q.entry, q.changed ? h("div", { class: "warn" }, "Its words or recipe changed since the page was read. This is what they are now.") : null]],
         ["Cost", "none: it is made on this PC"],
         timeRow(q.time),
-        ["Look", lookWords(q.look || {})],
+        ["Recipe", lookWords(q.look || {})],
         ["Settings", [s.build, s.size, `${s.steps} steps`, `CFG ${s.cfg}`, s.sampler, s.scheduler, ...arr(s.also), `seed ${q.seed}`].filter(Boolean).join(", ")],
         arr(s.loras).length ? ["LoRAs", listOr(s.loras.map((x) => `${x.name} ${x.strength}`), "")] : null,
         ["Prompt, as sent", h("div", { class: "as-madewords" }, q.prompt || "")],

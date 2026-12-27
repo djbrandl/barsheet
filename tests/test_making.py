@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
-from world_file import read_world  # noqa: E402
+from world_file import picture_of, read_world  # noqa: E402
 from film_production import fp  # noqa: E402
 from film_production.desk import server  # noqa: E402
 from standin_comfy import EDIT, INK, StillComfy, recipe, workspace  # noqa: E402
@@ -106,11 +106,11 @@ def test_a_missing_sheet_is_wanted_with_its_own_words_and_becomes_the_sheet(env)
     assert "white background" in e["prompt_fields"]["background"]
     code, out = env.run("r001", "--go")
     led = ledger(env.p)
-    assert code == 0 and led["bible"]["cast"]["Ada"]["sheet"] == led["library"][0]["path"]
+    assert code == 0 and picture_of(led, "Ada") == led["library"][0]["path"]
     assert "it is Ada's sheet" in led["log"][-1]["event"]
     assert fp_run(env.p, "revert", str(led["log"][-1]["n"])) == 0
     led = ledger(env.p)
-    assert not led["bible"]["cast"]["Ada"].get("sheet") and led["library"][0]["wanted"]
+    assert not picture_of(led, "Ada") and led["library"][0]["wanted"]
 
 
 def test_a_missing_plate_takes_its_light(env):
@@ -119,7 +119,7 @@ def test_a_missing_plate_takes_its_light(env):
     assert "nobody in it" in e["prompt"] and "pale stone" in e["prompt"] and "One warm lamp from the left" in e["prompt"]
     f = png(env.p / "refs" / "x.png")
     assert fp_run(env.p, "ref", "fill", "r001", str(f)) == 0
-    assert ledger(env.p)["bible"]["locations"]["Hall"]["plate"] == "refs/x.png"
+    assert picture_of(ledger(env.p), "Hall", "locations") == "refs/x.png"
 
 
 def test_the_same_wish_is_not_added_twice(env):
@@ -132,7 +132,7 @@ def test_what_stops_the_wish(env, capsys):
     assert fp_run(env.p, "cast", "add", "Bo") == 0
     assert "Nothing is written about Bo yet" in no(capsys, env.p, "picture", "want", "cast:Bo")
     assert "no cast member Cy" in no(capsys, env.p, "picture", "want", "cast:Cy")
-    assert "Name the cast member or place" in no(capsys, env.p, "picture", "want", "Ada")
+    assert "Name the cast member, place or prop" in no(capsys, env.p, "picture", "want", "Ada")
     png(env.p / "refs" / "a.png")
     assert fp_run(env.p, "cast", "set", "Ada", "--sheet", "refs/a.png") == 0
     assert "is there already" in no(capsys, env.p, "picture", "want", "cast:Ada")
@@ -150,7 +150,7 @@ def test_a_sheet_that_came_meanwhile_and_a_locked_member_are_not_touched(env):
     ends = [next(x for x in out.splitlines() if x.startswith("end: ")) for _, out in said]
     assert "stays" in ends[0] and "Hall is locked, so the plate is not changed" in ends[1] and not any("'s sheet is made" in x or "'s plate is made" in x for x in ends)
     led = ledger(env.p)
-    assert led["bible"]["cast"]["Ada"]["sheet"] == "refs/a.png" and not led["bible"]["locations"]["Hall"].get("plate")
+    assert picture_of(led, "Ada") == "refs/a.png" and not picture_of(led, "Hall", "locations")
     assert not any(x.get("wanted") for x in led["library"])
     assert "another sheet, which stays" in led["log"][-2]["event"] and "is locked" in led["log"][-1]["event"]
 
@@ -161,7 +161,7 @@ def test_a_description_is_enough_for_a_real_design(env):
     assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
     assert entry(env.p)["route"] == "krea2"
     code, out = env.run("r001", "--go")
-    assert code == 0 and ledger(env.p)["bible"]["cast"]["Ada"]["sheet"] == entry(env.p)["path"], out
+    assert code == 0 and picture_of(ledger(env.p), "Ada") == entry(env.p)["path"], out
 
 
 def test_a_world_whose_stills_are_made_by_hand_asks_for_its_sheets_that_way(env):
@@ -217,7 +217,7 @@ def test_the_first_picture_added_is_the_one_in_use_and_a_later_one_joins_it(env)
     assert first["prompt"].startswith("A full-body shot at eye level") and "green wool coat" in first["prompt"]
     f = png(env.p / "refs" / "ada.png")
     assert fp_run(env.p, "ref", "fill", "r001", str(f)) == 0
-    assert ledger(env.p)["bible"]["cast"]["Ada"]["sheet"] == "refs/ada.png"
+    assert picture_of(ledger(env.p), "Ada") == "refs/ada.png"
     assert fp_run(env.p, "picture", "add", "cast:Ada", "--about", "A close-up of the face, from the front", "--route", "nano-banana-3-plan") == 0
     e = entry(env.p, "r002")
     assert "fills" not in e and e["cast"] == ["Ada"] and e["name"] == e["about"] == "A close-up of the face, from the front"
@@ -225,7 +225,7 @@ def test_the_first_picture_added_is_the_one_in_use_and_a_later_one_joins_it(env)
     L = fp.Ledger(str(env.p)).load()
     assert [what for what, _ in fp.hand_references(L, e)] == ["Ada's sheet"]  # the one in use goes along, so she stays the same
     assert fp_run(env.p, "ref", "fill", "r002", str(png(env.p / "refs" / "face.png"))) == 0
-    assert ledger(env.p)["bible"]["cast"]["Ada"]["sheet"] == "refs/ada.png"  # the one in use stays until another is chosen
+    assert picture_of(ledger(env.p), "Ada") == "refs/ada.png"  # the one in use stays until another is chosen
     assert fp_run(env.p, "picture", "add", "cast:Ada") == 0  # the whole figure again, from her words alone
     L = fp.Ledger(str(env.p)).load()
     assert entry(env.p, "r003")["fills"] == "cast:Ada" and fp.hand_references(L, entry(env.p, "r003")) == []
@@ -254,10 +254,10 @@ def test_removing_the_picture_in_use_leaves_none_in_use_and_undo_brings_it_back(
     assert fp_run(env.p, "cast", "set", "Ada", "--sheet", "refs/ada.png") == 0
     assert fp_run(env.p, "ref", "remove", "r001") == 0
     led = ledger(env.p)
-    assert "sheet" not in led["bible"]["cast"]["Ada"] and led["library"] == [] and "Ada has no sheet now" in led["log"][-1]["event"]
+    assert not picture_of(led, "Ada") and led["library"] == [] and "Ada has no sheet now" in led["log"][-1]["event"]
     assert (env.p / "refs" / "ada.png").is_file()
     assert fp_run(env.p, "revert", str(led["log"][-1]["n"])) == 0
-    assert ledger(env.p)["bible"]["cast"]["Ada"]["sheet"] == "refs/ada.png"
+    assert picture_of(ledger(env.p), "Ada") == "refs/ada.png"
     assert fp_run(env.p, "cast", "state", "Ada", "locked") == 0
     assert "locked" in no(capsys, env.p, "ref", "remove", "r001")
 
@@ -393,7 +393,7 @@ def test_four_are_made_to_choose_from_and_none_fills_the_entry(four):
     assert [c["id"] for c in e["candidates"]] == ["c01", "c02", "c03", "c04"] and e["wanted"]
     assert [c["made_with"]["recipe"]["sampler"]["seed"] for c in e["candidates"]] == [10, 11, 12, 13]
     assert all((four.p / c["path"]).is_file() and c["path"].startswith("refs/candidates/") for c in e["candidates"])
-    assert not ledger(four.p)["bible"]["cast"]["Ada"].get("sheet") and len(ledger(four.p)["library"]) == 1
+    assert not picture_of(ledger(four.p), "Ada") and len(ledger(four.p)["library"]) == 1
     assert "end: 4 pictures to choose from are made for Ada's sheet" in four.out and four.out.count("took: ") == 4
     app = server.App(four.projects)
     assert app.refs("alpha")["loose"] == []  # kept with the entry, not in the way elsewhere
@@ -403,19 +403,19 @@ def test_four_are_made_to_choose_from_and_none_fills_the_entry(four):
 def test_the_one_kept_fills_the_entry_and_the_sheet_and_another_can_take_its_place(four, capsys):
     assert fp_run(four.p, "picture", "keep", "r001", "c02") == 0
     led = ledger(four.p)
-    e, ada = led["library"][0], led["bible"]["cast"]["Ada"]
-    assert e["path"] == e["candidates"][1]["path"] == ada["sheet"] and not e.get("wanted") and fp.pictures.in_use(e) == "c02"
+    e = led["library"][0]
+    assert e["path"] == e["candidates"][1]["path"] == picture_of(led, "Ada") and not e.get("wanted") and fp.pictures.in_use(e) == "c02"
     assert e["made_with"]["recipe"]["sampler"]["seed"] == 11
     assert "is c02 already" in no(capsys, four.p, "picture", "keep", "r001", "c02")
     assert "Use another one instead first" in no(capsys, four.p, "picture", "remove", "r001", "c02")
     assert fp_run(four.p, "picture", "keep", "r001", "c03") == 0
     led = ledger(four.p)
-    assert led["library"][0]["path"] == led["bible"]["cast"]["Ada"]["sheet"] == led["library"][0]["candidates"][2]["path"]
+    assert led["library"][0]["path"] == picture_of(led, "Ada") == led["library"][0]["candidates"][2]["path"]
     for _ in range(2):  # both keeps go back
         assert fp_run(four.p, "revert", str(next(x["n"] for x in reversed(ledger(four.p)["log"]) if " is c0" in x["event"]
                                                   and not x.get("reverts") and not any(y.get("reverts") == x["n"] for y in ledger(four.p)["log"])))) == 0
     led = ledger(four.p)
-    assert led["library"][0]["wanted"] and not led["bible"]["cast"]["Ada"].get("sheet") and len(led["library"][0]["candidates"]) == 4
+    assert led["library"][0]["wanted"] and not picture_of(led, "Ada") and len(led["library"][0]["candidates"]) == 4
 
 
 def test_a_sheet_chosen_elsewhere_stays_when_another_is_used(four):
@@ -423,7 +423,7 @@ def test_a_sheet_chosen_elsewhere_stays_when_another_is_used(four):
     png(four.p / "refs" / "a.png")
     assert fp_run(four.p, "cast", "set", "Ada", "--sheet", "refs/a.png") == 0
     assert fp_run(four.p, "picture", "keep", "r001", "c03") == 0
-    assert ledger(four.p)["bible"]["cast"]["Ada"]["sheet"] == "refs/a.png"
+    assert picture_of(ledger(four.p), "Ada") == "refs/a.png"
 
 
 def test_a_removed_one_is_put_back_and_its_file_never_goes(four):
@@ -689,8 +689,8 @@ def test_another_of_an_edit_starts_from_the_same_picture_and_has_no_look_to_give
     lib = {x["id"]: x for x in server.App(sheet.projects).assets("alpha")["library"]}
     assert lib["r002"]["made"]["mark"] == lib["r003"]["mark"]  # what the press on the first one shows is what is made
     assert sheet.run("r003", "--n", "2", "--go")[0] == 0 and entry(sheet.p, "r003")["candidates"][0]["made_with"]["edit"]
-    assert "no look of its own" in no(capsys, sheet.p, "ref", "same-look", "r002", "--about", "a mill")
-    assert "no look" in no(capsys, sheet.p, "look", "add", "--of", "r002")
+    assert "no recipe of its own" in no(capsys, sheet.p, "ref", "same-look", "r002", "--about", "a mill")
+    assert "no recipe" in no(capsys, sheet.p, "look", "add", "--of", "r002")
 
 
 def test_a_new_look_of_a_library_picture_of_a_real_design_keeps_its_source(sheet):

@@ -9,14 +9,22 @@ from __future__ import annotations
 
 import json
 
+from film_production.core import guises
+
 NAME_MAX = 120
 REFS_MAX = 40
 FIELDS = ("real", "real_refs")
-BOOKS = (("cast", "cast"), ("location", "locations"))  # kind of entry, its book in the bible
+BOOKS = (("cast", "cast"), ("location", "locations"), ("prop", "props"))  # kind of entry, its book in the bible
 # what a design looks like, by kind: a conversation turn replaces none of it once the design is marked real
-LOOKS = {"cast": ("about", "height", "sheet", "lora"), "location": ("about", "plate"), "library": ("about", "prompt")}
-WORDS = {"about": "description", "height": "height", "sheet": "sheet", "plate": "plate", "lora": "LoRA",
+LOOKS = {"cast": ("about", "height", "sheet", "lora"), "location": ("about", "plate"), "prop": ("about", "picture"), "library": ("about", "prompt")}
+PICTURED = {word for _, word, _ in guises.KINDS.values()}
+WORDS = {"about": "description", "height": "height", "sheet": "sheet", "plate": "plate", "picture": "picture", "lora": "LoRA",
          "prompt": "prompt"}
+
+
+def has(entry, key: str):
+    """What an entry holds of one of LOOKS: its value, or the library id of the picture in use."""
+    return guises.pid(entry) if key in PICTURED else (entry or {}).get(key)
 
 
 def source(entry) -> str:
@@ -43,7 +51,7 @@ def facts(kind: str, name: str, entry, data, path_of) -> list[str]:
     lib = {x.get("id"): x for x in data.get("library") or []}
     shown = [f"{rid} {path_of((lib.get(rid) or {}).get('path'))}" for rid in refs(entry)]
     listed = lambda keys: " and ".join(x for x in (", ".join(WORDS[k] for k in keys[:-1]), WORDS[keys[-1]]) if x)
-    empty = [k for k in LOOKS[kind] if not entry.get(k)]
+    empty = [k for k in LOOKS[kind] if not has(entry, k)]
     return [f"a real design, from {json.dumps(source(entry), ensure_ascii=False)}: only the director changes its "
             f"{listed(LOOKS[kind])}; never write an invented one"
             + (f"; it has no {listed(empty)} yet: write " + ("what its source pictures show, nothing else" if pictured(data, entry) else
@@ -57,11 +65,11 @@ def pictured(data, entry) -> bool:
     return any(x.get("id") in ids and x.get("path") for x in data.get("library") or [])
 
 
-def missing(data, cast=(), places=(), library=()) -> list[str]:
+def missing(data, cast=(), places=(), library=(), props=()) -> list[str]:
     """A notice for each design of these names and library ids that is from a real source and has no picture of any kind."""
-    named, own = {"cast": cast, "location": places, "library": library}, {"cast": "sheet", "location": "plate", "library": "path"}
+    named, own = {"cast": cast, "location": places, "prop": props, "library": library}, {"cast": "sheet", "location": "plate", "prop": "picture", "library": "path"}
     return [f"{called(kind, name)} is from {source(e)} and has no picture yet: its words alone say what it looks like."
-            for kind, name, e in entries(data) if name in named[kind] and source(e) and not e.get(own[kind]) and not pictured(data, e)]
+            for kind, name, e in entries(data) if name in named[kind] and source(e) and not has(e, own[kind]) and not pictured(data, e)]
 
 
 def entries(data) -> list[tuple[str, str, dict]]:
@@ -122,10 +130,14 @@ def turn_problem(data, kind: str, name: str, was: dict | None, now: dict | None)
             return f"{real} Only the director takes a source picture off it ({', '.join(gone)})."
     if now is None:
         return None
+    for g in guises.rows(was)[1:] if src and kind in guises.KINDS else []:  # a look the source has; one more may be added
+        new = guises.row(now, g["id"]) or {}
+        if any(g.get(k) and g.get(k) != new.get(k) for k in ("about", "picture")):
+            return f"{real} Its look {guises.called(g)} is not changed from a conversation: an invented design would stand in for the real one."
     shows = source_of(data, name) if kind == "library" else []
     shown = f"{who} is a source picture of {', '.join(shows)}."
     if src or shows:
-        said = _its([k for k in LOOKS[kind] if was.get(k) and was.get(k) != now.get(k)])
+        said = _its([k for k in LOOKS[kind] if has(was, k) and has(was, k) != has(now, k)])
         if said:
             return (f"{real if src else shown} {said} not changed from a "
                     f"conversation: an invented design would stand in for the real one.")

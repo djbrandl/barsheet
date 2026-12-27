@@ -26,7 +26,7 @@ import re
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
-from world_file import read_world  # noqa: E402
+from world_file import picture_of, read_world  # noqa: E402
 from film_production import fp, takes  # noqa: E402
 from film_production.core import cuts  # noqa: E402
 
@@ -657,7 +657,8 @@ def test_cast_and_location_add_run_fp_and_check_the_paths(desk):
                                                              "height": "3'4\"", "colour": "green"})
     assert status == 200 and body["line"].startswith("cast Norm")
     entry = desk.ledger()["bible"]["cast"]["Norm"]
-    assert entry == {"sheet": "refs/new one.png", "sheet_sha1": fp.file_sha1(desk.alpha / "refs/new one.png"),
+    assert picture_of(desk.ledger(), "Norm") == "refs/new one.png"
+    assert entry == {"guises": [{"id": "g01", "picture": desk.ledger()["library"][-1]["id"]}],
                      "height": "3'4\"", "colour": "green", "made_by": {"height": "hand", "colour": "hand"}}   # put to use: out of the inbox
     assert (desk.alpha / "refs" / "new one.png").is_file() and not (desk.alpha / "refs" / "_inbox" / "new one.png").exists()
     assert desk.get("/api/projects/alpha/refs")[1]["inbox"] == []
@@ -665,10 +666,10 @@ def test_cast_and_location_add_run_fp_and_check_the_paths(desk):
     was = (desk.alpha / "refs" / "hall.png").read_bytes()
     touch(desk.alpha / "refs" / "_inbox" / "hall.png", b"new bytes")
     status, body, _ = desk.post("/api/projects/alpha/location", {"name": "Hall 2", "plate": "refs/_inbox/hall.png"})
-    assert status == 200 and desk.ledger()["bible"]["locations"]["Hall 2"]["plate"] == "refs/hall_2.png", body
+    assert status == 200 and picture_of(desk.ledger(), "Hall 2", "locations") == "refs/hall_2.png", body
     assert (desk.alpha / "refs" / "hall_2.png").read_bytes() == b"new bytes" and (desk.alpha / "refs" / "hall.png").read_bytes() == was
     assert desk.post("/api/projects/alpha/location", {"name": "Cellar", "plate": "refs/stray.png"})[0] == 200
-    assert desk.ledger()["bible"]["locations"]["Cellar"]["plate"] == "refs/stray.png"
+    assert picture_of(desk.ledger(), "Cellar", "locations") == "refs/stray.png"
     outside = touch(desk.tmp / "elsewhere.png")
     for bad in ({"name": "X", "sheet": str(outside)}, {"name": "X", "sheet": "../../elsewhere.png"},
                 {"name": "X", "sheet": "notes.md"}, {"name": "X", "voice": "refs/stray.png"},
@@ -963,20 +964,22 @@ def test_a_ledger_command_is_said_to_read_only_when_it_writes_nothing(tmp_path, 
                           "| 90 | 0-3 s | medium / eye level / push in | hall | Zed | Zed waits | cut |\n")
     touch(p / "track.wav", b"RIFF" + bytes(40))
     touch(p / "report.md", "facts\n")
-    for rid, route in (("r001", "krea2"), ("r002", "nano-banana-3")):  # one to check, one to lay out
+    n = len(fp.library_of(fp.Ledger(str(p)).load().data))  # the pictures in use come first
+    krea, sent = f"r{n + 1:03d}", f"r{n + 2:03d}"
+    for rid, route in ((krea, "krea2"), (sent, "nano-banana-3")):  # one to check, one to lay out
         assert fp.main(["ref", str(p), "want", "--kind", "image", "--about", rid, "--route", route, "--prompt", "a hall"]) == 0
     capsys.readouterr()
-    lists = [[c, "list"] for c in ("cast", "location", "film", "cut", "lock", "look", "style", "scene", "ref", "learn", "flag", "report", "session", "continuity")]
+    lists = [[c, "list"] for c in ("cast", "location", "film", "cut", "lock", "look", "style", "scene", "ref", "learn", "flag", "report", "session", "continuity", "guise", "prop")]
     lists += [["audio", "s01", "list"], ["line", "s01", "list"]]
     reads = [["status"], ["next"], ["ready"], ["affected"], ["background"], ["history"], ["symptoms"], ["sends", "j_a"],
-             ["verify"], ["brief", "s01"], ["made", "scene:s01"], ["package", "j_a"], ["ref", "check", "r001"], *lists]
+             ["verify"], ["brief", "s01"], ["made", "scene:s01"], ["package", "j_a"], ["ref", "check", krea], *lists]
     writes = [["project", "set", "--title", "New"], ["bible", "set", "style", "dry"], ["cast", "add", "list", "--colour", "red"],
-              ["location", "add", "Yard", "--plate", "refs/hall.png"], ["film", "add", "--title", "Two"], ["cut", "new", "--film", "f01", "--name", "Short"],
+              ["location", "add", "Yard", "--plate", "refs/hall.png"], ["prop", "add", "Lantern", "--about", "brass"], ["guise", "add", "cast:Zed", "--name", "Wet"], ["film", "add", "--title", "Two"], ["cut", "new", "--film", "f01", "--name", "Short"],
               ["lock", "add", "--kind", "lens", "--title", "lens", "--text", "35mm"], ["look", "add", "--title", "dusk"], ["style", "add", "--title", "ink"],
               ["scene", "add", "s02", "--name", "Two", "--film", "f02"], ["made", "scene:s01", "purpose", "ai"],
               ["ref", "want", "--kind", "image", "--about", "a hall", "--route", "nano-banana-3", "--prompt", "a hall"],
-              ["ref", "set", "r001", "--fields", '{"light": "a lamp on the left"}'], ["ref", "prepare", "r002"],
-              ["picture", "make", "r001", "--route", "nano-banana-3"],
+              ["ref", "set", krea, "--fields", '{"light": "a lamp on the left"}'], ["ref", "prepare", sent],
+              ["picture", "make", krea, "--route", "nano-banana-3"],
               ["learn", "add", "--text", "doors open inward"], ["flag", "add", "--item", "scene:s01", "--text", "two doors"],
               ["report", "add", "--item", "take:j_a/1", "--by", "gemini", "--file", "report.md", "--of", "beats.md"],
               ["art", "s01", "beats", "add", "beats.md"], ["plan", "s01", "add", "beats.md"], ["shots", "s01", "import", "shots.md"],
@@ -3211,7 +3214,7 @@ def test_the_model_read_has_the_forms_fields_and_the_tools_vocabularies(pdesk):
     ok(d, {"op": "job.add", "scene": "s01", "id": "j_new", "duration": 4, "target": "h3"})
     ok(d, {"op": "job.ref.add", "scene": "s01", "id": "j_new", "ref": "r001", "role": "location"})
     m = d.get("/api/projects/beta/model")[1]
-    assert set(m) == {"scenes", "cast", "locations", "route", "library", "learnings", "flags", "reports", "vocab", "next", "film",
+    assert set(m) == {"scenes", "cast", "locations", "props", "route", "library", "learnings", "flags", "reports", "vocab", "next", "film",
                       "films", "locks", "looks", "styles"}
     assert [k for k, _ in m["vocab"]["krea_fields"]] == list(fp.krea_prompt.FIELDS)
     assert (m["film"], [f["id"] for f in m["films"]], m["locks"], m["looks"]) == (None, ["f01"], [], [])
@@ -4092,7 +4095,7 @@ def test_films_split_every_scene_read_and_an_unknown_film_is_a_plain_refusal(pde
     assert [s["id"] for s in p["scenes"]] == ["s01", "s02"] and {s["film"] for s in p["scenes"]} == {"f01", "f02"}
     assert [s["n"] for s in p["steps"]] == list(range(1, 7)) and all(set(s["films"]) == {"f01", "f02"} for s in p["steps"])
     assert all(set(f) == {"state", "waiting"} for s in p["steps"] for f in s["films"].values())
-    assert set(p["assets"]) == {"cast", "places", "locks", "library"} and isinstance(p["notices"], list)
+    assert set(p["assets"]) == {"cast", "places", "props", "locks", "library"} and isinstance(p["notices"], list)
     for sub in ("", "/storyboard", "/model", "/refs"):
         body = d.get(f"/api/projects/beta{sub}?film=f02")[1]
         assert body["film"] == "f02", sub
@@ -4142,7 +4145,7 @@ def test_the_assets_read_locks_states_and_a_wanted_picture_filled_through_the_up
                  "prompt": "a subway car at night, two passengers"})
     assert out["change"]["item"] == "library:r001"
     a = d.get("/api/projects/beta/assets")[1]
-    assert set(a) == {"film", "counts", "make_all", "cast", "places", "locks", "library", "looks", "look_use", "styles", "style_use", "voices", "readiness", "guides", "vocab"}
+    assert set(a) == {"film", "counts", "make_all", "cast", "places", "props", "locks", "library", "looks", "look_use", "styles", "style_use", "voices", "readiness", "guides", "vocab"}
     (bron,) = a["cast"]
     assert (bron["name"], bron["state"], bron["locks"]) == ("Bronson", "tested", ["K001"])
     assert bron["state_log"][-1]["evidence"] == "j_b/2"
@@ -4610,9 +4613,10 @@ def test_the_preview_says_what_does_not_come_back(desk):
         (desk.alpha / "refs" / f).write_bytes(b"x")
     with fp.ledger_lock(desk.alpha):
         L = fp.Ledger(str(desk.alpha)).load()
-        L.data["bible"].setdefault("cast", {})["Zed"] = {"sheet": "refs/old.png"}
+        old, new = (fp.guises.entry_of(L.data, f"refs/{x}.png")["id"] for x in ("old", "new"))
+        L.data["bible"].setdefault("cast", {})["Zed"] = {"guises": [{"id": "g01", "picture": old}]}
         L.save("cast Zed added")
-        L.data["bible"]["cast"]["Zed"]["sheet"] = "refs/new.png"
+        fp.guises.put(L.data["bible"]["cast"]["Zed"], new)
         L.save("cast Zed updated")
         sheet = L.data["log"][-1]["n"]
         cuts.in_use(L.data["films"][0])["sounds"].append(

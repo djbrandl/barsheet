@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import assistants, base, clock, cut, cuts, files as files_, film_format, idents, kinds, model, names as names_, paid, rehearsals, requests_store, settings, sources, spoken, standing, stills  # noqa: E402
+from film_production.core import assistants, base, clock, cut, cuts, files as files_, film_format, guises, idents, kinds, model, names as names_, paid, rehearsals, requests_store, settings, sources, spoken, standing, stills  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 
@@ -586,7 +586,7 @@ def migrate(data) -> list[str]:
     take grade/target. v4 -> v5: one film f01 titled as the project holds every scene, the project's story and script
     slots and a world finish gate; its target length is the format's; an empty lock list. Every version, verdict,
     note, take and cost is kept as it was. Then what each part of the platform brings to its own shape. Returns the log events."""
-    return [*_to_plain(data), *film_format.migrate(data), *cuts.migrate(data)]  # each by the shape it finds, in this order
+    return [*_to_plain(data), *film_format.migrate(data), *cuts.migrate(data), *guises.migrate(data)]  # each by the shape it finds, in this order
 
 
 def _to_plain(data) -> list[str]:
@@ -1219,9 +1219,10 @@ def has_words(job: dict) -> bool:
 def pictured(data, sc: dict) -> bool:
     """Whether the scene is past its pictures with no set of them registered: everyone and every place its shots show has
     one in the world, or each of its runs has a take already."""
-    jobs, bible = ladder_jobs(data, sc), data["bible"]
-    shown = [((bible.get(book) or {}).get(n) or {}).get(key) for sh in sc["shots"] for book, key, names in (
-        ("cast", "sheet", sh.get("cast") or []), ("locations", "plate", [sh["location"]] if sh.get("location") else [])) for n in names]
+    jobs = ladder_jobs(data, sc)
+    kind = {book: k for k, (book, *_) in guises.KINDS.items()}
+    shown = [guises.file(data, (data["bible"].get(book) or {}).get(n), guises.worn(data, sc, kind[book], n)) for sh in sc["shots"] for book, names in (
+        ("cast", sh.get("cast") or []), ("locations", [x for x in [guises.place_of(sc, sh)] if x]), ("props", guises.props_of(sh))) for n in names]
     return bool(shown) and all(shown) or bool(jobs) and all(jb["takes"] for jb in jobs)
 
 
@@ -1703,10 +1704,11 @@ def state_of(entry: dict | None) -> str | None:
 
 
 def asset_counts(data) -> dict:
-    """{"cast"|"places"|"locks"|"library": Counter of states}."""
+    """{"cast"|"places"|"props"|"locks"|"library": Counter of states}."""
     bible = data["bible"]
     return {what: Counter(state_of(x) for x in items) for what, items in (
         ("cast", (bible.get("cast") or {}).values()), ("places", (bible.get("locations") or {}).values()),
+        ("props", (bible.get("props") or {}).values()),
         ("locks", data.get("locks") or []), ("library", library_of(data)))}
 
 
@@ -1737,7 +1739,12 @@ def job_cast_places(data, job: dict) -> tuple[list[str], list[str]]:
     sc = job_scene(data, job)
     shots = [sh for sh in sc["shots"] if sh["id"] in (job.get("shots") or [])]
     return (list(dict.fromkeys(n for sh in shots for n in sh.get("cast") or [])),
-            list(dict.fromkeys(sh["location"] for sh in shots if sh.get("location"))))
+            list(dict.fromkeys(x for sh in shots if (x := guises.place_of(sc, sh)))))
+
+
+def job_props(data, job: dict) -> list[str]:
+    """The props of the job's shots, each once."""
+    return list(dict.fromkeys(n for sh in job_scene(data, job)["shots"] if sh["id"] in (job.get("shots") or []) for n in guises.props_of(sh)))
 
 
 def in_world(L: Ledger, stored: str) -> bool:
@@ -1764,10 +1771,10 @@ def prompt_text(L: Ledger, job: dict) -> tuple[str | None, str | None]:
 
 
 def lock_goes(data, k: dict, job: dict) -> bool:
-    """Whether fixed words belong in a job's prompt: those of its shots' cast and places, and the world's own of the lens."""
+    """Whether fixed words belong in a job's prompt: those of its shots' cast, places and props, and the world's own of the lens."""
     cast, places = job_cast_places(data, job)
     owner = k.get("owner")
-    return owner in cast or owner in places if owner else k.get("kind") == "lens"
+    return owner in cast or owner in places or owner in job_props(data, job) if owner else k.get("kind") == "lens"
 
 
 def locks_for_job(L: Ledger, job: dict) -> list[dict]:
@@ -1806,7 +1813,7 @@ def lock_notices(L: Ledger, job: dict) -> list[str]:
 def real_notices(data, job: dict) -> list[str]:
     """A design of the job's shots or references that is from a real game or world and has no source picture: a notice,
     never a gate."""
-    return real_designs.missing(data, *job_cast_places(data, job), [r.get("ref") for r in job.get("refs") or []])
+    return real_designs.missing(data, *job_cast_places(data, job), [r.get("ref") for r in job.get("refs") or []], job_props(data, job))
 
 
 def take_route(data, job: dict, take: dict) -> list[dict]:
@@ -1866,7 +1873,7 @@ def take_route(data, job: dict, take: dict) -> list[dict]:
     return out
 
 
-NEED_STEP = {"stills": 2, "cast": 3, "place": 3, "look": 3, "voice": 3, "line": 3, "guide": 3, "wanted": 3,
+NEED_STEP = {"stills": 2, "cast": 3, "place": 3, "prop": 3, "look": 3, "voice": 3, "line": 3, "guide": 3, "wanted": 3,
              "motion": 4, "prompt": 4}  # the need's step (index in STEP_NAMES), for `earliest`
 
 
@@ -1948,20 +1955,28 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                 speakers = {ln.get("who") for ln in by_shot.get(sh["id"], [])}
                 for n in shown:
                     e = cast_book.get(n)
-                    note = ("not in the cast" if e is None else "no sheet" if not e.get("sheet") else
-                            e["sheet"] if picture_there(L, e.get("sheet")) else f"sheet file missing: {e['sheet']}")
-                    needs.append(_need(f"cast:{n}", "cast", f"{n}'s picture", e and picture_there(L, e.get("sheet")),
+                    pic = guises.file(data, e, guises.worn(data, sc, "cast", n))
+                    note = ("not in the cast" if e is None else "no sheet" if not pic else
+                            pic if picture_there(L, pic) else f"sheet file missing: {pic}")
+                    needs.append(_need(f"cast:{n}", "cast", f"{n}'s picture", e and picture_there(L, pic),
                                        state_of(e), "cast sheet", note))
                     needs.append(lock_need(f"cast:{n}:behaviour", "cast", f"{n}'s fixed words for behaviour", "behaviour", n))
                     if n in speakers:
                         needs.append(lock_need(f"cast:{n}:voice", "cast", f"{n}'s fixed words for the voice", "voice", n, "voice lock"))
                 if loc:
                     e = places.get(loc)
-                    note = ("not a place of this world" if e is None else "no plate" if not e.get("plate") else
-                            e["plate"] if picture_there(L, e.get("plate")) else f"plate file missing: {e['plate']}")
-                    needs.append(_need(f"place:{loc}", "place", f"{loc}'s picture", e and picture_there(L, e.get("plate")),
+                    pic = guises.file(data, e, guises.worn(data, sc, "location", loc))
+                    note = ("not a place of this world" if e is None else "no plate" if not pic else
+                            pic if picture_there(L, pic) else f"plate file missing: {pic}")
+                    needs.append(_need(f"place:{loc}", "place", f"{loc}'s picture", e and picture_there(L, pic),
                                        state_of(e), "plate", note))
                     needs.append(lock_need(f"place:{loc}:light", "place", f"{loc}'s fixed words for the light", "light", loc))
+                for n in guises.props_of(sh):
+                    e = (data["bible"].get("props") or {}).get(n)
+                    pic = guises.file(data, e, guises.worn(data, sc, "prop", n))
+                    needs.append(_need(f"prop:{n}", "prop", f"{n}'s picture", e and picture_there(L, pic), state_of(e), None,
+                                       "not a prop of this world" if e is None else "no picture" if not pic else
+                                       pic if picture_there(L, pic) else f"picture file missing: {pic}"))
                 needs.append(lock_need("look:lens", "look", "the fixed words for the lens", "lens", None))
                 seen = set()
                 for ln in by_shot.get(sh["id"], []):
@@ -1995,7 +2010,8 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                 for x in library_of(data):
                     if x.get("wanted") and (sid in links(x, "scenes")
                                             or set(links(x, "cast")) & set(shown)
-                                            or (loc and loc in links(x, "locations"))):
+                                            or (loc and loc in links(x, "locations"))
+                                            or set(links(x, "props")) & set(guises.props_of(sh))):
                         needs.append(_need(f"wanted:{x['id']}", "wanted", x.get("about") or x["id"], False,
                                            state_of(x), "picture" if x.get("kind") == "image" else None,
                                            f"wanted {x.get('kind')}" + (f", route {x['route']}" if x.get("route") else "")))
@@ -2003,7 +2019,7 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                 own_file = bool(jb) and jb.get("target") == OWN
                 notices = (lock_notices(L, jb) + same_failure_notices_job(jb)) if jb else []
                 notices += real_designs.missing(data, shown, [loc] if loc else [],
-                                                [r.get("ref") for r in (jb or {}).get("refs") or []])
+                                                [r.get("ref") for r in (jb or {}).get("refs") or []], guises.props_of(sh))
                 p_need = _need(f"prompt:{jb['id'] if jb else sh['id']}", "prompt", "the prompt", cur or own_file, None, None,
                                "no run films this shot yet" if jb is None else
                                f"job {jb['id']} takes the director's own video" if own_file else
@@ -2087,6 +2103,7 @@ krea_prompt = sibling("krea_prompt")
 real_designs = sibling("real_designs")
 forks = sibling("forks")
 continuity = sibling("continuity")
+guise = sibling("guise")
 pictures = sibling("pictures")
 casting = sibling("casting")
 recordings = sibling("recordings")
@@ -2227,7 +2244,7 @@ def cmd_init(a):
     cuts.start(film)
     L.data = {"schema": SCHEMA, "names": {}, "project": L.dir.name, "title": pf["title"], "created": stamp, "updated": stamp,
               "format": pf["format"], "route": pf["route"],
-              "bible": {"story": None, "canon": None, "style_recipe": None, "lessons": [], "cast": {}, "locations": {}},
+              "bible": {"story": None, "canon": None, "style_recipe": None, "lessons": [], "cast": {}, "locations": {}, "props": {}},
               "artifacts": {"song": empty_slot()}, "films": [film], "films_seq": 1, "locks": [], "locks_seq": 0,
               "library": [], "learnings": [], "flags": [], "reports": [],
               "scenes": [], "costs": [], "gates": {}, "log": []}
@@ -2422,21 +2439,21 @@ def cmd_bible(a):
     print(f"bible {a.key}: {value}")
 
 
-def _list_entries(entries: dict, empty: str) -> None:
+def _list_entries(data: dict, what: str, entries: dict, empty: str) -> None:
     if not entries:
         print(empty)
     for name, e in entries.items():
-        print(f"{name} [{state_of(e)}]: " + entry_fields(e))
+        print(f"{name} [{state_of(e)}]: " + entry_fields(data, what, e))
 
 
-def entry_fields(e: dict) -> str:
-    """A cast or place entry's fields as words; its state is shown on its own and its state log never."""
-    return ", ".join(f"{k} {', '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in e.items()
-                     if v not in (None, "") and k not in ("state", "state_log", "made_by", "sheet_sha1", "plate_sha1", "drawn_from"))
+def entry_fields(data: dict, what: str, e: dict) -> str:
+    """A cast or place entry's fields as words, its picture by the file it has; its state is shown on its own and its state log never."""
+    return ", ".join(f"{k} {', '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in guises.plain(data, what, e).items()
+                     if v not in (None, "") and k not in ("state", "state_log", "made_by", "guises_seq"))
 
 
 # what being locked holds: these fields of the entry and its removal (None: every field)
-LOCK_HOLDS = {"cast": ("sheet", "voice"), "location": ("plate",), "library": ("path", "sha1", "bytes", "wanted"),
+LOCK_HOLDS = {"cast": ("sheet", "guises", "voice"), "location": ("plate", "guises"), "prop": ("picture", "guises"), "library": ("path", "sha1", "bytes", "wanted"),
               "lock": None}
 
 
@@ -2545,25 +2562,26 @@ def name_list(value: str) -> list[str]:
 
 
 def bible_users(data, field: str, name: str) -> list[str]:
-    """Where a cast member (field cast) or a location (field location) is named: shots and library entries."""
+    """Where a cast member, a place or a prop (field cast | location | prop) is named: shots and library entries."""
     hits = []
     for sc in data["scenes"]:
+        if field == "location" and sc.get("location") == name:
+            hits.append(f"scene {sc['id']}")
         for sh in sc["shots"]:
-            if (name in (sh.get("cast") or [])) if field == "cast" else sh.get("location") == name:
+            if name in ((sh.get("cast") or []) if field == "cast" else guises.props_of(sh) if field == "prop" else [sh.get("location")]):
                 hits.append(f"shot {sh['id']}")
         if field == "cast":
             hits += [f"line {sc['id']}/{ln['id']}" for ln in sc.get("lines") or [] if ln.get("who") == name]
             hits += [f"the continuity of {sc['id']}"] if name in continuity.view(sc)["cast"] else []
-    key = "cast" if field == "cast" else "locations"
+    key = OWNED[field][3]
     hits += [f"library {x['id']}" for x in library_of(data) if name in links(x, key)]
     hits += [f"lock {k['id']}" for k in data.get("locks") or []
-             if k.get("owner") == name and LOCK_OWNER.get(k.get("kind")) in (("cast", "any") if field == "cast"
-                                                                             else ("place", "any"))]
+             if k.get("owner") == name and LOCK_OWNER.get(k.get("kind")) in ("any", "place" if field == "location" else field)]
     return hits
 
 
 def check_unnamed(data, what: str, name: str) -> None:
-    """A cast member (what: cast) or a place (what: location) goes only when nothing names it."""
+    """A cast member (what: cast), a place (what: location) or a prop goes only when nothing names it."""
     users = bible_users(data, what, name)
     if users:
         raise UserError(f"{what} {name} is named by {', '.join(users)}; change those first")
@@ -2573,27 +2591,15 @@ def check_plate(L: Ledger, name: str, entry: dict, was: dict | None, how: str | 
     """A place is its plate picture, or words until it has one; without the plate it stays draft. was: the place as it
     is now. One that is past draft already keeps its state when its plate's file goes missing: the file is asked for
     when the state or the plate is given, so a ledger with a lost file can still be changed and reverted."""
-    plate, state = entry.get("plate"), state_of(entry)
+    rid, plate, state = guises.pid(entry), guises.file(L.data, entry), state_of(entry)
     if state != "draft":
         if not plate:
             raise refusal(f"The place {name} cannot be {state} without its plate picture.", how)
-        given = was is not None and (state_of(was) == "draft" or was.get("plate") != plate)
+        given = was is not None and (state_of(was) == "draft" or guises.pid(was) != rid)
         if given and not picture_there(L, plate):
             raise refusal(f"The place {name} cannot be {state}: its plate file {plate} is not there.", how)
     elif not plate and not entry.get("about"):
         raise refusal(f"The place {name} needs words that describe it, or its plate picture.", how)
-
-
-def mark_picture(L: Ledger, entry: dict, key: str) -> None:
-    """Keep the contents of the sheet or plate the entry names, as a library entry's are kept: a review on arrival sends
-    only what is still what was named."""
-    p = abs_path(L, entry[key]) if entry.get(key) else None
-    try:
-        entry[f"{key}_sha1"] = facts(p)[0] if p is not None and p.exists() else None
-    except OSError:
-        entry[f"{key}_sha1"] = None
-    if entry[f"{key}_sha1"] is None:
-        del entry[f"{key}_sha1"]
 
 
 def _fill_picture(L: Ledger, a, entries: dict, what: str, key: str) -> int:
@@ -2603,20 +2609,21 @@ def _fill_picture(L: Ledger, a, entries: dict, what: str, key: str) -> int:
         raise refusal(f"Name the picture file that becomes {a.name}'s {key}.", f"fp {what} {L.cli} fill {a.name} FILE")
     entry = entries.get(a.name)
     if entry is None:
-        raise refusal(f"There is no {'cast member' if what == 'cast' else 'place'} {a.name} in this world.")
+        raise refusal(f"There is no {WHO[what]} {a.name} in this world.")
     check_unlocked(what, a.name, entry, [key])
-    if picture_there(L, entry.get(key)):
-        raise refusal(f"The {key} of {a.name} is there already: {entry[key]}.", f"fp {what} {L.cli} set {a.name} --{key} P")
+    if picture_there(L, there := guises.file(L.data, entry)):
+        raise refusal(f"The {key} of {a.name} is there already: {there}.", f"fp {what} {L.cli} set {a.name} --{key} P")
     f = need_file(L, a.value)
     if ref_kind(f) != "image":
         raise refusal(f"The {key} of {a.name} is a picture; {f.name} is {ref_kind(f)}.")
-    was, before = {k: v for k, v in entry.items() if k != key}, entry.get(key)  # one that is named here is not there
-    entry[key] = store_path(L, f)
-    mark_picture(L, entry, key)
+    was, before = copy.deepcopy(entry), guises.pid(entry)
+    guises.put(was, None)  # one that is named here is not there
+    rid, more = picture_id(L, what, a.name, entry, store_path(L, f))
+    guises.put(entry, rid)
     check_real_kept(L.data, what, a.name, was, entry)
-    more = with_entry(L, what, a.name) + casting.arrived(sys.modules[__name__], L, what, a.name, before)
-    L.save(f"{what} {a.name} {key} filled: {entry[key]}{more}")
-    print(f"{what} {a.name} [{state_of(entry)}]: " + entry_fields(entry) + more)
+    more += casting.arrived(sys.modules[__name__], L, what, a.name, before)
+    L.save(f"{what} {a.name} {key} filled: {guises.file(L.data, entry)}{more}")
+    print(f"{what} {a.name} [{state_of(entry)}]: " + entry_fields(L.data, what, entry) + more)
     return 0
 
 
@@ -2679,12 +2686,13 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
         check_unnamed(L.data, what, a.name)
         check_real_kept(L.data, what, a.name, entries[a.name], None)
         del entries[a.name]
+        guises.forget(L.data, what, a.name)
         L.save(f"{what} {a.name} removed" + (f"; library {', '.join(x['id'] for x in own)} no longer names it" if own else ""))
         print(f"{what} {a.name} removed")
         return 0
     existed = a.name in entries
     entry = copy.deepcopy(entries.get(a.name, {}))
-    changed = False
+    changed, more = False, ""
     for key in (*path_keys, *text_keys, "about"):
         value = getattr(a, key)
         if value is None:
@@ -2692,6 +2700,9 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
         changed = True
         if key == "about":
             value = free_text(value, "the description", LOOK_MAX)
+        if key == path_keys[0]:
+            picked = value
+            continue
         if value == "":
             entry.pop(key, None)
         elif key == "about":
@@ -2702,8 +2713,9 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
             entry[key] = free_text(value, "the voice name", 120)
         else:
             entry[key] = path_or_ref(L, value) if key in path_keys else value
-        if key == path_keys[0]:
-            mark_picture(L, entry, key)
+    if getattr(a, path_keys[0]) is not None:  # after the words, which its library entry takes
+        rid, more = picture_id(L, what, a.name, entry, path_or_ref(L, picked)) if picked else (None, "")
+        guises.put(entry, rid)
     changed = bool(set_real(L, a, what, a.name, entry)) or changed
     if a.op == "set" and not changed:
         raise refusal(f"Nothing to change: give {what} {a.name} at least one new value.",
@@ -2713,27 +2725,38 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
     check_hand(L, a, entries.get(a.name), f"{what} {a.name}", [k for k in (*text_keys, "about") if getattr(a, k) is not None])
     if what == "location":
         check_plate(L, a.name, entry, entries.get(a.name), f"fp location {L.cli} {a.op} {a.name} --about T | --plate P")
-    before = (entries.get(a.name) or {}).get(path_keys[0])
+    before = guises.pid(entries.get(a.name))
     entries[a.name] = entry
-    more = with_entry(L, what, a.name) + casting.arrived(sys.modules[__name__], L, what, a.name, before) \
-        if getattr(a, path_keys[0]) else ""
+    if getattr(a, path_keys[0]):
+        more += casting.arrived(sys.modules[__name__], L, what, a.name, before)
     L.save(f"{what} {a.name} " + ("updated" if existed else "added") + more)
-    print(f"{what} {a.name} [{state_of(entry)}]: " + (entry_fields(entry) or "(no fields)") + more)
+    print(f"{what} {a.name} [{state_of(entry)}]: " + (entry_fields(L.data, what, entry) or "(no fields)") + more)
     return 0
 
 
 def cmd_cast(a):
     L = Ledger(a.project).load()
     if a.op == "list":
-        return _list_entries(L.data["bible"].setdefault("cast", {}), "no cast")
+        return _list_entries(L.data, "cast", L.data["bible"].setdefault("cast", {}), "no cast")
     return _bible_entry(L, a, "cast", "cast", ("sheet", "voice"), ("height", "colour", "lora", "voice_id", "voice_name"))
 
 
 def cmd_location(a):
     L = Ledger(a.project).load()
     if a.op == "list":
-        return _list_entries(L.data["bible"].setdefault("locations", {}), "no locations")
+        return _list_entries(L.data, "location", L.data["bible"].setdefault("locations", {}), "no locations")
     return _bible_entry(L, a, "locations", "location", ("plate",), ())
+
+
+def cmd_prop(a):
+    L = Ledger(a.project).load()
+    if a.op == "list":
+        return _list_entries(L.data, "prop", L.data["bible"].setdefault("props", {}), "no props")
+    return _bible_entry(L, a, "props", "prop", ("picture",), ())
+
+
+def cmd_guise(a):
+    return guise.command(sys.modules[__name__], a)
 
 
 def cmd_names(a):
@@ -2753,7 +2776,7 @@ def new_scene(data, sid: str, name: str, purpose: str, film: str, order: int | N
     """A scene of a film, added to the ledger: last in order unless order says."""
     if order is None:
         order = max((sc.get("order", 0) for sc in data["scenes"]), default=0) + 1
-    data["scenes"].append({"id": sid, "name": name, "order": order, "purpose": purpose, "film": film,
+    data["scenes"].append({"id": sid, "name": name, "order": order, "purpose": purpose, "film": film, "location": None,
                            "track": None, "motion": {"mode": "none", "note": ""}, "plan": empty_slot(),
                            "artifacts": {k: empty_slot() for k in KINDS["scene"] if k != "plan"},
                            "shots": [], "jobs": [], "status": "setup"})
@@ -2792,6 +2815,8 @@ def cmd_scene(a):
         return things.copy_scene(sys.modules[__name__], L, find_scene(data, a.sid))
     if a.op == "set":
         return _set_scene(L, a, find_scene(data, a.sid))
+    if a.location is not None:
+        raise refusal("The place is given to an existing scene, not when it is added.", f"fp scene {L.cli} set {a.sid} --location NAME")
     if a.track is not None or a.motion is not None or a.motion_note is not None:
         raise refusal("The track and the motion are changed on an existing scene, not when it is added.",
                       f"fp scene {L.cli} set {a.sid} --track T --motion M")
@@ -2845,7 +2870,7 @@ def cmd_continuity(a):
                 print(f"  props nobody carries: {x['scene_props']}{why(x['scene_props_why'])}")
             for who, e in x["cast"].items():
                 print(f"  {who}: " + "; ".join(f"{k} {e[k] or '-'}{why(e[k + '_why'])}" for k in continuity.FIELDS)
-                      + (f"; its runs send {e['picture']}" if e.get("picture") else ""))
+                      )
             for text in x["contradictions"]:
                 print(f"  clash: {text}")
         print(f"clashes: {sum(len(x['contradictions']) for x in out)}")
@@ -2855,10 +2880,10 @@ def cmd_continuity(a):
     if a.film or a.json:
         raise refusal("A film and the JSON form are for the list only.")
     sc = find_scene(data, a.sid)
-    its = [k for k in given if k.removesuffix("_why") in continuity.FIELDS] + (["picture"] if a.picture is not None else [])
+    its = [k for k in given if k.removesuffix("_why") in continuity.FIELDS]
     if a.cast is not None and not its:
-        raise refusal(f"Say what {a.cast} wears, carries or suffers in this scene, or which picture of them it sends.", "--wardrobe, --props, --injuries, --picture rNNN")
-    if not given and a.new_day is None and a.picture is None:
+        raise refusal(f"Say what {a.cast} wears, carries or suffers in this scene.", "--wardrobe, --props, --injuries")
+    if not given and a.new_day is None:
         raise refusal(f"Nothing to change: give scene {sc['id']} at least one value.",
                       "fields: --time, --new-day, --scene-props; with --cast NAME: --wardrobe, --props, --injuries; each but "
                       "--new-day with its -why")
@@ -2887,19 +2912,6 @@ def cmd_continuity(a):
                                   f"it is before why it changes.")
             if not entry.get(k):
                 entry[f"{k}_why"] = ""
-    pic = None  # the picture the scene's runs sent of them until now
-    if a.picture is not None:
-        entry = now_["cast"].setdefault(a.cast, {})
-        if a.picture:
-            check_named(data, "cast", [a.cast])
-            ref = next((x for x in library_of(data) if x["id"] == a.picture), None)
-            if not ref or ref.get("kind") != "image" or ref.get("wanted") or a.cast not in links(ref, "cast"):
-                raise refusal(f"{a.picture} is not a picture of {a.cast} in the library.", f"fp ref {L.cli} list")
-            pic = casting.pictured(sys.modules[__name__], L, sc, "cast", a.cast)
-            entry["picture"] = a.picture
-        else:
-            pic = casting.pictured(sys.modules[__name__], L, sc, "cast", a.cast) if a.cast in data["bible"]["cast"] else None
-            entry.pop("picture", None)
     cast = {who: kept for who, e in now_["cast"].items() if (kept := {k: v for k, v in e.items() if v})}
     if its and any(cast.get(a.cast, {}).get(k) for k in continuity.FIELDS):
         check_named(data, "cast", [a.cast])
@@ -2909,10 +2921,7 @@ def cmd_continuity(a):
     else:
         sc.pop("continuity", None)
     said = ", ".join([f"{k.replace('_', ' ')} {v or '(cleared)'}" for k, v in given.items()]
-                     + ([f"a new day {a.new_day}"] if a.new_day is not None else [])
-                     + ([f"picture {a.picture or '(their sheet)'}"] if a.picture is not None else []))
-    if a.picture is not None and (told := casting.swap(sys.modules[__name__], L, sc, a.cast, pic)):
-        said += f"; sent by job{'s' if len(told) > 1 else ''} {', '.join(told)}"
+                     + ([f"a new day {a.new_day}"] if a.new_day is not None else []))
     L.save(f"continuity of {sc['id']} set" + (f" for {a.cast}" if its else "") + f": {said}")
     print(f"continuity of {sc['id']} set" + (f" for {a.cast}" if its else "") + f": {said}")
     film = next((f for f in data["films"] if f["id"] == sc.get("film")), None)
@@ -2966,11 +2975,17 @@ def _set_scene(L: Ledger, a, sc: dict):
         value = getattr(a, key)
         if value is not None:
             value = free_text(value, f"the {key}", ABOUT_MAX)
+            if key == "location":
+                check_named(L.data, "location", [value] if value else [])
+                was_there, value = casting.shown(sys.modules[__name__], L, sc), value or None
             if key == "name" and not value:
                 raise refusal("The scene's name is empty.")
             sc[key] = value
             own(L, sc, [key])
-            events.append(f"{key} \"{value}\"")
+            events.append(f"{key} \"{value}\"" if key != "location" else f"place {value or '(cleared)'}")
+            if key == "location":
+                casting.in_scene(sc)
+                events[-1] += casting.follow(sys.modules[__name__], L, sc, was_there)
     if a.order is not None:
         sc["order"] = a.order
         events.append(f"order {a.order}")
@@ -2989,7 +3004,7 @@ def _set_scene(L: Ledger, a, sc: dict):
         events.append(f"motion {mo['mode']}" + (f" ({mo['note']})" if mo["note"] else ""))
     if not events:
         raise refusal(f"Nothing to change: give scene {sc['id']} at least one new value.",
-                      "fields: --name, --purpose, --value, --driver, --tone, --blocking, --order, --film, --track, --motion, --motion-note")
+                      "fields: --name, --purpose, --value, --driver, --tone, --blocking, --location, --order, --film, --track, --motion, --motion-note")
     L.save(f"scene {sc['id']} set: " + ", ".join(events))
     print(f"scene {sc['id']} set: " + ", ".join(events))
     return 0
@@ -3639,6 +3654,8 @@ def shots_from_plan(L: Ledger, sc: dict, text: str, who: str) -> list[str]:
             sc["shots"].append(shot)
             created += 1
         shot.pop("beside_plan", None)
+        if model.maker(sc, "location") == model.HAND and not shot.get("location"):
+            r["fields"].pop("location", None)  # the director's place for the scene stands
         stays += [f"{r['nn']} {k.replace('_', ' ')}" for k in keep(L, shot, r["fields"], who)]
     mine = {k: v for k, v in model.of_plan(text)[0].items() if k != "purpose" or not sc.get("purpose")}
     stays += [f"the scene's {k}" for k in keep(L, sc, mine, who)]
@@ -3688,6 +3705,8 @@ def cmd_shots(a):
             created += 1
         else:
             updated += 1
+        if model.maker(sc, "location") == model.HAND and not shot.get("location"):
+            r["fields"].pop("location", None)  # the director's place for the scene stands
         stays += [f"{r['nn']} {k.replace('_', ' ')}" for k in keep(L, shot, r["fields"], model.AI)]
         if r["nn"] in boards:
             sl = slot("shot", shot, "board")
@@ -3829,6 +3848,8 @@ def cmd_shot(a):
     for key in ("name", "beat", "beats", "size", "angle", "height", "move", "location", "action", "intent", "why", "staging", "cut_out", *model.ACTING):
         if getattr(a, key) is not None:
             shot[key] = getattr(a, key) or None  # "" clears the field
+            if key == "location":
+                casting.in_scene(sc)
             changed.append(key)
     if a.lens is not None:
         if a.lens <= 0:
@@ -3838,6 +3859,11 @@ def cmd_shot(a):
     if a.cast is not None:
         shot["cast"] = name_list(a.cast)
         changed.append("cast")
+    if a.props is not None:
+        named = list(dict.fromkeys(name_list(a.props)))
+        check_named(L.data, "prop", [x for x in named if x not in guises.props_of(shot)])
+        shot["props"] = named
+        changed.append("props")
     if set_ := [k for k in model.Shot.keys() if getattr(a, "range" if k == "range_s" else k, None) is not None]:
         own(L, shot, set_)  # also one that is cleared: it is meant to be empty
     if a.keyframe is not None:
@@ -6143,7 +6169,7 @@ def cmd_still_right(a):
 
 
 ITEM_RE = re.compile(r"(project|story|script|song)|(scene|timeline):(.+)|rung:([^/]+)/(.+)|(shot|job):(.+)|"
-                     r"take:([^/]+)/(\d+)|audio:([^/]+)/(.+)|(cast|location|ref|library):(.+)|line:([^/]+)/(.+)|"
+                     r"take:([^/]+)/(\d+)|audio:([^/]+)/(.+)|(cast|location|prop|ref|library):(.+)|line:([^/]+)/(.+)|"
                      r"film:([^/]+)|cut:([^/]+)/([^/]+)")
 
 
@@ -6190,7 +6216,7 @@ def check_item(L: Ledger, key: str) -> str:
         elif cat == "ref":
             if locate(L, name, "any") is None:
                 raise UserError(f"file not found: {name}")
-        elif name not in (data["bible"].get("cast" if cat == "cast" else "locations") or {}):
+        elif name not in (data["bible"].get(OWNED[cat][0]) or {}):
             raise UserError(f"no {cat} {name}")
     elif m.group(14):
         find_line(find_scene(data, m.group(14)), m.group(15))
@@ -6385,7 +6411,7 @@ def text_or_file(L: Ledger, text: str | None, file: str | None, what: str, limit
 def check_named(data, what: str, names: list[str]) -> None:
     """The cast, locations (what: location) and scenes a library entry names are in the project."""
     known = {sc["id"] for sc in data["scenes"]} if what == "scene" else \
-        data["bible"].get("cast" if what == "cast" else "locations") or {}
+        data["bible"].get(OWNED[what][0]) or {}
     unknown = [n for n in names if n not in known]
     if unknown:
         raise refusal(f"The {what} named {', '.join(unknown)} is not in the project (have: "
@@ -6416,14 +6442,22 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
     if a.about is not None:
         entry["about"] = free_text(a.about, "the description", ABOUT_MAX)
         changed.append("about")
-    for flag, key in (("cast", "cast"), ("location", "locations"), ("scene", "scenes")):
+    for flag, key in (("cast", "cast"), ("location", "locations"), ("prop", "props"), ("scene", "scenes")):
         value = getattr(a, flag)
         if value is None:
             continue
         names = list(dict.fromkeys(name_list(value)))
         check_named(L.data, flag, names)
         entry[key] = names
+        for n in [x for x in guises.said(entry, key) if x not in names] if flag in guises.KINDS else []:
+            guises.choose(entry, flag, n, None)
         changed.append(key)
+    if a.guise is not None:
+        kind, name, _, gid = guise.whose(sys.modules[__name__], L.data, a.guise)
+        if name not in links(entry, OWNED[kind][3]):
+            raise refusal(f"This picture does not show {name}, so it shows no look of theirs.")
+        guises.choose(entry, kind, name, gid)
+        changed.append("look")
     if a.route is not None:
         if a.route and a.route not in LIB_ROUTES:
             raise refusal(f"The route '{a.route}' is not one of: {', '.join(LIB_ROUTES)}.")
@@ -6478,7 +6512,7 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
     return changed
 
 
-REF_FIELD_FLAGS = ("tags", "about", "cast", "location", "scene", "route", "surface", "prompt", "prompt_file", "fields", "uses", "size", "aspect",
+REF_FIELD_FLAGS = ("tags", "about", "cast", "location", "prop", "scene", "route", "surface", "prompt", "prompt_file", "fields", "uses", "size", "aspect",
                    *real_designs.FIELDS)
 
 
@@ -6488,8 +6522,12 @@ def krea_fields(data, entry: dict) -> tuple[dict, bool]:
     if krea_prompt.words_of(entry).strip():
         return krea_prompt.fields_of(entry)
     bible, named = data["bible"], links(entry, "scenes")
-    return krea_prompt.prefill(entry, bible.get("cast") or {}, bible.get("locations") or {}, data.get("locks") or [],
-                               [{**continuity.view(sc), "places": continuity.places(sc)} for sc in data["scenes"] if sc["id"] in named]), False
+
+    def book(kind):  # each in the words of the look it has in this picture
+        return {n: {**one, "about": guises.words(one, gid)} if (gid := guises.worn(data, entry, kind, n)) != guises.FIRST else one
+                for n, one in (bible.get(guises.KINDS[kind][0]) or {}).items()}
+    return krea_prompt.prefill(entry, book("cast"), book("location"), data.get("locks") or [],
+                               [{**continuity.view(sc), "places": continuity.places(sc)} for sc in data["scenes"] if sc["id"] in named], book("prop")), False
 
 
 HAND_ROUTES = tuple(r for r in LIB_ROUTES if stills.by_hand(r))  # made by the director outside barsheet, which sends nothing
@@ -6524,14 +6562,15 @@ def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
 
     if pictures.parent(entry):  # the picture a new look starts from: its prompt says it is the first
         put("the picture to change", pictures.parent(entry)["path"], -1)
-    for kind, key, what in (("cast", "cast", "sheet"), ("locations", "locations", "plate")):
+    for word, (kind, what, _, key) in OWNED.items():
         for name in links(entry, key):
             one, at = (bible.get(kind) or {}).get(name) or {}, words.find(str(name).lower())
             at = at if at >= 0 else len(words)
             for x in pictures.faces(L.data, name) if kind == "cast" else ():
                 put(f"{name}'s face", x.get("path"), at)
-            if pictures.fills(entry) != ("cast" if kind == "cast" else "location", name):  # a new sheet is made from the words, not from the old one
-                put(f"{name}'s {what}", one.get(what), at)
+            gid, own_ = guises.worn(L.data, entry, word, name), pictures.fills(entry) == (word, name)
+            if not own_ or gid != guises.FIRST:  # a new sheet is made from the words, not from the old one; one of a further look, from the first
+                put(f"{name}'s {what}", (None if own_ else guises.file(L.data, one, gid)) or guises.file(L.data, one), at)
             for rid in real_designs.refs(one):
                 put(f"source picture {rid}", (lib.get(rid) or {}).get("path"), at)
     for rid in real_designs.refs(entry):
@@ -6642,7 +6681,7 @@ def ref_cell(x: dict) -> str:
         bits.append(f"[{x['state']}]")
     if x.get("tags"):
         bits.append(f"[{', '.join(x['tags'])}]")
-    for key in ("cast", "locations", "scenes"):
+    for key in ("cast", "locations", "props", "scenes"):
         if x.get(key):
             bits.append(f"{key} {', '.join(x[key])}")
     for key in ("route", "surface", "uses"):
@@ -6691,30 +6730,42 @@ def library_add(L: Ledger, f: Path) -> dict:
     return entry
 
 
-def owned_entry(L: Ledger, what: str, name: str) -> tuple[dict | None, bool]:
-    """(the library entry of a cast member's sheet or a place's plate, whether it was made here): jobs send library entries
-    only, so a picture without one gets it. One file is one entry. (None, False): there is no picture file."""
-    book, key, role, field = OWNED[what]
-    entry = L.data["bible"][book][name]
-    if not picture_there(L, entry.get(key)) or abs_path(L, entry[key]).suffix.lower() not in REF_KINDS["image"]:
-        return None, False
-    f = abs_path(L, entry[key])
-    hit = next((x for x in L.data.setdefault("library", []) if x.get("path") == store_path(L, f)), None)
-    if hit:
-        return hit, False
-    made = library_add(L, f)
-    made.update({"tags": [role], field: [name], "about": str(entry.get("about") or "")[:ABOUT_MAX]})
-    return made, True
+def owned_entry(L: Ledger, what: str, name: str, gid: str = guises.FIRST) -> dict | None:
+    """The library entry of the picture in use of a look; None when there is no picture file."""
+    entry = guises.picture(L.data, L.data["bible"][OWNED[what][0]][name], gid)
+    there = entry and picture_there(L, entry.get("path")) and abs_path(L, entry["path"]).suffix.lower() in REF_KINDS["image"]
+    return entry if there else None
 
 
-def with_entry(L: Ledger, what: str, name: str) -> str:
-    """owned_entry for the save that sets the picture: what the save adds to its words."""
-    entry, made = owned_entry(L, what, name)
-    return f"; library {entry['id']} added" if made else ""
+def picture_id(L: Ledger, what: str, name: str, entry: dict, stored: str, gid: str = guises.FIRST) -> tuple[str, str]:
+    """(the library id of a file that becomes the picture of somebody's look, what the save says of it): one file is one library entry, and one
+    that has none gets it, also a file that is not there yet. stored: the file as the ledger names it, or a library id."""
+    lib = L.data.setdefault("library", [])
+    by_id = next((x for x in lib if x["id"] == stored), None)
+    if by_id and (by_id.get("wanted") or by_id.get("kind") != "image"):
+        raise refusal(f"Library {stored} is not a picture that is there.", f"fp ref {L.cli} list")
+    if hit := by_id or next((x for x in lib if x.get("path") == stored and not x.get("wanted")), None):
+        if by_id and name not in links(hit, OWNED[what][3]):
+            hit[OWNED[what][3]] = [*links(hit, OWNED[what][3]), name]
+        if not any((k, n) == (what, name) and g != gid for k, n, g in guises.holders(L.data, hit["id"])):  # it shows the look it is the picture of
+            guises.choose(hit, what, name, gid)
+        return hit["id"], ""
+    f = abs_path(L, stored)
+    if f.is_file() and f.suffix.lower() in REF_KINDS["image"]:
+        made = library_add(L, f)
+    else:
+        made = guises.entry_of(L.data, stored)
+        if f.exists():
+            made["sha1"], made["bytes"], _ = facts(f)
+    made.update({"tags": [OWNED[what][2]], OWNED[what][3]: [name], "about": guises.words(entry, gid)[:ABOUT_MAX]})
+    guises.choose(made, what, name, gid)
+    return made["id"], f"; library {made['id']} added"
 
 
-# cast and places: (the book, its picture's field, the role a job sends it as and its tag, the library's field for its name)
-OWNED = {"cast": ("cast", "sheet", "character", "cast"), "location": ("locations", "plate", "location", "locations")}
+# cast, places and props: (the book, its picture's field, the role a job sends it as and its tag, the library's field for its name)
+OWNED = {"cast": ("cast", "sheet", "character", "cast"), "location": ("locations", "plate", "location", "locations"),
+         "prop": ("props", "picture", "prop", "props")}
+WHO = {"cast": "cast member", "location": "place", "prop": "prop"}  # what a refusal calls one of them
 
 
 def want_after(L: Ledger, a, src: dict) -> dict:
@@ -6731,15 +6782,15 @@ def want_after(L: Ledger, a, src: dict) -> dict:
         hand = looks.as_dict(src.get("made_with"))  # what was laid out for one made by hand
         entry.update({"about": src.get("about") or f"another like {src['id']}",
                       "prompt": pictures.plain_of(made) or (hand.get("by") in ("hand", "sent") and pictures.plain_of(hand)) or src.get("prompt"),
-                      **{k: list(src.get(k) or []) for k in ("cast", "locations", "scenes")},
-                      **{k: copy.deepcopy(src[k]) for k in (*real_designs.FIELDS, "parent", "sent_as") if src.get(k)}})
+                      **{k: list(src.get(k) or []) for k in ("cast", "locations", "props", "scenes") if k != "props" or src.get(k)},
+                      **{k: copy.deepcopy(src[k]) for k in (*real_designs.FIELDS, "parent", "sent_as", "guises") if src.get(k)}})
         if entry["prompt"] and krea_prompt.fields_of({**src, "prompt": entry["prompt"]})[1]:
             entry["prompt_fields"] = dict(src["prompt_fields"])
         pictures.same_style(sys.modules[__name__], L.data, src, entry)
     else:
         if not made or made.get("edit"):
-            raise refusal(f"Library {src['id']} was made from another picture, so it has no look of its own." if made else
-                          f"The look of library {src['id']} was not recorded, so it cannot be used for another subject.")
+            raise refusal(f"Library {src['id']} was made from another picture, so it has no recipe of its own." if made else
+                          f"The recipe of library {src['id']} was not recorded, so it cannot be used for another subject.")
         if not free_text(a.about or "", "the description", ABOUT_MAX):
             raise refusal("Say what the new picture shows.", "--about T")
     ref_fields(L, a, entry)
@@ -6816,6 +6867,11 @@ def cmd_ref(a):
         entry = {"id": rid, "kind": a.kind, "wanted": True, "tags": [], "about": "", "cast": [], "locations": [],
                  "scenes": [], "state": "draft", "date": now()}
         ref_fields(L, a, entry)
+        if a.guise is None and len(links(entry, "scenes")) == 1:  # a picture of one scene shows them as they are in it
+            sc = find_scene(L.data, entry["scenes"][0])
+            for kind in guises.KINDS:
+                for name in links(entry, OWNED[kind][3]):
+                    guises.choose(entry, kind, name, guises.worn(L.data, sc, kind, name))
         lib.append(entry)
         L.data["library_seq"] = n
         L.save(f"library {rid} wanted: {a.kind} \"{entry['about']}\"" + (f", route {entry['route']}"
@@ -6978,7 +7034,7 @@ def lock_owner(data, kind: str, owner: str | None) -> str | None:
     """The owner a lock of this kind takes: lens none (the world's), light a place, voice and behaviour a cast name,
     other optional (a cast name or a place). A wrong or missing owner is refused."""
     owner = (owner or "").strip() or None
-    cast, places = data["bible"].get("cast") or {}, data["bible"].get("locations") or {}
+    cast, places, things_ = (data["bible"].get(x) or {} for x in ("cast", "locations", "props"))
     need = LOCK_OWNER[kind]
     if need is None and owner:
         raise refusal(f"A {kind} lock is the world's; it has no owner.")
@@ -6986,8 +7042,8 @@ def lock_owner(data, kind: str, owner: str | None) -> str | None:
         raise refusal(f"A {kind} lock belongs to a place (places: {', '.join(places) or 'none'}).", "--owner PLACE")
     if need == "cast" and owner not in cast:
         raise refusal(f"A {kind} lock belongs to a cast member (cast: {', '.join(cast) or 'none'}).", "--owner NAME")
-    if need == "any" and owner and owner not in cast and owner not in places:
-        raise refusal(f"{owner} is neither a cast member nor a place of this world.")
+    if need == "any" and owner and all(owner not in x for x in (cast, places, things_)):
+        raise refusal(f"{owner} is no cast member, place or prop of this world.")
     return owner
 
 
@@ -7113,7 +7169,7 @@ LOOK_ID = "LK"
 def find_look(data, lid: str) -> dict:
     hit = next((k for k in data.get("looks") or [] if k["id"] == lid), None)
     if hit is None:
-        raise UserError(f"no look {lid} (have: {', '.join(k['id'] for k in data.get('looks') or []) or 'none'})")
+        raise UserError(f"no recipe {lid} (have: {', '.join(k['id'] for k in data.get('looks') or []) or 'none'})")
     return hit
 
 
@@ -7303,7 +7359,7 @@ def lora_rows(text: str, held: list[dict]) -> list[dict]:
     if not isinstance(given, list) or not all(isinstance(x, dict) and isinstance(x.get("path"), str) for x in given):
         raise refusal("The LoRAs are a list, each with its file, strength, on or off, and trigger words.")
     if len(given) > looks.LORAS_MAX:
-        raise refusal(f"A look holds at most {looks.LORAS_MAX} LoRAs.")
+        raise refusal(f"A recipe holds at most {looks.LORAS_MAX} LoRAs.")
     before = {x["path"]: x for x in held}
     here = {x["path"] for x in looks.find_loras(comfy_home(), limit=sys.maxsize)["loras"]} if any(
         x["path"] not in before for x in given) else set()
@@ -7356,7 +7412,7 @@ def cmd_look(a):
     if a.op == "list" and a.target:
         find = {"builds": looks.builds, "recipes": looks.find_recipes, "loras": looks.find_loras}.get(a.target)
         if find is None:
-            raise refusal("The list is of the world's looks, or of what is on this PC: builds, loras, recipes.")
+            raise refusal("The list is of the world's recipes, or of what is on this PC: builds, loras, recipes (ComfyUI's).")
         got = find(comfy_home(), a.words or "")
         print(json.dumps(got, indent=2, ensure_ascii=False) if a.json else
               "\n".join(x.get("path") or x["name"] for x in got[a.target]) or "none found")
@@ -7370,21 +7426,21 @@ def cmd_look(a):
         for k in held:
             print(look_cell(k) + (f"; used by {', '.join(look_uses(data, k['id']))}" if look_uses(data, k["id"]) else ""))
         if not held:
-            print("no looks")
+            print("no recipes")
         return 0
     if a.json:
         raise refusal("The JSON form is for the list only.")
     if a.op != "use" and (a.film is not None or a.picture is not None):
-        raise refusal("A film or a picture goes with choosing a look.", f"fp look {L.cli} use LK001 [--film F | --for rNNN]")
+        raise refusal("A film or a picture goes with choosing a recipe.", f"fp look {L.cli} use LK001 [--film F | --for rNNN]")
     if a.op != "add" and (a.recipe or a.of):
-        raise refusal("A recipe or a picture to start from goes with a new look.", f"fp look {L.cli} add ...")
+        raise refusal("A recipe or a picture to start from goes with a new recipe.", f"fp look {L.cli} add ...")
     if a.op in ("use", "remove") and any(getattr(a, x) is not None for x in ("title", *LOOK_SETTINGS)):
-        raise refusal("A look's settings are changed on the look itself.", f"fp look {L.cli} set LK001 ...")
+        raise refusal("A recipe's settings are changed on the recipe itself.", f"fp look {L.cli} set LK001 ...")
     if a.op == "add":
         if a.target:
             raise UserError(f"unexpected argument '{a.target}': add numbers the look itself")
         if a.recipe and a.of:
-            raise refusal("A look starts from one thing: a recipe or a picture, not both.")
+            raise refusal("A recipe starts from one thing: one of ComfyUI's or a picture, not both.")
         title, source, notes = "", looks.GUIDE_TITLE, []
         recipe = looks.look_of(looks.GUIDE)
         if a.recipe:
@@ -7402,9 +7458,9 @@ def cmd_look(a):
             src = find_ref(data, a.of)
             made = looks.made_with(src)
             if not made:
-                raise refusal(f"The look of library {src['id']} was not recorded, so no look can be saved from it.")
+                raise refusal(f"The recipe of library {src['id']} was not recorded, so no recipe can be saved from it.")
             if made.get("edit"):
-                raise refusal(f"Library {src['id']} was made from another picture, so it has no look of its own to save.")
+                raise refusal(f"Library {src['id']} was made from another picture, so it has no recipe of its own to save.")
             try:
                 recipe, notes = looks.from_recipe(made["recipe"])
             except ValueError as e:
@@ -7412,7 +7468,7 @@ def cmd_look(a):
             title, source = f"as {src['id']}", f"picture {src['id']}"
         title = free_text(a.title or title, "the title", 120)
         if not title:
-            raise refusal("A new look needs a name.", "--title T")
+            raise refusal("A new recipe needs a name.", "--title T")
         lid, n = next_id(held, LOOK_ID, data, "looks_seq")
         k = {"id": lid, "title": title, "recipe": recipe, "source": source, "by": actor(), "date": now()}
         look_changes(a, k)
@@ -7425,10 +7481,10 @@ def cmd_look(a):
             print(f"  {x}")
         return 0
     if not a.target:
-        raise refusal("Name the look.", f"fp look {L.cli} {a.op} LK001")
+        raise refusal("Name the recipe.", f"fp look {L.cli} {a.op} LK001")
     if a.op == "use":
         if a.film and a.picture:
-            raise refusal("Choose the look for a film or for a picture, not both.")
+            raise refusal("Choose the recipe for a film or for a picture, not both.")
         k = None if a.target == "none" else find_look(data, a.target)
         holder, who = data, "the world"
         if a.film:
@@ -7438,9 +7494,9 @@ def cmd_look(a):
             holder = find_ref(data, a.picture)
             who = f"library {holder['id']}"
             if not holder.get("wanted") or holder.get("kind") != "image":
-                raise refusal(f"Library {holder['id']} is not a picture still to be made, so no look can be chosen for it.")
+                raise refusal(f"Library {holder['id']} is not a picture still to be made, so no recipe can be chosen for it.")
         if (k and k["id"]) == holder.get("look"):
-            raise refusal("Nothing to change: that look is the one chosen now.")
+            raise refusal("Nothing to change: that recipe is the one chosen now.")
         if k:
             holder["look"] = k["id"]
         else:
@@ -7456,9 +7512,9 @@ def cmd_look(a):
             k["title"] = free_text(a.title, "the title", 120)
             changed.append("title")
             if not k["title"]:
-                raise refusal("The look's name is empty.")
+                raise refusal("The recipe's name is empty.")
         if not changed:
-            raise refusal(f"Nothing to change: give look {k['id']} at least one new value.")
+            raise refusal(f"Nothing to change: give recipe {k['id']} at least one new value.")
         check_look(k)
         L.save(f"look {k['id']} set: {', '.join(changed)}")
         print(f"look {k['id']} set: {', '.join(changed)}")
@@ -7833,10 +7889,9 @@ def cmd_film(a):
     elif a.review_arrivals == "on":
         if reviews_arrivals(L, film) is None:  # on already: what waits since then still counts
             film[arrivals.FIELD] = {"on_since": now(), "go": arrivals.give(L.dir)}
-            for book, key in (("cast", "sheet"), ("locations", "plate")):  # they go with a take: as they are now
-                for e in (data["bible"].get(book) or {}).values():
-                    if e.get(key) and f"{key}_sha1" not in e:
-                        mark_picture(L, e, key)
+            for e in [guises.picture(data, one, g["id"]) for _, _, one, g in guises.every(data)]:  # they go with a take: as they are now
+                if e and not e.get("sha1") and picture_there(L, e.get("path")):
+                    e["sha1"], e["bytes"], _ = facts(abs_path(L, e["path"]))
         else:
             was_go = None
         changed.append("review on arrival on: what the director adds from now on is uploaded to Google for Gemini's facts")
@@ -7980,7 +8035,7 @@ def item_path(data, key) -> list[str] | None:
     if m.group(1):
         return ["artifacts", m.group(1)] if m.group(1) != PROJECT else None
     if m.group(12):
-        book = {"cast": ["bible", "cast"], "location": ["bible", "locations"], "library": ["library"]}.get(m.group(12))
+        book = {"cast": ["bible", "cast"], "location": ["bible", "locations"], "prop": ["bible", "props"], "library": ["library"]}.get(m.group(12))
         return book and [*book, m.group(13)]
     if m.group(6) or m.group(8):
         cat, ident = m.group(6) or "job", m.group(7) or m.group(8)
@@ -8163,13 +8218,16 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
         for v in [x["v"] for x in vs if x.get("sha1") != sha.get(x["v"], x.get("sha1")) and key.split("/")[-1] in KINDS[PROJECT]]:  # other
             # words in the same version; in any other text only a word that was settled as a name (naming.settle)
             rule(("amend", key, v), who, check_amend, L, key.split("/")[-1], was_slots[key], v)
-    for what, book in (("cast", "cast"), ("location", "locations")):
+    for what, (book, *_) in OWNED.items():
         now_, was = (d["bible"].get(book) or {} for d in (data, L.data))
         for name in was:
             if name not in now_:
                 rule((what, name), "", check_unnamed, data, what, name)
     for name, entry in (data["bible"].get("locations") or {}).items():
-        rule(("plate", name), "", check_plate, L, name, entry, (L.data["bible"].get("locations") or {}).get(name))
+        rule(("plate", name), "", check_plate, then, name, entry, (L.data["bible"].get("locations") or {}).get(name))
+    for kind, name, _, g in guises.every(data):
+        if g.get("picture"):
+            rule(("picture", kind, name, g["id"], g["picture"]), f"the picture of {name}", find_ref, data, g["picture"])
     jobs = {jb["id"]: jb for sc in L.data["scenes"] for jb in sc["jobs"]}
     for sc in data["scenes"]:
         sid = sc["id"]
@@ -8191,7 +8249,7 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
     lib = library_of(data)
     for x in lib:
         who = f"library {x['id']}"
-        for what, field in (("cast", "cast"), ("location", "locations"), ("scene", "scenes")):
+        for what, field in (("cast", "cast"), ("location", "locations"), ("prop", "props"), ("scene", "scenes")):
             for name in links(x, field):
                 rule((who, what, name), who, check_named, data, what, [name])
         if x.get("path"):
@@ -8284,6 +8342,8 @@ def _typed_files(key, x):
     if isinstance(x, dict):
         for k, y in x.items():
             yield from _typed_files(k, y)
+        if x.get("tags") is not None and not x.get("sha1"):  # a library entry whose file's contents are not noted
+            yield from _typed_files("video", x.get("path"))
     elif key in FILE_FIELDS and isinstance(x, str) and x and not re.match(r"[A-Za-z]{2,}:", x):  # not memory:...
         yield x
 
@@ -8313,7 +8373,7 @@ def revert_notices(L: Ledger, save: dict) -> list[str]:
         p, was, now_ = c["path"], c.get("before"), c.get("after")
         if p[0] in ("bible", "scenes"):
             out += [f"The file {f} is not there any more. Its name goes back, the picture or sound does not."
-                    for f in _typed_files(p[-1], was) if not abs_path(L, f).exists()]
+                    for f in (*_typed_files(p[-1], was), *(guises.files_in(L.data, was, p[-1]) if p[0] == "bible" else ())) if not abs_path(L, f).exists()]
         if p[4:5] == ["sounds"] and len(p) == 6 and "before" not in c and (now_ or {}).get("made_from"):
             out.append(f"Sound {p[5].partition('/')[2]} was made by a voice run. The run, its cost and the file stay on record; only the "
                        f"sound leaves the scene.")
@@ -8365,8 +8425,10 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         if c["path"][0] in ("removed_films", "removed"):
             data.setdefault(c["path"][0], [])
     try:
+        guises.unfold(data, found, n)
         changes.put_back(data, found)
         cuts.migrate(data)  # what comes back from before a film held its cut
+        guises.migrate(data)
         if data.get("names") != L.data.get("names"):  # a name goes back: everything is told in it again
             if name := idents.twice(L.data, data["names"]):
                 raise refusal(f"There is another {name} in this world now, so this name cannot go back. Give that one another name first.")
@@ -8475,7 +8537,7 @@ def outside_files(L: Ledger) -> list[str]:
 def _registered(L: Ledger) -> list[str]:
     """Every text, picture, sound and video the ledger names, as it names them."""
     data = {k: v for k, v in L.data.items() if k != "log"}
-    return list(dict.fromkeys([*(x["path"] for x in _files_of(data)), *_typed_files("", data)]))
+    return list(dict.fromkeys([*(x["path"] for x in _files_of(data)), *_typed_files("", data), *(p for x in library_of(data) for p in _typed_files("", x))]))
 
 
 def named_files(L: Ledger) -> dict[str, Path]:
@@ -8763,13 +8825,13 @@ def cmd_board(a):
         if refs:
             out += ["; ".join(refs), ""]
         out += ["### Shots", ""]
-        out += md_table(["id", "range", "beat", "size / angle / move", "location", "cast", "board", "paint"],
+        out += md_table(["id", "range", "beat", "size / angle / move", "location", "cast", "props", "board", "paint"],
                         [[sh["id"],
                           f"{sh['range_s'][0]}-{sh['range_s'][1]} s" if sh.get("range_s") else "",
                           sh.get("beat") or (f"beats {sh['beats']}" if sh.get("beats") else None),
                           " / ".join(str(sh.get(k) or (sh.get("height") if k == "angle" else None) or "-")
                                      for k in ("size", "angle", "move")),
-                          sh.get("location"), ", ".join(sh.get("cast") or []),
+                          guises.place_of(sc, sh), ", ".join(sh.get("cast") or []), ", ".join(guises.props_of(sh)),
                           vcell(slot("shot", sh, "board")), vcell(slot("shot", sh, "paint"))]
                          for sh in sc["shots"]]) if sc["shots"] else ["(no shots)"]
         out += ["", "### Jobs", ""]
@@ -8786,9 +8848,9 @@ def cmd_board(a):
         out += md_table(["id", "shots", "route", "duration", "prompt", "takes: n / usd / verdict", "clip", "grade",
                          "target", "refs"], rows) if rows else ["(no jobs)"]
     out += ["", "## Library", ""]
-    out += md_table(["id", "kind", "path", "tags", "about", "cast", "locations", "scenes"],
+    out += md_table(["id", "kind", "path", "tags", "about", "cast", "locations", "props", "scenes"],
                     [[x["id"], x.get("kind"), x.get("path"), ", ".join(x.get("tags") or []), x.get("about"),
-                      ", ".join(links(x, "cast")), ", ".join(links(x, "locations")),
+                      ", ".join(links(x, "cast")), ", ".join(links(x, "locations")), ", ".join(links(x, "props")),
                       ", ".join(links(x, "scenes"))] for x in library_of(data)]) \
         if library_of(data) else ["(no library entries)"]
     learned = data.get("learnings") or []
@@ -8946,6 +9008,16 @@ def build_parser() -> Parser:
     s.add_argument("--evidence", help="state tested: what was run (a take jid/n, or words)")
     s.add_argument("--note")
 
+    s = sub("prop", cmd_prop)
+    s.add_argument("op", choices=["add", "set", "rename", "mentions", "settle", "copy", "fill", "remove", "list", "state"])
+    s.add_argument("name", nargs="?")
+    s.add_argument("value", nargs="?", help=f"state: {' | '.join(ASSET_STATES)}; fill: the picture's file; rename: the new name; "
+                   "settle: the mark of one of its mentions")
+    for flag in ("--picture", "--about", "--evidence", "--note"):
+        s.add_argument(flag)
+    asked_flag(s)
+    real_flags(s)
+
     s = sub("names", cmd_names)
     s.add_argument("--convert", action="store_true", help="hold them by id from now on (once, for a world from before that)")
 
@@ -8991,7 +9063,6 @@ def build_parser() -> Parser:
     s.add_argument("--cast", help="the cast member the wardrobe, props and injuries are of")
     for field in continuity.FIELDS:
         s.add_argument(f"--{field}", help=f"their {field} in this scene, a few words; \"\" clears")
-    s.add_argument("--picture", metavar="rNNN", help="with --cast: the library picture of them this scene's runs send in place of their sheet; \"\" clears")
     s.add_argument("--new-day", choices=["on", "off"], help="the scene starts another day: its time of day runs from there")
     s.add_argument("--scene-props", help="the props in the scene that nobody carries, a few words; \"\" clears")
     for field in (*continuity.KEYS, *continuity.FIELDS):
@@ -9080,6 +9151,7 @@ def build_parser() -> Parser:
     s.add_argument("--driver", help="who wants what in it")
     s.add_argument("--tone")
     s.add_argument("--blocking", help="who stands where, and which way they look")
+    s.add_argument("--location", help="set: the place it happens in, for each of its shots that has none of its own; \"\" clears")
     asked_flag(s)
     s.add_argument("--order", type=int)
     s.add_argument("--track", choices=TRACKS)
@@ -9102,9 +9174,10 @@ def build_parser() -> Parser:
     s.add_argument("--fields-of", metavar="MARK", help="with --fields: the mark of the prompt they were split from; "
                                                        "refused when it is another one now")
     s.add_argument("value", nargs="?", help=f"state: {' | '.join(ASSET_STATES)} | fill: the file")
-    for flag in ("--name", "--tags", "--about", "--cast", "--location", "--scene", "--surface", "--prompt", "--prompt-file",
+    for flag in ("--name", "--tags", "--about", "--cast", "--location", "--prop", "--scene", "--surface", "--prompt", "--prompt-file",
                  "--evidence", "--note"):
         s.add_argument(flag)
+    s.add_argument("--guise", metavar="KIND:NAME/gNN", help="which look of somebody or a place in it the picture shows; without /gNN the first")
     s.add_argument("--kind", choices=list(REF_KINDS), help="want: the kind of file wanted")
     s.add_argument("--route", help="how it is or will be made: " + " | ".join(LIB_ROUTES) + "; \"\" clears")
     s.add_argument("--uses", help="how many generations it took; \"\" clears")
@@ -9112,6 +9185,9 @@ def build_parser() -> Parser:
         s.add_argument(f"--{k}", help=f"the {k} of a picture that a paid model makes; \"\" clears")
     real_flags(s)
     s.add_argument("--tag", help="list: only entries with this tag")
+
+    s = sub("guise", cmd_guise)
+    guise.flags(sys.modules[__name__], s)
 
     s = sub("picture", lambda a: pictures.command(sys.modules[__name__], a))
     s.add_argument("op", choices=pictures.OPS)
@@ -9200,7 +9276,7 @@ def build_parser() -> Parser:
     s.add_argument("--after", help="add: after this shot; the ones behind it move along")
     s.add_argument("--length", type=finite, help="its seconds (with --after, or set: the shots behind it move along)")
     s.add_argument("--step", choices=["earlier", "later"], help="set: change places with the shot before or after it")
-    for flag in ("--beat", "--beats", "--size", "--angle", "--height", "--move", "--location", "--cast", "--action",
+    for flag in ("--beat", "--beats", "--size", "--angle", "--height", "--move", "--location", "--cast", "--props", "--action",
                  "--intent", "--cut-out"):
         s.add_argument(flag)
     s.add_argument("--why", help="why this shot: what it is for in the scene")
@@ -9372,8 +9448,8 @@ def build_parser() -> Parser:
 
 READS = ("brief", "status", "verify", "next", "affected", "sends", "ready", "symptoms", "background", "history",
          "archive")  # commands that only read the ledger (archive writes outside the project folder)
-LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "cut", "lock", "look", "style",
-            "session", "continuity")  # `list`
+LIST_OPS = ("cast", "location", "prop", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "cut", "lock", "look", "style",
+            "session", "continuity", "guise")  # `list`
 # is a read
 
 
@@ -9382,7 +9458,7 @@ def is_read(a) -> bool:
     files; package --write writes the job's package; both stay under the lock with every other write."""
     return (a.cmd in READS or (a.cmd == "package" and not a.write) or (a.cmd == "art" and a.op == "show")
             or (a.cmd == "made" and a.keys is None) or (a.cmd in LIST_OPS and getattr(a, "op", None) == "list") or (a.cmd == "ref" and a.op == "check")
-            or (a.cmd in ("cast", "location") and a.op == "mentions") or (a.cmd == "names" and not a.convert))
+            or (a.cmd in OWNED and a.op == "mentions") or (a.cmd == "names" and not a.convert))
 
 
 def panel_refusal(a) -> str | None:
@@ -9457,8 +9533,8 @@ def panel_refusal(a) -> str | None:
         return f"marking flag {a.target} {a.state}"
     if a.cmd == "report" and a.op == "add" and a.flags:  # it closes the flags of the item's earlier reviews
         return "filing a review's facts as flags"
-    if a.cmd in ("cast", "location", "ref", "lock") and getattr(a, "op", None) == "state":
-        name = a.name if a.cmd in ("cast", "location") else a.target
+    if a.cmd in (*OWNED, "ref", "lock") and getattr(a, "op", None) == "state":
+        name = a.name if a.cmd in OWNED else a.target
         if a.value == "locked":
             return f"locking {a.cmd} {name}"
         if stored_state(a) == "locked":
@@ -9525,10 +9601,8 @@ def stored_state(a) -> str | None:
     cannot be read: the command itself then says why)."""
     try:
         data = Ledger(a.project).load().data
-        if a.cmd == "cast":
-            entry = (data["bible"].get("cast") or {}).get(a.name)
-        elif a.cmd == "location":
-            entry = (data["bible"].get("locations") or {}).get(a.name)
+        if a.cmd in OWNED:
+            entry = (data["bible"].get(OWNED[a.cmd][0]) or {}).get(a.name)
         elif a.cmd == "ref":
             entry = find_ref(data, a.target)
         else:

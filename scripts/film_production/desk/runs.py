@@ -96,7 +96,7 @@ REVIEW_QUOTE_S = 600
 # A pid-less marker (the pid write failed after the start) stays busy while its log was written this recently: a long
 # take can go for hours; a review is the tool's 600 s plus a proxy's 900 s and the registration.
 LOCAL_MAX_S, REVIEW_MAX_S = 6 * 3600, 3600
-KEY_RE = re.compile(r"(take|rung|shot|library|cast|location|film):[^\x00-\x1f\x7f]{1,150}")  # review_run resolves it
+KEY_RE = re.compile(r"(take|rung|shot|library|cast|location|prop|film):[^\x00-\x1f\x7f]{1,150}")  # review_run resolves it
 FILE_LINE = re.compile(r"^  (.+) \((\d+(?:\.\d+)?) MB\) as (.+?), (.+)$")  # review_run's "would send:" lines
 UNDER_TENTH = "under 0.1 MB"  # what "0.0 MB" says of a file that is there
 ONE_FILE = re.compile(r"  one file: (\S+), at most (\S+ MB)")  # a whole cut's parts are joined into this
@@ -107,7 +107,7 @@ LINT_PRESS = "the director pressed Start with the prompt check's findings on the
 BRIEF_KINDS = ("review", "arc", "describe", "style")  # review_run.py --brief
 NO_ITEM = "there is no such item in this project: "
 # review_run.py's bad-input lines for an item the ledger does not hold (its resolve() and fp's find_* sentences)
-UNKNOWN_ITEM = re.compile(r"(no (job|shot|cast|location|library entry) |There is no film |unknown scene |job \S+ has no take |"
+UNKNOWN_ITEM = re.compile(r"(no (job|shot|cast|location|prop|library entry) |There is no film |unknown scene |job \S+ has no take |"
                           r"bad take number |bad item key |Gemini reviews .* is not one of those)")
 FILE_ARG_MAX = 300
 LOCAL_IN_PANEL = "a local render cannot be started from a conversation: the director starts it on the desk"

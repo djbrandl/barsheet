@@ -64,7 +64,7 @@ from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import arrivals, cut_reel, fp, gemini_tool, review_flags, targets  # noqa: E402
-from film_production.core import cut as cut_, files as files_, film_format, idents  # noqa: E402
+from film_production.core import cut as cut_, files as files_, film_format, guises, idents  # noqa: E402
 
 EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_SIGNIN, EXIT_QUOTA, EXIT_UNREGISTERED, EXIT_CREDITS, EXIT_TURNED = range(10)
 DEFAULT_MAX_MB = 20.0
@@ -96,7 +96,7 @@ SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}")
 ANIMATIC = re.compile(r"animatic_v\d+\.mp4", re.I)
 RUNG_KINDS = {"blockout": "guide", "previs": "animatic", "stills": "stills", "refs": "refs"}
 KEY_USAGE = ("take:<jid>/<n>, rung:<sid>/blockout|previs|stills|refs, shot:<id>, library:<rNNN>, cast:<name>, "
-             "location:<name> or film:<fid>")
+             "location:<name>, prop:<name> or film:<fid>")
 READERS = ("view_file", "read_file")  # the tool's own names for opening one file
 PATH_KEY = re.compile(r"(?:absolute|file)?_?path|(?:file|target)_?(?:uri|file)?", re.I)  # and for which one
 # a run's folder with the way to it: from a drive's letter (its names may hold spaces), else one word
@@ -501,14 +501,14 @@ def resolve(L, key: str) -> Item:
         f = need_media(fp.abs_path(L, entry.get("path") or ""), f"library {ident}")
         files = [f] if f.is_file() else folder_media(f)
         return Item(key, "library", f"library entry {ident}", f, files, entry=entry)
-    if kind in ("cast", "location"):
-        book, field = ("cast", "sheet") if kind == "cast" else ("locations", "plate")
+    if kind in guises.KINDS:
+        book, field, _ = guises.KINDS[kind]
         entry = (L.data["bible"].get(book) or {}).get(ident)
         if entry is None:
             raise fp.UserError(f"no {kind} {ident}")
-        if not entry.get(field):
+        if not (stored := guises.file(L.data, entry)):
             raise fp.UserError(f"{kind} {ident} has no {field}")
-        root = need_media(fp.abs_path(L, entry[field]), f"the {field} of {ident}")
+        root = need_media(fp.abs_path(L, stored), f"the {field} of {ident}")
         return Item(key, kind, f"the {field} of {kind} {ident}", root, pictures_of(root), name=ident, entry=entry)
     if kind == "film":
         film = fp.find_film(L.data, ident)
@@ -609,8 +609,8 @@ def part_name(x: dict) -> str:
 
 
 def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]]:
-    """What a take is compared with: each picture with what it shows, [("cast" or "locations", name, words)], and one
-    sentence for each cast member or place that has none. The sheet or plate of everyone and every place in the take's
+    """What a take is compared with: each picture with what it shows, [("cast", "locations" or "props", name, words)], and one
+    sentence for each cast member or place that has none. The picture of everyone, every place and every prop in the take's
     shots, else what the job sends of them."""
     if item.kind != "take":
         return [], []
@@ -618,16 +618,17 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
     film = next((f for f in L.data["films"] if f["id"] == item.ctx.get("arrival")), None)
     gone = fp.pictures.removed(fp, L)
 
-    def pictures(stored, sha1, place, fields) -> list[Path]:
-        """The pictures at a place of the ledger; none when they may not go with a review no press started."""
+    def pictures(e: dict, theirs) -> list[Path]:
+        """The pictures of a library entry; none when they may not go with a review no press started. theirs(): whether the director put
+        it where it stands."""
+        stored, sha1 = e.get("path"), e.get("sha1")
         p = fp.abs_path(L, stored) if stored else None
         if p is None or not p.exists() or (p.is_file() and media_kind(p) != "image"):
             return []
         pics = [x for x in map(Path.resolve, pictures_of(p)) if x not in gone]
         if item.ctx.get("arrival"):
             why = (OUTSIDE if not all(inside(L, x) for x in pics) else NOT_AS_KEPT if not sha1 or fp.facts(p)[0] != sha1
-                   else None if film and arrivals.vouched(L.data, film, L.dir, place, dict(zip(fields, (stored, sha1))))
-                   and (place[0] != "library" or arrivals.job_ref_vouched(L.data, film, L.dir, job["id"], place[1])) else NOT_YOURS)
+                   else None if film and theirs() else NOT_YOURS)
             if why:
                 kept.setdefault(stored, why)
                 return []
@@ -638,19 +639,23 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
     found, none, kept = {}, [], {}
     mine = [sh for _, sh, _ in in_file(L, item.ctx["sc"], job, item.ctx["take"]) if sh]
     names = list(dict.fromkeys(n for sh in mine for n in sh.get("cast") or []))
-    places = list(dict.fromkeys(sh["location"] for sh in mine if sh.get("location")))
-    for book, field, who in (("cast", "sheet", names), ("locations", "plate", places)):
+    places = list(dict.fromkeys(x for sh in mine if (x := guises.place_of(item.ctx["sc"], sh))))
+    sent_by = lambda e: arrivals.vouched(L.data, film, L.dir, ["library", e["id"]], {k: e.get(k) for k in ("path", "sha1")}) \
+        and arrivals.job_ref_vouched(L.data, film, L.dir, job["id"], e["id"])  # noqa: E731
+    for kind, who in (("cast", names), ("location", places), ("prop", list(dict.fromkeys(n for sh in mine for n in guises.props_of(sh))))):
+        book, field, _ = guises.KINDS[kind]
         for n in who:
             if item.ctx.get("arrival") and not (film and any(
-                    arrivals.shown_vouched(L.data, film, L.dir, sh["id"], "cast" if book == "cast" else "location", n) for sh in mine
-                    if n in (sh.get("cast") or []) or n == sh.get("location"))):
+                    arrivals.shown_vouched(L.data, film, L.dir, item.ctx["sc"], sh, kind, n) for sh in mine
+                    if n in (sh.get("cast") or []) or n == guises.place_of(item.ctx["sc"], sh) or n in guises.props_of(sh))):
                 none.append(f"the {field} of {n}: {NOT_YOURS}")
                 continue
-            entry = (L.data["bible"].get(book) or {}).get(n) or {}
-            stored = entry.get(field)
-            pics, what = pictures(stored, entry.get(f"{field}_sha1"), ["bible", book, n], (field, f"{field}_sha1")), f"the {field} of {n}"
+            gid = guises.worn(L.data, item.ctx["sc"], kind, n)
+            entry = guises.picture(L.data, (L.data["bible"].get(book) or {}).get(n), gid) or {}
+            stored = entry.get("path")
+            pics, what = pictures(entry, lambda: arrivals.look_vouched(L.data, film, L.dir, kind, n, gid, entry)), f"the {field} of {n}"
             if not pics:
-                pics = [p for e in sent if n in (e.get(book) or []) for p in pictures(e.get("path"), e.get("sha1"), ["library", e["id"]], ("path", "sha1"))]
+                pics = [p for e in sent if n in (e.get(book) or []) for p in pictures(e, lambda: sent_by(e))]
                 what = f"a picture of {n} the job sends"
             if not pics:
                 none.append(f"the {field} of {n}: {kept[stored]}" if stored in kept else
@@ -756,6 +761,8 @@ def shot_line(sh: dict, here: tuple[float, float] | None = None) -> str:
             parts.append(f"{label} {sh[k]}")
     if sh.get("cast"):
         parts.append("cast " + ", ".join(sh["cast"]))
+    if its := guises.props_of(sh):
+        parts.append("props " + ", ".join(its))
     for k in ("action", *fp.model.ACTING, "intent"):
         if sh.get(k):
             parts.append(f"{fp.kinds.label('shot', k).lower() if k in fp.model.ACTING else k} {q(sh[k])}")
@@ -812,7 +819,7 @@ def prompt_text(L, job: dict, take: dict | None, as_kept: bool = False) -> tuple
 
 
 KINDS = {"scenes": "scene", "shots": "shot", "jobs": "job", "takes": "take", "library": "library entry", "films": "film",
-         "cast": "cast member", "locations": "place", "lines": "line", "audio": "sound", "locks": "lock"}
+         "cast": "cast member", "locations": "place", "props": "prop", "lines": "line", "audio": "sound", "locks": "lock"}
 
 
 def keys_in(L, request: str) -> list[str]:
@@ -832,7 +839,7 @@ def keys_in(L, request: str) -> list[str]:
                 look(v, field, f" of {KINDS[field]} {ident}" if ident and field in KINDS and not goes(ident) else of)
         elif isinstance(x, dict):
             for k, v in x.items():
-                named = field in ("cast", "locations") and isinstance(v, dict)
+                named = field in ("cast", "locations", "props") and isinstance(v, dict)
                 if goes(str(k)):
                     found[f"the name of a {KINDS[field]}" if named else f"a name{of}"] = None
                     look(v, str(k) if not named else field, f" of a {KINDS[field]}" if named else of)
@@ -865,6 +872,7 @@ def unspoken(scenes: list[dict]) -> str:
 def brief_take(L, item: Item, sends) -> list[str]:
     sc, job, take = item.ctx["sc"], item.ctx["job"], item.ctx["take"]
     held = in_file(L, sc, job, take)
+    held = [(s, sh and {**sh, "location": guises.place_of(sc, sh)}, at) for s, sh, at in held]
     mine = [sh for _, sh, _ in held if sh]
     have = {sh["id"] for sh in sc["shots"]}
     d = job.get("duration_s")
@@ -893,6 +901,8 @@ def brief_take(L, item: Item, sends) -> list[str]:
         lines += ["Cast descriptions:", *described(L, names, "cast")]
     if places:
         lines += ["Place descriptions:", *described(L, places, "locations")]
+    if things := sorted({n for sh in mine for n in guises.props_of(sh)}):
+        lines += ["Prop descriptions:", *described(L, things, "props")]
     lines += ["", "Write a timed report of facts in these sections:",
               "1. On screen, shot by shot: for each shot's range above, what is on screen (people, framing, camera "
               "movement, setting, light), with timestamps.",
@@ -933,11 +943,11 @@ def brief_guide(L, item: Item, sends) -> list[str]:
 def brief_pictures(L, item: Item, sends) -> list[str]:
     """Stills, a refs version, or a shot's board: each picture with the facts of the shot it belongs to."""
     sc = item.ctx["sc"]
-    shots = sc["shots"]
+    shots = [{**sh, "location": guises.place_of(sc, sh)} for sh in sc["shots"]]
 
     def shot_for(p: Path):
         if item.ctx.get("shot"):
-            return item.ctx["shot"]
+            return next(sh for sh in shots if sh["id"] == item.ctx["shot"]["id"])
         stem = p.stem.lower()
         for sh in sorted(shots, key=lambda s: -len(s["id"])):
             sid = sh["id"].lower()
@@ -989,6 +999,8 @@ def brief_library(L, item: Item, sends) -> list[str]:
         lines += ["It is used for these cast members:", *described(L, e["cast"], "cast")]
     if e.get("locations"):
         lines += ["It is used for these places:", *described(L, e["locations"], "locations")]
+    if e.get("props"):
+        lines += ["It is used for these props:", *described(L, e["props"], "props")]
     lines += ["", "Write a report of facts in these sections" + (", with timestamps:" if timed else ":"),
               "1. What the file shows" + (" and sounds like" if timed else "") + ": people, objects, setting, light"
               + (", speech and sound" if timed else "") + ".",
@@ -1011,10 +1023,17 @@ def brief_bible(L, item: Item, sends) -> list[str]:
                 "3. Across the views: where face, hair, costume, proportions or colours differ from one view to "
                 "another.",
                 "4. Visible defects: hands, faces, anatomy, garbled text, objects that merge or break off."]
+    elif item.kind == "prop":
+        lines = [f"Item: the picture of the prop {name}.", files_line(sends),
+                 "The ledger's description:", *described(L, [name], "props")]
+        users = [sh["id"] for sc in L.data["scenes"] for sh in sc["shots"] if name in guises.props_of(sh)]
+        tail = ["1. What the picture shows: the object, its shape, parts, materials, colours and marks.",
+                "2. Against the description: what matches the description above and what differs.",
+                "3. Visible defects: warped lines, parts that merge or break off, garbled text."]
     else:
         lines = [f"Item: the plate of the location {name}.", files_line(sends),
                  "The ledger's description:", *described(L, [name], "locations")]
-        users = [sh["id"] for sc in L.data["scenes"] for sh in sc["shots"] if sh.get("location") == name]
+        users = [sh["id"] for sc in L.data["scenes"] for sh in sc["shots"] if guises.place_of(sc, sh) == name]
         tail = ["1. What the plate shows: the place, its layout, objects, materials, light and time of day.",
                 "2. Against the description: what matches the description above and what differs.",
                 "3. Visible defects: warped lines, objects that merge or break off, garbled text, repeated patterns."]
@@ -1040,7 +1059,7 @@ def brief_arc(L, item: Item, sends) -> list[str]:
 
 
 def describable(item: Item) -> bool:
-    return item.kind in ("cast", "location", "library") and len(item.files) == 1 and media_kind(item.files[0]) == "image"
+    return item.kind in (*guises.KINDS, "library") and len(item.files) == 1 and media_kind(item.files[0]) == "image"
 
 
 def brief_describe(L, item: Item, sends) -> list[str]:
@@ -1052,6 +1071,8 @@ def brief_describe(L, item: Item, sends) -> list[str]:
                  "expression, the background and the layout of the sheet."),
         "location": ("a picture of a place", "Describe the place: its layout, what stands where, materials and colours, the light, "
                      "where it comes from, and the time of day it shows. Leave out any people."),
+        "prop": ("a picture of an object", "Describe the one object: what it is, its shape, size, parts, materials, colours and marks. Leave out "
+                 "the background and any people."),
         "library": ("a reference picture", "Describe what it shows: people, objects, setting, materials and colours, light, and "
                     "how it is framed."),
     }[item.kind]
@@ -1124,7 +1145,7 @@ def compile_brief(L, item: Item, sends: list[dict], brief: str = "review") -> st
     build = {"arc": brief_arc, "describe": brief_describe, "style": brief_style}.get(brief) or {
         "take": brief_take, "guide": brief_guide, "animatic": brief_guide, "stills": brief_pictures,
         "refs": brief_pictures, "board": brief_pictures, "library": brief_library, "cast": brief_bible,
-        "location": brief_bible, "cut": brief_cut}[item.kind]
+        "location": brief_bible, "prop": brief_bible, "cut": brief_cut}[item.kind]
     head = ["This is a review request from a film production ledger. Report facts only, in the sections asked for.", ""]
     fields = fields_of(L, item, brief)
     body = [*head, *build(L, item, sends), "", RULES, "", check_request(sends),
@@ -1579,7 +1600,7 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
         if fields:
             facts = review_flags.read(text, item.key, *fields, (sends[0]["probe"] or {}).get("duration"), verified)
             review_flags.lean(facts, unopened(text, sends, lost), {
-                sh["id"]: {"cast": sh.get("cast") or [], "locations": [sh["location"]] if sh.get("location") else []}
+                sh["id"]: {"cast": sh.get("cast") or [], "locations": [x for x in [guises.place_of(item.ctx["sc"], sh)] if x]}
                 for sh in item.ctx["sc"]["shots"] if sh["id"] in fields[0]})
             listed = report.with_suffix(".flags.json")
             files_.swap_in(listed, files_.as_json(facts))

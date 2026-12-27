@@ -175,7 +175,7 @@ QUOTE = {"quote": "q1", "entry": "r001", "expires_s": 600, "problems": [], "one_
     ({}, "stays", ["prepare", "start"], "The picture is being made"),                                # nothing to warn of: one press
     ({"one_press": False}, "stays", ["prepare"], "Time the last run like this took 9 s"),            # else the quote and its own press
     ({"one_press": False, "problems": ["A render replaces what the ComfyUI canvas holds"]}, "stays", ["prepare"], "Problems A render replaces what the ComfyUI canvas holds"),
-    ({"one_press": False, "changed": True}, "stays", ["prepare"], "Its words or look changed since the page was read"),
+    ({"one_press": False, "changed": True}, "stays", ["prepare"], "Its words or recipe changed since the page was read"),
     ({}, "closed", ["prepare"], None),                                                               # closed while it prepared: nothing starts
     ({}, "refused", ["prepare", "start"], "Check again"),
 ])
@@ -400,8 +400,8 @@ def test_another_like_this_is_one_press(page, made, prepared, went):
     assert (got["prepared"], got["during"]) == (prepared, went)
     assert got["calls"] == (["r002 m9", "start"] if prepared else []) and got["went"] == ["#/library:r002"]  # closed: it goes to the new one
     assert "job" not in got["block"]
-    assert ("Same look, different subject" in got["block"]) is made["by_run"]
-    assert ("Made by hand, so it has no look." in got["block"]) is bool(made.get("by_hand"))
+    assert ("Same recipe, different subject" in got["block"]) is made["by_run"]
+    assert ("Made by hand, so it has no recipe." in got["block"]) is bool(made.get("by_hand"))
 
 
 def test_same_look_asks_for_the_subject_first_and_goes_to_the_new_picture(pdesk, page):  # noqa: F811
@@ -422,7 +422,7 @@ def test_same_look_asks_for_the_subject_first_and_goes_to_the_new_picture(pdesk,
     """, answers(d))
     assert got["label"] == "What the new picture shows" and got["rows"][0]["words"].startswith("What the new picture shows")
     assert [x["folded"] for x in got["rows"]][:2] == [False, False] and all(x["folded"] for x in got["rows"][2:])
-    assert got["fold"].startswith("More: name, tags, characters, places, scenes")
+    assert got["fold"].startswith("More: name, tags, characters, places, props, scenes")
     assert got["sent"] == [{"op": "ref.samelook", "id": "r001", "about": "the cellar"}]
     assert got["went"] == ["library:r002"] and got["left"] == 0
 
@@ -499,25 +499,22 @@ def test_words_typed_in_the_nine_fields_while_they_are_saved_are_saved_next(pdes
     assert got["second"] == {"op": "ref.set", "id": "r001", "fields": {"hair": "red hair"}}
 
 
-def test_a_sheet_the_library_lacks_says_a_run_cannot_send_it_until_it_is_added(pdesk, page):  # noqa: F811
+def test_a_sheet_written_by_hand_as_a_path_is_in_the_library_and_in_use_at_once(pdesk, page):  # noqa: F811
     d = pdesk
     touch(d.projects / "beta/refs/ana.png", b"\x89PNG\r\n\x1a\nana")
     ok(d, {"op": "cast.set", "name": "Ana", "sheet": "refs/ana.png"})
-    led = d.ledger("beta")  # a sheet set before a save gave it its entry has none
+    led = d.ledger("beta")  # as a ledger from before 2026-12-27 holds it
     led["library"] = []
+    led["bible"]["cast"]["Ana"].pop("guises")
+    led["bible"]["cast"]["Ana"]["sheet"] = "refs/ana.png"
     (d.projects / "beta" / fp.LEDGER).write_text(json.dumps(led), encoding="utf-8")
-    sheet = d.get("/api/projects/beta/assets")[1]["cast"][0]
-    before = answers(d)
-    ok(d, {"op": "ref.add", "file": sheet["sheet"]["path"], "tags": ["character"], "cast": [sheet["name"]]})
+    ana = d.get("/api/projects/beta/assets")[1]["cast"][0]
+    assert ana["sheet"]["path"] == "refs/ana.png" and ana["pictures"] == [ana["in_use"]]
     got = page(PAGE + """
       await page.mount(el, ctx('cast:Ana'));
-      const first = text(el);
-      DATA.assets = DATA.after.assets;
-      await page.update({ ...ctx('cast:Ana'), arrival: 2 });
-      out({ first, then: text(el) });
-    """, {**before, "after": answers(d)})
-    assert "a run cannot send it yet" in got["first"] and "Add to library" in got["first"]
-    assert "a run cannot send it" not in got["then"] and "No run sends it yet." in got["then"]
+      out(text(el));
+    """, answers(d))
+    assert "No run sends it yet." in got  # said of the one in use alone
 
 
 def test_a_character_has_its_pictures_side_by_side_with_the_same_presses_on_each(pdesk, page):  # noqa: F811

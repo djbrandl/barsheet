@@ -111,5 +111,5 @@ def test_a_ledger_and_a_conversation_with_the_marks_of_an_earlier_desk_open(d):
     assert thread(d)["turns"][-1]["text"] == "They crossed the salt marsh at low water."
     put(d, op="film.set", fid="f02", about="By hand.")
     assert ask(d, "and now?", focus={"film": "f02"})[0] == 200 and "They crossed the salt marsh at low water." in d.calls()[-1]["text"]
-    n = max(x["n"] for x in fp.history(ledger(d)))
+    n = max(x["n"] or 0 for x in fp.history(ledger(d)))  # what a load brought into shape has no number
     assert fp.main(["revert", str(d.projects / "alpha"), str(n)]) in (0, None) and ledger(d)["films"][-1]["about"] == film["about"]

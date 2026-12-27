@@ -97,10 +97,12 @@ export function openAddPicture(ctx, kind, x, { model, inUse, href, upload }) {
   const usual = worldMaker(model);
   let maker = known.find((m) => usual && m.route === usual.route) || known[0];
   const word = KINDS[kind].word.toLowerCase();
-  const look = h("textarea", { class: "textarea", rows: 6 }, x.about || ""); // no maxlength: the browser would cut a pasted text without a word
-  look.value = x.about || "";
-  look.disabled = x.state === "locked";
-  const shows = h("textarea", { class: "textarea", rows: 2, placeholder: kind === "cast" ? "A close-up of the face, from the front" : "From the doorway, at night" });
+  const other = x.look && x.look.id !== arr(x.guises)[0].id ? x.look : null; // a further look: its own words say what differs
+  const was = String((other || x).about || "").trim();
+  const look = h("textarea", { class: "textarea", rows: 6 }, was); // no maxlength: the browser would cut a pasted text without a word
+  look.value = was;
+  look.disabled = x.state === "locked" && !other;
+  const shows = h("textarea", { class: "textarea", rows: 2, placeholder: { cast: "A close-up of the face, from the front", location: "From the doorway, at night", prop: "From the back, open" }[kind] });
   const says = h("p", { class: "small muted", attrs: { role: "status" } });
   const problem = h("div", { class: "fm-out" });
   const rows = known.map((m) => {
@@ -115,7 +117,7 @@ export function openAddPicture(ctx, kind, x, { model, inUse, href, upload }) {
     relabel(dialog.buttons[2], act(byHand ? "by_hand" : "start", byHand ? "Make it by hand" : "Make it"));
     dialog.buttons[1].hidden = byHand;
     const sources = arr(x.real_refs).length;
-    says.textContent = !inUse ? (!sources ? "" : maker.pictures ? "Its source pictures are sent along." : `${maker.name} reads words only, so its source pictures are not sent.`) : !shows.value.trim() ? "Made from the words above. The picture in use is not sent along."
+    says.textContent = !inUse ? (!sources ? "" : maker.pictures ? "Its source pictures are sent along." : `${maker.name} reads words only, so its source pictures are not sent.`) : !shows.value.trim() && !other ? "Made from the words above. The picture in use is not sent along."
       : maker.pictures ? `The picture in use is sent along, so the ${word} stays the same.` : `${maker.name} reads words only, so the ${word} may look different.`;
   };
   let busy = false;
@@ -123,13 +125,12 @@ export function openAddPicture(ctx, kind, x, { model, inUse, href, upload }) {
     if (busy) return;
     clear(problem);
     const about = look.value.trim();
-    if (!about) { add(problem, h("div", { class: "hint red", attrs: { role: "alert" } }, "Say what it looks like first.")); look.focus(); return; }
+    if (!about && !other) { add(problem, h("div", { class: "hint red", attrs: { role: "alert" } }, "Say what it looks like first.")); look.focus(); return; }
     busy = true;
     const said = { host: problem, model };
     let id = null;
-    if (about === (x.about || "").trim() || await runOp(ctx.project, { op: `${kind}.set`, name: x.name, about }, said)) {
-      x = { ...x, about };
-      const res = await runOp(ctx.project, { op: `${kind}.picture`, name: x.name, route: maker.route, ...(shows.value.trim() ? { about: shows.value.trim() } : {}) }, said);
+    if (about === was || await runOp(ctx.project, other ? { op: "guise.set", of: `${kind}:${x.name}/${other.id}`, about } : { op: `${kind}.set`, name: x.name, about }, said)) {
+      const res = await runOp(ctx.project, { op: `${kind}.picture`, name: x.name, ...(other ? { guise: other.id } : {}), route: maker.route, ...(shows.value.trim() ? { about: shows.value.trim() } : {}) }, said);
       id = res && itemOf(res);
     }
     busy = false;
@@ -141,9 +142,9 @@ export function openAddPicture(ctx, kind, x, { model, inUse, href, upload }) {
     if (maker.how === "hand") return void openByHand(ctx, id, e.sent || "");
     start(ctx, id, `${x.name}'s picture`, e.mark || "", more.n ? { ...more, closed: thenTo(ctx, href("assets", `library:${id}`)) } : more);
   };
-  dialog = modal({ title: `Add a picture of ${x.name}`, wide: true, body: [
-    field(`What ${x.name} looks like`, look, x.state === "locked" ? "Locked." : fieldOf(kind, "about").help),
-    field("What this picture shows", shows, kind === "cast" ? "Leave it empty for the whole figure on a white ground." : "Leave it empty for a wide view with nobody in it."),
+  dialog = modal({ title: `Add a picture of ${x.name}${other ? `, ${other.name}` : ""}`, wide: true, body: [
+    other ? field(fieldOf("guise", "about").label, look, fieldOf("guise", "about").help) : field(`What ${x.name} looks like`, look, x.state === "locked" ? "Locked." : fieldOf(kind, "about").help),
+    field("What this picture shows", shows, { cast: "Leave it empty for the whole figure on a white ground.", location: "Leave it empty for a wide view with nobody in it.", prop: "Leave it empty for the whole object on a white ground." }[kind]),
     h("fieldset", { class: "made-withs" }, h("legend", {}, fieldOf("library", "route").label), rows), says, problem],
   actions: [{ label: act("upload", "Use my own picture"), onClick: (close) => { close(); upload(); } },
     { label: act("start", `Make ${MANY} to choose from`), onClick: go({ n: MANY }) },

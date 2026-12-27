@@ -142,7 +142,7 @@ def from_recipe(recipe: dict) -> tuple[dict, list[str]]:
             filled = list(keys)  # one side alone is no size
         out[part] = {k: GUIDE[part][k] if k in filled else has[k] for k in keys}
         if filled:
-            notes.append(f"Not in the recipe, or no value a look can hold, so taken from the guide: {', '.join(WORDS[k] for k in filled)}.")
+            notes.append(f"Not in the recipe, or no value a recipe can hold here, so taken from the guide: {', '.join(WORDS[k] for k in filled)}.")
         strange += [f"{part} {k}" for k in has if k not in keys and k not in more]
     for k, v in out["size"].items():
         if v % 32:
@@ -156,7 +156,7 @@ def from_recipe(recipe: dict) -> tuple[dict, list[str]]:
     if model.get("shift_node") == SHIFT_NODE:
         out["model"]["shift_node"] = SHIFT_NODE
     elif model.get("shift_node") is not None:
-        raise ValueError(f"The recipe sets its shift in a way the desk does not know, so it cannot be a look. It knows {SHIFT_NODE}.")
+        raise ValueError(f"The recipe sets its shift in a way the desk does not know, so it cannot be saved here. It knows {SHIFT_NODE}.")
     if sampler.get("denoise") is not None:
         out["sampler"]["denoise"] = 1.0
         if sampler["denoise"] != 1:
@@ -164,9 +164,9 @@ def from_recipe(recipe: dict) -> tuple[dict, list[str]]:
                          + " is left out: a picture made from words alone always takes 1.")
     negative = as_dict(recipe.get("prompts")).get("negative")
     if not isinstance(negative, (str, type(None))):
-        raise ValueError("The recipe's negative prompt is not text but comes from another node, so it cannot be a look.")
+        raise ValueError("The recipe's negative prompt is not text but comes from another node, so it cannot be saved here.")
     if not _writable(negative or ""):
-        raise ValueError("The recipe's negative prompt holds a broken character, so it cannot be a look.")
+        raise ValueError("The recipe's negative prompt holds a broken character, so it cannot be saved here.")
     out["prompts"]["negative"] = negative or ""
     strange += [f"prompts {k}" for k in as_dict(recipe.get("prompts")) if k not in out["prompts"]]
     given = recipe.get("loras")
@@ -174,7 +174,7 @@ def from_recipe(recipe: dict) -> tuple[dict, list[str]]:
         notes.append("The LoRAs are not a list, so they are left out.")
         given = None
     if len(given or []) > LORAS_MAX:
-        raise ValueError(f"A look holds at most {LORAS_MAX} LoRAs, and this recipe has {len(given)}.")
+        raise ValueError(f"A recipe holds at most {LORAS_MAX} LoRAs, and this recipe has {len(given)}.")
     for n, x in enumerate(given or [], 1):
         if not isinstance(x, dict) or not _name(x.get("path")):
             notes.append(f"The LoRA in row {n} names no file, so it is left out.")
@@ -185,7 +185,7 @@ def from_recipe(recipe: dict) -> tuple[dict, list[str]]:
                          + (f", at {x['strength']}," if _number(x.get("strength")) else "") + " is left out.")
             continue
         if _number(x.get("strength_clip")) and _number(x.get("strength")) and x["strength_clip"] != x["strength"]:
-            notes.append(f"The LoRA {name} has its own strength for the text encoder, {x['strength_clip']}. It is kept with the look but "
+            notes.append(f"The LoRA {name} has its own strength for the text encoder, {x['strength_clip']}. It is kept with the recipe but "
                          "not sent: pictures made here use its one strength.")
         if x.get("curve"):
             notes.append(f"The strength curve of the LoRA {name} is left out; its one strength is used.")
@@ -206,7 +206,7 @@ def from_recipe(recipe: dict) -> tuple[dict, list[str]]:
         out["loras"].append({k: new[k] for k in LORA_KEYS if k in new})
     strange = list(dict.fromkeys(" ".join(x.encode("utf-8", "replace").decode().split())[:60] for x in strange))
     if strange:
-        notes.append("Left out, because a look has no such setting: " + ", ".join(strange[:10])
+        notes.append("Left out, because a recipe here has no such setting: " + ", ".join(strange[:10])
                      + (f" and {len(strange) - 10} more" if len(strange) > 10 else "") + ".")
     return out, notes
 
@@ -540,7 +540,7 @@ def problems(recipe) -> list[str]:
     """Why a recipe cannot be rendered as it stands, one sentence each; what ComfyUI offers is asked by the run."""
     r = as_dict(recipe)
     m, s, size = as_dict(r.get("model")), as_dict(r.get("sampler")), as_dict(r.get("size"))
-    out = [f"The look names no {word}." for word, v in (
+    out = [f"The recipe names no {word}." for word, v in (
         ("model build", m.get("unet")), ("text encoder", m.get("clip")), ("VAE", m.get("vae")),
         ("sampler", s.get("sampler_name")), ("scheduler", s.get("scheduler"))) if not isinstance(v, str) or not v.strip()]
 
@@ -566,7 +566,7 @@ def problems(recipe) -> list[str]:
     elif not all(isinstance(x.get("on", False), bool) for x in rows):
         out.append("Each LoRA is on or off.")
     elif len(rows) > LORAS_MAX:
-        out.append(f"A look holds at most {LORAS_MAX} LoRAs, not {len(rows)}.")
+        out.append(f"A recipe holds at most {LORAS_MAX} LoRAs, not {len(rows)}.")
     elif len({x["path"] for x in rows}) < len(rows):
-        out.append("A LoRA is in the look twice.")
+        out.append("A LoRA is in the recipe twice.")
     return out

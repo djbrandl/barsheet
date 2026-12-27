@@ -28,6 +28,7 @@ WORK = {  # an item of the desk -> what its words are written by
     "shot": (PREMISE + "references/shot-language.md", ACTING),
     "cast": (DESIGN, PICTURES),
     "location": (PLATES, PICTURES),
+    "prop": (DESIGN, PICTURES),
     "line": (VOICE, ACTING),
 }
 

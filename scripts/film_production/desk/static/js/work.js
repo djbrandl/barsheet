@@ -74,7 +74,7 @@ const ROUTINES = {
 };
 const nameFor = (id) => {
   const key = [`scene:${id}`, `job:${id}`, `library:${id}`].find((k) => known(k));
-  return key ? inWords(key) : id.replace(/^(cast|location):/, "");
+  return key ? inWords(key) : id.replace(/^(cast|location|prop):/, "");
 };
 
 /** [what was asked, what Claude does meanwhile] for a message the desk wrote itself; null for one of the director's own. */
@@ -138,7 +138,7 @@ export function changeSaid(c) {
     parts.push(wrote.map((f, i) => `${i ? "wrote" : "Wrote"} ${TEXT[f.field]}${of}${empty(f.before) ? "" : " again"}`).join(", "));
   }
   const fresh = !wrote.length && ((kind === "shot" && by.has("range_s") && !had("range_s") && by.has("action")) || (kind === "scene" && by.has("name") && !had("name") && by.has("order"))
-    || ((kind === "cast" || kind === "location") && by.has("about") && !had("about")) || (kind === "job" && by.has("shots") && !had("shots")));
+    || ((kind === "cast" || kind === "location" || kind === "prop") && by.has("about") && !had("about")) || (kind === "job" && by.has("shots") && !had("shots")));
   if (fresh) parts.push("Added");
   const more = [];
   const [w, t] = [by.get("h3.width"), by.get("h3.height")];
@@ -162,7 +162,7 @@ export function changeOf(item) {
   const [kind, id] = [item.split(":")[0], item.slice(item.indexOf(":") + 1)];
   if (kind === "rung") return `${cap(TEXT[id.split("/")[1]] || "A text")}`;
   if (TEXT[kind] || TEXT[id]) return cap(TEXT[kind] || TEXT[id]);
-  if (kind === "cast" || kind === "location") return id;
+  if (kind === "cast" || kind === "location" || kind === "prop") return id;
   return known(item) ? titleOf(item) : kind === "project" || kind === "bible" ? "The world" : told(id);
 }
 
@@ -184,7 +184,7 @@ export function changeRows(changes) {
 export function doneWords(changes) {
   const rows = changeRows(changes);
   const words = [];
-  const noun = { shot: ["shot", "shots"], scene: ["scene", "scenes"], cast: ["character", "characters"], location: ["place", "places"], job: ["run", "runs"], library: ["picture", "pictures"], line: ["spoken line", "spoken lines"] };
+  const noun = { shot: ["shot", "shots"], scene: ["scene", "scenes"], cast: ["character", "characters"], location: ["place", "places"], prop: ["prop", "props"], job: ["run", "runs"], library: ["picture", "pictures"], line: ["spoken line", "spoken lines"] };
   const n = new Map();
   for (const r of rows) {
     if (/^Wrote /.test(r.words)) words.push(low(r.words.split(". ")[0].replace(/\.$/, "")) + (r.kind === "job" ? ` of ${r.names.map((x) => x[0]).join(", ")}` : ""));

@@ -126,6 +126,8 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | Contradictions between a world's scripts, cast list, places, locks and backgrounds, read by Gemini in one press, each with both places | works on a made-up world | 2026-12-25. The real Gemini named two in a script of 15 lines, both there; how much it misses or invents on a long one is not known. The desk checks that the quoted words stand in the text, not that the two disagree. |
 | A second opinion from the other model, under any finished reply | built, unproven | 2026-12-22. Clicked through on the scratch desk with stand-ins for both. |
 | Speaking to the agent, or hearing it | not built | |
+| Props: a third kind beside characters and places, with a description, pictures and looks, named by the shots that show it and sent with their runs | built, unproven | 2026-12-27. Clicked through on the scratch desk; no picture of one has been made by a real model yet, and no real run has been sent with one. The shots of a plan do not name props: they are ticked by hand or set with `fp shot --props`. |
+| Looks: a character, a place or a prop with more than one, each with its own picture; a scene says its place and which look each one has, and its runs and brief follow | built, unproven | 2026-12-27. Clicked through on the scratch desk; no real run has been sent with a second look yet. |
 
 ## Never
 

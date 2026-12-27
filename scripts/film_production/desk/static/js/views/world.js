@@ -204,10 +204,10 @@ function assetCounts(L) {
   const films = arr(L.data.films);
   const first = films.length ? [...films].sort((x, y) => (x.order ?? 0) - (y.order ?? 0))[0].id : null;
   const n = (by) => Object.values(by || {}).reduce((x, y) => x + (Number(y) || 0), 0);
-  return foldSec(L, "People, places and pictures", `${count(n(a.cast), "character")}, ${count(n(a.places), "place")}, ${count(n(a.library), "picture")}`, first ? [h("a", { class: "btn small", href: stepHref(L.project, first, "assets") }, "Open Assets")] : null,
+  return foldSec(L, "People, places and pictures", `${count(n(a.cast), "character")}, ${count(n(a.places), "place")}, ${count(n(a.props), "prop")}, ${count(n(a.library), "picture")}`, first ? [h("a", { class: "btn small", href: stepHref(L.project, first, "assets") }, "Open Assets")] : null,
     h("p", { class: "small muted wd-note" }, "Every film of this world shares these."),
     h("dl", { class: "fl-facts" },
-      [["Characters", a.cast], ["Places", a.places], ["Fixed words", a.locks], ["Pictures and files", a.library]].map(([k, v]) => [h("dt", {}, k), h("dd", {}, countsWords(v))])));
+      [["Characters", a.cast], ["Places", a.places], ["Props", a.props], ["Fixed words", a.locks], ["Pictures and files", a.library]].map(([k, v]) => [h("dt", {}, k), h("dd", {}, countsWords(v))])));
 }
 
 /** Every real game or world the designs here belong to (#/p/<world>/sources). */

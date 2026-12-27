@@ -121,8 +121,8 @@ Nothing gates on it.
 ## Asset state and locks
 Each cast member, place, library entry and lock has `state` `draft | tested | locked` (absent reads as draft) and a
 `state_log`. `tested` needs `--evidence` (what was run: a take `jid/n`, or words). Anyone sets draft or tested;
-setting `locked` and leaving it are the director's (refused on the desk panel). While locked, a file field (a cast
-`sheet` or `voice`, a place's `plate`, a library entry's file) does not change and the entry is not removed: "<name> is
+setting `locked` and leaving it are the director's (refused on the desk panel). While locked, a file field (the pictures
+in use of a character or a place, a character's `voice`, a library entry's file) does not change and the entry is not removed: "<name> is
 locked. Unlock it first."; about, tags and notes stay editable. A **lock** is verbatim text as an asset: kinds `lens`
 (the world's, no owner), `light` (a place), `voice` and `behaviour` (a cast member), `other` (owner optional); a changed
 text keeps the old one in `history`; a locked lock neither changes nor goes. `fp.locks_for_job` lists the locks a job

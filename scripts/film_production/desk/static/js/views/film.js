@@ -296,8 +296,8 @@ const TOLD = [
   [/^line \S+ (added to|removed from) (\S+)(?: at [^:]*: (.*))?$/s, (m) => [`${KINDS.line.word} in ${titleOf(`scene:${m[2]}`)}`, m[3] || (m[1].startsWith("added") ? "Added" : "Removed")]],
   [/^(?:shots import (\S+):|(\S+): its \d+ shots? )/, (m) => [`The shots of ${titleOf(`scene:${m[1] || m[2]}`)}`, "From the shot plan"]],
   [/^library (\S+) (wanted|filled|set|removed|added)/, (m) => [nameOf(`library:${m[1]}`, KINDS.library.word), { wanted: "A picture to make", filled: "Its file is in", set: "What is written about it", removed: "Removed", added: "Added" }[m[2]]]],
-  [/^(cast|location) (.+?) (?:sheet|plate) filled/, (m) => [m[2], "Its picture is in"]],
-  [/^(?:cast|location|place) (.+?) (updated|set|added|removed)(?:;.*)?$/, (m) => [m[1], { added: "Added", removed: "Removed" }[m[2]] || "What is written about it"]],
+  [/^(cast|location|prop) (.+?) (?:sheet|plate|picture) filled/, (m) => [m[2], "Its picture is in"]],
+  [/^(?:cast|location|place|prop) (.+?) (updated|set|added|removed)(?:;.*)?$/, (m) => [m[1], { added: "Added", removed: "Removed" }[m[2]] || "What is written about it"]],
 ];
 /** One change of Claude's as [what it is, why]: "The prompt of Scene 1, Run 1. The whole scene", "for your new picture". */
 export function changeWords(events) {
@@ -376,7 +376,7 @@ function madeOf(L) {
   const m = L.film.model || {};
   const f = filmOf(L);
   const at = (step, item) => stepHref(L.project, L.fid, step, item);
-  const used = new Set(arr(m.scenes).flatMap((s) => arr(s.shots)).flatMap((s) => [...arr(s.cast), s.location]));
+  const used = new Set(arr(m.scenes).flatMap((s) => arr(s.shots)).flatMap((s) => [...arr(s.cast), s.shows.location, ...arr(s.props)]));
   const some = arr(m.scenes).some((s) => arr(s.shots).length);
   const mine = (list) => arr(list).filter((x) => !some || used.has(x.name));
   const voices = [...new Set(arr(m.scenes).flatMap((s) => [...arr(s.lines), ...arr(s.script_lines)]).map((ln) => ln.who).filter(Boolean))];
@@ -386,6 +386,7 @@ function madeOf(L) {
     row("Text", [f.has_story ? [sign("idea", "Idea"), at("idea")] : null, f.has_script ? [sign("script", "Script"), at("script")] : null, L.song ? [sign("song", L.song.label), at("idea")] : null].filter(Boolean), [act("write", "Write the idea"), at("idea")]),
     row(KINDS.cast.plural, mine(m.cast).map((x) => ref(`cast:${x.name}`, at("assets", `cast:${x.name}`)))),
     row(KINDS.location.plural, mine(m.locations).map((x) => ref(`location:${x.name}`, at("assets", `place:${x.name}`)))),
+    arr(m.props).length ? row(KINDS.prop.plural, mine(m.props).map((x) => ref(`prop:${x.name}`, at("assets", `prop:${x.name}`)))) : null,
     row(KINDS.voice.plural, voices.map((v) => { const is = has(v) ? "has a voice or a sound" : "no voice yet"; return [[icon("voice"), h("span", { class: "ref-words" }, v), flag(has(v) ? "done" : "none", is, { alone: false })], at("assets", `voice:${v}`), `${v}, ${is}`]; })),
     row(KINDS.style.word, arr(m.styles).map((k) => ref(`style:${k.id}`, at("assets", "style"), { words: k.title })), [act("add"), at("assets", "style")]));
 }

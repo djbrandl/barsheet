@@ -33,9 +33,16 @@ fp bible <p> set story|canon|style|lessons <path-or-ref>
 fp cast <p> add|set <Name> [--sheet P] [--voice P] [--height "6'8\""] [--colour red] [--lora P] [--about T] [--voice-id ID] [--voice-name N]   # also: list
 fp cast <p> remove <Name>                                   # refused while a shot, line, library entry or lock names it
 fp location <p> add|set <name> [--plate P] [--about T]      # add needs one of them; also: list, remove <name>
-    # cast, location and ref add|set (ref want too): [--real "<real game or world>"] [--real-refs r004,r007]; "" clears.
+    # cast, location, prop and ref add|set (ref want too): [--real "<real game or world>"] [--real-refs r004,r007]; "" clears.
     #   A desk turn replaces no words, height, sheet, plate, LoRA or prompt of such a design, writes and removes no lock of it,
     #   does not remove it, and replaces no wardrobe a scene gives it; it fills what is empty; source pictures are optional (ledger.md)
+fp prop <p> add|set <name> [--picture P] [--about T]        # a thing that is designed or has to match, also a vehicle; a creature is cast. All that `location` has: list, copy, rename, mentions, settle, fill, state, remove
+fp guise <p> list [KIND:NAME]                                 # the looks of a character, a place or a prop (KIND cast | location | prop); the first, g01, is the thing as described
+fp guise <p> add KIND:NAME --name N [--about T]              # one more look; --about: what differs from their own description
+fp guise <p> set KIND:NAME/gNN [--name N] [--about T] [--picture rNNN|FILE] [--asked]   # --picture: its picture in use ("" none)
+fp guise <p> remove KIND:NAME/gNN                            # a scene that had it has the first one; g01 is never removed
+fp guise <p> wear <sid> KIND:NAME[/gNN]                      # the look they have in a scene; without /gNN the first. The scene's runs send its picture
+fp scene <p> set <sid> --location NAME                       # the place a scene happens in; a shot with no place of its own is there ("" clears)
 fp cast|location <p> rename <name> <new name>                # one change: every text, shot, line and picture says the new name; finished takes keep theirs
 fp cast|location <p> mentions <name>                         # where the word of an earlier name still stands as a plain word, each with its mark
 fp cast|location <p> settle <name> <mark>[,<mark>...]        # those are this one: they say the name from now on
@@ -54,7 +61,6 @@ fp scene <p> set <sid> [--name N] [--purpose T] [--order k] [--film F] [--track 
 fp continuity <p> set <sid> [--time dawn|morning|noon|afternoon|dusk|evening|night] [--time-why W] [--new-day on|off]
     # [--scene-props P [--scene-props-why W]]: props nobody carries, held against the last earlier scene in the same place
     # [--cast <Name> --wardrobe W --props P --injuries I, each with its -why]; a few words each, parts apart by commas; "" clears
-    # [--cast <Name> --picture rNNN]: another picture of them this scene's runs send in place of their sheet; "" the sheet again
     # --new-day: the scene starts another day (a dawn or morning after a night does by itself), so an earlier hour is no clash
     # a value is held against the last earlier scene of the film that says something of the same thing; another one is a
     #   clash until its -why says the change is meant (the director's; a new value drops it). A notice
@@ -68,12 +74,12 @@ fp scene <p> cut <sid> take --shot S --take JOB/N [--piece pcN]   # another take
 fp scene <p> cut <sid> trim --shot S [--from S] [--to S] [--lead S] [--tail S] | whole --shot S   # where the shot starts and ends in its take; its own sound earlier or longer than its picture
 fp cut <p> list | new [--name N] [--note T] | set CUT [--name N] [--note T] | use CUT | remove CUT   [--film F]   # a film's cuts, one in use; new: a copy of it, in use from then on
 fp plan <p> <sid> add <plan.md> [--note "..."]   # reads Track:, sets the track and the shots (the director's own values stay); each beats_check problem is a notice
-fp brief <p> <sid|shot|jid|cast:NAME|location:NAME> [--json]    # all that is known of it and of what it points to; of a job, also what its prompt must hold
-fp made <p> <scene:|shot:|job:|cast:|location:ID> [<property,...> hand|ai] [--json]   # who made each property; hand is kept as it is, ai may be reworked
+fp brief <p> <sid|shot|jid|cast:NAME|location:NAME|prop:NAME> [--json]    # all that is known of it and of what it points to; of a job, also what its prompt must hold
+fp made <p> <scene:|shot:|job:|cast:|location:|prop:ID> [<property,...> hand|ai] [--json]   # who made each property; hand is kept as it is, ai may be reworked
 fp shots <p> <sid> import <plan.md | cutlist_vNNN.json | legacy shotlist.md> [--boards-dir D]
     # plan.md shot table (must pass beats_check): shots <sid>_<id>, range_s summed from dur; cutlist json: range_s
     #   and lens from the build; else the legacy table. --boards-dir registers D/<id>_*.png as each shot's board.
-fp shot <p> <sid> add|set <shot_id> [--name "..."] [--range a b] [--beats ...] [--beat ...] [--size ...] [--lens MM] [--height ...] [--angle ...] [--move ...] [--intent ...] [--location ...] [--cast a,b] [--action ...] [--want ...] [--turn ...] [--reaction ...] [--pause ...] [--why ...] [--staging ...] [--asked] [--cut-out ...] [--keyframe [on|off]]
+fp shot <p> <sid> add|set <shot_id> [--name "..."] [--range a b] [--beats ...] [--beat ...] [--size ...] [--lens MM] [--height ...] [--angle ...] [--move ...] [--intent ...] [--location ...] [--cast a,b] [--props a,b] [--action ...] [--want ...] [--turn ...] [--reaction ...] [--pause ...] [--why ...] [--staging ...] [--asked] [--cut-out ...] [--keyframe [on|off]]
     # add needs --range, or --after <shot> --length S (the shots behind it move along); set --length S or --step earlier|later moves them too.
     #   --name: what the page calls it, a few words; on set "" clears a field. --asked (also scene, job, cast, location): the director asked for it in words,
     #   so a model may change what they set by hand
@@ -123,9 +129,9 @@ fp job <p> <sid> grade <jid> draft|final              # a label: what its takes 
 fp job <p> <sid> segment <jid> add --panel rNNN [--seed N] [--pos k] | set <k> [--panel rNNN] [--seed N] | remove <k> | clear
     # a chained H3 job's panels (2 to 6, pictures from the library); the first sets frames_per_segment 209, steps 20
     # and, on a job with no H3 settings yet, continuity chain
-fp ref <p> add <file> [--tags a,b] [--about T] [--cast a,b] [--location a,b] [--scene s01,s02] [--route R] [--surface T] [--prompt T | --prompt-file F] [--uses N]
+fp ref <p> add <file> [--tags a,b] [--about T] [--cast a,b] [--location a,b] [--prop a,b] [--scene s01,s02] [--route R] [--surface T] [--prompt T | --prompt-file F] [--uses N]
     # library entry rNNN; --route krea2|nano-banana-3-plan|nano-banana-3|seedream-5.5|blender|elevenlabs|by-hand|other
-fp ref <p> want --kind image|video|audio|text --about T [--tags ..] [--cast N] [--location N] [--scene S] [--route R] [--prompt T | --prompt-file F]
+fp ref <p> want --kind image|video|audio|text --about T [--tags ..] [--cast N] [--location N] [--prop N] [--scene S] [--route R] [--prompt T | --prompt-file F]
     # a wanted entry rNNN, no file yet, state draft; no job sends it until filled; `ref state` to tested or locked
     #   is refused until filled: "rNNN has no file yet. Fill it first." + fp ref <p> fill rNNN FILE
 fp ref <p> prepare <rNNN>          # a picture made by hand: its prompt and numbered copies of its references in by_hand/<rNNN>/; the ledger is not changed
@@ -137,8 +143,8 @@ fp ref <p> check <rNNN>            # the prompt against the Krea guide: `fails <
 fp ref <p> set <rNNN> [add's flags; "" clears] | state <rNNN> draft|tested|locked [--evidence E] [--note T]
 fp ref <p> another <rNNN> | same-look <rNNN> --about T [want's flags]   # a wanted picture like one that is there: its words
     #   and look, or its look alone; `python scripts/film_production/still_run.py <p> <rNNN>` shows what making it here would send, `picture_send.py` the same for a model it is sent to, with its price or on the Google plan
-fp picture <p> want cast:NAME | location:NAME [--route R]   # the wanted entry for a missing sheet or plate, its prompt from the world's words; filling it sets the sheet or plate
-fp picture <p> add cast:NAME | location:NAME [--about T] [--route R]   # one more picture of them, also when one is in use: --about says what it shows (none: the whole
+fp picture <p> want cast:NAME[/gNN] | location:NAME[/gNN] | prop:NAME[/gNN] [--route R]   # the wanted entry for a missing sheet or plate, its prompt from the world's words; filling it sets the sheet or plate
+fp picture <p> add cast:NAME | location:NAME | prop:NAME [--about T] [--route R]   # one more picture of them, also when one is in use: --about says what it shows (none: the whole
     #   figure or the wide place). The first is the one in use when made; a later one joins their pictures, and the one in use goes along as its reference
 fp picture <p> make <rNNN> [--route R]   # gives a wanted picture the route (krea2) and the prompt it lacks; makes nothing by itself. krea2 sends words only, so no reference picture goes along
 fp picture <p> keep|remove|restore <rNNN> <cNN>   # the director's choice between pictures made for an entry; keep fills it, or takes the place of its picture; no file goes
@@ -199,7 +205,7 @@ fp handoff <p> [--note "..."] [--film F]   # writes HANDOFF_<YYYY-MM-DD>.md (sta
 ```
 Item keys (flags, reports, `affected`): `project`, `story`, `script` (the only film's; with several films an
 `affected` text names the film), `scene:<sid>`, `rung:<sid>/<kind>`, `shot:<id>`,
-`job:<jid>`, `take:<jid>/<n>`, `timeline:<sid>`, `audio:<sid>/<aNN>`, `cast:<name>`, `location:<name>`, `ref:<path>`,
+`job:<jid>`, `take:<jid>/<n>`, `timeline:<sid>`, `audio:<sid>/<aNN>`, `cast:<name>`, `location:<name>`, `prop:<name>`, `ref:<path>`,
 `library:<rNNN>`, `line:<sid>/<lNN>`, `song`, `film:<fid>` (a report on it is of its whole cut); a flag's or report's key must name something that exists.
 
 `--json`: `flag list`, `report list`, `line list`, `lock list` print entries as stored (ledger-schema.md,

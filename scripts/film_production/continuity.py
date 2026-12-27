@@ -3,8 +3,8 @@ wardrobe, props and injuries, and where two scenes of a film contradict each oth
 fp.py checks and writes (fp continuity).
 
 A scene's `continuity`: {"time", "time_why", "new_day", "scene_props", "scene_props_why", "cast": {name: {"wardrobe",
-"wardrobe_why", "props", "props_why", "injuries", "injuries_why", "picture"}}}, every key optional; picture: the library
-picture of them that this scene's runs send in place of their sheet. Each value is held against the last
+"wardrobe_why", "props", "props_why", "injuries", "injuries_why"}}}, every key optional. Which look somebody has in the scene stands
+beside it, in the scene's `guises` (core/guises.py). Each value is held against the last
 earlier scene of the same film that says something of the same thing; props nobody carries, against the last earlier one
 in the same place. Another value is a contradiction unless the scene says why it changes there (*_why). A time of day
 runs forward within a day; new_day (true) says that the scene starts another one. What a scene does not say is not held
@@ -12,6 +12,8 @@ against anything."""
 from __future__ import annotations
 
 import re
+
+from film_production.core import guises
 
 FIELDS = ("wardrobe", "props", "injuries")  # a cast member's
 KEYS = ("time", "scene_props")  # the scene's own
@@ -30,8 +32,7 @@ def view(sc: dict) -> dict:
     c = c if isinstance(c, dict) else {}
     cast = c.get("cast")
     return {**{k: _text(c.get(k)) for f in KEYS for k in (f, f"{f}_why")}, "new_day": c.get("new_day") is True,
-            "cast": {str(name): {**{k: _text(e.get(k)) for f in FIELDS for k in (f, f"{f}_why")},
-                                 **({"picture": pic} if (pic := _text(e.get("picture"))) else {})}
+            "cast": {str(name): {k: _text(e.get(k)) for f in FIELDS for k in (f, f"{f}_why")}
                      for name, e in (cast if isinstance(cast, dict) else {}).items() if isinstance(e, dict)}}
 
 
@@ -52,7 +53,7 @@ def time_agrees(was: str, now: str) -> bool:
 
 def places(sc: dict) -> set[str]:
     """The places the scene's shots are in."""
-    return {where for sh in sc.get("shots") or [] if (where := _text(sh.get("location")))}
+    return {where for sh in sc.get("shots") or [] if (where := guises.place_of(sc, sh))}
 
 
 def follow(scenes: list[dict]) -> dict[str, dict]:

@@ -1,4 +1,4 @@
-"""Another name for a character or a place, and what goes with it (fp cast|location rename, mentions, settle; fp names).
+"""Another name for a character, a place or a prop, and what goes with it (fp cast|location|prop rename, mentions, settle; fp names).
 
 A world holds a name once and says an id everywhere else (core/idents.py), so a new name is one change of the ledger. What is left
 is where the word of the earlier name stands as a plain word ("a tailor"): only the director can say whether it is this one
@@ -12,9 +12,9 @@ import re
 from pathlib import Path
 
 from film_production import changes as fp_changes
-from film_production.core import cut, files as files_, idents, model, names as names_, sources
+from film_production.core import cut, files as files_, guises, idents, model, names as names_, sources
 
-LETTER = {"cast": "c", "location": "p"}
+LETTER = {kind: idents.BOOKS[book] for kind, book in idents.KINDS.items()}
 KEPT = "before_names"  # in the world's backups: the ledger and the texts as they were before the conversion; never emptied
 OPEN = "being_written.json"  # in it, while the files are written
 NOT_ASKED = {"log", "names", "notes", "note", "state_note", "learnings", "lessons", "flags", "reports", "candidates", "versions", "sessions",
@@ -293,9 +293,8 @@ def _marks(fp, L) -> dict:
         for sh in sc["shots"]:
             for kind in ("board", "paint"):
                 if (cur := fp.current(sources.slot(sh, kind)) if sources.slot(sh, kind) else None) and cur.get("sources"):
-                    out[sh["id"], kind] = cur["sources"], "shot", sources.of_shot(data, sh)
-    for book in sources.DRAWN:
-        out |= {(book, n): (x, "drawn_from", sources.of_words(data, x)) for n, x in (data["bible"].get(book) or {}).items() if x.get("drawn_from")}
+                    out[sh["id"], kind] = cur["sources"], "shot", sources.of_shot(data, sc, sh)
+    out |= {(kind, n, g["id"]): (g, "drawn_from", sources.of_words(data, x, g)) for kind, n, x, g in guises.every(data) if g.get("drawn_from")}
     return out
 
 

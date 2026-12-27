@@ -1,7 +1,7 @@
 """What each thing was made from, kept on it: the one place that says whether what it was made from has changed since.
 
 A version of a text or a guide keeps `sources`: {"script": {"v": "v2", "sha1": ...}}, the version of each thing above it that
-was in use when it was written, or last edited. A picture of a shot keeps {"shot": mark} and a sheet or a plate `drawn_from`: a
+was in use when it was written, or last edited. A picture of a shot keeps {"shot": mark} and the look of a character or a place `drawn_from`: a
 mark of the words that describe what it shows. A prompt keeps the marks of its brief (model.Job), a take what it was made
 with (fp.made_with). Kept by every save (keep); compared by fp.affected; `fp still-right` keeps them again as they are now.
 
@@ -11,12 +11,11 @@ from __future__ import annotations
 import hashlib
 import json
 
-from . import base, idents, model
+from . import base, guises, idents, model
 
 ABOVE = {"script": "story", "beats": "script", "plan": "beats", "previs": "plan", "blockout": "plan", "stills": "plan"}
 GUIDES = ("previs", "blockout")
 SHOWN = ("size", "lens", "height", "angle", "move", "staging", "location", "cast", "action")  # what a picture of a shot shows
-DRAWN = {"cast": "sheet", "locations": "plate"}
 
 
 def slot(owner: dict | None, kind: str) -> dict:
@@ -30,12 +29,14 @@ def _hash(data: dict, x) -> str:
     return hashlib.sha1(idents.in_first(data)(json.dumps(x, ensure_ascii=False, sort_keys=True)).encode("utf-8")).hexdigest()[:12]
 
 
-def of_shot(data: dict, shot: dict) -> str:
-    return _hash(data, [shot.get(k) or None for k in SHOWN])
+def of_shot(data: dict, sc: dict, shot: dict) -> str:
+    return _hash(data, [(guises.place_of(sc, shot) if k == "location" else shot.get(k)) or None for k in SHOWN] + ([its] if (its := guises.props_of(shot)) else []))  # one with no prop is marked as before there were any
 
 
-def of_words(data: dict, row: dict) -> str:
-    return _hash(data, " ".join(str(row.get("about") or "").split()))
+def of_words(data: dict, one: dict, look: dict | None = None) -> str:
+    """The mark of the words that describe a character or a place; look: with what this look of them says beside those."""
+    more = (look or {}).get("about") if (look or {}).get("id") != guises.FIRST else None
+    return _hash(data, " ".join(" ".join(str(x) for x in (one.get("about"), more) if x).split()))
 
 
 def film_of(data: dict, sc: dict) -> dict | None:
@@ -64,13 +65,13 @@ def rows(data: dict) -> dict:
         for sh in sc.get("shots") or []:
             for kind in ("board", "paint"):
                 if sl := slot(sh, kind):
-                    out[sh["id"], kind] = sl, {"shot": of_shot(data, sh)}
+                    out[sh["id"], kind] = sl, {"shot": of_shot(data, sc, sh)}
     return out
 
 
 def keep(data: dict, was: dict | None) -> None:
     """Called by every save but an undo: a version made or edited since the last one keeps what it is made from now; so does a
-    new sheet or plate. One brought in with an older date of its own says nothing: its date is all that is known."""
+    new picture of a look. One brought in with an older date of its own says nothing: its date is all that is known."""
     if was is None:
         return
     before, since = rows(was), str(was.get("updated") or "")
@@ -83,16 +84,13 @@ def keep(data: dict, was: dict | None) -> None:
             fresh = "sources" not in x and str(x.get("date") or "") >= since if o is None else o.get("sha1") != x.get("sha1")
             if fresh and now_:
                 x["sources"] = {**now_}
-    for book, field in DRAWN.items():
-        for name, x in (data["bible"].get(book) or {}).items():
-            o = (was["bible"].get(book) or {}).get(name)
-            if not isinstance(x, dict) or not x.get(field):
-                continue
-            seen = lambda e: (e.get(field), e.get(f"{field}_sha1"))
-            if not isinstance(o, dict) or seen(o) != seen(x):
-                x.pop("drawn_from", None)
-                if x.get("about"):  # drawn from no words: words that come later say nothing about it
-                    x["drawn_from"] = of_words(data, x)
+    seen = lambda d, one, g: (e.get("path"), e.get("sha1")) if (e := guises.picture(d, one, g["id"])) else None
+    old = {(kind, name, g["id"]): seen(was, one, g) for kind, name, one, g in guises.every(was)}
+    for kind, name, one, g in guises.every(data):
+        if (now_ := seen(data, one, g)) and old.get((kind, name, g["id"])) != now_:
+            g.pop("drawn_from", None)
+            if one.get("about") or g.get("about"):  # drawn from no words: words that come later say nothing about it
+                g["drawn_from"] = of_words(data, one, g)
 
 
 def agreed(data: dict) -> set[tuple]:
@@ -135,16 +133,16 @@ def pictures_behind(data: dict) -> list[dict]:
 
     def add(item, text, cause):
         out.append({"item": item, "kind": "older-picture", "text": text, "cause": cause})
-    for book, field in DRAWN.items():
-        for name, x in (data["bible"].get(book) or {}).items():
-            if isinstance(x, dict) and x.get(field) and x.get("drawn_from") and x["drawn_from"] != of_words(data, x):
-                add(f"{'cast' if book == 'cast' else 'location'}:{name}", f"{name}'s picture is from before the description changed", "about")
+    for kind, name, one, g in guises.every(data):
+        if guises.pid(one, g["id"]) and g.get("drawn_from") and g["drawn_from"] != of_words(data, one, g):
+            of = "" if g["id"] == guises.FIRST else f" of {guises.called(g)}"
+            add(f"{kind}:{name}", f"{name}'s picture{of} is from before the description changed", "about")
     for sc in data.get("scenes") or []:
         for sh in sc.get("shots") or []:
             for kind in ("board", "paint"):
                 c = base.current(slot(sh, kind)) or {}
                 then = (c.get("sources") or {}).get("shot")
-                if then and then != of_shot(data, sh):
+                if then and then != of_shot(data, sc, sh):
                     add(f"shot:{sh['id']}", f"{sh['id']}'s picture {c['v']} is from before the shot changed", "shot")
         if gone := changed(slot(sc, "stills"), "plan", slot(sc, "plan")):
             if gone[0]:
@@ -220,13 +218,13 @@ def still_right(fp, L, item: str) -> str | None:
             return None
         cur["brief"] = job.to_brief().marks()
         return f"the prompt of {ident}"
-    elif kind in ("cast", "location"):
-        book = "cast" if kind == "cast" else "locations"
+    elif kind in guises.KINDS:
+        book, word, _ = guises.KINDS[kind]
         x = (data["bible"].get(book) or {}).get(ident)
-        if not isinstance(x, dict) or not x.get(DRAWN[book]):
-            return None
-        x["drawn_from"] = of_words(data, x)
-        return f"{ident}'s {DRAWN[book]}"
+        drawn = [g for g in guises.rows(x) if g.get("picture")]
+        for g in drawn:
+            g["drawn_from"] = of_words(data, x, g)
+        return f"{ident}'s {word}" if drawn else None
     elif kind == "scene":
         sc = next((s for s in data["scenes"] if s["id"] == ident), None)
         now_ = apart(fp, L, sc) if sc else []

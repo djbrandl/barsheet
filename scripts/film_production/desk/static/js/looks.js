@@ -129,7 +129,7 @@ export async function openLookForm(ctx, id) {
   return formDialog(ctx, titleOf(`look:${id}`), {
     build: (data, again, close, added) => {
       const k = lookEntry(data, id);
-      if (!k) return { el: h("p", { class: "red" }, "This look is not there any more.") };
+      if (!k) return { el: h("p", { class: "red" }, "This recipe is not there any more.") };
       const used = h("p", { class: "small muted as-lede" }, arr(k.used_by).length ? `In use for ${usedFor(k)}: what is changed here holds for every picture made there from now on. Pictures already made keep what they were made with.` : "Not in use anywhere yet.");
       const form = fieldForm({ project: ctx.project, op: "look.set", fixed: { id }, fields: lookFields(data, found, () => buildOf(k)), values: lookValues(k), model: data.model, onSaved: async (res) => { added(own(res)); await ctx.refreshAll().catch(() => {}); } });
       return {
