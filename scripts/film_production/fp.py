@@ -2260,7 +2260,7 @@ def cmd_init(a):
     film = {"id": "f01", "title": pf["title"], "about": "", "order": 1, **film_format.started(pf),
             "artifacts": {k: empty_slot() for k in FILM_KINDS}, "created": stamp}
     cuts.start(film)
-    L.data = {"schema": SCHEMA, "names": {}, "guises_from": 0, "said_from": 0, "project": L.dir.name, "title": pf["title"], "created": stamp, "updated": stamp,
+    L.data = {"schema": SCHEMA, "names": {}, "guises_from": 0, "said_from": 0, "pictures_from": 0, "project": L.dir.name, "title": pf["title"], "created": stamp, "updated": stamp,
               "format": pf["format"], "route": pf["route"],
               "bible": {"story": None, "canon": None, "style_recipe": None, "lessons": [], "cast": {}, "locations": {}, "props": {}},
               "artifacts": {"song": empty_slot()}, "films": [film], "films_seq": 1, "locks": [], "locks_seq": 0,
