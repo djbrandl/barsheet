@@ -46,6 +46,7 @@ Every page is drawn from one description of the things a film is made of: `core/
 
 - **A state** is one of its kind's, worked out by the server in `core/standing.py`, never on a page: a take waits for you, is in the cut, was in the cut, is set aside or was not picked; a run has no prompt yet, is ready to start, being made, failed, has a take that waits or is in the cut; a scene and a film follow from theirs. The same word and mark stand on the row, the link, the page and the menu.
 - **What is missing, and what comes next,** come from the same place: one list of needs in the order they are settled. Its first is the "Next" on the worlds, the world, the film, the tabs and the bar, so they never disagree. Stills, a pre-vis and a blockout are never needs: a run starts without them.
+- **A state is shown, not written.** In a list, a menu, a dropdown or a row of the scene, its mark stands alone, and its words are the mark's tip and what a screen reader says; the words stand beside the mark once, at the head of the thing's own page. "What the marks mean" (Settings) lists them. What a thing has is drawn with that thing's icon: a line that is recorded has a wave. How much of something is there is a short bar and a count. A dropdown whose lines have a state or a picture is `picker.js`, since a browser's own cannot draw either.
 - **A reference to a thing** is always its icon, its number and name, and its state's mark, and opens it.
 - **An act** has one word and one icon everywhere (`act("use")`): "Use this", "Set aside", "Make a copy", "Remove".
 
@@ -59,7 +60,7 @@ A shot, a run and a take have a name of their own (`fp shot ... --name`, `fp job
 
 Addresses are `#/p/<world>/f/<film>/<step>[/<item>]`; `#/p/<world>` is the world page; `#/waiting`, `#/runs`, `#/platform` and `#/health` belong to no world. Addresses from before the reshape land on their new page.
 
-Colour means one thing each: amber waits on the director; cyan is the machine running; red is refused, failed or over a limit. Work in use and work that is behind carry no colour. The ground is neutral grey because takes are judged on it. Sections are told apart by depth, not colour: each stands on the ground as its own panel with a title row. An icon (`static/js/icons.js`) goes with its words and never replaces them; the same kind of action has the same icon on every page.
+Colour means one thing each: amber waits on the director; cyan is the machine running; red is refused, failed or over a limit. Work in use and work that is behind carry no colour. The ground is neutral grey because takes are judged on it. Sections are told apart by depth, not colour: each stands on the ground as its own panel with a title row. On a press an icon (`static/js/icons.js`) goes with its words and never replaces them; the same kind of action has the same icon on every page.
 
 Background (backstory and context, the director's words) is a section of the world page for the world and of a film's home, above "This film", for the film; "Edit background" opens it as one text.
 

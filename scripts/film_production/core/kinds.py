@@ -38,6 +38,10 @@ KINDS = {  # key: (word, plural, icon, the kind it belongs to)
 }
 
 # ----------------------------------------------------------------------------- states
+MARKS = {  # what a mark says wherever it stands, in the order the pages explain them
+    "you": "Waits for you", "going": "Being made now", "failed": "Failed, or its file is missing", "done": "There, or in use",
+    "ready": "Begun, or ready for what comes next", "none": "Not there yet", "off": "Set aside, or not in use"}
+DRAWN = {"line": {"recorded": "wave", "changed": "stale", "in_take": "take"}}  # states drawn with an icon of their own: what the thing has
 STATES = {  # {kind: {state: (words, mark)}}
     "film": {"open": ("in progress", "ready"), "finished": ("finished", "done")},
     "scene": {"going": ("being made", "going"), "failed": ("a run failed", "failed"), "waits": ("waits for you", "you"), "no_beats": ("no beats yet", "none"), "no_shots": ("no shots yet", "none"), "open": ("in progress", "ready"), "in_cut": ("in the cut", "done")},
@@ -393,7 +397,8 @@ def schema() -> dict:
     """The table as the pages have it."""
     return {
         "KINDS": {k: {"word": w, "plural": p, "icon": i, "of": of} for k, (w, p, i, of) in KINDS.items()},
-        "STATES": {k: {s: {"words": w, "mark": m} for s, (w, m) in v.items()} for k, v in STATES.items()},
+        "MARKS": MARKS,
+        "STATES": {k: {s: {"words": w, "mark": m, **({"icon": i} if (i := DRAWN.get(k, {}).get(s)) else {})} for s, (w, m) in v.items()} for k, v in STATES.items()},
         "LINKS": LINKS,
         "PAGES": dict(PAGES),
         "WAS_STEP": WAS_STEP,

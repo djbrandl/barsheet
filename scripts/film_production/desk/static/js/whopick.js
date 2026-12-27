@@ -6,6 +6,7 @@
 
 import { face, icon } from "./icons.js";
 import { api } from "./api.js";
+import { popover, closePopover } from "./popover.js";
 import { h, add, clear, errorText, setWhoPicker } from "./ui.js";
 import { EFFORTS, assistants, costShort, costWords, doing, effortIn, effortsOf, groups, listsOld, modelName, parts, pressed, remember, setLists, whyNot, withEffort } from "./models.js";
 
@@ -17,8 +18,6 @@ const day = (at) => {
   return d.toDateString() === new Date().toDateString() ? `today, ${time}` : `${d.toLocaleDateString([], { day: "numeric", month: "long" })}, ${time}`;
 };
 
-let shut = null; // closes the open menu
-
 /**
  * The menu at `at`. done(value): what was chosen, as a world writes it. title: what it chooses, head: said at its top when the page does not;
  * now: the value whose line is checked; model: the one in effect, whose effort is shown and changed ("" is this PC's own; null: none, the
@@ -26,7 +25,6 @@ let shut = null; // closes the open menu
  * tools will do; setUp(assistant): sets one up from here, else Tools and keys does.
  */
 export function openModels(at, { title, head = "", now = null, model = null, extra = [], only = null, not = null, reads = false, setUp = null, done }) {
-  if (shut) shut();
   const inUse = model !== null ? model : now;
   let effort = inUse === null ? "" : effortIn(inUse);
   let tab = only || (inUse === null ? "" : parts(inUse).who);
@@ -39,7 +37,7 @@ export function openModels(at, { title, head = "", now = null, model = null, ext
 
   const pick = (value, efforts) => {
     if (parts(value).name) remember(value);
-    shut();
+    closePopover();
     done(effort === effortIn(value) || (effort && !efforts.includes(effort)) ? value : withEffort(value, effort));
   };
   const row = (key, name, note, go, { on = false, off = false, tip = "", onward = false } = {}) => h("button", { class: `who-row${on ? " now" : ""}`, type: "button", disabled: off, title: tip,
@@ -104,7 +102,7 @@ export function openModels(at, { title, head = "", now = null, model = null, ext
     find.hidden = !g || g.all.length <= FIND_FROM && !g.service;
     clear(list);
     if (view === "more") {
-      add(list, lacking.map((a) => row(`set up ${a.id}`, a.title, "", () => { shut(); if (setUp) setUp(a); else location.hash = "#/health"; })));
+      add(list, lacking.map((a) => row(`set up ${a.id}`, a.title, "", () => { closePopover(); if (setUp) setUp(a); else location.hash = "#/health"; })));
     } else if (!g) {
       add(list, h("div", { class: "who-why" }, "Nobody here can do this yet."));
     } else if (view === "all") {
@@ -119,7 +117,7 @@ export function openModels(at, { title, head = "", now = null, model = null, ext
     const last = g && g.at ? ` Read ${day(g.at)}` : "";
     clear(el);
     add(el, head ? h("div", { class: "who-head" }, head) : null,
-      view === "main" && extra.length ? h("div", { class: "who-own" }, extra.map(([value, name, note]) => row(`own ${value}`, name, note, () => { shut(); done(value); }, { on: now === value }))) : null,
+      view === "main" && extra.length ? h("div", { class: "who-own" }, extra.map(([value, name, note]) => row(`own ${value}`, name, note, () => { closePopover(); done(value); }, { on: now === value }))) : null,
       bar(all, g, lacking), list, g && view !== "more" ? efforts(g) : null,
       g && view !== "more" ? h("div", { class: "who-foot", attrs: { role: "status" } }, h("span", { class: "truncate", title: costWords(g.id) }, problem || (asking ? "Asking for the models" : costShort(g.id))),
         iconPress("refresh", "refresh", `Refresh the models.${last}`, () => refresh(true), { disabled: asking })) : null);
@@ -141,47 +139,19 @@ export function openModels(at, { title, head = "", now = null, model = null, ext
     if (el.isConnected) paint();
   }
 
-  const outside = (e) => { if (!el.contains(e.target)) shut(); };
-  const keys = (e) => { // before a dialog's own: Escape goes back or closes the menu alone, and Tab stays in it
-    if (!el.contains(document.activeElement) && e.key !== "Escape") return;
+  const keys = (e) => { // Tab stays in it
     const step = (all, by) => { const i = all.indexOf(document.activeElement); if (all.length) all[(i + by + all.length) % all.length].focus(); };
     const those = (which) => [...el.querySelectorAll(which)].filter((x) => !x.disabled);
     const strip = [".who-tab", ".who-effort"].find((x) => those(x).includes(document.activeElement));
-    if (e.key === "Escape") { if (view === "main") shut(); else go("main"); }
-    else if (e.key === "Tab") step(those("button, input"), e.shiftKey ? -1 : 1);
+    if (e.key === "Tab") step(those("button, input"), e.shiftKey ? -1 : 1);
     else if (e.key === "ArrowDown" || e.key === "ArrowUp") step(those(".who-row"), e.key === "ArrowDown" ? 1 : -1);
     else if (strip && (e.key === "ArrowRight" || e.key === "ArrowLeft")) step(those(strip), e.key === "ArrowRight" ? 1 : -1);
-    else return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-  };
-  const box = at.getBoundingClientRect(); // before it is on the page: the menu it stands in may close
-  const up = box.top > innerHeight - box.bottom && innerHeight - box.bottom < 380; // settled once: it does not jump as it fills
-  function place() {
-    if (!el.isConnected) return;
-    const wide = el.offsetWidth;
-    el.style.left = `${Math.max(8, box.left + wide > innerWidth - 8 ? Math.min(box.right, innerWidth - 8) - wide : box.left)}px`;
-    el.style.bottom = up ? `${innerHeight - box.top + 4}px` : "";
-    el.style.top = up ? "" : `${box.bottom + 4}px`;
-    el.style.maxHeight = `${Math.max(140, Math.min(400, (up ? box.top : innerHeight - box.bottom) - 14))}px`;
-  }
-  const close = () => shut && shut();
-  shut = () => {
-    shut = null;
-    window.removeEventListener("keydown", keys, true);
-    window.removeEventListener("mousedown", outside, true);
-    window.removeEventListener("resize", close);
-    window.removeEventListener("hashchange", close);
-    el.remove();
-    if (at.isConnected) at.focus({ preventScroll: true });
+    else return false;
+    return true;
   };
   find.addEventListener("input", paint);
-  document.body.appendChild(el);
+  const place = popover(at, el, { key: keys, escape: () => (view === "main" ? closePopover() : go("main")) });
   paint();
-  window.addEventListener("keydown", keys, true);
-  window.addEventListener("mousedown", outside, true);
-  window.addEventListener("resize", close);
-  window.addEventListener("hashchange", close);
   const first = el.querySelector(".who-row.now") || el.querySelector(".who-row");
   (first || el).focus();
   if (listsOld()) refresh(false);

@@ -10,6 +10,7 @@ import { ruleItem, ruleThere } from "../keys.js";
 import { setBar } from "../bar.js";
 import { clearFailed, notMadeLabel, textRowHref } from "./film.js";
 import { behindRows } from "../outofdate.js";
+import { markOf } from "../kinds.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, ctx, worlds, behind: Map, seq, list, head, less}
@@ -27,10 +28,11 @@ export function pageOf(world, w) {
 }
 
 const rowKey = (world, w) => JSON.stringify([world.name, w.kind, w.job, w.asked || (w.take && w.take.n)]);
-const WAITS = { take: ["", "Watch it"], failed: [" failed", "Open the run"], unfetched: [" is paid for and not here yet", "Fetch it"], unanswered: [" got no answer", "Open the run"] };
+const WAITS = { // {kind: [its mark, what is said of it when nothing else is, the press]}
+  take: [["take", "waits"], "", "Watch it"], failed: [["job", "failed"], "failed", "Open the run"], unfetched: [["job", "unfetched"], "paid, not here yet", "Fetch it"], unanswered: [["job", "no_answer"], "it got no answer", "Open the run"] };
 
 function row(L, world, w) {
-  const [what, go] = WAITS[w.kind];
+  const [is, what, go] = WAITS[w.kind];
   const key = rowKey(world, w);
   const film = arr(world.films).length > 1 ? (arr(world.films).find((f) => f.id === w.film) || {}).title : "";
   const none = w.kind === "failed" ? act("aside") : w.kind === "unanswered" ? notMadeLabel(w) : null;
@@ -43,9 +45,9 @@ function row(L, world, w) {
     clearIt.disabled = false;
   } }) : null;
   const open = ruleThere(h("a", { class: "btn small", href: pageOf(world, w), dataset: { fk: key } }, go));
-  return ruleItem(h("div", { class: "fl-row" },
-    h("div", { class: "fl-row-text" }, h("b", {}, w.title, what),
-      h("span", { class: "muted" }, [film === world.title ? "" : film, w.place, w.said].filter(Boolean).map((s) => s[0].toUpperCase() + s.slice(1)).join(". "))),
+  return ruleItem(h("div", { class: "fl-row" }, markOf(...is),
+    h("div", { class: "fl-row-text" }, h("b", {}, w.title),
+      h("span", { class: "muted" }, [film === world.title ? "" : film, w.place, w.said || what].filter(Boolean).map((s) => s[0].toUpperCase() + s.slice(1)).join(". "))),
     h("div", { class: "fl-row-acts" }, clearIt, open)), key, `${w.title}, ${w.place}`);
 }
 

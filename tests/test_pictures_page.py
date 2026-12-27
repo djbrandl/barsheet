@@ -71,10 +71,12 @@ def test_what_is_not_made_yet_stands_apart_and_a_person_without_a_picture_says_s
     got = page(PAGE + """
       await page.mount(el, ctx('pictures'));
       const [first] = el.querySelectorAll('.as-cells');
-      out({ list: el.querySelectorAll('.as-row').map(text), said: text(el.querySelector('.col-p h2') || el), cells: first.children.map(text) });
+      out({ list: el.querySelectorAll('.as-row').map(text), said: text(el.querySelector('.col-p h2') || el), cells: first.children.map(text),
+        marks: [...first.querySelectorAll('.mk'), ...el.querySelectorAll('.as-row-none .mk')].map((x) => x.getAttribute('aria-label')) });
     """, answers(d))
-    assert got["cells"] == [f"not made yetPicture {i}" for i in (1, 2, 3)]
-    assert "Marano picture yet" in got["list"] and "Millno picture yet" in got["list"] and "All pictures (3)" in got["list"]
+    assert got["cells"] == [f"Picture {i}" for i in (1, 2, 3)]
+    assert "Mara" in got["list"] and "Mill" in got["list"] and "All pictures (3)" in got["list"]
+    assert got["marks"][:3] == ["Not made yet"] * 3 and got["marks"].count("no picture yet") >= 2  # shown as a mark, and read aloud
 
 
 def test_what_is_typed_beside_a_picture_stays_when_its_look_changes(pdesk, page):  # noqa: F811
@@ -277,10 +279,11 @@ def test_the_picture_in_use_stands_first_and_one_a_take_used_has_no_press(pdesk,
     got = page("""
       const { choices } = await import('./js/making.js');
       const el = choices({ project: 'beta' }, DATA.one, {});
-      out({ said: text(el), first: el.querySelectorAll('.as-choice')[0].dataset.pick,
+      out({ said: text(el), used: el.querySelectorAll('.as-choice').filter((x) => x.querySelector('.mk')).map((x) => [x.dataset.pick, x.className, x.querySelector('.mk').getAttribute('aria-label')]), first: el.querySelectorAll('.as-choice')[0].dataset.pick,
             presses: el.all.filter((x) => x.tagName === 'BUTTON' && text(x) === 'Use this').length });
     """, data)
-    assert got["first"] == "c02" and got["presses"] == presses and said in got["said"] and "In use" in got["said"]
+    assert got["first"] == "c02" and got["presses"] == presses and said in got["said"]
+    assert got["used"] == [["c02", "as-choice used", "In use"]]
 
 
 def test_review_with_gemini_on_a_picture_to_choose_from_lists_that_very_file(pdesk, page):  # noqa: F811

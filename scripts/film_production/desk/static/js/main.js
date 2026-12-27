@@ -11,7 +11,8 @@
 import { STEP_STATES, WAS_STEP } from "./schema.js";
 import { namePaid } from "./words.js";
 import { api } from "./api.js";
-import { h, add, clear, fmt, toast, errorText, button, closeOverlays, overlayOpen, openFile } from "./ui.js";
+import { h, add, clear, fmt, toast, errorText, button, modal, closeOverlays, overlayOpen, openFile } from "./ui.js";
+import { flag, marksKey } from "./kinds.js";
 import { act, icon } from "./icons.js";
 import { setReviewStarter } from "./form.js";
 import { STEPS, STEP_LABELS, stepHref, pieceHref, spendHref, runningHref, QUEUE_HREF } from "./nav.js";
@@ -585,9 +586,9 @@ function toolLines() {
   const H = state.health || {};
   const rows = [["Paid takes", H.runner], ["This PC", H.local], ["Gemini", H.reviewer], ["Voice", H.voice]];
   const out = rows.filter(([, v]) => typeof v === "string").map(([k, v]) =>
-    h("li", { class: `top-tool ${v}` }, k, h("b", {}, RUN_STATE[v] || v)));
+    h("li", { class: "top-tool" }, flag(v === "live" ? "done" : v === "none" ? "none" : "ready", RUN_STATE[v] || v, { alone: v !== "test" }), k, v === "test" ? h("b", {}, RUN_STATE.test) : null));
   const lacks = whyNot("");
-  out.unshift(h("li", { class: `top-tool ${lacks ? "missing" : "live"}`, title: lacks || "" }, "Answers", h("b", {}, lacks ? "not set up" : modelName(""))));
+  out.unshift(h("li", { class: "top-tool" }, flag(lacks ? "none" : "done", lacks || "ready"), "Answers", lacks ? null : h("b", {}, modelName(""))));
   return out.length ? h("ul", { class: "top-tools", attrs: { "aria-label": "What each tool is wired to" } }, out) : null;
 }
 
@@ -733,6 +734,7 @@ function settingsMenu() {
     ]),
     menuGroup("Do", [
       d ? menuItem("Undo the last change", { lead: "revert", act: () => { close(); openUndo(ctx(), { item: "project", label: worldTitle() }); } }) : null,
+      menuItem("What the marks mean", { lead: "ready", act: () => { close(); modal({ title: "What the marks mean", body: marksKey(), actions: [{ label: act("cancel", "Close"), kind: "ghost" }] }); } }),
       menuItem(noticesOn() ? "Turn notices off" : "Notify me when I am away", { lead: "waiting", sub: noticesOn() ? "" : `When ${ai()} asks or is done, or a run ends`, act: async () => { close(); toast(await setNotices(!noticesOn())); renderTop(); } }),
     ]),
     toolLines(),

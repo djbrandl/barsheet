@@ -66,6 +66,16 @@
 .mk.failed { color: var(--stop); }
 .mk.done { color: var(--text); }
 .mk.off { height: 0; border-radius: 0; border-top: 2px solid var(--faint); vertical-align: 4px; }
+.mk.drawn { width: 15px; height: 15px; border: 0; border-radius: 0; vertical-align: -3px; }
+.mk.drawn .ico { width: 15px; height: 15px; }
+.mk.none.drawn { color: var(--faint); }
+.mk-key { display: grid; grid-template-columns: 24px 1fr; gap: 10px 8px; align-items: center; margin: 0; }
+.mk-key dt { display: grid; place-items: center; }
+.mk-key dd { margin: 0; }
+/* how much is there: a short bar and its count */
+.mt { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.mt-bar { flex: none; width: 34px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.mt-bar i { display: block; height: 100%; background: var(--text); }
 .st { display: inline-flex; align-items: center; gap: 7px; }
 .st.you { color: var(--you); font-weight: 600; }
 .st.failed { color: var(--stop); }
@@ -187,6 +197,10 @@ del.old { color: var(--faint); }
 .as-row img, .as-row-none { flex: none; width: 42px; height: 32px; object-fit: cover; border-radius: var(--radius); background: #000; }
 .as-row-none { border: 1px dashed var(--line); }
 .as-row-none.you { border-color: var(--you); }
+.as-row > .mk, .as-row > .st { margin-left: auto; }
+.as-row-none, .as-cell-none { color: var(--faint); }
+.as-row-none { display: grid; place-items: center; }
+.as-cell-none .mk, .as-cell-none .mk .ico { width: 28px; height: 28px; stroke-width: 1.5; }
 .as-row-words { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
 .stage .as-lede { margin: 6px 0 14px; }
 .as-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px; margin: 10px 0 24px; }

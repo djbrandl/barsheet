@@ -5,7 +5,7 @@
 // are copied for ElevenLabs, and the file it gives is dropped on its line: that is the line's recording, which the runs that
 // film it send. It is on no cut unless More lays it there.
 
-import { act } from "../icons.js";
+import { act, icon } from "../icons.js";
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, section, errorText, moreMenu, toast } from "../ui.js";
 import { activityItem } from "../activity.js";
@@ -13,7 +13,7 @@ import { openLineAdd, openLineForm } from "../forms.js";
 import { runOp } from "../form.js";
 import { openRun } from "../runs.js";
 import { say, titleOf } from "../names.js";
-import { stateSays } from "../kinds.js";
+import { flag, mark, markOf } from "../kinds.js";
 import { copyItem, removeItem } from "../things.js";
 import { stepHref } from "../nav.js";
 import { afterSave } from "../bar.js";
@@ -175,15 +175,14 @@ export function linesPart(ctx, title = "Lines", who = null) {
       const voiceName = !own && speaker && speaker.voice_name ? ` (${speaker.voice_name})` : "";
       const voice = ln.voice
         ? h("span", { class: "small" }, h("span", { class: "mono" }, ln.voice), voiceName, own ? h("span", { class: "pill draft", title: "This line has its own voice, over the speaker's" }, "own voice") : h("span", { class: "faint" }, " from the cast"))
-        : ln.recording || soundsOf(ln.id).length ? null : h("span", { class: "small faint" }, "no voice yet");
+        : ln.recording || soundsOf(ln.id).length ? null : h("span", { class: "st" }, icon("voice"), flag("none", "No voice yet"));
       const edit = button(act("write"), { small: true, onClick: () => openLineForm(ctx, P.scene, ln.id, after) });
       edit.dataset.focus = `${ln.id}-edit`;
       return speakable(ln, soundsOf(ln.id), waiting,
         h("div", { class: "row wrap ln-head" },
-          h("strong", {}, `${i + 1}. ${ln.who || "No speaker"}`),
+          mark(key, true), h("strong", {}, `${i + 1}. ${ln.who || "No speaker"}`),
           ln.at_s !== null && ln.at_s !== undefined && ln.at_s !== "" ? h("span", { class: "small muted mono" }, fmt.tc(Number(ln.at_s))) : null,
           voice,
-          stateSays(key),
           h("span", { class: "spacer" }),
           edit, moreMenu("this line", [!who && i > 0 ? [act("move_earlier"), () => move(ln, i)] : null, !who && i < lines.length - 1 ? [act("move_later"), () => move(ln, i + 2)] : null, ...soundItems(ln, soundsOf(ln.id)), activityItem(ctx, key, "this line"),
             copyItem(ctx, { op: "line.copy", scene: P.scene, id: ln.id }), removeItem(ctx, "line", key, { op: "line.remove", scene: P.scene, id: ln.id, with_audio: true })])),
@@ -201,7 +200,7 @@ export function linesPart(ctx, title = "Lines", who = null) {
     });
 
     for (const x of waiting) if (its(x)) rows.push(speakable(x, [], waiting,
-      h("div", { class: "row wrap ln-head" }, h("strong", {}, x.who), h("span", { class: "small faint" }, "from the script")),
+      h("div", { class: "row wrap ln-head" }, markOf("line", "not_recorded"), h("strong", {}, x.who), h("span", { class: "small faint" }, "from the script")),
       h("div", { class: "ln-text" }, x.text)));
 
     if (who) return void add(clear(el), h("h2", {}, title), h("ol", { class: "ln-list" }, rows), out);

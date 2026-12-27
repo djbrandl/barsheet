@@ -5,7 +5,8 @@
 
 import { act } from "./icons.js";
 import { api } from "./api.js";
-import { h, pill, button, fmt, toast, attempt, modal, openFile } from "./ui.js";
+import { versionMarks } from "./kinds.js";
+import { h, button, fmt, toast, attempt, modal, openFile } from "./ui.js";
 import { compareItem } from "./compare.js";
 import { itemHref } from "./form.js";
 import { stepHref, STEP_LABELS } from "./nav.js";
@@ -65,7 +66,7 @@ export function versionMenu(project, at, slot, done) {
     const compare = at.text ? compareItem({ project }, { scope: at.scope, kind: at.kind, what: at.what, count: slot.versions.length }) : null;
     const row = (x) => h("div", { class: "fl-row" },
       h("div", { class: "fl-row-text" },
-        h("span", { class: "row wrap" }, h("b", {}, x.v), x.v === slot.v ? pill("met", "in use") : null, x.mark && !(x.v === slot.v && x.mark === "rejected") ? pill("none", x.mark) : null, x.for && slot.versions.some((y) => y.for && y.for !== x.for) ? h("span", { class: "small" }, `for ${MODELS[x.for] || x.for}`) : null, h("span", { class: "small muted" }, fmt.date(x.date))),
+        h("span", { class: "row wrap" }, h("b", {}, x.v), versionMarks(x, x.v === slot.v), x.for && slot.versions.some((y) => y.for && y.for !== x.for) ? h("span", { class: "small" }, `for ${MODELS[x.for] || x.for}`) : null, h("span", { class: "small muted" }, fmt.date(x.date))),
         [x.note, ...(x.notes || [])].filter(Boolean).map((t) => h("span", { class: "small muted" }, t))),
       h("div", { class: "fl-row-acts" },
         x.file && x.file.exists ? button(act("open", x.file.kind === "text" ? "Read" : "Open"), { small: true, onClick: () => openFile(x.file, project) }) : h("span", { class: "small muted" }, "not on disk"),
@@ -74,8 +75,8 @@ export function versionMenu(project, at, slot, done) {
       slot.said ? h("p", { class: "small muted" }, `${slot.said}.`) : null,
       slot.versions.map(row)], actions: [...(compare ? [{ label: compare[0], onClick: (close) => { close(); compare[1](); } }] : []), { label: act("cancel", "Close"), kind: "ghost" }] });
   };
-  const btn = button(`${[slot.v, slot.mark].filter(Boolean).join(", ") || "Earlier ones"} ▾`, { small: true, kind: "ghost mono", title: "Every version: read one, go back to it, keep it", onClick: open });
-  btn.setAttribute("aria-label", `Versions of ${at.what}: ${slot.v || "none"} is in use`);
+  const btn = button([slot.v || "Earlier ones", versionMarks({ mark: slot.mark }, false, false), "▾"], { small: true, kind: "ghost mono", title: "Every version: read one, go back to it, keep it", onClick: open });
+  btn.setAttribute("aria-label", `Versions of ${at.what}: ${slot.v || "none"} is in use${slot.mark ? `, ${slot.mark}` : ""}`);
   return btn;
 }
 

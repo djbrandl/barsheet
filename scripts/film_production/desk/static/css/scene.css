@@ -29,7 +29,6 @@
 .sv-two { display: flex; flex-direction: column; min-width: 0; }
 .sv-two b, .sv-two small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sv-two small { font-size: 13px; color: var(--muted); }
-.sv-two small.you { color: var(--you); }
 
 .sv-cell { position: absolute; top: 0; height: 100%; margin: 0; padding: 0 7px; display: flex; align-items: center; gap: 6px; overflow: hidden; white-space: nowrap; text-align: left; font-size: 13px; line-height: 1.3; color: var(--muted); background: var(--panel); border: 1px solid transparent; border-radius: 4px; background-clip: padding-box; cursor: pointer; }
 .sv-cell b { font-weight: 600; color: var(--text); }
@@ -56,8 +55,8 @@
 .sv-takes { position: absolute; top: 0; height: 100%; display: flex; gap: 4px; overflow: hidden; }
 .sv-take { display: inline-flex; align-items: center; gap: 7px; flex: 0 1 230px; min-width: 0; padding: 0 9px 0 0; overflow: hidden; border: 1px solid transparent; border-radius: 4px; background: var(--panel); color: var(--muted); font-size: 13px; line-height: 1.3; text-align: left; cursor: pointer; }
 .sv-take video { height: 100%; width: 52px; flex: none; object-fit: cover; background: #000; pointer-events: none; }
-.sv-take > .sv-two:first-child { padding-left: 7px; }
-.sv-take b { color: var(--text); font-weight: 600; }
+.sv-take > .mk:first-child { margin-left: 8px; }
+.sv-take b { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sv-take:hover { background: var(--hover); color: var(--text); }
 .sv-take.lit { color: var(--text); background: var(--raised); }
 .sv-take.shown { color: var(--text); background: var(--hover); outline: 2px solid var(--text); outline-offset: -2px; }

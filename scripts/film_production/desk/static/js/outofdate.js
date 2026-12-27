@@ -8,6 +8,7 @@ import { api } from "./api.js";
 import { h, add, clear, button, spinner, attempt } from "./ui.js";
 import { itemHref } from "./form.js";
 import { stepHref } from "./nav.js";
+import { flag } from "./kinds.js";
 import { sizeWords } from "./words.js";
 import { say, told, titleOf, withNames, inWords, known as named } from "./names.js";
 import { ai, whyNot } from "./models.js";
@@ -20,8 +21,8 @@ const TEXTS = { beats: ["beats list", "beats lists"], plan: ["shot plan", "shot 
 const list = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 const dot = (s) => (/[.!?]$/.test(s) ? s : `${s}.`);
 
-function row(title, sub, acts, tip = "") {
-  return h("div", { class: "fl-row" }, h("div", { class: "fl-row-text", title: tip }, h("b", {}, title), sub ? h("span", { class: "muted" }, sub) : null), h("div", { class: "fl-row-acts" }, acts));
+function row(title, sub, acts, tip = "", is = flag("ready", "Behind a change", { drawn: "stale" })) {
+  return h("div", { class: "fl-row" }, is, h("div", { class: "fl-row-text", title: tip }, h("b", {}, title), sub ? h("span", { class: "muted" }, sub) : null), h("div", { class: "fl-row-acts" }, acts));
 }
 
 /** The press that says things still fit as they are; they then leave the list, and Activity can undo it. */
@@ -78,7 +79,7 @@ function filmRows(L, f, again) {
       out.push(row(cap(inWords(x.item)), n ? `It makes ${n[1]} s, and its shots last ${n[2]} s now.` : dot(cap(told(x.text))), open("Open the run", x.item)));
     } else out.push(row(dot(cap(told(x.text))), "", open("Open it", x.item)));
   }
-  for (const [who, n] of voices) out.push(row(`${who} has no voice`, `${n} spoken ${n === 1 ? "line waits" : "lines wait"} for it.`, h("a", { class: "btn small", href: stepHref(L.project, f.id, "assets", `voice:${who}`) }, "Add it")));
+  for (const [who, n] of voices) out.push(row(`${who} has no voice`, `${n} spoken ${n === 1 ? "line waits" : "lines wait"} for it.`, h("a", { class: "btn small", href: stepHref(L.project, f.id, "assets", `voice:${who}`) }, "Add it"), "", flag("none", "No voice yet")));
   const guides = arr(f.held).filter((x) => x.act === "guide");
   if (guides.length) out.push(row(`${cap(list(guides.map((x) => say(x.label))))} ${guides.length === 1 ? "is" : "are"} from before a change`, "It is made again in a session with Claude Code.", leave(L, guides.map((x) => x.key), again)));
   return out;

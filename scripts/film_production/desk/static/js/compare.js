@@ -3,7 +3,8 @@
 
 import { act } from "./icons.js";
 import { api } from "./api.js";
-import { h, add, clear, modal, spinner, errorText, versionSelect } from "./ui.js";
+import { h, add, clear, modal, spinner, errorText } from "./ui.js";
+import { versionSelect } from "./picker.js";
 
 const NEAR = 2; // unchanged lines left on each side of a change; a longer run is folded
 const SIGN = { same: "", changed: "~", added: "+", removed: "−" };

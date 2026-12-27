@@ -18,7 +18,6 @@ from film_production.desk import film_file  # noqa: E402
 
 JS = REPO / "scripts/film_production/desk/static/js"
 PAGES = [f for f in [*JS.glob("*.js"), *JS.glob("views/*.js")] if f.name != "schema.js"]
-MARKS = {"none", "ready", "going", "you", "failed", "done", "off"}
 
 
 # --------------------------------------------------------------------------- the table and what uses it
@@ -31,7 +30,8 @@ def test_every_kind_state_act_and_field_is_whole():
     assert {i for _, _, i, _ in kinds.KINDS.values()} | {i for _, i in kinds.ACTS.values()} <= drawn
     assert set(kinds.STATES) <= set(kinds.KINDS)
     assert set(kinds.FIELDS) - set(kinds.KINDS) == {"text"}  # what every version of a text has
-    assert {m for v in kinds.STATES.values() for _, m in v.values()} <= MARKS
+    assert {m for v in kinds.STATES.values() for _, m in v.values()} == set(kinds.MARKS)  # each is explained, and none is explained for nothing
+    assert all(s in kinds.STATES[k] and i in drawn for k, v in kinds.DRAWN.items() for s, i in v.items())
     assert list(kinds.ACTS)[-1] == "remove"  # the last row of every menu
 
 

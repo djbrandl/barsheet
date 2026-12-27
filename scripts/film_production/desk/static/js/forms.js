@@ -3,16 +3,17 @@
 // model's `vocab`; after a save the model is re-read and the forms take its values without dropping what was typed.
 
 import { whoSelect } from "./whopick.js";
+import { listPick } from "./picker.js";
 import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, gradePill, button, modal, confirmDialog, spinner, errorText, mediaThumb, field, toast } from "./ui.js";
 import { fieldForm, opAction, runOp, reviewButton, withoutReview } from "./form.js";
 import { afterSave, note, carryNote, fillMessage } from "./bar.js";
-import { fieldOf } from "./kinds.js";
+import { fieldOf, flag } from "./kinds.js";
 import { KINDS } from "./schema.js";
 import { toastUndo } from "./activity.js";
 import { sourceFields } from "./sources.js";
-import { titleOf, shortTitle, inWords } from "./names.js";
+import { titleOf, shortTitle, nameOf, inWords } from "./names.js";
 import { pressed } from "./models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -610,10 +611,14 @@ function gradeBlock(ctx, data, sc, jb, again) {
   return { el: host, refresh: (job) => paint(job) };
 }
 
+/** The entries of the library as lines to choose from: each with its picture, or the mark of what it is. */
+const ofLibrary = (entries, blank) => [{ value: "", words: blank }, ...entries.map((e) => ({ value: e.id, words: nameOf(`library:${e.id}`, e.path || e.id), ...(e.kind === "image" && e.url && !e.wanted ? { pic: e.url }
+  : e.wanted ? { said: "not made yet", mark: () => flag("none", "Not made yet", { alone: false }) } : { said: e.kind, mark: () => flag("ready", e.kind, { drawn: { audio: "wave", video: "take" }[e.kind] || "script", alone: false }) }) }))];
+
 function refsBlock(ctx, data, sc, jb, again) {
   const host = h("div", { class: "fm-block" });
   // the add row is built once so what is being chosen survives a re-read
-  const pick = h("select", { class: "select", attrs: { "aria-label": "Picture" } });
+  const pick = listPick("Picture or sound", [], "", () => {});
   const role = h("select", { class: "select", attrs: { "aria-label": "Role" } });
   const at = h("input", { class: "input narrow", type: "number", step: "any", attrs: { "aria-label": "At, seconds (an anchor)" } });
   const pos = h("input", { class: "input narrow", type: "number", min: "1", step: "1", attrs: { "aria-label": "Position (empty: last)" } });
@@ -621,10 +626,8 @@ function refsBlock(ctx, data, sc, jb, again) {
   let model = data.model;
   let job = jb;
   const fillPick = () => {
-    const keep = pick.value;
-    clear(pick).appendChild(h("option", { value: "" }, "Choose a picture..."));
-    for (const e of arr(model.library)) pick.appendChild(h("option", { value: e.id }, `${e.id} · ${e.kind} · ${e.path}`));
-    pick.value = arr(model.library).some((e) => e.id === keep) ? keep : "";
+    const keep = pick.value();
+    pick.set(ofLibrary(arr(model.library), "Choose a picture..."), arr(model.library).some((e) => e.id === keep) ? keep : "");
     const keepRole = role.value;
     const roles = (model.vocab.target_roles && model.vocab.target_roles[job.target]) || model.vocab.roles || [];
     clear(role).appendChild(h("option", { value: "" }, "Role..."));
@@ -633,8 +636,8 @@ function refsBlock(ctx, data, sc, jb, again) {
   };
   const addRef = async () => {
     clear(addOut);
-    if (!pick.value || !role.value) return add(addOut, h("div", { class: "hint red" }, "Choose an entry and a role."));
-    const body = { op: "job.ref.add", scene: sc.sid, id: jb.id, ref: pick.value, role: role.value };
+    if (!pick.value() || !role.value) return add(addOut, h("div", { class: "hint red" }, "Choose an entry and a role."));
+    const body = { op: "job.ref.add", scene: sc.sid, id: jb.id, ref: pick.value(), role: role.value };
     if (at.value.trim() !== "") body.at = Number(at.value);
     if (pos.value.trim() !== "") {
       if (!/^\d+$/.test(pos.value.trim())) return add(addOut, h("div", { class: "hint red" }, "Position is a whole number."));
@@ -697,7 +700,7 @@ function refsBlock(ctx, data, sc, jb, again) {
     h("p", { class: "small faint" }, "Up and Down change the order they are sent in; the menu says what each one is for."),
     list,
     listOut,
-    h("div", { class: "row wrap fm-addref" }, pick, role, at, pos, button(act("add"), { kind: "small primary", onClick: () => addRef() })),
+    h("div", { class: "row wrap fm-addref" }, pick.el, role, at, pos, button(act("add"), { kind: "small primary", onClick: () => addRef() })),
     addOut,
     clearAll.el);
   return { el: host, refresh: (d, j) => { model = d.model; job = j; fillPick(); paint(); } };
@@ -707,11 +710,7 @@ function segmentsBlock(ctx, data, sc, jb, again) {
   const host = h("div", { class: "fm-block" });
   let model = data.model;
   let job = jb;
-  const panelSel = () => {
-    const s = h("select", { class: "select", attrs: { "aria-label": "Panel" } }, h("option", { value: "" }, "Panel..."),
-      arr(model.library).filter((e) => e.kind === "image").map((e) => h("option", { value: e.id }, `${e.id} · ${e.path}`)));
-    return s;
-  };
+  const panelSel = (now = "") => listPick("Panel", ofLibrary(arr(model.library).filter((e) => e.kind === "image"), "Panel..."), now, () => {});
   const addPanel = panelSel();
   const addSeed = h("input", { class: "input narrow", type: "number", min: "0", step: "1", attrs: { "aria-label": "Seed" } });
   const addOut = h("div", { class: "fm-out" });
@@ -724,17 +723,16 @@ function segmentsBlock(ctx, data, sc, jb, again) {
     if (!segs.length) return add(list, h("p", { class: "small faint" }, "No segments yet. A chain takes 2 to 6."));
     add(list, h("ol", { class: "fm-reflist" }, segs.map((s, i) => {
       const k = i + 1;
-      const panel = panelSel();
-      panel.value = s.panel || "";
+      const panel = panelSel(s.panel || "");
       const seed = h("input", { class: "input narrow", type: "number", min: "0", step: "1", value: s.seed === null || s.seed === undefined ? "" : String(s.seed), attrs: { "aria-label": `Seed of segment ${k}` } });
       const out = segOut;
       return h("li", {},
-        h("div", { class: "row wrap" }, h("span", { class: "small muted" }, `segment ${k}`), panel, seed,
+        h("div", { class: "row wrap" }, h("span", { class: "small muted" }, `segment ${k}`), panel.el, seed,
           button(act("save"), {
             small: true,
             onClick: async () => {
               const body = { op: "job.segment.set", scene: sc.sid, id: jb.id, k };
-              if (panel.value && panel.value !== s.panel) body.panel = panel.value;
+              if (panel.value() && panel.value() !== s.panel) body.panel = panel.value();
               const n = intOrNull(seed.value);
               if (Number.isNaN(n)) return add(clear(out), h("div", { class: "hint red" }, "The seed is a whole number."));
               if (n !== null && n !== s.seed) body.seed = n;
@@ -750,13 +748,13 @@ function segmentsBlock(ctx, data, sc, jb, again) {
     h("h3", { class: "fm-title" }, "Segments of the chain"),
     list,
     segOut,
-    h("div", { class: "row wrap" }, addPanel, addSeed,
+    h("div", { class: "row wrap" }, addPanel.el, addSeed,
       button(act("new", "New part"), {
         small: true, kind: "small primary",
         onClick: async () => {
           clear(addOut);
-          if (!addPanel.value) return add(addOut, h("div", { class: "hint red" }, "Choose a panel."));
-          const body = { op: "job.segment.add", scene: sc.sid, id: jb.id, panel: addPanel.value };
+          if (!addPanel.value()) return add(addOut, h("div", { class: "hint red" }, "Choose a panel."));
+          const body = { op: "job.segment.add", scene: sc.sid, id: jb.id, panel: addPanel.value() };
           const n = intOrNull(addSeed.value);
           if (Number.isNaN(n)) return add(addOut, h("div", { class: "hint red" }, "The seed is a whole number."));
           if (n !== null) body.seed = n;

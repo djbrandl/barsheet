@@ -6,7 +6,7 @@
 
 import { h, add } from "./ui.js";
 import { titleOf, shortTitle, nameOf, numberOf } from "./names.js";
-import { mark, kindIcon, stateWords, isIn } from "./kinds.js";
+import { mark, kindIcon, stateWords, isIn, flag } from "./kinds.js";
 import { KINDS } from "./schema.js";
 import { icon } from "./icons.js";
 import { MODELS, sizeWords } from "./words.js";
@@ -194,9 +194,9 @@ export function sceneView(o) {
     const key = `job:${j.id}`;
     const made = arr(j.shots).filter((id) => shotAt.has(id)).map((id) => shotAt.get(id));
     const makes = made.length === V.shots.length && made.length > 1 ? "the whole scene" : made.length ? `${made.length === 1 ? "shot" : "shots"} ${made.join(", ")}` : "no shots yet";
-    const said = [j.rehearses || nameOf(key).toLowerCase() === makes || /^Shots? \d/.test(nameOf(key)) ? "" : `makes ${makes}`, MODELS[j.target] || "", stateWords(key)].filter(Boolean).join(", ");
+    const said = [j.rehearses || nameOf(key).toLowerCase() === makes || /^Shots? \d/.test(nameOf(key)) ? "" : `makes ${makes}`, MODELS[j.target] || ""].filter(Boolean).join(", ");
     return cell(x, { key: `sv:job:${j.id}:${x.a}`, cls: `sv-job${old ? " old" : ""}`, on: lit.jobs.has(j.id), open: chosen === "job" && at.job === j.id, press: () => o.onJob(j),
-      title: [titleOf(key), said].filter(Boolean).join(", ") },
+      title: [titleOf(key), said, stateWords(key)].filter(Boolean).join(", ") },
       mark(key), h("span", {}, h("b", {}, shortTitle(key)), said ? `, ${said}` : ""));
   };
   const takesUnder = (x) => (x.first && arr(x.job.takes).length ? h("div", { class: `sv-takes${x.job.takes.length * 130 > ((x.b - x.a) / V.length) * 900 ? " tight" : ""}`, style: pos(x) }, x.job.takes.map((t) => {
@@ -206,27 +206,27 @@ export function sceneView(o) {
     const file = t.file && t.file.exists && t.file.url && t.file.kind === "video" ? t.file : null;
     return h("button", { type: "button", class: `sv-take${shown ? " shown" : ""}${lit.jobs.has(x.job.id) ? " lit" : ""}`, title: words, dataset: { key: `sv:take:${x.job.id}/${t.n}` },
       attrs: { "aria-label": words, "aria-pressed": shown ? "true" : "false" }, on: { click: (e) => { if (e.detail) e.currentTarget.blur(); o.onTake(x.job, t.n); } } }, file ? h("video", { src: `${file.url}#t=1`, preload: "metadata", muted: true, tabindex: "-1", attrs: { "aria-hidden": "true" } }) : null,
-      mark(key), h("span", { class: "sv-two" }, h("b", {}, numberOf(key)), h("small", { class: isIn(key, "waits") ? "you" : "" }, stateWords(key))));
+      mark(key), h("b", {}, numberOf(key)));
   })) : null);
 
   const shotAt = new Map(V.shots.map((x) => [x.shot.id, (numberOf(`shot:${x.shot.id}`).match(/\d+/) || [""])[0]]));
   const rows = [];
   {
-    const none = arr(scene.beats).length ? null : h("span", { class: "sv-none" }, "no beats yet");
+    const none = arr(scene.beats).length ? null : h("span", { class: "sv-none" }, flag("none", "No beats yet"));
     rows.push(row("beat", "sv-beats", none || [waits.map((x) => cell(x, { key: `sv:beat:${x.beat.n}`, cls: "sv-beat hole", title: `Beat ${x.beat.n}: ${x.beat.text || ""}. No shot shows it yet`, press: () => o.onLoose() }, h("span", {}, h("b", {}, `${x.beat.n}. `), x.beat.text || ""))), V.beats.map((x) => cell(x, { key: `sv:beat:${x.beat.n}`, cls: "sv-beat", on: lit.beats.has(x.beat.n), title: `Beat ${x.beat.n}: ${x.beat.text || ""}`,
       press: () => { const s = arr(scene.shots).find((y) => arr(y.beats).includes(x.beat.n)); if (s) o.onShot(s); else o.onLoose(); } },
     h("span", {}, h("b", {}, `${x.beat.n}. `), x.beat.text || "")))]));
   }
   rows.push(row("shot", "sv-shots", [V.shots.map(shotCell),
     waits.map((x) => cell(x, { key: `sv:for:${x.beat.n}`, cls: "hole", title: `Add a shot that shows beat ${x.beat.n}`, press: () => o.onBeatShot(x.beat.n) }, h("span", {}, icon("add"), "Shot"))),
-    V.gaps.map((g) => cell(g, { key: `sv:gap:${g.a}`, cls: "hole", title: `${secs(g.a)} to ${secs(g.b)} s: no shot yet. Add one`, press: () => o.onNoShot(g) }, h("span", {}, "no shot yet")))]));
+    V.gaps.map((g) => cell(g, { key: `sv:gap:${g.a}`, cls: "hole", title: `${secs(g.a)} to ${secs(g.b)} s: no shot yet. Add one`, press: () => o.onNoShot(g) }, h("span", {}, icon("add"), "Shot")))]));
   if (scene.shots.length || jobs.length) {
     const taken = V.lanes.some((lane) => lane.some((x) => arr(x.job.takes).length));
     V.lanes.forEach((lane, i) => {
       rows.push(row("job", `sv-runs${i ? " more" : ""}`, [lane.map(jobCell), i ? null : V.holes.map((g) => cell(g, {
-        key: `sv:hole:${g.shots[0].id}`, cls: "hole", title: `${g.shots.map((s) => titleOf(`shot:${s.id}`)).join(", ")}: no run yet. Add one`, press: () => o.onNoRun(g.shots) }, h("span", {}, "no run yet")))]));
+        key: `sv:hole:${g.shots[0].id}`, cls: "hole", title: `${g.shots.map((s) => titleOf(`shot:${s.id}`)).join(", ")}: no run yet. Add one`, press: () => o.onNoRun(g.shots) }, h("span", {}, icon("add"), "Run")))]));
       if (lane.some((x) => arr(x.job.takes).length)) rows.push(row("take", `sv-takerow${i ? " more" : ""}`, lane.map(takesUnder)));
-      else if (!i && !taken && jobs.length) rows.push(row("take", "sv-takerow bare", h("span", { class: "sv-none" }, "no takes yet")));
+      else if (!i && !taken && jobs.length) rows.push(row("take", "sv-takerow bare", h("span", { class: "sv-none" }, flag("none", "No takes yet"))));
     });
   }
 

@@ -6,16 +6,18 @@
 import { act } from "../icons.js";
 import { api } from "../api.js";
 import { whoAnswers } from "../assistants.js";
+import { flag } from "../kinds.js";
 import { h, clear, fmt, button, field, modal, errorText, spinner, toast, confirmDialog } from "../ui.js";
 
 const WIRED = { live: "live", test: "stand-in", none: "not set up" }; // the top bar's words
+const LOOK = { yes: "done", no: "failed", untried: "ready", none: "off" }; // the mark of what was found
 const COLUMNS = ["Tool", "Wired to", "Reachable", "Key", ""]; // the last: its set-up
 
 let live = null; // {el, ctx, seq}
 
 function fact(label, x) {
   return h("td", { attrs: { "data-label": label } },
-    h("div", { class: x && x.state === "no" ? "hp-no" : "" }, x ? x.label : "not known"),
+    h("div", { class: "st" }, flag(LOOK[x && x.state] || "ready", x ? x.label : "not known"), x && x.state === "no" && x.label !== "no" ? h("span", { class: "hp-no" }, x.label) : null),
     x && x.note ? h("div", { class: "small faint" }, x.note) : null);
 }
 
@@ -79,7 +81,7 @@ function toolRows(t, again) {
   return h("tbody", {},
     h("tr", {},
       h("th", { attrs: { scope: "row" } }, t.name, t.use ? h("div", { class: "small faint" }, t.use) : null),
-      h("td", { attrs: { "data-label": COLUMNS[1] } }, WIRED[t.wired] || "not known"),
+      h("td", { attrs: { "data-label": COLUMNS[1] } }, h("span", { class: "st" }, flag(t.wired === "live" ? "done" : t.wired === "none" ? "none" : "ready", WIRED[t.wired] || "not known", { alone: t.wired !== "test" }), t.wired === "test" ? WIRED.test : null)),
       fact(COLUMNS[2], t.reach),
       fact(COLUMNS[3], t.key),
       h("td", { class: "hp-set" }, t.sets ? button(act("settings", t.sets.key || t.sets.folder ? "Change" : "Set up"), { small: true, onClick: () => setUp(t, again) }) : null)),

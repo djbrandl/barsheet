@@ -4,6 +4,7 @@
 
 import { inWords } from "./names.js";
 import { act } from "./icons.js";
+import { flag } from "./kinds.js";
 import { api } from "./api.js";
 import { h, add, clear, button, moreMenu, toast, mediaThumb, openFile, errorText } from "./ui.js";
 import { runOp, fieldForm } from "./form.js";
@@ -275,7 +276,7 @@ export function choices(ctx, e, { model }) {
   };
   const cell = (c, rows) => {
     const there = !!c.file && c.file.exists;
-    const presses = c.in_use ? [h("span", { class: "pill" }, "In use")]
+    const presses = c.in_use ? [flag("done", "In use")]
       : e.stays ? []
       : c.removed ? [button(act("put_back"), { small: true, onClick: pick("restore", c) })]
       : [button(act("use"), { small: true, disabled: !there, onClick: pick("keep", c) }),
@@ -283,7 +284,7 @@ export function choices(ctx, e, { model }) {
           e.wanted && c.like && there ? [act("start", `${MANY} variations of this one`), () => start(ctx, e.id, `variations of ${num(c.id)}`, c.mark, { n: MANY, like: c.id })] : null,
           there ? reviewItem(ctx, `library:${e.id}`, `${num(c.id)} for ${e.id}`, c.file.path) : null,
           [act("remove"), pick("remove", c)]])];
-    return h("div", { class: "as-choice", dataset: { pick: c.id } },
+    return h("div", { class: `as-choice${c.in_use ? " used" : ""}`, dataset: { pick: c.id } },
       mediaThumb(c.file || { exists: false, kind: "image", name: c.id }, { shape: "as-choice-thumb", onClick: there ? () => openFile(c.file, ctx.project, files(rows)) : undefined }),
       h("div", { class: "small", title: c.seed === null || c.seed === undefined ? "" : `seed ${c.seed}` }, num(c.id).replace("no", "No"), c.label ? `: ${c.label}` : "", c.from ? h("span", { class: "muted" }, `, made from ${num(c.from)}`) : null),
       h("div", { class: "row wrap" }, presses));

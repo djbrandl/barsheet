@@ -5,7 +5,7 @@
 
 import { api } from "../api.js";
 import { h, clear, fmt, button, moreMenu, promptDialog, attempt, toast, errorText, spinner } from "../ui.js";
-import { act, sign, face } from "../icons.js";
+import { act, sign, face, icon } from "../icons.js";
 import { activityItem } from "../activity.js";
 import { itemHref, itemLabel, threadOf, runOp } from "../form.js";
 import { factTime, factKind, factCaution, withoutWords } from "../facts.js";
@@ -19,7 +19,7 @@ import { lastSeen } from "../place.js";
 import { setBar, undoButton } from "../bar.js";
 import { redraw, control, props, chip, columns } from "../thing.js";
 import { titleOf, numberOf, nameOf, inWords, known, say, told } from "../names.js";
-import { fieldOf, kindIcon, ref, isIn, stateSays, stateWords, whyOf } from "../kinds.js";
+import { fieldOf, kindIcon, ref, isIn, stateSays, stateWords, whyOf, flag, meter, lineHeard } from "../kinds.js";
 import { KINDS } from "../schema.js";
 import { openFilmSettings } from "./world.js";
 import { variantOf } from "../forks.js";
@@ -336,7 +336,7 @@ const plural = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 function sceneTable(L) {
   const d = L.film.d;
   const at = (step, item) => stepHref(L.project, L.fid, step, item);
-  const cell = (words, href) => h("td", {}, words ? h("a", { href }, words) : h("span", { class: "faint" }, "none"));
+  const cell = (words, href) => h("td", {}, words ? h("a", { href }, words) : flag("none", "None yet"));
   const board = new Map(arr(L.film.board && L.film.board.scenes).map((s) => [s.id || s.sid, s]));
   const rows = arr(d.scenes).map((s) => {
     const jobs = arr(s.jobs).filter((j) => !j.rehearses);
@@ -348,7 +348,7 @@ function sceneTable(L) {
       cell(arr(here.beats).length || "", at("storyboard", s.id)), cell(s.shots || "", at("storyboard", s.id)),
       cell(jobs.length || "", jobs[0] && at("shoot", jobs[0].id)),
       cell(takes.length || "", last && `${at("shoot", last.slice(5).split("/")[0])}/${last.split("/").pop()}`),
-      cell(s.shots ? `${cut} of ${plural(s.shots, "shot")}` : "", at("cut", s.id)));
+      cell(s.shots ? meter(cut, s.shots, `${cut} of ${plural(s.shots, "shot")} in the cut`) : "", at("cut", s.id)));
   });
   return h("table", { class: "fl-table" }, h("thead", {}, h("tr", {}, [KINDS.scene.word, KINDS.beat.plural, KINDS.shot.plural, KINDS.job.plural, KINDS.take.plural, "In the cut"].map((x) => h("th", { attrs: { scope: "col" } }, x)))), h("tbody", {}, rows));
 }
@@ -380,13 +380,13 @@ function madeOf(L) {
   const some = arr(m.scenes).some((s) => arr(s.shots).length);
   const mine = (list) => arr(list).filter((x) => !some || used.has(x.name));
   const voices = [...new Set(arr(m.scenes).flatMap((s) => [...arr(s.lines), ...arr(s.script_lines)]).map((ln) => ln.who).filter(Boolean))];
-  const has = (who) => { const c = arr(m.cast).find((x) => x.name === who); return c && (c.voice || c.voice_id || c.voice_name); };
+  const has = (who) => arr(m.scenes).every((s) => [...arr(s.lines), ...arr(s.script_lines)].every((ln) => ln.who !== who || lineHeard(s, ln, arr(m.cast).find((x) => x.name === who))));
   const row = (name, chips, none) => [h("dt", {}, name), h("dd", {}, chips.length ? chips.map(chip) : none ? chip(none) : h("span", { class: "faint" }, "none yet"))];
   return h("dl", { class: "th-links" },
     row("Text", [f.has_story ? [sign("idea", "Idea"), at("idea")] : null, f.has_script ? [sign("script", "Script"), at("script")] : null, L.song ? [sign("song", L.song.label), at("idea")] : null].filter(Boolean), [act("write", "Write the idea"), at("idea")]),
     row(KINDS.cast.plural, mine(m.cast).map((x) => ref(`cast:${x.name}`, at("assets", `cast:${x.name}`)))),
     row(KINDS.location.plural, mine(m.locations).map((x) => ref(`location:${x.name}`, at("assets", `place:${x.name}`)))),
-    row(KINDS.voice.plural, voices.map((v) => [sign("voice", has(v) ? v : `${v}: no voice yet`), at("assets", `voice:${v}`)])),
+    row(KINDS.voice.plural, voices.map((v) => { const is = has(v) ? "has a voice or a sound" : "no voice yet"; return [[icon("voice"), h("span", { class: "ref-words" }, v), flag(has(v) ? "done" : "none", is, { alone: false })], at("assets", `voice:${v}`), `${v}, ${is}`]; })),
     row(KINDS.style.word, arr(m.styles).map((k) => ref(`style:${k.id}`, at("assets", "style"), { words: k.title })), [act("add"), at("assets", "style")]));
 }
 

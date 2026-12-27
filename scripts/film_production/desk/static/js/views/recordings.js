@@ -8,8 +8,9 @@ import { act, relabel } from "../icons.js";
 import { api } from "../api.js";
 import { afterSave } from "../bar.js";
 import { nameHead, plainHead, links } from "../thing.js";
-import { LINKS } from "../schema.js";
-import { fieldOf, ref } from "../kinds.js";
+import { fieldOf, ref, isIn, markOf, stateOf, meter } from "../kinds.js";
+import { LINKS, STATES } from "../schema.js";
+import { listPick } from "../picker.js";
 import { titleOf, inWords } from "../names.js";
 import { waveFor, drawWave, stretches } from "../wave.js";
 
@@ -248,10 +249,12 @@ export function recordingView(e, o) {
     const ln = lineChosen(R, o);
     const scenes = arr(o.model && o.model.scenes).filter((sc) => !o.film || !sc.film || sc.film === o.film);
     const all = linesOf(o);
-    const option = (y) => h("option", { value: y.key, selected: R.line === y.key }, `${y.who || "nobody"}: ${y.text.length > 70 ? `${y.text.slice(0, 70)}...` : y.text}${y.recording ? " (has a recording)" : ""}`);
-    const pick = h("select", { class: "select", on: { change: () => { R.line = pick.value; R.text = null; form(); told(); } } },
-      h("option", { value: NEW, selected: R.line === NEW }, "A new line"),
-      scenes.map((sc) => { const mine = all.filter((y) => y.scene === sc.sid); return mine.length ? h("optgroup", { label: titleOf(`scene:${sc.sid}`) }, mine.map(option)) : null; }));
+    const option = (y) => { const is = (y.id && stateOf(`line:${y.key}`)) || "not_recorded"; return { value: y.key, lead: y.who || "nobody", words: y.text, said: STATES.line[is].words, mark: () => markOf("line", is, false) }; };
+    const pick = listPick("Line", [{ value: NEW, words: "A new line" }, ...scenes.flatMap((sc) => {
+      const mine = all.filter((y) => y.scene === sc.sid);
+      const heard = mine.filter((y) => y.id && isIn(`line:${y.key}`, "recorded")).length;
+      return mine.length ? [{ head: titleOf(`scene:${sc.sid}`), note: meter(heard, mine.length, `${heard} of ${mine.length} recorded`) }, ...mine.map(option)] : [];
+    })], R.line, (key) => { R.line = key; R.text = null; form(); told(); });
     const words = h("textarea", { class: "textarea", rows: 2, placeholder: "The words, as they are said in it", on: { input: () => { R.text = words.value; o.bar(barOf()); } } });
     words.value = R.text === null ? (ln ? ln.text : "") : R.text;
     const names = [...arr(o.cast).map((c) => c.name), "narrator"];
@@ -260,7 +263,7 @@ export function recordingView(e, o) {
     const speaker = h("select", { class: "select", on: { change: () => { R.who = speaker.value; } } }, names.map((n) => h("option", { value: n, selected: n === R.who }, n)));
     const scene = scenes.length ? h("select", { class: "select", on: { change: () => { R.scene = scene.value; } } }, scenes.map((sc) => h("option", { value: sc.sid, selected: sc.sid === R.scene }, titleOf(`scene:${sc.sid}`))))
       : h("p", { class: "muted" }, "The film has no scene yet: the first one is made with this line.");
-    add(clear(who), h("h2", {}, "Whose line it is"), field("Line", pick), ln ? null : h("div", { class: "rc-two" }, field(fieldOf("line", "who").label, speaker), field("Scene", scene)), field(fieldOf("line", "text").label, words));
+    add(clear(who), h("h2", {}, "Whose line it is"), field("Line", pick.el), ln ? null : h("div", { class: "rc-two" }, field(fieldOf("line", "who").label, speaker), field("Scene", scene)), field(fieldOf("line", "text").label, words));
   }
 
   function barOf() {

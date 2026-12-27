@@ -6,6 +6,7 @@ import { api } from "./api.js";
 import { h, clear, button, field, modal, errorText, toast, confirmDialog, spinner } from "./ui.js";
 import { CLAUDE, thisPc, assistants, listed, modelName, notListed, parts, setLists, whyNot, withEffort } from "./models.js";
 import { modelPick } from "./whopick.js";
+import { flag } from "./kinds.js";
 
 const tokens = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)} million` : n.toLocaleString("en-US"));
 
@@ -47,8 +48,9 @@ function row(a, changed) {
   const service = a.how === "service";
   const opens = service || (a.id !== CLAUDE && !a.why); // a program that is not here is set up outside the desk
   return h("li", { class: "wa-row" },
+    a.why ? flag("none", service ? "Not set up" : a.why) : flag("done", "Ready"),
     h("div", { class: "wa-who" }, h("b", {}, a.title), a.model ? h("span", { class: "small muted" }, `${modelName(a.id)}${asItStands(a.id)}`) : null),
-    h("div", { class: "small wa-state" }, a.why ? h("span", { class: "muted" }, service ? "Not set up" : a.why) : h("span", {}, "Ready"), h("div", { class: "muted" }, a.cost)),
+    h("div", { class: "small wa-state" }, a.why && !service ? h("div", {}, a.why) : null, h("div", { class: "muted" }, a.cost)),
     opens ? button(act("settings", a.why ? "Set up" : "Change"), { small: true, onClick: () => setUp(a, changed) }) : h("span", {}));
 }
 

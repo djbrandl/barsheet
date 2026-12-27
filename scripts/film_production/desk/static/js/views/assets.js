@@ -4,7 +4,8 @@
 // what each shot has, the words kept the same, the guides and the files dropped in; each address names one of them.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, emptyState, errorText, toast, modal, mediaThumb, moreMenu, openFile, fileGrid, spinner, field, attempt, versionSelect } from "../ui.js";
+import { h, add, clear, fmt, button, emptyState, errorText, toast, modal, mediaThumb, moreMenu, openFile, fileGrid, spinner, field, attempt } from "../ui.js";
+import { versionSelect } from "../picker.js";
 import { act, sign, face, relabel, byAi, plain } from "../icons.js";
 import { activityItem, toastUndo } from "../activity.js";
 import { openSubjectAdd, openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLockForm, openWantedAdd, makerOf, routeWords, LOCK_WORDS } from "../forms.js";
@@ -25,7 +26,7 @@ import { queueButton } from "./queue.js";
 import { setBar, note, undoButton, afterSave, carryNote } from "../bar.js";
 import { removeItem, copyItem, lockItem } from "../things.js";
 import { redraw, props, whoKey, nameHead, plainHead, links, chip, refList, columns } from "../thing.js";
-import { ref, isIn, stateWords, stateSays } from "../kinds.js";
+import { ref, isIn, stateWords, stateSays, flag, lineHeard } from "../kinds.js";
 import { KINDS, LINKS } from "../schema.js";
 import { ofShot } from "../newshot.js";
 import { titleOf, nameOf, numberOf, known, setNames, say, placed } from "../names.js";
@@ -865,8 +866,7 @@ function speakers(d) {
       if (!ln.who) continue;
       const x = put(ln.who);
       x.lines += 1;
-      const spoken = ln.recording || arr(sc.audio).some((a) => a && a.made_from && a.made_from.line === ln.id && !a.mute);
-      if (!spoken && !ln.voice && !(x.voice && (x.voice.voice_id || (x.voice.voice && x.voice.voice.exists)))) x.bare += 1;
+      if (!lineHeard(sc, ln, x.voice)) x.bare += 1;
     }
   }
   for (const v of arr(d.assets.voices)) if (v.voice_id || (v.voice && v.voice.exists)) put(v.name);
@@ -921,10 +921,10 @@ function choiceOf(L) {
 function listView(d, now) {
   const a = d.assets;
   const at = now.x ? hrefFor(now.kind, now.x) : now.kind === "voice" ? href("assets", `voice:${now.name}`) : now.kind === "library" ? href("assets", "pictures") : now.kind === "recording" && now.e ? href("assets", `recording:${now.e.id}`) : href("assets", now.kind);
-  const row = (words, to, { file, sub, plain } = {}) => h("a", { class: `as-row${plain ? " plain" : ""}`, href: to, dataset: { key: `row:${to}` }, attrs: to === at ? { "aria-current": "true" } : {} },
-    plain ? null : file && file.exists && file.kind === "image" ? h("img", { src: file.url, alt: "", loading: "lazy" }) : h("span", { class: "as-row-none" }),
-    h("span", { class: "as-row-words" }, h("span", {}, words), sub ? h("span", { class: "small muted" }, sub) : null));
-  const person = (kind) => (x) => row(x.name, hrefFor(kind, x), { file: pictureOf(kind, x), ...(isIn(`${kind}:${x.name}`, "no_picture") ? { sub: stateWords(`${kind}:${x.name}`) } : {}) });
+  const row = (words, to, { file, sub, plain, none, kind, end } = {}) => h("a", { class: `as-row${plain ? " plain" : ""}`, href: to, dataset: { key: `row:${to}` }, attrs: to === at ? { "aria-current": "true" } : {} },
+    plain ? null : file && file.exists && file.kind === "image" ? h("img", { src: file.url, alt: "", loading: "lazy" }) : h("span", { class: "as-row-none" }, none ? flag("none", none, { drawn: KINDS[kind].icon }) : null),
+    h("span", { class: "as-row-words" }, h("span", {}, words), sub ? h("span", { class: "small muted" }, sub) : null), end || null);
+  const person = (kind) => (x) => row(x.name, hrefFor(kind, x), { file: pictureOf(kind, x), ...(isIn(`${kind}:${x.name}`, "no_picture") ? { none: stateWords(`${kind}:${x.name}`), kind } : {}) });
   const spoken = speakers(d);
   const use = a.style_use || {};
   const own = (arr(use.films).find((f) => f.id === L_film()) || {}).style;
@@ -932,12 +932,13 @@ function listView(d, now) {
   const example = style && arr(style.refs).map((id) => arr(a.library).find((e) => e.id === id)).find((e) => e && e.file && e.file.exists);
   const more = { pictures: arr(a.library).filter((e) => e.kind !== "audio").length, files: arr(d.refs.inbox).length };
   const group = (title, rows, plus = null) => (rows.length || plus ? [h("h2", {}, title), rows, plus] : null);
-  const recording = (e) => row(nameOf(`library:${e.id}`), href("assets", `recording:${e.id}`), { plain: true });
+  const cuts = (e) => arr(a.library).filter((x) => x.cut_from && x.cut_from.ref === e.id).length;
+  const recording = (e) => { const n = cuts(e); return row(nameOf(`library:${e.id}`), href("assets", `recording:${e.id}`), { plain: true, end: n ? h("span", { class: "st small muted" }, String(n), flag("done", `${n} ${n === 1 ? "line" : "lines"} cut from it`, { drawn: "cut" })) : flag("none", "No line cut from it yet") }); };
   const plus = (kind, go) => button(act("add", KINDS[kind].word), { small: true, kind: "ghost", title: `Add a ${KINDS[kind].word.toLowerCase()}`, onClick: go });
   return h("nav", { class: "as-list-p", attrs: { "aria-label": "What this film has" } },
     group(KINDS.cast.plural, arr(a.cast).map(person("cast")), plus("cast", () => addOne("cast"))),
     group(KINDS.location.plural, arr(a.places).map(person("location")), plus("location", () => addOne("location"))),
-    group(KINDS.voice.plural, spoken.map((v) => row(`${v.name}'s voice`, href("assets", `voice:${v.name}`), { ...(v.bare ? { sub: "no voice yet" } : v.voice && v.voice.voice_name ? { sub: v.voice.voice_name } : {}), plain: !v.bare }))),
+    group(KINDS.voice.plural, spoken.map((v) => row(`${v.name}'s voice`, href("assets", `voice:${v.name}`), { ...(!v.bare && v.voice && v.voice.voice_name ? { sub: v.voice.voice_name } : {}), plain: true, end: v.bare ? flag("none", "No voice yet") : flag("done", "Has a voice or a sound") }))),
     group(KINDS.recording.plural, recordingsOf(a.library).map(recording), plus("recording", () => pickFile("audio", addRecording))),
     group(KINDS.style.plural, style ? [row(style.title, href("assets", "style"), { file: example && example.file, plain: !example })] : [], plus("style", () => live.ctx.navigate(href("assets", "style")))),
     group("Also", PAGES.filter(([k]) => k !== "files" || more.files || arr(d.refs.loose).length).map(([k, words]) => row(`${words}${more[k] ? ` (${more[k]})` : ""}`, href("assets", k), { plain: true }))));
@@ -1234,7 +1235,7 @@ function picturesView(d) {
   const a = d.assets;
   const lib = arr(a.library).filter((e) => e.kind !== "audio" || e.wanted);
   const cell = (e) => h("a", { class: "as-cell", href: href("assets", `library:${e.id}`), title: e.about || "" },
-    !e.wanted && e.file && e.file.exists && e.file.kind === "image" ? h("img", { src: e.file.url, alt: "", loading: "lazy" }) : h("span", { class: "as-cell-none" }, e.wanted ? "not made yet" : e.kind),
+    !e.wanted && e.file && e.file.exists && e.file.kind === "image" ? h("img", { src: e.file.url, alt: "", loading: "lazy" }) : h("span", { class: "as-cell-none" }, e.wanted ? flag("none", "Not made yet", { drawn: "picture" }) : e.kind),
     h("span", {}, nameOf(`library:${e.id}`)));
   const grid = (list) => h("div", { class: "as-cells" }, list.map(cell));
   const wanted = lib.filter((e) => e.wanted);

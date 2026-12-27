@@ -40,6 +40,7 @@
 .as-choices { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
 .as-choice { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .as-choice-thumb img { object-fit: contain; }
+.as-choice.used .as-choice-thumb { outline: 2px solid var(--text); outline-offset: 2px; }
 .as-parent { align-items: flex-start; }
 .as-newstyle { display: grid; gap: 12px; }
 .as-newstyle > * { margin: 0; }

@@ -163,6 +163,15 @@ export const KINDS = {
   "of": "scene"
  }
 };
+export const MARKS = {
+ "you": "Waits for you",
+ "going": "Being made now",
+ "failed": "Failed, or its file is missing",
+ "done": "There, or in use",
+ "ready": "Begun, or ready for what comes next",
+ "none": "Not there yet",
+ "off": "Set aside, or not in use"
+};
 export const STATES = {
  "film": {
   "open": {
@@ -331,15 +340,18 @@ export const STATES = {
  "line": {
   "recorded": {
    "words": "recorded",
-   "mark": "done"
+   "mark": "done",
+   "icon": "wave"
   },
   "changed": {
    "words": "changed since it was recorded",
-   "mark": "ready"
+   "mark": "ready",
+   "icon": "stale"
   },
   "in_take": {
    "words": "said in the take",
-   "mark": "done"
+   "mark": "done",
+   "icon": "take"
   },
   "not_recorded": {
    "words": "not recorded yet",

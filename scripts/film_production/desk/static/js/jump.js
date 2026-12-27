@@ -6,7 +6,7 @@ import { api } from "./api.js";
 import { h, add, clear, modal, spinner, errorText } from "./ui.js";
 import { stepHref } from "./nav.js";
 import { titleOf, known, withNames } from "./names.js";
-import { stateWords } from "./kinds.js";
+import { stateWords, mark, versionMarks } from "./kinds.js";
 import { unsavedText } from "./keys.js";
 import { waitTitle, textRowHref } from "./views/film.js";
 import { pageOf } from "./views/waiting.js";
@@ -65,13 +65,12 @@ export function entriesOf(worlds, here = {}) {
         x.kind !== "scene" && x.scene ? scenes.get(x.scene) : "",
         x.kind !== "film" && films.length > 1 ? titles.get(x.film) : "",
         worlds.length > 1 ? world.title : "",
-        stateSaid(x, key),
-        x.current ? "in use" : "",
       ].filter(Boolean).join(", ");
+      const is = [stateSaid(x, key), x.current ? "in use" : ""].filter(Boolean).join(" "); // found by these words, and shown as a mark
       out.push({
-        kind: KINDS[x.kind], name, sub, href: hrefOf(world, x, film && film.id), file: x.file || null, world: world.name,
+        kind: KINDS[x.kind], name, sub, marks: () => withNames(world.names, () => (x.kind === "version" ? versionMarks(x, x.current) : mark(key, true))), href: hrefOf(world, x, film && film.id), file: x.file || null, world: world.name,
         near: mine ? (x.film && x.film === here.film ? 0 : 1) : 2, order: ORDER.indexOf(x.kind),
-        words: wordsOf(name), title: plain(name), more: `${plain(`${KINDS[x.kind]} ${sub} ${x.scene || ""} ${x.id || (x.take ? `${x.take.job} ${x.take.n}` : "")}`)}`,
+        words: wordsOf(name), title: plain(name), more: `${plain(`${KINDS[x.kind]} ${sub} ${is} ${x.scene || ""} ${x.id || (x.take ? `${x.take.job} ${x.take.n}` : "")}`)}`,
       });
     }
   });
@@ -138,7 +137,7 @@ export function openJump(here, go) {
           open(e);
         },
       },
-    }, h("span", { class: "jump-kind" }, e.kind), h("span", { class: "jump-name" }, e.name), h("span", { class: "small muted" }, e.sub))));
+    }, h("span", { class: "jump-kind" }, e.kind), h("span", { class: "jump-name" }, e.name), h("span", { class: "small muted" }, e.sub), h("span", { class: "jump-marks" }, e.marks()))));
     list.scrollTop = 0;
     pickRow(0);
     count.textContent = more ? `The first ${SHOWN} are shown. Type more to narrow them.`

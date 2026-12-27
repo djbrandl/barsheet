@@ -4,7 +4,8 @@
 // own Target field. The server says all of it; nothing is judged here.
 
 import { act } from "./icons.js";
-import { h, fmt, pill, button } from "./ui.js";
+import { h, fmt, button } from "./ui.js";
+import { flag } from "./kinds.js";
 import { told } from "./names.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -33,7 +34,7 @@ function card(m, open, aim) {
   const cannot = arr(m.cannot);
   const leaves = arr(m.leaves);
   return h("div", { class: "md-card", dataset: { model: m.target } },
-    h("div", { class: "row wrap" }, h("b", {}, m.label), m.now ? pill("current", "in use") : null),
+    h("div", { class: "row wrap" }, h("b", {}, m.label), m.now ? flag("done", "In use") : null),
     h("div", { class: "small muted" }, cost(m)),
     m.note ? h("div", { class: "small" }, told(m.note)) : null,
     h("div", { class: arr(m.problems).length ? "small warn" : "small" }, told(m.said)),

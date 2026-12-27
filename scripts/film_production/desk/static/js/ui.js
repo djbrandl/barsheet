@@ -112,18 +112,6 @@ export function pill(state, text) {
 }
 
 /**
- * The versions of one thing as a dropdown beside its name, in the order given: "v3 · kept · in use".
- * `chosen` is the version shown, `current` the one in use; onPick(v) on a change.
- */
-export function versionSelect(versions, chosen, current, label, onPick) {
-  const words = (x) => [String(x.v).replace(/^v(\d+)$/, "Version $1"), x.mark, x.v === current ? "in use" : ""].filter(Boolean).join(", ");
-  const sel = h("select", { class: "select ver-select", attrs: { "aria-label": label } }, versions.map((x) => h("option", { value: x.v }, words(x))));
-  sel.value = chosen;
-  sel.addEventListener("change", () => onPick(sel.value));
-  return sel;
-}
-
-/**
  * What an item offers beside its named buttons, under one small "More", last in its row. `items`: [words, onClick] each,
  * or null for one that does not apply now; with none there is no More. `what` names the item for a screen reader.
  */

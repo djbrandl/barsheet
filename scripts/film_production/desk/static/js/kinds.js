@@ -2,7 +2,7 @@
 // their states and the words for both are schema.js; which state a thing is in comes with its name, in every read of the
 // world and in the answer to every save. A page never works a state out for itself.
 
-import { KINDS, STATES, FIELDS } from "./schema.js";
+import { KINDS, STATES, FIELDS, MARKS } from "./schema.js";
 import { ai } from "./models.js";
 import { icon } from "./icons.js";
 import { h } from "./ui.js";
@@ -28,12 +28,37 @@ export const whyOf = (key) => (known(key) || {}).why || "";
 /** Whether it asks something of the director. */
 export const asks = (key) => (saysOf(key) || {}).mark === "you";
 
-const SHAPE = { done: "check", failed: "failed" }; // the others are drawn by scene.css
-/** The mark of a state: a shape, so it reads without its colour. */
-export function mark(key) {
-  const s = saysOf(key);
-  return s ? h("span", { class: `mk ${s.mark}`, title: s.words, attrs: { "aria-hidden": "true" } }, SHAPE[s.mark] ? icon(SHAPE[s.mark]) : null) : null;
+const SHAPE = { done: "check", failed: "failed" }; // the others are drawn by desk.css
+/** A mark: a shape, so it reads without its colour. look: one of MARKS (schema.js); drawn: the icon of what it has, in place of the shape.
+    Its words are its tip, and are read aloud when it stands `alone`, with no words beside it that say the same. */
+export function flag(look, words = MARKS[look], { drawn = SHAPE[look], alone = true } = {}) {
+  return h("span", { class: `mk ${look}${drawn ? " drawn" : ""}`, title: words, attrs: alone ? { role: "img", "aria-label": words } : { "aria-hidden": "true" } }, drawn ? icon(drawn) : null);
 }
+/** The mark of a state of a kind, where no thing has it: a row about a run that failed. */
+export function markOf(kind, state, alone = true) {
+  const s = (STATES[kind] || {})[state];
+  return s ? flag(s.mark, s.words, { drawn: s.icon || SHAPE[s.mark], alone }) : null;
+}
+/** The mark of the state a thing is in. */
+export const mark = (key, alone = false) => markOf(kindOf(key), stateOf(key), alone);
+
+/** Whether a spoken line can be heard: it is recorded or has a sound, or it or its speaker (their row of the cast or of the voices) has a voice. */
+export const lineHeard = (sc, ln, speaker) => Boolean(ln.recording || ln.voice || (sc.audio || []).some((a) => a && a.made_from && a.made_from.line === ln.id && !a.mute)
+  || (speaker && (speaker.voice_id || (speaker.voice || speaker.voice_file || {}).exists)));
+
+/** The marks of one version of a text or picture: in use, and what the director said of it. */
+const RULED = { kept: ["done", "lock"], "kept earlier": ["off", "lock"], rejected: ["off", "reject"] };
+export const versionMarks = (x, inUse, alone = true) => [inUse ? flag("done", "In use", { alone }) : null,
+  x.mark && !(inUse && x.mark === "rejected") ? (RULED[x.mark] ? flag(RULED[x.mark][0], x.mark[0].toUpperCase() + x.mark.slice(1), { drawn: RULED[x.mark][1], alone }) : h("span", { class: "small muted" }, x.mark)) : null].filter(Boolean);
+
+/** How much of something is there: a short bar, and the count beside it. */
+export const meter = (n, of, words) => h("span", { class: "mt", title: words, attrs: { role: "img", "aria-label": words } },
+  h("span", { class: "mt-bar" }, h("i", { style: { width: `${of ? Math.round((n / of) * 100) : 0}%` } })), h("span", {}, `${n}/${of}`));
+
+/** What every mark means, one line each. */
+export const marksKey = () => h("dl", { class: "mk-key" }, [...Object.entries(MARKS).map(([look, words]) => [flag(look, words, { alone: false }), words]),
+  ...Object.values(STATES).flatMap((v) => Object.values(v)).filter((s) => s.icon && s.icon !== "stale").map((s) => [flag(s.mark, s.words, { drawn: s.icon, alone: false }), `A line: ${s.words}`]),
+  [flag("ready", "", { drawn: "stale", alone: false }), "Behind a change"], [flag("off", "", { drawn: "lock", alone: false }), "Kept or locked"]].map(([m, words]) => [h("dt", {}, m), h("dd", {}, words)]));
 
 /** Mark and words: "in the cut". */
 export function stateSays(key) {
