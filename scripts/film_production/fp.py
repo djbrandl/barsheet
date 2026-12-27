@@ -8391,7 +8391,8 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
             raise changes.ChangedSince(path)
         cuts.migrate(data)  # what comes back from before a film held its cut
         cuts.keep(data, L.data)
-        cuts.forget(data, found)
+        if save["reverts"] is None:  # else what goes was there before the save that is undone now
+            cuts.forget(data, found)
         cut.undone(L.data, data, found, since, lambda d, sc: sibling("cut_reel").shots_of(L, sc)[0])
         if data.get("names") != L.data.get("names"):  # a name goes back: everything is told in it again
             if name := idents.twice(L.data, data["names"]):
