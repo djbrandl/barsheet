@@ -168,10 +168,10 @@ def shots_from_plan(plan_md):
         spec = {"id": row["id"], "beats": beats_check.parse_beat_spec(row["beats"]), "size": row["size"].lower(),
                 "lens": int(beats_check.LENS_CELL.match(row["lens"]).group(1)),
                 "height": float(metres) if metres else hclass, "height_plan": row["height"].strip(),
-                "move": move, "dur": int(row["dur"]), "cut": row["cut"].strip(),
+                "move": move, "dur": beats_check.seconds(row["dur"]), "cut": row["cut"].strip(),
                 "intent": "" if neutral else (intent if hold else f"{move}: {intent}")}
         if not hold:                       # the camera moves across the shot: a live block, one previs frame per frame
-            spec["live"], spec["block"] = True, int(row["dur"]) * FPS
+            spec["live"], spec["block"] = True, int(round(spec["dur"] * FPS))
         shots.append(spec)
     try:
         P.shot_list(beats, shots)
@@ -519,7 +519,7 @@ def apply_staging(beats, shots, chars, stage, theater=False):
                 note("cheats", f"{s['id']}: push set by hand to {v}")
         moving_content = any("to" in b or "keys" in b for b in stage["blocking"].get(s["id"], {}).values())
         if (o.get("live") or o.get("ride") or moving_content) and not s.get("live"):
-            s["live"], s["block"] = True, int(s["dur"]) * FPS
+            s["live"], s["block"] = True, int(round(s["dur"] * FPS))
             note("decisions", f"{s['id']}: locked camera, live block (moving content: "
                               f"{'the camera rides ' + o['ride'] if o.get('ride') else 'a figure path'})")
         placed = sorted(k for k in o if k in ("azimuth", "aim", "loc"))

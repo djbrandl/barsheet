@@ -96,7 +96,7 @@ def overlay_plan(shots, plan_path):
         raise ContractError(f"{plan_path}: shot ids {list(rows)} differ from the pre-vis rows {ids}")
     for s in shots:
         r = rows[s["id"]]
-        if int(r["dur"]) != s["dur_s"]:
+        if beats_check.seconds(r["dur"]) != s["dur_s"]:
             raise ContractError(f"{plan_path}: {s['id']} dur {r['dur']} s differs from the pre-vis row ({s['dur_s']} s)")
         s["intent"], s["cut"] = r["intent"], r["cut"]
 

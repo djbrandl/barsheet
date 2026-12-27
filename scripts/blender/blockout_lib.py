@@ -137,9 +137,11 @@ def _row(r, frame, fps):
     """One shot row from text cells (plan grammar) -> the dict every stage below reads."""
     sid = r["id"]
     dur_m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*s?\s*", str(r["dur"]))
-    if not dur_m or abs(float(dur_m.group(1)) - round(float(dur_m.group(1)))) > 1e-9 or float(dur_m.group(1)) <= 0:
-        raise ValueError(f"{sid}: dur {r['dur']!r} must be whole seconds (cuts sit on bar lines)")
-    dur = int(round(float(dur_m.group(1))))
+    span = float(dur_m.group(1)) * fps if dur_m else 0  # in frames: 2.5 s at 24 fps is 60, a cut never falls inside a frame
+    if span <= 0 or abs(span - round(span)) > 1e-6:
+        raise ValueError(f"{sid}: dur {r['dur']!r} must be seconds that end on a frame at {fps} fps (4 or 2.5)")
+    span, dur = int(round(span)), float(dur_m.group(1))
+    dur = int(dur) if dur == int(dur) else dur
     lens_m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(mm)?\s*", str(r["lens"]), re.I)
     if not lens_m:
         raise ValueError(f"{sid}: lens {r['lens']!r} must be a focal length in mm")
@@ -152,8 +154,8 @@ def _row(r, frame, fps):
         "id": sid, "beats": r.get("beats", ""), "size": norm_size(str(r["size"])), "lens_mm": float(lens_m.group(1)),
         "height_class": cls, "height_m": float(h_m.group(2)) if h_m.group(2) else None,
         "move": move, "hold": is_hold(move), "dur_s": dur, "intent": str(r.get("intent") or "").strip(),
-        "cut": str(r.get("cut") or "").strip(), "start": frame, "end": frame + dur * fps - 1,
-        "start_s": time_at(frame, fps), "end_s": time_at(frame + dur * fps, fps), "subjects": [], "camera": None,
+        "cut": str(r.get("cut") or "").strip(), "start": frame, "end": frame + span - 1,
+        "start_s": time_at(frame, fps), "end_s": time_at(frame + span, fps), "subjects": [], "camera": None,
     }
 
 

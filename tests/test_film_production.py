@@ -1222,6 +1222,22 @@ def test_adopt_records_the_reference_image_like_art_add(capsys, proj, tmp_path):
     assert scene(proj)["artifacts"]["previs"]["versions"][-1]["inputs"] == {"reference_image": outside.resolve().as_posix()}
 
 
+def test_a_shot_may_run_half_seconds_and_move_without_a_reason():
+    """What a shot may hold, the check takes: 2.5 s, and a move the director set with no reason in parentheses."""
+    bc = fp.sibling("beats_check")
+    text = (QUICK_PLAN.replace("| HOLD | 3 | neutral |", "| track right | 2.5 | the car is the trap |")
+            .replace("| HOLD | 3 | her empty", "| HOLD | 3.5 | her empty"))
+    plan = bc.load_plan(text)
+    problems, _, facts = bc.check(plan)
+    assert problems == [] and facts["total"] == 6
+    assert bc.cut_list(plan) == [("sh010", 0, 2.5, 2.5), ("sh020", 2.5, 6, 3.5)]
+    for cell, said in (("0", "must be a number of seconds"), ("4s", "must be a number of seconds"), ("", "must be a number of seconds")):
+        bad = bc.load_plan(QUICK_PLAN.replace("| HOLD | 3 | neutral |", f"| HOLD | {cell} | neutral |"))
+        assert any(said in x for x in bc.check(bad)[0]), cell
+    empty = bc.load_plan(QUICK_PLAN.replace("| HOLD | 3 | neutral |", "|  | 3 | neutral |"))
+    assert "sh010 move is empty: HOLD or a named move" in bc.check(empty)[0]
+
+
 def test_blank_location_line_is_refused():
     """A 'Location:' with nothing after it is no location; the next header line is never read as its value."""
     bc = fp.sibling("beats_check")

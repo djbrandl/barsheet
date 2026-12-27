@@ -3066,9 +3066,9 @@ def quick_problems(L: Ledger, entry: dict, raw: bytes | None = None) -> list[str
     bc, plan, problems = plan_check(L, entry, raw)
     if plan is None or plan.parse_problems or not plan.shots:
         return problems or ["the plan has no shot table to check"]
-    if not all(str(s["dur"]).isdigit() for s in plan.shots):
-        return [f"plan fails beats_check: {problems[0]}" if problems else "a dur cell is not whole seconds"]
-    total, shots, reasons = sum(int(s["dur"]) for s in plan.shots), len(plan.shots), []
+    if not all(bc.seconds(s["dur"]) for s in plan.shots):
+        return [f"plan fails beats_check: {problems[0]}" if problems else "a dur cell is not a number of seconds"]
+    total, shots, reasons = sum(bc.seconds(s["dur"]) for s in plan.shots), len(plan.shots), []
     if total > bc.QUICK_MAX_SECONDS:
         reasons.append(f"it runs {total} s (quick allows {bc.QUICK_MAX_SECONDS} s)")
     if shots > bc.QUICK_MAX_SHOTS:

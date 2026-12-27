@@ -33,7 +33,7 @@ TURN_LINE = re.compile(r"^\s*TURN\s*=\s*(\S.*?)\s*$", re.I)
 # "Location:" or "Track:" line must not reach into the next line and read it as the value.
 TRACK_LINE = re.compile(r"^[ \t]*Track[ \t]*:[ \t]*(\S+)", re.I | re.M)
 LOCATION_LINE = re.compile(r"^[ \t]*Locations?[ \t]*:[ \t]*(\S.*?)[ \t]*$", re.I | re.M)
-CLIP_LEN = re.compile(r"\bclip\s+(\d+)\s*s\b", re.I)
+CLIP_LEN = re.compile(r"\bclip\s+(\d+(?:\.\d+)?)\s*s\b", re.I)
 RANGE = re.compile(r"^(\d+)\s*[-–]\s*(\d+)$")
 HEIGHT_CELL = re.compile(r"^(eye|low|high|between)(?:\s+\(?(\d+(?:\.\d+)?)\s*m\)?)?$", re.I)
 LENS_CELL = re.compile(r"^(\d{1,3})\s*(?:mm)?$", re.I)
@@ -184,7 +184,7 @@ def _check_cover(groups: list[tuple[str, list[int]]], n: int, where: str, proble
 def _shot_problems(plan: Plan, n: int, problems: list[str]) -> list[tuple[str, int]]:
     """Per-row checks; returns [(id, dur)] for rows with a usable id and duration."""
     groups: list[tuple[str, list[int]]] = []
-    durs: list[tuple[str, int]] = []
+    durs: list[tuple[str, float]] = []
     prev_num = None
     for row in plan.shots:
         sid = row["id"]
@@ -212,12 +212,12 @@ def _shot_problems(plan: Plan, n: int, problems: list[str]) -> list[tuple[str, i
             problems.append(f"{sid} height '{row['height']}' must be eye, low, high or between, optionally with metres (low 0.6m)")
         move = row["move"]
         is_hold = move.strip().upper() == "HOLD"
-        if not is_hold and not re.search(r"\S.*\(\s*\S[^)]*\)\s*$", move):
-            problems.append(f"{sid} move '{move}' must be HOLD or a named move with its motivation in parentheses")
-        if not re.fullmatch(r"\d+", row["dur"]) or int(row["dur"]) < 1:
-            problems.append(f"{sid} dur '{row['dur']}' must be a whole number of seconds (4, not 4.5 or 4s)")
+        if not is_hold and not move.strip():  # a move the director set by hand needs no reason in parentheses
+            problems.append(f"{sid} move is empty: HOLD or a named move")
+        if not (d := seconds(row["dur"])):
+            problems.append(f"{sid} dur '{row['dur']}' must be a number of seconds (4 or 2.5, not 4s)")
         else:
-            durs.append((sid, int(row["dur"])))
+            durs.append((sid, d))
         intent = row["intent"].strip()
         hclass = hm.group(1).lower() if hm else "eye"
         non_neutral = [why for why, hit in (
@@ -342,7 +342,7 @@ def check(plan: Plan, beats_only: bool = False) -> tuple[list[str], list[str], d
     clip = CLIP_LEN.search(head_text)
     if beats_only:
         if clip and n:
-            facts["per_beat"] = int(clip.group(1)) / n
+            facts["per_beat"] = float(clip.group(1)) / n
         _budget_warning(facts, warnings)
         return problems, warnings, facts
 
@@ -361,7 +361,7 @@ def check(plan: Plan, beats_only: bool = False) -> tuple[list[str], list[str], d
     durs = _shot_problems(plan, n, problems) if plan.shots else []
     if not plan.shots and not plan.parse_problems:
         problems.append("## Shots table has no rows")
-    total = sum(d for _, d in durs)
+    total = _whole(sum(d for _, d in durs))
     facts.update(shots=len(plan.shots), total=total)
     if con and tagged:
         tag_re = conceit_tag_re(con["key"])
@@ -372,7 +372,7 @@ def check(plan: Plan, beats_only: bool = False) -> tuple[list[str], list[str], d
                                 f"cell has no [{con['key']}: ...] tag")
     if n and total:
         facts["per_beat"] = total / n
-    if clip and total and int(clip.group(1)) != total:
+    if clip and total and float(clip.group(1)) != total:
         problems.append(f"header says clip {clip.group(1)} s but the shot durations add up to {total} s")
     if track == "quick" and len(names) > 1:
         problems.append(f"Track: quick allows one location but Location names {len(names)}: {', '.join(names)}")
@@ -391,13 +391,24 @@ def _budget_warning(facts: dict, warnings: list[str]) -> None:
                         "(a warning only: music videos run to the song)")
 
 
-def cut_list(plan: Plan) -> list[tuple[str, int, int, int]]:
+def _whole(x: float) -> int | float:
+    return int(x) if x == int(x) else x
+
+
+def seconds(cell) -> int | float | None:
+    """A dur cell as seconds: whole stays whole (4), a part is kept (2.5); None when it is no length above nothing."""
+    if not re.fullmatch(r"\d+(?:\.\d+)?", str(cell).strip()) or float(cell) <= 0:
+        return None
+    return _whole(float(cell))
+
+
+def cut_list(plan: Plan) -> list[tuple[str, float, float, float]]:
     """[(id, start, end, dur)] in cumulative seconds, table order."""
     out, t = [], 0
     for row in plan.shots:
-        d = int(row["dur"])
-        out.append((row["id"], t, t + d, d))
-        t += d
+        d = seconds(row["dur"])
+        out.append((row["id"], t, _whole(t + d), d))
+        t = _whole(t + d)
     return out
 
 
