@@ -68,6 +68,7 @@ INTRO = ("What was looked up online stands between the lines that hold the mark 
          "and with every text you write now, so list no addresses.")
 NOTHING = "Nothing could be looked up. Tell the director so, with the reason, and pass nothing you remember off as looked up."
 _URL = re.compile(r"https?://[^\s<>\"'|\\)\]}]+")
+_HOST = re.compile(r"[\w-]+(\.[\w-]+)*\.?")
 
 
 # --------------------------------------------------------------------------- the turn's folder
@@ -104,7 +105,14 @@ def found(folder: Path) -> list[dict]:
 
 
 def is_page(url) -> bool:
-    return isinstance(url, str) and len(url) <= URL_MAX and bool(_URL.fullmatch(url))
+    """An address that a browser can open: a site's name, and a port only when it is one."""
+    if not isinstance(url, str) or len(url) > URL_MAX or not _URL.fullmatch(url):
+        return False
+    try:
+        at = urlsplit(url)
+        return at.port != 0 and bool(_HOST.fullmatch(at.hostname or ""))
+    except ValueError:  # no port, or no name
+        return False
 
 
 # --------------------------------------------------------------------------- a searcher

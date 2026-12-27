@@ -5,7 +5,16 @@ import { h } from "./ui.js";
 import { icon } from "./icons.js";
 import { renderRich } from "./markdown.js";
 
-const page = (s) => h("li", {}, h("a", { href: s.url, target: "_blank", rel: "noopener noreferrer", title: s.url }, s.title), " ", h("span", { class: "small faint" }, new URL(s.url).hostname.replace(/^www\./, "")));
+/** The site of an address; one that does not read as an address is shown as it is. */
+function siteOf(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+const page = (s) => h("li", {}, h("a", { href: s.url, target: "_blank", rel: "noopener noreferrer", title: s.url }, s.title), " ", h("span", { class: "small faint" }, siteOf(s.url)));
 
 function answerOf(x) {
   const found = h("div", { class: "lk-found" });

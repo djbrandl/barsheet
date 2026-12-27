@@ -241,7 +241,26 @@ def test_a_file_that_does_not_read_as_what_was_looked_up_is_refused(desk, capsys
     assert json.dumps(read_world(desk.alpha), default=str) == before
 
 
+@pytest.mark.parametrize("url, is_one", [
+    ("https://example.org/oz?id=4", True), ("http://example.org:8080/x", True), ("https://b\u00fccher.example/x", True),
+    ("https://a.org:99999/", False), ("https://example.org:abc/x", False), ("https://%s/path", False), ("https://[bad/x", False), ("https://\u2026/x", False)])
+def test_an_address_that_no_browser_opens_is_no_source(url, is_one):
+    assert lookup.is_page(url) is is_one
+    assert len(lookup.kept([{"question": ORDER[0], "by": "Claude", "text": "x", "sources": [{"title": "t", "url": url}]}])[0]["sources"]) == is_one
+
+
 # --------------------------------------------------------------------------- the page
+@NODE
+def test_a_malformed_address_is_shown_as_it_is_and_breaks_no_page(page):  # noqa: F811
+    got = page("""
+      const { lookedUp, lookedUpList } = await import('./js/lookedup.js');
+      const rows = [{ question: 'Who is there?', by: 'Claude', sources: [{ title: 'Broken', url: 'https://a.org:99999/' }, { title: 'Whole', url: 'https://www.example.org/oz' }] }];
+      out({ line: text(lookedUp(rows)), list: text(lookedUpList(rows)) });
+    """)
+    for x in got.values():
+        assert "Broken" in x and "https://a.org:99999/" in x and "Whole" in x and "example.org" in x
+
+
 @NODE
 def test_the_reply_shows_the_questions_and_pages_and_says_when_there_are_none(page):  # noqa: F811
     got = page("""
