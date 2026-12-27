@@ -32,7 +32,7 @@ class PictureModel(ABC):
     how: str  # LOCAL | HAND | SENT | PLAN
     where: str  # "on this PC", as the pages offer it
     guides: tuple[str, ...]  # how its prompts are written, its own guide first
-    takes_pictures: bool  # reference pictures go along; else words alone, which would make up a real design
+    takes_pictures: bool  # reference pictures go along; else words alone
     runner: str | None = None  # the program that makes it, beside fp.py; it prints still_run.py's lines. None: by hand
 
     def label(self) -> str:

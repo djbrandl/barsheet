@@ -1515,7 +1515,7 @@ def test_cast_and_location_set_and_remove(capsys, proj):
     out = ok(capsys, "cast", proj, "set", "Fury", "--about", "  half-elf   ranger ", "--height", "")
     assert out.strip() == "cast Fury [draft]: colour green, about half-elf ranger"
     for bad, msg in ((["set", "Nobody", "--colour", "red"], "no cast Nobody"), (["set", "Fury"], "Nothing to change"),
-                     (["set", "Fury", "--about", "x" * 601], "too long")):
+                     (["set", "Fury", "--about", "x" * 3001], "too long")):
         code, _, err = run(capsys, "cast", proj, *bad)
         assert code == 1 and msg in err, (bad, err)
     ok(capsys, "location", proj, "add", "hall", "--plate", touch(proj / "refs" / "hall.png"))

@@ -125,7 +125,6 @@ def test_a_library_design(w):
     assert "Its prompt is not changed" in w.no("ref", "set", "r002", "--prompt", "a glass helmet", turn=True)
     w.ok("ref", "remove", "r002")
     w.ok("ref", "want", "--kind", "image", "--about", "real reference: the lamp", "--real", GAME, turn=True)
-    assert "takes words only" in w.no("ref", "set", "r005", "--prompt", "the lamp, as in the game", "--route", "krea2")
     w.ok("ref", "set", "r005", "--prompt", "the lamp, as in the game")
     assert "Its prompt is not changed" in w.no("ref", "fill", "r005", "refs/other.png", "--prompt", "a glass lamp", turn=True)
     w.ok("ref", "fill", "r005", "refs/other.png", turn=True)
@@ -134,25 +133,18 @@ def test_a_library_design(w):
     assert "Its prompt is not changed" in w.no("ref", "set", "r006", "--fields", '{"light": "a glass lamp"}', turn=True)
 
 
-def test_a_turn_fills_what_is_empty_from_the_source_pictures_and_never_replaces_it(w):
-    """The first sheet of a real cast member goes in; the next one is the director's."""
+def test_a_turn_fills_what_is_empty_and_never_replaces_it(w):
+    """The first words and the first sheet of a real cast member go in, with no source picture; the next ones are the director's."""
     w.ok("cast", "add", "Bell", "--real", GAME, turn=True)  # a name and the mark, no look of its own
-    for argv in (("--about", "a ringer"), ("--sheet", "refs/sheet.png"), ("--height", "2 m"), ("--lora", "x")):
-        said = w.no("cast", "set", "Bell", *argv, turn=True)
-        assert "has no source picture yet" in said and "name a source picture" in said
-    assert "has no source picture yet" in w.no("cast", "fill", "Bell", "refs/sheet.png", turn=True)
-    w.ok("cast", "set", "Bell", "--real-refs", "r001", turn=True)
     w.ok("cast", "set", "Bell", "--about", "a ringer in a grey hood", "--sheet", "refs/sheet.png", "--height", "2 m", turn=True)
     for argv in (("--about", "a ringer in glass"), ("--sheet", "refs/other.png"), ("--height", "3 m")):
         assert "not changed from a conversation" in w.no("cast", "set", "Bell", *argv, turn=True)
 
 
-def test_the_mark_needs_a_source_picture_or_the_director(w):
+def test_a_turn_marks_a_real_design_without_a_source_picture(w):
     for argv in (("cast", "add", "Bell", "--about", "a ringer", "--real", GAME), ("cast", "set", "Wren", "--real", GAME),
                  ("location", "set", "Pier", "--real", GAME), ("ref", "set", "r002", "--about", "a lamp", "--real", GAME)):
-        assert "has no source picture yet" in w.no(*argv, turn=True)
-        assert "has no source picture yet" in w.no(*argv, "--about", "a knight in glass", turn=True)
-        w.ok(*argv)
+        w.ok(*argv, turn=True)
     w.ok("cast", "add", "Toll", "--about", "a ferryman", "--real", GAME, "--real-refs", "r001", turn=True)
 
 
@@ -185,11 +177,10 @@ def test_a_turn_dresses_no_real_design_out_of_its_head(w):
     w.ok("cast", "add", "Ana", "--about", "a sailor")
     dress = lambda who, what: ("continuity", "set", "s01", "--cast", who, "--wardrobe", what)
     w.ok("cast", "set", "Wren", "--real", GAME)
-    assert "has no source picture yet" in w.no(*dress("Wren", "a silver cape"), turn=True)
     w.ok("continuity", "set", "s01", "--cast", "Wren", "--props", "lamp", turn=True)  # what is carried is the scene's
     w.ok(*dress("Ana", "a silver cape"), turn=True)
     w.ok("cast", "set", "Wren", "--real-refs", "r001")
-    w.ok(*dress("Wren", "diving suit, brass helmet"), turn=True)  # empty, and a source picture shows it
+    w.ok(*dress("Wren", "diving suit, brass helmet"), turn=True)  # it was empty
     w.ok(*dress("Wren", "Brass helmet, diving suit"), turn=True)
     for other in ("a silver cape", ""):
         assert "is not changed from a conversation" in w.no(*dress("Wren", other), turn=True)
@@ -200,17 +191,17 @@ def test_a_turn_dresses_no_real_design_out_of_its_head(w):
 
 
 def test_a_job_and_a_shot_with_an_unpictured_real_design_say_so_and_run_on(w):
-    w.ok("location", "set", "Pier", "--real", GAME)
+    w.ok("location", "add", "Quay", "--about", "a quay", "--real", GAME)
     w.ok("cast", "set", "Wren", "--real", GAME, "--real-refs", "r001")
     w.ok("scene", "add", "s01", "--name", "One")
-    w.ok("shot", "s01", "add", "s01_sh010", "--range", "0", "5", "--cast", "Wren", "--location", "Pier")
-    says = "notice: Pier is from Hollow Harbour and has no source picture yet"
+    w.ok("shot", "s01", "add", "s01_sh010", "--range", "0", "5", "--cast", "Wren", "--location", "Quay")
+    says = "notice: Quay is from Hollow Harbour and has no picture yet"
     assert says in w.ok("ready") and "Wren is from" not in w.ok("ready")  # a shot with no job yet
     w.ok("job", "s01", "add", "j1", "--duration", "5", "--shots", "s01_sh010", "--target", "h3")
     out = w.ok("package", "j1")
-    assert says in out and "problem: Pier" not in out
-    w.ok("location", "set", "Pier", "--real-refs", "r002")
-    assert "has no source picture" not in w.ok("package", "j1") + w.ok("ready")
+    assert says in out and "problem: Quay" not in out
+    w.ok("location", "set", "Quay", "--plate", "refs/other.png")  # a picture of it is enough: a source picture is optional
+    assert "has no picture yet" not in w.ok("package", "j1") + w.ok("ready")
 
 
 def test_source_pictures_are_pictures_of_a_named_source(w):
@@ -295,5 +286,5 @@ def test_a_turn_is_told_the_source_and_its_pictures(pdesk):
     L, base = d.app.load("beta")
     said = "\n".join(d.app.item_cast(L, "beta", base, "Wren")[1])
     assert f'a real design, from "{GAME}"' in said and "never write an invented one" in said and "refs/a.png" in said
-    assert "none yet, ask for them" in "\n".join(d.app.item_location(L, "beta", base, "Pier")[1])
+    assert "which are optional: none" in "\n".join(d.app.item_location(L, "beta", base, "Pier")[1])
     assert "a source picture of" in "\n".join(d.app.item_library(L, "beta", base, "r001")[1])

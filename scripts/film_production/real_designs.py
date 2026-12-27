@@ -2,7 +2,8 @@
 member, a place or a library entry, its source pictures, and what may not happen to such a design.
 
 An entry holds `real` (the source's name, as the director says it) and `real_refs` (the library ids of its source
-pictures). Every rule here answers with the sentence of its refusal, or None; fp raises it. Nothing here writes.
+pictures, which are optional: a design is made from its description when there are none). The rules hold a conversation turn, never
+the director. Every rule here answers with the sentence of its refusal, or None; fp raises it. Nothing here writes.
 """
 from __future__ import annotations
 
@@ -45,9 +46,9 @@ def facts(kind: str, name: str, entry, data, path_of) -> list[str]:
     empty = [k for k in LOOKS[kind] if not entry.get(k)]
     return [f"a real design, from {json.dumps(source(entry), ensure_ascii=False)}: only the director changes its "
             f"{listed(LOOKS[kind])}; never write an invented one"
-            + (f"; it has no {listed(empty)} yet: write what its source pictures show, nothing else"
-               if empty and pictured(data, entry) else ""),
-            "its source pictures: " + (", ".join(shown) or "none yet, ask for them")]
+            + (f"; it has no {listed(empty)} yet: write " + ("what its source pictures show, nothing else" if pictured(data, entry) else
+               "it as the director says it and as the source has it, and say in your answer what you filled in") if empty else ""),
+            "its source pictures, which are optional: " + (", ".join(shown) or "none")]
 
 
 def pictured(data, entry) -> bool:
@@ -57,10 +58,10 @@ def pictured(data, entry) -> bool:
 
 
 def missing(data, cast=(), places=(), library=()) -> list[str]:
-    """A notice for each design of these names and library ids that is from a real source and has no source picture."""
-    named = {"cast": cast, "location": places, "library": library}
-    return [f"{called(kind, name)} is from {source(e)} and has no source picture yet: nothing here shows the real design."
-            for kind, name, e in entries(data) if name in named[kind] and source(e) and not pictured(data, e)]
+    """A notice for each design of these names and library ids that is from a real source and has no picture of any kind."""
+    named, own = {"cast": cast, "location": places, "library": library}, {"cast": "sheet", "location": "plate", "library": "path"}
+    return [f"{called(kind, name)} is from {source(e)} and has no picture yet: its words alone say what it looks like."
+            for kind, name, e in entries(data) if name in named[kind] and source(e) and not e.get(own[kind]) and not pictured(data, e)]
 
 
 def entries(data) -> list[tuple[str, str, dict]]:
@@ -108,8 +109,7 @@ def free_problem(data, rid: str) -> str | None:
 
 def turn_problem(data, kind: str, name: str, was: dict | None, now: dict | None) -> str | None:
     """What a conversation turn may not do to a design that is marked real, or to a source picture's own words; was,
-    now: the entry before and after (None: gone). It may add source pictures, fill what is empty and mark a design once
-    a source picture is there, and mark one that holds no look of its own without."""
+    now: the entry before and after (None: gone). It may add source pictures, fill what is empty and mark a design."""
     src, who, was = source(was), called(kind, name), was or {}
     real = f"{who} is a real design, from {src}."
     if src:
@@ -129,13 +129,6 @@ def turn_problem(data, kind: str, name: str, was: dict | None, now: dict | None)
         if said:
             return (f"{real if src else shown} {said} not changed from a "
                     f"conversation: an invented design would stand in for the real one.")
-    if source(now) and not pictured(data, now):
-        # a wanted picture's description says what to look for, not what the design is
-        said = _its([k for k in LOOKS[kind] if now.get(k) and not (src and was.get(k)) and not (
-            k == "about" and now.get("wanted"))])
-        if said:
-            return (f"{who} is from {source(now)} and has no source picture yet. {said} not taken from a conversation "
-                    f"without one: name a source picture from the library, or leave it to the director.")
     return None
 
 
@@ -155,14 +148,11 @@ def lock_problem(data, *owners) -> str | None:
 
 def wardrobe_problem(data, name: str, was: str) -> str | None:
     """What a scene says a real design wears goes into the prompt as its description does, so a conversation turn is held
-    to the same: it fills what is empty once a source picture is there, and replaces nothing. was: the scene's words."""
+    to the same: it fills what is empty and replaces nothing. was: the scene's words."""
     e = next((e for kind, who, e in entries(data) if (kind, who) == ("cast", name)), {})
     if source(e) and was:
         return (f"{name} is a real design, from {source(e)}. Its wardrobe in a scene is not changed from a conversation: an "
                 f"invented one would stand in for the real one.")
-    if source(e) and not pictured(data, e):
-        return (f"{name} is from {source(e)} and has no source picture yet. Its wardrobe is not taken from a conversation "
-                f"without one: name a source picture from the library, or leave it to the director.")
     return None
 
 
@@ -172,6 +162,4 @@ def held(data, kind: str, name, given: dict) -> bool:
     looks = set(given) & set(LOOKS[kind])
     if source(entry):
         return bool(looks or set(given) & set(FIELDS))
-    if kind == "library" and looks and source_of(data, name):
-        return True
-    return bool(given.get("real")) and not given.get("real_refs") and bool(looks or any(entry.get(k) for k in LOOKS[kind]))
+    return bool(kind == "library" and looks and source_of(data, name))

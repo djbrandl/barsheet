@@ -34,7 +34,7 @@ fp cast <p> remove <Name>                                   # refused while a sh
 fp location <p> add|set <name> [--plate P] [--about T]      # add needs one of them; also: list, remove <name>
     # cast, location and ref add|set (ref want too): [--real "<real game or world>"] [--real-refs r004,r007]; "" clears.
     #   A desk turn replaces no words, height, sheet, plate, LoRA or prompt of such a design, writes and removes no lock of it,
-    #   does not remove it, and replaces no wardrobe a scene gives it; with a source picture named it fills what is empty (ledger.md)
+    #   does not remove it, and replaces no wardrobe a scene gives it; it fills what is empty; source pictures are optional (ledger.md)
 fp cast|location <p> rename <name> <new name>                # one change: every text, shot, line and picture says the new name; finished takes keep theirs
 fp cast|location <p> mentions <name>                         # where the word of an earlier name still stands as a plain word, each with its mark
 fp cast|location <p> settle <name> <mark>[,<mark>...]        # those are this one: they say the name from now on
@@ -137,7 +137,7 @@ fp ref <p> another <rNNN> | same-look <rNNN> --about T [want's flags]   # a want
 fp picture <p> want cast:NAME | location:NAME [--route R]   # the wanted entry for a missing sheet or plate, its prompt from the world's words; filling it sets the sheet or plate
 fp picture <p> add cast:NAME | location:NAME [--about T] [--route R]   # one more picture of them, also when one is in use: --about says what it shows (none: the whole
     #   figure or the wide place). The first is the one in use when made; a later one joins their pictures, and the one in use goes along as its reference
-fp picture <p> make <rNNN> [--route R]   # gives a wanted picture the route (krea2) and the prompt it lacks; makes nothing by itself. krea2 sends words only, so it is refused for a real design (also in fp ref want and set)
+fp picture <p> make <rNNN> [--route R]   # gives a wanted picture the route (krea2) and the prompt it lacks; makes nothing by itself. krea2 sends words only, so no reference picture goes along
 fp picture <p> keep|remove|restore <rNNN> <cNN>   # the director's choice between pictures made for an entry; keep fills it, or takes the place of its picture; no file goes
     # `still_run.py <p> <rNNN> --n 4 [--like cNN]` shows what making several, or more like one, would send
 fp picture <p> new cast:NAME | library:<rNNN> --change T [--route krea2|nano-banana-3-plan|nano-banana-3|seedream-5.5|by-hand] [--seen PATH]   # a wanted picture that is a change of one that is there; a sheet that is not in the library yet is added to it; the parent is not touched

@@ -139,7 +139,7 @@ def test_hair_and_skin_share_one_slot_of_the_guide_and_each_shows_its_part(tmp_p
 
 
 @pytest.mark.parametrize("given, said", [
-    ({"camera": "a mill", "mood": "sad"}, "'mood' is not one of the nine fields"), ({"camera": "x" * 1501}, "too long"),
+    ({"camera": "a mill", "mood": "sad"}, "'mood' is not one of the nine fields"), ({"camera": "x" * 3501}, "too long"),
     ({"camera": 5}, "names, each with its words"), ({}, "names, each with its words"), ("a mill", "names, each with its words"),
     ({"camera": "x" * 20000}, "too long")])
 def test_fields_that_cannot_be_are_refused(pdesk, given, said):  # noqa: F811

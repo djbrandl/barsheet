@@ -1568,7 +1568,7 @@ SHOT_FIELDS = (NAME_FIELD, Arg("range", "range", "--range"), _text("beats", "--b
                *(_text(k, f"--{k}") for k in fp.model.ACTING), Arg("keyframe", "bool", "--keyframe"))
 CAST_FIELDS = (Arg("sheet", "file", "--sheet", exts=tuple(IMAGE_EXT), clear=True),
                Arg("voice", "file", "--voice", exts=tuple(AUDIO_EXT), clear=True), _text("height", "--height", 40),
-               _text("colour", "--colour", 40), _text("lora", "--lora", 300), _text("about", "--about"),
+               _text("colour", "--colour", 40), _text("lora", "--lora", 300), _text("about", "--about", fp.LOOK_MAX),
                _text("voice_id", "--voice-id", 64), _text("voice_name", "--voice-name", 120))
 REAL_FIELDS = (_text("real", "--real", fp.real_designs.NAME_MAX), Arg("real_refs", "ids", "--real-refs"))
 LINE_FIELDS = (Arg("who", "name", "--who"), _text("text", "--text", fp.LINE_TEXT_MAX),
@@ -1753,7 +1753,7 @@ FIELD_OPS = {
                       lambda v, b, a: f"cast:{v['name']}"),
     "location.set": Op(("location", P, "{verb}", "{name}"),
                        (Arg("name", "name", required=True),
-                        Arg("plate", "file", "--plate", exts=tuple(IMAGE_EXT), clear=True), _text("about", "--about"),
+                        Arg("plate", "file", "--plate", exts=tuple(IMAGE_EXT), clear=True), _text("about", "--about", fp.LOOK_MAX),
                         *REAL_FIELDS),
                        lambda v, b, a: f"location:{v['name']}",
                        pick=lambda v, L: {"verb": "set" if v["name"] in (L.data["bible"].get("locations") or {})
@@ -5860,7 +5860,7 @@ class App:
     @staticmethod
     def about_line(entry) -> str:
         words = (entry or {}).get("about")
-        return f"about {q(words, fp.ABOUT_MAX)}" if words else "nothing written about it"
+        return f"about {q(words, fp.LOOK_MAX)}" if words else "nothing written about it"
 
     def real_lines(self, L, name, base, kind, ident, entry) -> list[str]:
         return fp.real_designs.facts(kind, ident, entry, L.data, lambda p: self.path_of(name, base, p))

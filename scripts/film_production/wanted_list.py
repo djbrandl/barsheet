@@ -93,7 +93,7 @@ def why_not(fp, L, entry: dict, tool: str | None = None) -> tuple[str, str] | No
     how, m = stills.how(route), stills.away(route)
     if how is None:
         return OWN, ELSEWHERE.get(route, "it is made elsewhere")
-    if how == stills.HAND or how == stills.LOCAL and pictures.words_alone(fp, L.data, entry):
+    if how == stills.HAND:
         return OWN, "it is made by hand, or with its own press"
     if how == stills.SENT:
         return OWN, f"it is paid, and its own press shows what {m.name} costs"

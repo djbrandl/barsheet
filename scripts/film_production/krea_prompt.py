@@ -20,7 +20,7 @@ LABELS = {"camera": "Camera, who and what they do", "head": "Head and gaze", "ha
 SLOTS = {"camera": (1,), "head": (2,), "hair": (3,), "skin": (3, 4), "clothing": (5,), "arms": (6,), "background": (7,),
          "light": (8,), "capture": (9,)}  # the numbers of the guide's list that a field holds
 PERSON = ("head", "hair", "skin", "clothing", "arms")  # the fields only a picture with somebody in it has
-FIELD_MAX = 1500
+FIELD_MAX = 3500  # holds a whole description (fp.LOOK_MAX)
 
 # the words a sentence is known by; the earliest in the sentence decides its field
 _CUES = {k: re.compile(r"\b(?:" + v + r")\b", re.IGNORECASE) for k, v in {

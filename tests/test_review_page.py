@@ -124,7 +124,7 @@ def test_a_look_that_fails_keeps_what_was_typed_and_a_save_offers_undo(tmp_path)
   desk['/reviews'] = { reports: [rep] };
   await wait(80);
   const shown = [box().value, page()];
-  box().value = 'x'.repeat(612); for (const f of box().on.input) f();
+  box().value = 'x'.repeat(3012); for (const f of box().on.input) f();
   const long = [page(), find('button', 'Use these words').disabled];
   box().value = 'My own words.'; for (const f of box().on.input) f();
   await press('Use these words');

@@ -54,9 +54,10 @@ export const cents = (usd) => (typeof usd === "number" ? `$${usd.toFixed(4).repl
 const RUN_WORDS = { local: "local render", voice: "voice run", still: "picture", paid: "paid take" };
 
 function refusal(host, e) {
+  const more = arr(e && e.lines).filter((x) => x.trim() !== errorText(e).trim()); // the reason once
   add(host, h("div", { class: "rn-refused", attrs: { role: "alert" } },
     h("div", { class: "red" }, errorText(e)),
-    arr(e && e.lines).length ? h("pre", { class: "rn-lines" }, e.lines.join("\n")) : null));
+    more.length ? h("pre", { class: "rn-lines" }, more.join("\n")) : null));
 }
 
 /** A list for a fact's value, or the words for none. */

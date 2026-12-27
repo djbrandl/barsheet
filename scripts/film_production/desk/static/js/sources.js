@@ -30,7 +30,7 @@ const picturesOf = (entry, library) => arr(entry.real_refs).map((id) => {
 
 function thumbs(entry, library, project) {
   const pics = picturesOf(entry, library);
-  if (!pics.length) return h("span", { class: "small warn" }, "no source picture yet");
+  if (!pics.length) return null; // they are optional
   const files = pics.map((p) => p.file);
   return h("div", { class: "src-thumbs" }, pics.map((p) => h("div", { title: p.id },
     mediaThumb(p.file, { onClick: p.file.exists ? () => openFile(p.file, project, files) : undefined }))));

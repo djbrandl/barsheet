@@ -155,10 +155,13 @@ def test_a_sheet_that_came_meanwhile_and_a_locked_member_are_not_touched(env):
     assert "another sheet, which stays" in led["log"][-2]["event"] and "is locked" in led["log"][-1]["event"]
 
 
-def test_a_real_design_goes_by_hand(env):
+def test_a_description_is_enough_for_a_real_design(env):
+    """Its source pictures are optional: it is made the way the world's pictures are, on this PC too."""
     assert fp_run(env.p, "cast", "set", "Ada", "--real", "A Known Game") == 0
     assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
-    assert entry(env.p)["route"] == "nano-banana-3"
+    assert entry(env.p)["route"] == "krea2"
+    code, out = env.run("r001", "--go")
+    assert code == 0 and ledger(env.p)["bible"]["cast"]["Ada"]["sheet"] == entry(env.p)["path"], out
 
 
 def test_a_world_whose_stills_are_made_by_hand_asks_for_its_sheets_that_way(env):
@@ -167,30 +170,25 @@ def test_a_world_whose_stills_are_made_by_hand_asks_for_its_sheets_that_way(env)
     assert entry(env.p)["route"] == "nano-banana-3"
 
 
-def test_a_real_design_is_never_made_from_words_alone(env, capsys):
-    """On no path: the card's press, the route of an entry, one asked for after it, one that was there before the mark."""
+def test_a_long_description_goes_whole_into_the_prompt(env):
+    long = "A tall diver. " + "A brass buckle on a leather strap. " * 70 + "Bare feet."
+    assert fp_run(env.p, "cast", "set", "Ada", "--about", long) == 0
     assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
-    assert env.run("r001", "--n", "1", "--go")[0] == 0
-    assert fp_run(env.p, "cast", "set", "Ada", "--real", "A Known Game") == 0  # marked after its picture was asked for
-    for more in ((), ("--n", "4"), ("--n", "4", "--like", "c01")):
-        code, out = env.run("r001", *more, "--go")
-        assert code == 3 and "It has no source picture yet" in out, out
-    a = server.App(env.projects).assets("alpha")
-    assert "words only" in a["library"][0]["by_hand_only"] and a["cast"][0]["wanted"] == "r001"
-    assert fp_run(env.p, "picture", "make", "r001", "--route", "nano-banana-3") == 0
-    for argv in (("picture", "make", "r001", "--route", "krea2"), ("ref", "set", "r001", "--route", "krea2"),
-                 ("ref", "want", "--kind", "image", "--about", "Ada's sheet", "--cast", "Ada", "--route", "krea2")):
-        assert "words only" in no(capsys, env.p, *argv)
-    # with a source picture its sheet still goes by hand; a scene it stands in may be made here
+    assert len(long) > 2000 and long in entry(env.p)["prompt"]
+
+
+def test_the_route_of_a_real_designs_picture_is_the_directors(env):
+    """No route is refused or changed for it, with source pictures or without."""
+    assert fp_run(env.p, "cast", "set", "Ada", "--real", "A Known Game") == 0
+    assert fp_run(env.p, "picture", "want", "cast:Ada", "--route", "nano-banana-3") == 0
     png(env.p / "refs" / "real.png")
     assert fp_run(env.p, "ref", "add", "refs/real.png", "--about", "the real Ada") == 0
-    assert fp_run(env.p, "cast", "set", "Ada", "--real-refs", "r002") == 0
-    assert "with its source pictures" in no(capsys, env.p, "picture", "make", "r001", "--route", "krea2")
-    assert fp_run(env.p, "ref", "want", "--kind", "image", "--about", "a street", "--cast", "Ada", "--route", "krea2") == 0
-    # one asked for after a picture of a real design goes by hand too
-    assert fp_run(env.p, "ref", "set", "r002", "--real", "A Known Game") == 0
-    assert fp_run(env.p, "ref", "another", "r002") == 0
-    assert entry(env.p, "r004")["route"] != "krea2"
+    for refs in ("", "r002"):
+        assert fp_run(env.p, "cast", "set", "Ada", "--real-refs", refs) == 0
+        for argv in (("picture", "make", "r001", "--route", "krea2"), ("ref", "set", "r001", "--route", "nano-banana-3"),
+                     ("ref", "set", "r001", "--route", "krea2"), ("ref", "set", "r001", "--route", "nano-banana-3")):
+            assert fp_run(env.p, *argv) == 0
+    assert fp_run(env.p, "ref", "want", "--kind", "image", "--about", "Ada's sheet", "--cast", "Ada", "--route", "krea2") == 0
 
 
 def test_a_wanted_picture_gets_its_route_and_its_words_on_the_press(env, capsys):
@@ -248,8 +246,6 @@ def test_what_stops_one_more_picture(env, capsys):
     assert "Nothing is written about Bo yet" in no(capsys, env.p, "picture", "add", "cast:Bo", "--about", "his face")
     assert "no cast member Cy" in no(capsys, env.p, "picture", "add", "cast:Cy")
     assert "said when it is added" in no(capsys, env.p, "picture", "want", "cast:Ada", "--about", "her face")
-    assert fp_run(env.p, "cast", "set", "Ada", "--real", "A Known Game") == 0
-    assert "words only" in no(capsys, env.p, "picture", "add", "cast:Ada", "--route", "krea2")
     assert ledger(env.p)["library"] == []
 
 

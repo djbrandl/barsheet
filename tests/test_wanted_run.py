@@ -91,7 +91,7 @@ def test_one_run_makes_them_all_and_the_new_picture_goes_along_with_the_next(env
 
 
 def test_a_picture_waits_for_one_that_goes_along_and_is_not_on_the_list(env):
-    assert fp_run(env.p, "cast", "set", "Ada", "--real", "The Long War") == 0  # her sheet is made by hand now
+    assert fp_run(env.p, "picture", "want", "cast:Ada", "--route", "nano-banana-3") == 0  # her sheet is made by hand now
     f = facts(env.run()[1])
     why = {x["item"]: x["why"] for x in f["left"]}
     assert items(f["make"]) == ["library:r002", "library:r003"] and "library:r001" in why

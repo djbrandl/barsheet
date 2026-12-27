@@ -632,7 +632,7 @@ const isFace = (e, name) => e.kind === "image" && arr(e.tags).includes("face") &
 const faceFirst = (e) => (arr(e.tags).includes("face") ? [] : arr(live.data.assets.library).filter((f) => f.wanted && f.id !== e.id && arr(e.cast).some((n) => isFace(f, n))));
 
 /** Whether a press here makes it, on this PC, on a plan or with a paid model: its row then keeps the drop box folded under "Made elsewhere". */
-const makesHere = (e) => e.kind === "image" && ["local", "sent", "plan"].includes(e.how) && !e.by_hand_only;
+const makesHere = (e) => e.kind === "image" && ["local", "sent", "plan"].includes(e.how);
 
 function wantedBody(e, model) {
   const L = live;
@@ -1053,7 +1053,8 @@ function personView(kind, x) {
   const set = (key) => (v) => ({ op: `${kind}.set`, name: x.name, [key]: v });
   const row = (key, k, more = {}) => ({ key, kind: k, value: x[key], by: (x.made || {})[key], body: set(key), ...more });
   const props_ = [row("about", "area", { placeholder: kind === "cast" ? "Face, hair, build, clothes: what an eye sees" : "What an eye sees there" }),
-    ...(kind === "cast" ? [row("height", "text"), row("colour", "text", { placeholder: "In a guide, like red" })] : [])];
+    ...(kind === "cast" ? [row("height", "text"), row("colour", "text", { placeholder: "In a guide, like red" })] : []),
+    row("real", "text", { placeholder: "Game, book or film, if any" })];
   const fixed = [...arr(x.locks).map((id) => { const k = arr(a.locks).find((y) => y.id === id); return [k ? k.title || LOCK_WORDS[k.kind] || k.kind : id, () => openLockForm(formCtx(), id), k ? k.text : ""]; }),
     [act("add"), () => openLockForm(formCtx(), null, { kind: kind === "cast" ? "behaviour" : "light", owner: x.name }), "Exact words that every prompt it is in should carry"]];
   return [left, h("div", {}, nameHead(live.ctx, keyOf(kind, x), (to) => ({ op: `${kind}.rename`, name: x.name, to }), null, x.name),
@@ -1066,7 +1067,7 @@ function personView(kind, x) {
       kind === "cast" ? { key: "voice", label: "Voice", node: h("div", { class: "row wrap props-say" }, chip([voiceWords(x), href("assets", `voice:${x.name}`)])) } : null]),
     whoKey(props_.some((r) => r.by === "ai")),
     leftWords(kind, x),
-    sourceLine(x, a.library, live.project))];
+    arr(x.real_refs).length ? sourceLine(x, a.library, live.project) : null)];
 }
 
 /** "Script", "Shot plan, Scene 1. The Fitting": where a mention stands. */

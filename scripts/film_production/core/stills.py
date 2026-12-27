@@ -48,10 +48,5 @@ def takes_pictures(route) -> bool:
     return route == BY_HAND or m is not None and m.takes_pictures
 
 
-def with_pictures(route=None) -> str:
-    """The route for a real design, whose source pictures have to go along: `route` when it takes them, else the first by hand."""
-    return route if takes_pictures(route) else next(r for r in STILLS if by_hand(r))
-
-
 def rows() -> list[dict]:
     return [m.row() for m in STILLS.values()]

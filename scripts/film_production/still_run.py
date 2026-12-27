@@ -79,9 +79,6 @@ def blockers(L, entry: dict, recipe: dict) -> list[str]:
         out.append(f"Library {rid} is not on the Krea 2 route. Set its route first.")
     if not (entry.get("prompt") or "").strip():
         out.append(f"Library {rid} has no prompt yet. Write one first.")
-    alone = pictures.words_alone(fp, L.data, entry)
-    if alone:
-        out.append(alone)
     unread = pictures.blocked(fp, L, entry)
     out += unread or looks.problems(recipe)
     return out

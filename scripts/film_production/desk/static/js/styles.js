@@ -56,7 +56,7 @@ export function pictureStyle(ctx, e, { styles, out, model }) {
     s.now && !s.now.words ? h("p", { class: "small warn" }, `The style ${s.now.title} has no words yet, so none are added.`) : null);
 }
 
-/** A wanted picture marked as a real design with no source picture: perhaps only the art style was meant. One press takes the
+/** A wanted picture marked as a real design with no source picture: it is made from its words, or perhaps only the art style was meant. One press takes the
  * mark off and makes that name a style, which Claude puts into words. Null for any other picture. */
 export function styleInstead(ctx, e, { styles, out, model }) {
   if (!e.wanted || e.kind !== "image" || !e.real || arr(e.real_refs).length) return null;
@@ -75,7 +75,7 @@ export function styleInstead(ctx, e, { styles, out, model }) {
     if (!there || !there.words) askDraft(ctx, ROUTINE, id);
   };
   return h("div", { class: "as-made" },
-    h("p", { class: "small warn" }, `This picture is marked as a design out of ${e.real} itself, so it has to match pictures from there, and it has none yet.`),
+    h("p", { class: "small muted" }, `Marked as a design out of ${e.real} itself. It is made from its words.`),
     h("div", { class: "row wrap" }, button(act("write_ai", "I meant only the art style"), { small: true, kind: "small primary", title: `Takes the mark off and adds it as a style, which ${ai()} then writes`, onClick: press })));
 }
 

@@ -123,7 +123,8 @@ REF_KINDS = {"image": (".png", ".jpg", ".jpeg", ".webp"), "video": (".mp4", ".mo
              "audio": AUDIO_EXT, "text": (".md", ".txt", ".json")}
 TAG_RE = re.compile(r"[a-z0-9-]{1,32}")
 TAGS_MAX = 12
-ABOUT_MAX = 600  # a library entry's, a cast member's and a location's `about`
+ABOUT_MAX = 600  # a line of words about something: a library entry's `about`, a note
+LOOK_MAX = 3000  # a cast member's and a place's `about`: all that an eye sees of them
 LEARNING_MAX = 1000
 BACKGROUND_MAX = 12000  # the world's and a film's background: backstory and context, the director's words
 # What reads as a key, one rule in two parts. No turn is given such a file, no archive holds one.
@@ -2697,7 +2698,7 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
             continue
         changed = True
         if key == "about":
-            value = free_text(value, "the description", ABOUT_MAX)
+            value = free_text(value, "the description", LOOK_MAX)
         if value == "":
             entry.pop(key, None)
         elif key == "about":
@@ -6783,8 +6784,6 @@ def want_after(L: Ledger, a, src: dict) -> dict:
         if not free_text(a.about or "", "the description", ABOUT_MAX):
             raise refusal("Say what the new picture shows.", "--about T")
     ref_fields(L, a, entry)
-    if entry["route"] == looks.ROUTE and pictures.words_alone(sys.modules[__name__], L.data, entry):
-        entry["route"] = HAND_ROUTES[0]  # a real design: its source pictures go along
     lib.append(entry)
     L.data["library_seq"] = n
     return entry
@@ -6858,7 +6857,6 @@ def cmd_ref(a):
         entry = {"id": rid, "kind": a.kind, "wanted": True, "tags": [], "about": "", "cast": [], "locations": [],
                  "scenes": [], "state": "draft", "date": now()}
         ref_fields(L, a, entry)
-        pictures.check_route(sys.modules[__name__], L.data, entry)
         lib.append(entry)
         L.data["library_seq"] = n
         L.save(f"library {rid} wanted: {a.kind} \"{entry['about']}\"" + (f", route {entry['route']}"
@@ -6951,8 +6949,6 @@ def cmd_ref(a):
         print(f"library {entry['id']} removed (the file stays): {entry.get('path') or 'wanted'}")
         return 0
     changed = ref_fields(L, a, entry)
-    if a.route is not None:
-        pictures.check_route(sys.modules[__name__], L.data, entry)
     if not changed:
         raise refusal(f"Nothing to change: give library {entry['id']} at least one new value.",
                       "fields: --tags, --about, --cast, --location, --scene, --route, --surface, --prompt, "

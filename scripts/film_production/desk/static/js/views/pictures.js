@@ -13,7 +13,7 @@ import { draftButton, askDraft } from "../routines.js";
 import { openLookForm, lookMenu, usedFor } from "../looks.js";
 import { stateSays } from "../kinds.js";
 import { removeItem } from "../things.js";
-import { handOnly, start } from "../making.js";
+import { start } from "../making.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const none = () => h("span", { class: "faint" }, "not recorded");
@@ -43,7 +43,7 @@ export function madeBlock(ctx, e, { href, model }) {
   if (!m) return null;
   const out = h("div", { class: "fm-out" });
   const maker = makerOf(model, m.route);
-  const here = (m.by_run || !!maker && maker.how !== "hand") && !!m.prompt && !e.by_hand_only; // a press here can make the next one
+  const here = (m.by_run || !!maker && maker.how !== "hand") && !!m.prompt; // a press here can make the next one
   let busy = false;
   const another = async () => {
     if (busy) return;
@@ -132,7 +132,6 @@ export function makeBlock(ctx, e, { href, looks, model }) {
   if (e.how !== "local") return null;
   const host = h("div", { class: "as-made" });
   const out = h("div", { class: "fm-out" });
-  if (e.by_hand_only) return add(host, handOnly(ctx, e, { out, model }), out);
   if (look) {
     add(host, h("dl", { class: "kv small" },
       h("dt", {}, "look"), h("dd", {}, look.source === "like" ? [lookWords(look), " (", h("a", { href: href("assets", `library:${look.of}`) }, "open it"), ")"] : [lookWords(look), h("span", { class: "faint" }, look.source === "guide" ? ", no look is chosen" : "")]),

@@ -270,9 +270,10 @@ def test_a_new_version_sends_its_picture_first_and_keeps_its_shape(env):
     assert "Image 1 is the picture to change" in f["prompt"] and "a red raincoat" in f["prompt"]
 
 
-def test_a_real_design_goes_with_its_source_pictures_or_not_at_all(env):
+def test_a_real_design_goes_from_its_words_and_with_its_source_pictures_when_it_has_any(env):
     assert fp_run(env.p, "cast", "set", "Ada", "--real", "The Long War") == 0
-    assert "no source picture yet" in env.run("r001", "--go")[1] and env.asked("submit") == []
+    f = facts(env.run("r001")[1])
+    assert f["references"] == [] and f["prompt"].strip()
     assert fp_run(env.p, "ref", "add", str(png(env.p / "x.png")), "--about", "Ada in the game") == 0
     assert fp_run(env.p, "cast", "set", "Ada", "--real-refs", "r002") == 0
     f = facts(env.run("r001")[1])
@@ -360,7 +361,7 @@ def test_a_desk_that_makes_nothing_paid_sends_no_picture_either(env):
 def test_the_page_knows_the_models_and_what_a_picture_would_cost(env):
     L = fp.Ledger(str(env.p)).load()
     v = pictures.view(fp, L, fp.find_ref(L.data, "r001"), lambda path: {"path": path})
-    assert (v["how"], v["sending"]["usd"], v["sending"]["aspect"], v["sending"]["blocked"], v["by_hand_only"]) == (SENT, 0.0525, "16:9", [], None)
+    assert (v["how"], v["sending"]["usd"], v["sending"]["aspect"], v["sending"]["blocked"]) == (SENT, 0.0525, "16:9", [])
     edit(env.p, lambda led: led["library"][0].update(route="krea2", sent_as={"size": "4K"}))
     L = fp.Ledger(str(env.p)).load()
     v = pictures.view(fp, L, fp.find_ref(L.data, "r001"), lambda path: {"path": path})

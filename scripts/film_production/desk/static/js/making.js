@@ -93,14 +93,14 @@ function thenTo(ctx, to) {
  * dialog; or a file from this PC. inUse: they have a picture. upload(): asks for the file.
  */
 export function openAddPicture(ctx, kind, x, { model, inUse, href, upload }) {
-  const known = makersOf(model).filter((m) => !x.real || m.pictures); // words alone would make up another design
+  const known = makersOf(model);
   const usual = worldMaker(model);
   let maker = known.find((m) => usual && m.route === usual.route) || known[0];
   const word = KINDS[kind].word.toLowerCase();
-  const look = h("textarea", { class: "textarea", rows: 4, attrs: { maxlength: "600" } }, x.about || "");
+  const look = h("textarea", { class: "textarea", rows: 6 }, x.about || ""); // no maxlength: the browser would cut a pasted text without a word
   look.value = x.about || "";
   look.disabled = x.state === "locked";
-  const shows = h("textarea", { class: "textarea", rows: 2, attrs: { maxlength: "600" }, placeholder: kind === "cast" ? "A close-up of the face, from the front" : "From the doorway, at night" });
+  const shows = h("textarea", { class: "textarea", rows: 2, placeholder: kind === "cast" ? "A close-up of the face, from the front" : "From the doorway, at night" });
   const says = h("p", { class: "small muted", attrs: { role: "status" } });
   const problem = h("div", { class: "fm-out" });
   const rows = known.map((m) => {
@@ -114,7 +114,8 @@ export function openAddPicture(ctx, kind, x, { model, inUse, href, upload }) {
     const byHand = maker.how === "hand";
     relabel(dialog.buttons[2], act(byHand ? "by_hand" : "start", byHand ? "Make it by hand" : "Make it"));
     dialog.buttons[1].hidden = byHand;
-    says.textContent = !inUse ? "" : !shows.value.trim() ? "Made from the words above. The picture in use is not sent along."
+    const sources = arr(x.real_refs).length;
+    says.textContent = !inUse ? (!sources ? "" : maker.pictures ? "Its source pictures are sent along." : `${maker.name} reads words only, so its source pictures are not sent.`) : !shows.value.trim() ? "Made from the words above. The picture in use is not sent along."
       : maker.pictures ? `The picture in use is sent along, so the ${word} stays the same.` : `${maker.name} reads words only, so the ${word} may look different.`;
   };
   let busy = false;
@@ -229,22 +230,6 @@ export function madeWith(ctx, e, { out, model }) {
 /** What a wanted picture without a prompt would be sent with. */
 export const ownWords = (e) => (e.prompt || !e.own_words ? null
   : h("div", {}, h("p", { class: "small muted" }, "No prompt written yet. The press writes this one, from what the world says:"), h("pre", { class: "as-prompt" }, e.own_words)));
-
-/** A picture this PC would have to make up: why, and the press that puts it with the pictures made by hand. */
-export function handOnly(ctx, e, { out, model }) {
-  let busy = false;
-  return h("div", { class: "as-made" }, h("p", { class: "small" }, e.by_hand_only),
-    h("div", { class: "row wrap" }, button(act("by_hand", "Make it by hand"), { small: true, kind: "small primary", title: "Copies the prompt and opens a folder with its source pictures. Nothing is sent.", onClick: async () => {
-      if (busy) return;
-      busy = true;
-      await copied(e.sent || e.own_words || "");
-      if (await ready(ctx, e, routeOf(model, "hand"), { out, model })) {
-        await openByHand(ctx, e.id, e.sent || e.own_words);
-        ctx.refreshAll().catch(() => {});
-      }
-      busy = false;
-    } })));
-}
 
 /** The new versions made from a picture, by their change; `from(parent)`: whether one comes from it. */
 export function newLooks(library, from, { href }) {
