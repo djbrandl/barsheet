@@ -221,7 +221,8 @@ def pick(world):
     jb["takes"] = [{"n": 1, "path": "takes/j50_t1.mp4", "sha1": None, "verdict": "approved", "usd": 0, "date": fp.now()}]
     f.write_text(json.dumps(data), encoding="utf-8")
     L = fp.Ledger(str(world)).load()
-    assert fp.cut.all_picked(next(x for x in L.data["scenes"] if x["id"] == "s05")["jobs"][0])
+    sc = next(x for x in L.data["scenes"] if x["id"] == "s05")
+    assert fp.cut.all_picked(L.data, sc, sc["jobs"][0])
 
 
 def test_a_scene_with_another_look_sends_its_picture_and_says_its_words(capsys, shot_world):
