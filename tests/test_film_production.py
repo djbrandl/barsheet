@@ -4047,8 +4047,8 @@ def test_status_and_next_stand_on_the_same_job_as_the_cut(capsys, proj):
     assert [jb["id"] for jb in fp.ladder_jobs(data, sc)] == ["j1", "j3"]
     said = ok(capsys, "status", proj)
     assert said.count("(its shots are carried by another job)") == 1 and "(replaces sh010 once a take of it is approved)" in said
-    ok(capsys, "take", proj, "j3", "1", "reject")  # its place is empty, and the run that waits for it is the newest
-    assert carriers(proj) == ["j1", "j4"]
+    ok(capsys, "take", proj, "j3", "1", "reject")  # the one before it takes its place
+    assert carriers(proj) == ["j1", "j2"]
 
 
 def test_a_rejected_take_is_not_listed_as_out_of_date(capsys, proj):

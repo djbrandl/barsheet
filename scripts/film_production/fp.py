@@ -8038,8 +8038,8 @@ def on_record(L: Ledger, save: dict, used: dict | None = None) -> str | None:
                 return f"The file of {p[-1]} is not kept any more, so it cannot be put back."
         if p[0] == "scenes" and len(p) == 6 and p[4] == "takes" and "after" in c:
             return "A take stays on record: a run, its cost and a sent request cannot be undone. Reject the take instead."
-        if cuts.before_cuts(c):
-            return "This is from before a film kept its cut as one thing, so it cannot be undone here. Change it on Cut or on Shoot instead."
+        if why := cuts.before_cuts(c):
+            return why
         if p[0] == "costs" or (len(p) == 7 and p[4] == "takes" and p[6] == "usd"):
             return "What was spent stays on record. Enter the right amount instead."
         if p[0] == "reports" and "after" in c:  # one that went with its film comes back
@@ -8384,9 +8384,15 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
     for c in found:  # a removal done again: the list it is noted in went with its undo
         if c["path"][0] in ("removed_films", "removed"):
             data.setdefault(c["path"][0], [])
+    since = [c for s in reversed(history(L.data)) if s["n"] and s["n"] > n for c in s["changes"]]
     try:
-        changes.put_back(data, found)
+        changes.put_back(data, cuts.to_undo(L.data, found, since))
+        if path := cuts.half(data, found):
+            raise changes.ChangedSince(path)
         cuts.migrate(data)  # what comes back from before a film held its cut
+        cuts.keep(data, L.data)
+        cuts.forget(data, found)
+        cut.undone(L.data, data, found, since, lambda d, sc: sibling("cut_reel").shots_of(L, sc)[0])
         if data.get("names") != L.data.get("names"):  # a name goes back: everything is told in it again
             if name := idents.twice(L.data, data["names"]):
                 raise refusal(f"There is another {name} in this world now, so this name cannot go back. Give that one another name first.")

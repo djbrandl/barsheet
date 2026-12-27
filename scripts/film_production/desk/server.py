@@ -5783,7 +5783,7 @@ class App:
         cap = takes.cap_record(self.read_log(base), jb["id"])
         lines.append("the take log could not be read" if money_.read_log(base).bad else
                      f"cap {float(cap['usd']):.2f} USD" if cap else "no cap recorded")
-        lines.append("takes " + ", ".join(f"{q(t.get('n'))} {q(t.get('verdict'))}"
+        lines.append("takes " + ", ".join(f"{q(t.get('n'))} {q(cut.verdict(L.data, sc, jb, t))}"
                                           + (f" {float(t['usd']):.2f} USD" if positive_number(t.get("usd")) else "")
                                           for t in jb["takes"]) if jb["takes"] else "no takes")
         return f"Job {jb['id']}", lines
@@ -5801,7 +5801,7 @@ class App:
                  f"prompt {q(fp.version_words(cur))}" if cur else "no prompt",
                  f"file {self.path_of(name, base, t.get('path'))}",
                  f"price {float(t['usd']):.2f} USD" if positive_number(t.get("usd")) else "unpriced",
-                 f"dated {q(t.get('date'))}, verdict {q(t.get('verdict'))}"]
+                 f"dated {q(t.get('date'))}, verdict {q(cut.verdict(L.data, sc, jb, t))}"]
         try:
             log_e = next((e for e in takes.merged(self.read_log(base))
                           if e.get("job") == jid and e.get("take") == int(n)), None)

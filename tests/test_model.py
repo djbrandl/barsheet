@@ -189,7 +189,7 @@ def test_a_picture_begun_for_one_shot_does_not_stand_for_the_cast_list(tmp_path)
 
 def test_a_scene_is_past_its_pictures_when_everyone_in_it_has_one():
     sc = {"id": "s01", "track": "direct", "artifacts": {}, "jobs": [], "shots": [{"id": "s01_01", "cast": ["Ada"], "location": "Hall"}]}
-    bible = {"cast": {"Ada": {"sheet": "a.png"}}, "locations": {"Hall": {}}}
-    assert not fp.pictured(sc, bible) and not fp.pictured({**sc, "shots": [{"id": "s01_01"}]}, bible)
+    data = {"bible": (bible := {"cast": {"Ada": {"sheet": "a.png"}}, "locations": {"Hall": {}}})}
+    assert not fp.pictured(data, sc) and not fp.pictured(data, {**sc, "shots": [{"id": "s01_01"}]})
     bible["locations"]["Hall"]["plate"] = "h.png"
-    assert fp.pictured(sc, bible) and fp.rung_met(sc, "refs", bible)
+    assert fp.pictured(data, sc) and fp.rung_met(data, sc, "refs")

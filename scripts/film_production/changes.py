@@ -36,9 +36,16 @@ def id_key(*lists) -> str | None:
                  and all(len({str(x[k]) for x in xs}) == len(xs) for xs in lists)), None)
 
 
+def _in_cut(path) -> bool:
+    """Whether what is at the path is a cut (core/cuts.py): of a film, or of a scene in none."""
+    return len(path) == 4 and path[0] == "films" and path[2] == "cuts" or len(path) == 3 and path[0] == "scenes" and path[2] == "cut"
+
+
 def _skipped(path: tuple, key: str) -> bool:
     if path in NAMED:
         return False
+    if key in ("gone", "away") and _in_cut(path):  # what a cut keeps of what is not there: it follows from what goes and comes
+        return True
     return (key in NOT_RECORDED or key.endswith("_seq")
             or (key == "status" and path[:1] == ("scenes",) and len(path) in (2, 4)))  # a scene's, a shot's: derived
 
@@ -109,6 +116,12 @@ def _plain(x) -> bool:
 LINKS = ("cast", "scenes", "locations")  # what a library entry is of: lists of names
 
 
+def _names(path: list) -> bool:
+    """A list of names of which an undo takes back only its own: a library entry's links, the takes a piece was given, the scenes the director arranged."""
+    k = path[-1]
+    return path[0] == "library" and k in LINKS or k == "takes" and path[-3:-2] in (["pieces"], ["left_out"]) or k == "arranged" and _in_cut(path[:-1])
+
+
 def put_back(data, changes: list[dict]) -> None:
     """Undo a save's changes in data, in place. Raises ChangedSince when something it added, removed or decided was
     changed again since; a plain field goes back whatever it holds now."""
@@ -138,7 +151,7 @@ def _put_back(data, c: dict) -> None:
         return
     if not diff(now, before, tuple(path)):
         return
-    if path[0] == "library" and k in LINKS and diff(now, after, tuple(path)):  # only what this change took or gave: newer links stay
+    if _names(path) and diff(now, after, tuple(path)):  # only what this change took or gave: newer links stay
         old, gave, xs = ([] if x is MISSING or x is None else x for x in (before, after, now))
         xs = [*(x for x in old if x not in gave or x in xs), *(x for x in xs if x not in old and x not in gave)]
         if xs or before is not MISSING:
@@ -147,8 +160,7 @@ def _put_back(data, c: dict) -> None:
             box.pop(k, None)
         return
     standing = k in STANDING or (k == "sha1" and path[-3:-2] == ["versions"]) or (  # a version's words, edited in place
-        k == "take" and path[-3:-2] in (["pieces"], ["left_out"])) or (  # what a piece plays, and which cut is in use
-        k == "cut" and path[0] == "films" and len(path) == 3)
+        k == "cut" and path[0] == "films" and len(path) == 3)  # which cut is in use
     if diff(now, after, tuple(path)) and (standing or not all(_plain(x) for x in (now, before, after))):
         raise ChangedSince(path)
     if isinstance(box, dict):
@@ -157,8 +169,11 @@ def _put_back(data, c: dict) -> None:
         else:
             box[k] = before
     elif k == ORDER:
-        key, place = id_key(box), {x: i for i, x in enumerate(before)}
-        box.sort(key=lambda e: place.get(str(e[key]), len(place)))
+        key, place, i = id_key(box), {x: i for i, x in enumerate(before)}, -1
+        rank = {}
+        for e in box:  # a piece of a cut that came in since stays behind the one it follows
+            i = rank[str(e[key])] = place.get(str(e[key]), i if path[-2] == "pieces" else len(place))
+        box.sort(key=lambda e: rank[str(e[key])])
     elif now is MISSING:
         box.insert(min(c.get("at", len(box)), len(box)), before)
     elif before is MISSING:
@@ -178,7 +193,7 @@ def removed(a, b, path: tuple = ()) -> list[tuple]:
         for k, x in a.items():
             if path in NAMED[:2] and k not in b:
                 out.append((k, x))
-            elif not _skipped(path, k) and not (path[2:3] == ("cuts",) and k in ("pieces", "left_out")):  # a shot out of the cut is not gone
+            elif not _skipped(path, k) and not (_in_cut(path) and k in ("pieces", "left_out")):  # a shot out of the cut is not gone
                 out += removed(x, b.get(k), (*path, k))
         return out
     if not isinstance(a, list) or not a or not all(isinstance(x, dict) for x in a):

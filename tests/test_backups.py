@@ -86,6 +86,8 @@ def test_every_removing_command_first_keeps_the_ledger_and_names_the_files(capsy
         (("location", "remove"), ("location", world, "remove", "Hall"), ["refs/hall.png"]),
         (None, ("scene", world, "add", "s02", "--name", "Two"), None),
         (("scene", "remove"), ("scene", world, "remove", "s02"), []),
+        (None, ("cut", world, "new", "--name", "Short"), None),
+        (("cut", "remove"), ("cut", world, "remove", "cut2"), []),
         (None, ("film", world, "add", "--title", "Second"), None),
         (("film", "remove"), ("film", world, "remove", "f02"), []),
         (("art", "remove"), ("art", world, "project", "story", "remove", "v2"), ["story/story_v002.md"]),
