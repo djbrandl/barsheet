@@ -392,3 +392,34 @@ def test_an_odd_value_in_the_library_stops_no_undo(capsys, world, field, odd):
 @pytest.mark.parametrize("odd", (5, [5], {"a": 1}, True))
 def test_an_odd_sheet_is_no_picture(world, odd):
     assert fp.picture_there(fp.Ledger(str(world)).load(), odd) is False
+
+
+@pytest.mark.parametrize("to", ["Yard", ""])
+def test_a_plan_from_before_looks_names_the_place_that_was_set_since(capsys, proj, to):  # noqa: F811
+    from test_casting import PLAN
+    from test_guises import old_shape
+    from test_film_production import init
+    w = proj
+    init(capsys, w)
+    ok(capsys, "cast", w, "add", "Tailor", "--about", "a tailor")
+    ok(capsys, "cast", w, "add", "Client", "--about", "a client")
+    ok(capsys, "location", w, "add", "the shop", "--about", "a small shop")
+    ok(capsys, "location", w, "add", "Yard", "--about", "a yard")
+    ok(capsys, "scene", w, "add", "s09", "--name", "Fitting")
+    ok(capsys, "plan", w, "s09", "add", touch(w / "plan_in.md", PLAN))
+    given = last(w)["n"]
+    old_shape(w)
+    data = ledger(w)
+    save = next(e for e in data["log"] if e.get("n") == given)
+    save["changes"] = [c for c in save["changes"] if c["path"][-1] != "location"]
+    scene = next(s for s in data["scenes"] if s["id"] == "s09")
+    for sh in [*scene["shots"], *(c["after"] for c in save["changes"] if c["path"][2] == "shots" and c["path"][3] != "(order)")]:
+        sh["location"] = "the shop"
+    (w / fp.LEDGER).write_text(json.dumps(data), encoding="utf-8")
+    ok(capsys, "scene", w, "set", "s09", "--location", to)
+    placed = last(w)["n"]
+    said = refused(capsys, w, given)
+    assert f"by change {placed} " in said and "Undo that one first" in said
+    undo(capsys, w, placed)
+    undo(capsys, w, given)
+    assert next(s for s in ledger(w)["scenes"] if s["id"] == "s09")["shots"] == []

@@ -8480,7 +8480,13 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         if any(c["path"] == e.path and "before" not in c for c in found) and len(e.path) == 2:
             e.by = lambda c: any(by(c) for by in its)
         # one that was undone since, and that Undo, are not in the way: undoing either would bring it back, and lead here again
-        later = next((s for s in history(L.data) if s["n"] and s["n"] > n and not s["reverted_by"] and (s["reverts"] or 0) <= n and any(map(e.by, s["changes"]))), None)
+        standing = lambda by: next((s for s in history(L.data) if s["n"] and s["n"] > n and not s["reverted_by"] and (s["reverts"] or 0) <= n  # noqa: E731
+                                    and any(map(by, s["changes"]))), None)
+        later = standing(e.by)
+        if not later and n <= data.get("guises_from", 0) and e.path[0] == "scenes" and e.path[2:3] == ["shots"]:  # the place was on the shot then
+            places = lambda x: [sh.get("location") or None for sh in (x if isinstance(x, list) else [x]) if isinstance(sh, dict)]  # noqa: E731
+            if places(changes.at(data, e.path)) != places(next((c.get("after") for c in found if c["path"] == e.path), None)):
+                later = standing(lambda c: c["path"] == [*e.path[:2], "location"])
         raise refusal("What this changed was changed again since" + (
             f", by change {later['n']} ({plain_event(later['events'][0])}). {on_record(L, later) or 'Undo that one first.'}"
             if later else f", and no Undo leads back to it. {cuts.instead(e.path)}"))
