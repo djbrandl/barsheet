@@ -4144,7 +4144,7 @@ class App:
                     row = cut.cuts.change_row(data, c)
                     rows += [{"field": row["field"], **{k: self.scrub(cap_value(row[k]), name) for k in ("before", "after")}}] if row else []
                     continue
-                if path[6:7] in (["piece"], ["held"]):
+                if path[6:7] in (["piece"], ["held"], ["step"]):
                     continue  # which shot it lies under goes with where it starts
                 sid, _, aid = path[5].partition("/")
                 path, depth = ["scenes", sid, "audio", aid, *path[6:]], 4 if depth == 6 else 0
