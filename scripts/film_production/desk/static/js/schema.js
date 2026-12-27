@@ -91,8 +91,8 @@ export const KINDS = {
   "of": "world"
  },
  "look": {
-  "word": "Look",
-  "plural": "Looks",
+  "word": "Recipe",
+  "plural": "Recipes",
   "icon": "look",
   "of": "world"
  },

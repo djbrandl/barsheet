@@ -444,7 +444,7 @@ export function openKreaPrompt(ctx, e) {
       return {
         el: h("div", {},
           h("p", { class: "small muted" }, e.write.kept ? "The fields as they were saved." : e.prompt ? "The prompt was written as one text. It is split here; nothing is changed until you save." : "Filled from what is written about the picture, its cast and its places. Nothing is saved yet."),
-          triggers.length ? h("p", { class: "small muted" }, `The look puts its own words in front when the picture is made: ${triggers.join(", ")}.`) : null,
+          triggers.length ? h("p", { class: "small muted" }, `The recipe puts its own words in front when the picture is made: ${triggers.join(", ")}.`) : null,
           guide, form.el),
       };
     },
@@ -489,7 +489,7 @@ export function openWantedAdd(ctx, preset = {}) {
 
 /** A wanted picture with the look of picture `e` and the subject written here (ref.samelook). */
 export function openSameLook(ctx, e, done) {
-  return formDialog(ctx, `The look of ${titleOf(`library:${e.id}`)}, a different subject`, {
+  return formDialog(ctx, `The recipe of ${titleOf(`library:${e.id}`)}, a different subject`, {
     review: false, // a new entry, which nothing uses yet
     build: (data, again, close, added) => {
       const fields = libFields(data, { made: false }).filter((f) => f.key !== "route");

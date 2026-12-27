@@ -175,7 +175,7 @@ QUOTE = {"quote": "q1", "entry": "r001", "expires_s": 600, "problems": [], "one_
     ({}, "stays", ["prepare", "start"], "The picture is being made"),                                # nothing to warn of: one press
     ({"one_press": False}, "stays", ["prepare"], "Time the last run like this took 9 s"),            # else the quote and its own press
     ({"one_press": False, "problems": ["A render replaces what the ComfyUI canvas holds"]}, "stays", ["prepare"], "Problems A render replaces what the ComfyUI canvas holds"),
-    ({"one_press": False, "changed": True}, "stays", ["prepare"], "Its words or look changed since the page was read"),
+    ({"one_press": False, "changed": True}, "stays", ["prepare"], "Its words or recipe changed since the page was read"),
     ({}, "closed", ["prepare"], None),                                                               # closed while it prepared: nothing starts
     ({}, "refused", ["prepare", "start"], "Check again"),
 ])
@@ -400,8 +400,8 @@ def test_another_like_this_is_one_press(page, made, prepared, went):
     assert (got["prepared"], got["during"]) == (prepared, went)
     assert got["calls"] == (["r002 m9", "start"] if prepared else []) and got["went"] == ["#/library:r002"]  # closed: it goes to the new one
     assert "job" not in got["block"]
-    assert ("Same look, different subject" in got["block"]) is made["by_run"]
-    assert ("Made by hand, so it has no look." in got["block"]) is bool(made.get("by_hand"))
+    assert ("Same recipe, different subject" in got["block"]) is made["by_run"]
+    assert ("Made by hand, so it has no recipe." in got["block"]) is bool(made.get("by_hand"))
 
 
 def test_same_look_asks_for_the_subject_first_and_goes_to_the_new_picture(pdesk, page):  # noqa: F811

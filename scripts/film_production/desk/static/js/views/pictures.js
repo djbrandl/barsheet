@@ -11,6 +11,7 @@ import { runOp } from "../form.js";
 import { cents, lookWords, checkRows } from "../runs.js";
 import { draftButton, askDraft } from "../routines.js";
 import { openLookForm, lookMenu, usedFor } from "../looks.js";
+import { KINDS } from "../schema.js";
 import { stateSays } from "../kinds.js";
 import { removeItem } from "../things.js";
 import { start } from "../making.js";
@@ -35,7 +36,7 @@ function promptView(text) {
 const ownLook = (e) => !!e.made && e.made.by_run && !e.made.edit;
 
 /** The entry of a library picture's More that keeps its look for others, or null when it has none on record. */
-export const lookToSave = (ctx, e, { href, model, out }) => (ownLook(e) ? ["Save its look", () => saveLook(ctx, { of: e.id }, { href, model, out })] : null);
+export const lookToSave = (ctx, e, { href, model, out }) => (ownLook(e) ? ["Save its recipe", () => saveLook(ctx, { of: e.id }, { href, model, out })] : null);
 
 /** What made a library picture, and the two presses that work from it. `ctx` is the page's form ctx. */
 export function madeBlock(ctx, e, { href, model }) {
@@ -63,7 +64,7 @@ export function madeBlock(ctx, e, { href, model }) {
     ["prompt", promptView(m.prompt)],
     m.negative ? ["negative", promptView(m.negative)] : null,
     ...(m.by_hand || m.sent ? [] : [
-      ["look", m.look ? lookWords(m.look) : none()],
+      ["recipe", m.look ? lookWords(m.look) : none()],
       ["settings", m.settings ? settingsView(m.settings) : none()],
       ["seed", m.seed === null || m.seed === undefined ? none() : h("span", { class: "mono" }, String(m.seed))]]),
     ["made with", m.route ? routeWords(model, m.route) : none()],
@@ -83,10 +84,10 @@ export function madeBlock(ctx, e, { href, model }) {
     h("div", { class: "fm-sub" }, "What made it"),
     h("dl", { class: "kv small" }, rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
     h("div", { class: "row wrap" },
-      button(act("copy", "Another like this"), { small: true, title: m.plan ? "Asks for one more with the same words, on your plan" : m.sent ? "Shows what is sent and what it costs first" : m.by_run ? "Makes one more with the same words and look and a new seed"
-        : `Adds a wanted picture with the same description${m.prompt ? " and prompt" : "; its prompt was not recorded"}. It has no look on record, so the look is the one chosen now${here ? "" : ". Nothing is made yet"}`, onClick: () => another() }),
-      own ? button(act("new", "Same look, different subject"), { small: true, title: "Adds a wanted picture with this look and your subject", onClick: () => openSameLook(ctx, e, (item) => ctx.navigate(href("assets", item))) }) : null,
-      m.by_run || m.sent ? null : h("span", { class: "small faint" }, m.by_hand ? "Made by hand, so it has no look." : "Its look was not recorded.")),
+      button(act("copy", "Another like this"), { small: true, title: m.plan ? "Asks for one more with the same words, on your plan" : m.sent ? "Shows what is sent and what it costs first" : m.by_run ? "Makes one more with the same words and recipe and a new seed"
+        : `Adds a wanted picture with the same description${m.prompt ? " and prompt" : "; its prompt was not recorded"}. It has no recipe on record, so the recipe is the one chosen now${here ? "" : ". Nothing is made yet"}`, onClick: () => another() }),
+      own ? button(act("new", "Same recipe, different subject"), { small: true, title: "Adds a wanted picture with this recipe and your subject", onClick: () => openSameLook(ctx, e, (item) => ctx.navigate(href("assets", item))) }) : null,
+      m.by_run || m.sent ? null : h("span", { class: "small faint" }, m.by_hand ? "Made by hand, so it has no recipe." : "Its recipe was not recorded.")),
     out);
 }
 
@@ -134,10 +135,10 @@ export function makeBlock(ctx, e, { href, looks, model }) {
   const out = h("div", { class: "fm-out" });
   if (look) {
     add(host, h("dl", { class: "kv small" },
-      h("dt", {}, "look"), h("dd", {}, look.source === "like" ? [lookWords(look), " (", h("a", { href: href("assets", `library:${look.of}`) }, "open it"), ")"] : [lookWords(look), h("span", { class: "faint" }, look.source === "guide" ? ", no look is chosen" : "")]),
+      h("dt", {}, "recipe"), h("dd", {}, look.source === "like" ? [lookWords(look), " (", h("a", { href: href("assets", `library:${look.of}`) }, "open it"), ")"] : [lookWords(look), h("span", { class: "faint" }, look.source === "guide" ? ", no recipe is chosen" : "")]),
       h("dt", {}, "settings"), h("dd", {}, settingsView(look.settings)),
       look.negative ? [h("dt", {}, "negative"), h("dd", {}, promptView(look.negative))] : null));
-    if (arr(looks).length && look.source !== "edit") add(host, field("Look for this picture", lookMenu(ctx, { looks, now: e.look, blank: e.like_look ? `as ${e.like} was made` : "the film's or the world's", label: `Look for ${e.id}`, body: { ref: e.id }, out, model })));
+    if (arr(looks).length && look.source !== "edit") add(host, field("Recipe for this picture", lookMenu(ctx, { looks, now: e.look, blank: e.like_look ? `as ${e.like} was made` : "the film's or the world's", label: `Recipe for ${e.id}`, body: { ref: e.id }, out, model })));
   }
   return add(host, out);
 }
@@ -160,7 +161,7 @@ function lookCard(ctx, k, { href, model }) {
       h("span", { class: "card-title" }, titleOf(key)),
       stateSays(key),
       h("span", { class: "spacer" }),
-      button(act("write"), { small: true, title: `Edit the look ${titleOf(key)}`, onClick: () => openLookForm(ctx, k.id) }),
+      button(act("write"), { small: true, title: `Edit the recipe ${titleOf(key)}`, onClick: () => openLookForm(ctx, k.id) }),
       moreMenu(titleOf(key), [[act("copy"), () => saveLook(ctx, { of: k.id }, { href, model, out })], activityItem(ctx, key, titleOf(key)),
         removeItem(ctx, "look", key, { op: "look.remove", id: k.id }, null, " Pictures made with it keep their own copy of its settings.")])),
     h("dl", { class: "kv small" },
@@ -177,15 +178,15 @@ export function looksSection(ctx, looks, use, { href, model }) {
   const out = h("div", { class: "fm-out" });
   const menu = (label, now, blank, body) => field(label, lookMenu(ctx, { looks, now, blank, label, body, out, model }));
   return h("div", { class: "section", dataset: { item: "section:looks" } },
-    h("div", { class: "section-head" }, h("h2", { class: "section-title" }, face(sign("look", "Looks"))), h("span", { class: "count" }, looks.length),
-      h("div", { class: "row right" }, button(act("new", "New look"), { small: true, title: "Starts from the Krea guide's settings", onClick: () => saveLook(ctx, { title: "New look" }, { href, model, out }) }),
-        button(act("use", "Open a recipe as a look"), { small: true, onClick: () => openRecipes(ctx, model, href) }))),
-    h("p", { class: "small muted as-lede" }, "A look is a saved recipe for pictures made on this PC: the Krea build, the LoRAs with their strengths, the sampler settings, the size. It has no prompt and no seed; those belong to each picture. A film may have its own in place of the world's, and a wanted picture its own in place of both."),
+    h("div", { class: "section-head" }, h("h2", { class: "section-title" }, face(sign("look", KINDS.look.plural))), h("span", { class: "count" }, looks.length),
+      h("div", { class: "row right" }, button(act("new", "New recipe"), { small: true, title: "Starts from the Krea guide's settings", onClick: () => saveLook(ctx, { title: "New recipe" }, { href, model, out }) }),
+        button(act("use", "Open one from ComfyUI"), { small: true, onClick: () => openRecipes(ctx, model, href) }))),
+    h("p", { class: "small muted as-lede" }, "A recipe is a saved set of settings for pictures made on this PC: the Krea build, the LoRAs with their strengths, the sampler settings, the size. It has no prompt and no seed; those belong to each picture. A film may have its own in place of the world's, and a wanted picture its own in place of both."),
     looks.length || use.world ? h("div", { class: "as-lookuse" },
       menu("The world's pictures", use.world, "the Krea guide's settings", {}),
       arr(use.films).map((f) => menu(`Pictures of ${f.title || f.id}`, f.look, "the world's", { film: f.id }))) : null,
     out,
-    looks.length ? h("div", { class: "as-list" }, looks.map((k) => lookCard(ctx, k, { href, model }))) : emptyState("No looks yet. Open one of the recipes kept in ComfyUI, or start a new one from the guide's settings."));
+    looks.length ? h("div", { class: "as-list" }, looks.map((k) => lookCard(ctx, k, { href, model }))) : emptyState("No recipes yet. Open one kept in ComfyUI, or start a new one from the guide's settings."));
 }
 
 /** Find a recipe kept in ComfyUI's folder by name and save it as a look. The recipe itself is only read. */
@@ -205,7 +206,7 @@ function openRecipes(ctx, model, href) {
     busy = false;
     const id = res && (/^look (LK\d+) added/.exec(arr(res.lines)[0]) || [])[1];
     add(clear(out), id ? h("div", { class: "fm-result", attrs: { role: "status" } },
-      h("div", {}, `${r.name} is saved as a look. `, h("a", { href: href("assets", `look:${id}`), on: { click: () => m.close() } }, "Open it")),
+      h("div", {}, `${r.name} is saved in this world. `, h("a", { href: href("assets", `look:${id}`), on: { click: () => m.close() } }, "Open it")),
       arr(res.lines).slice(1).map((x) => h("div", { class: "small muted" }, x.trim()))) : said);
     if (res) ctx.refreshAll().catch(() => {});
   };
@@ -221,16 +222,16 @@ function openRecipes(ctx, model, href) {
     }
     if (mine !== asked) return; // typed on meanwhile: a later search answers
     clear(list);
-    if (!got.there) return void add(list, h("p", { class: "small warn" }, "ComfyUI's folder holds no recipes (they would be in user/default/workflows/recipes). Start a new look from the guide's settings instead."));
+    if (!got.there) return void add(list, h("p", { class: "small warn" }, "ComfyUI's folder holds no recipes (they would be in user/default/workflows/recipes). Start a new recipe from the guide's settings instead."));
     if (!got.recipes.length) return void add(list, h("p", { class: "small faint" }, "No Krea recipe has these words in its name."));
     add(list, got.recipes.map((r) => h("div", { class: "as-recipe" },
       h("div", {}, h("div", {}, r.name), h("div", { class: `small ${r.settings ? "muted" : "warn"}` }, r.settings ? settingsView(r.settings) : r.why)),
-      r.settings && button(act("use", "Open as a look"), { small: true, onClick: () => open(r) }))),
+      r.settings && button(act("use", "Save in this world"), { small: true, onClick: () => open(r) }))),
       got.more ? h("p", { class: "small muted" }, `The first ${got.recipes.length} are shown. More words narrow it down.`) : null);
   };
   words.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(find, 250); });
   const m = modal({
-    title: "Open a recipe as a look", wide: true,
+    title: "Open one from ComfyUI", wide: true,
     body: [h("p", { class: "small muted" }, "The Krea recipes kept in ComfyUI. Opening one copies its build, LoRAs and settings into this world; the recipe is not changed."), words, out, list],
     onClose: () => { clearTimeout(timer); asked += 1; if (ctx.dialogClosed) ctx.dialogClosed(); },
   });

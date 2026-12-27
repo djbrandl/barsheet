@@ -6831,8 +6831,8 @@ def want_after(L: Ledger, a, src: dict) -> dict:
         pictures.same_style(sys.modules[__name__], L.data, src, entry)
     else:
         if not made or made.get("edit"):
-            raise refusal(f"Library {src['id']} was made from another picture, so it has no look of its own." if made else
-                          f"The look of library {src['id']} was not recorded, so it cannot be used for another subject.")
+            raise refusal(f"Library {src['id']} was made from another picture, so it has no recipe of its own." if made else
+                          f"The recipe of library {src['id']} was not recorded, so it cannot be used for another subject.")
         if not free_text(a.about or "", "the description", ABOUT_MAX):
             raise refusal("Say what the new picture shows.", "--about T")
     ref_fields(L, a, entry)
@@ -7211,7 +7211,7 @@ LOOK_ID = "LK"
 def find_look(data, lid: str) -> dict:
     hit = next((k for k in data.get("looks") or [] if k["id"] == lid), None)
     if hit is None:
-        raise UserError(f"no look {lid} (have: {', '.join(k['id'] for k in data.get('looks') or []) or 'none'})")
+        raise UserError(f"no recipe {lid} (have: {', '.join(k['id'] for k in data.get('looks') or []) or 'none'})")
     return hit
 
 
@@ -7401,7 +7401,7 @@ def lora_rows(text: str, held: list[dict]) -> list[dict]:
     if not isinstance(given, list) or not all(isinstance(x, dict) and isinstance(x.get("path"), str) for x in given):
         raise refusal("The LoRAs are a list, each with its file, strength, on or off, and trigger words.")
     if len(given) > looks.LORAS_MAX:
-        raise refusal(f"A look holds at most {looks.LORAS_MAX} LoRAs.")
+        raise refusal(f"A recipe holds at most {looks.LORAS_MAX} LoRAs.")
     before = {x["path"]: x for x in held}
     here = {x["path"] for x in looks.find_loras(comfy_home(), limit=sys.maxsize)["loras"]} if any(
         x["path"] not in before for x in given) else set()
@@ -7454,7 +7454,7 @@ def cmd_look(a):
     if a.op == "list" and a.target:
         find = {"builds": looks.builds, "recipes": looks.find_recipes, "loras": looks.find_loras}.get(a.target)
         if find is None:
-            raise refusal("The list is of the world's looks, or of what is on this PC: builds, loras, recipes.")
+            raise refusal("The list is of the world's recipes, or of what is on this PC: builds, loras, recipes (ComfyUI's).")
         got = find(comfy_home(), a.words or "")
         print(json.dumps(got, indent=2, ensure_ascii=False) if a.json else
               "\n".join(x.get("path") or x["name"] for x in got[a.target]) or "none found")
@@ -7468,21 +7468,21 @@ def cmd_look(a):
         for k in held:
             print(look_cell(k) + (f"; used by {', '.join(look_uses(data, k['id']))}" if look_uses(data, k["id"]) else ""))
         if not held:
-            print("no looks")
+            print("no recipes")
         return 0
     if a.json:
         raise refusal("The JSON form is for the list only.")
     if a.op != "use" and (a.film is not None or a.picture is not None):
-        raise refusal("A film or a picture goes with choosing a look.", f"fp look {L.cli} use LK001 [--film F | --for rNNN]")
+        raise refusal("A film or a picture goes with choosing a recipe.", f"fp look {L.cli} use LK001 [--film F | --for rNNN]")
     if a.op != "add" and (a.recipe or a.of):
-        raise refusal("A recipe or a picture to start from goes with a new look.", f"fp look {L.cli} add ...")
+        raise refusal("A recipe or a picture to start from goes with a new recipe.", f"fp look {L.cli} add ...")
     if a.op in ("use", "remove") and any(getattr(a, x) is not None for x in ("title", *LOOK_SETTINGS)):
-        raise refusal("A look's settings are changed on the look itself.", f"fp look {L.cli} set LK001 ...")
+        raise refusal("A recipe's settings are changed on the recipe itself.", f"fp look {L.cli} set LK001 ...")
     if a.op == "add":
         if a.target:
             raise UserError(f"unexpected argument '{a.target}': add numbers the look itself")
         if a.recipe and a.of:
-            raise refusal("A look starts from one thing: a recipe or a picture, not both.")
+            raise refusal("A recipe starts from one thing: one of ComfyUI's or a picture, not both.")
         title, source, notes = "", looks.GUIDE_TITLE, []
         recipe = looks.look_of(looks.GUIDE)
         if a.recipe:
@@ -7500,9 +7500,9 @@ def cmd_look(a):
             src = find_ref(data, a.of)
             made = looks.made_with(src)
             if not made:
-                raise refusal(f"The look of library {src['id']} was not recorded, so no look can be saved from it.")
+                raise refusal(f"The recipe of library {src['id']} was not recorded, so no recipe can be saved from it.")
             if made.get("edit"):
-                raise refusal(f"Library {src['id']} was made from another picture, so it has no look of its own to save.")
+                raise refusal(f"Library {src['id']} was made from another picture, so it has no recipe of its own to save.")
             try:
                 recipe, notes = looks.from_recipe(made["recipe"])
             except ValueError as e:
@@ -7510,7 +7510,7 @@ def cmd_look(a):
             title, source = f"as {src['id']}", f"picture {src['id']}"
         title = free_text(a.title or title, "the title", 120)
         if not title:
-            raise refusal("A new look needs a name.", "--title T")
+            raise refusal("A new recipe needs a name.", "--title T")
         lid, n = next_id(held, LOOK_ID, data, "looks_seq")
         k = {"id": lid, "title": title, "recipe": recipe, "source": source, "by": actor(), "date": now()}
         look_changes(a, k)
@@ -7523,10 +7523,10 @@ def cmd_look(a):
             print(f"  {x}")
         return 0
     if not a.target:
-        raise refusal("Name the look.", f"fp look {L.cli} {a.op} LK001")
+        raise refusal("Name the recipe.", f"fp look {L.cli} {a.op} LK001")
     if a.op == "use":
         if a.film and a.picture:
-            raise refusal("Choose the look for a film or for a picture, not both.")
+            raise refusal("Choose the recipe for a film or for a picture, not both.")
         k = None if a.target == "none" else find_look(data, a.target)
         holder, who = data, "the world"
         if a.film:
@@ -7536,9 +7536,9 @@ def cmd_look(a):
             holder = find_ref(data, a.picture)
             who = f"library {holder['id']}"
             if not holder.get("wanted") or holder.get("kind") != "image":
-                raise refusal(f"Library {holder['id']} is not a picture still to be made, so no look can be chosen for it.")
+                raise refusal(f"Library {holder['id']} is not a picture still to be made, so no recipe can be chosen for it.")
         if (k and k["id"]) == holder.get("look"):
-            raise refusal("Nothing to change: that look is the one chosen now.")
+            raise refusal("Nothing to change: that recipe is the one chosen now.")
         if k:
             holder["look"] = k["id"]
         else:
@@ -7554,9 +7554,9 @@ def cmd_look(a):
             k["title"] = free_text(a.title, "the title", 120)
             changed.append("title")
             if not k["title"]:
-                raise refusal("The look's name is empty.")
+                raise refusal("The recipe's name is empty.")
         if not changed:
-            raise refusal(f"Nothing to change: give look {k['id']} at least one new value.")
+            raise refusal(f"Nothing to change: give recipe {k['id']} at least one new value.")
         check_look(k)
         L.save(f"look {k['id']} set: {', '.join(changed)}")
         print(f"look {k['id']} set: {', '.join(changed)}")

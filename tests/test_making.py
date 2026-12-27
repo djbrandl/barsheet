@@ -689,8 +689,8 @@ def test_another_of_an_edit_starts_from_the_same_picture_and_has_no_look_to_give
     lib = {x["id"]: x for x in server.App(sheet.projects).assets("alpha")["library"]}
     assert lib["r002"]["made"]["mark"] == lib["r003"]["mark"]  # what the press on the first one shows is what is made
     assert sheet.run("r003", "--n", "2", "--go")[0] == 0 and entry(sheet.p, "r003")["candidates"][0]["made_with"]["edit"]
-    assert "no look of its own" in no(capsys, sheet.p, "ref", "same-look", "r002", "--about", "a mill")
-    assert "no look" in no(capsys, sheet.p, "look", "add", "--of", "r002")
+    assert "no recipe of its own" in no(capsys, sheet.p, "ref", "same-look", "r002", "--about", "a mill")
+    assert "no recipe" in no(capsys, sheet.p, "look", "add", "--of", "r002")
 
 
 def test_a_new_look_of_a_library_picture_of_a_real_design_keeps_its_source(sheet):

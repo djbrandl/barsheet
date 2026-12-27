@@ -23,7 +23,7 @@ KINDS = {  # key: (word, plural, icon, the kind it belongs to)
     "guise": ("Look", "Looks", "look", "cast"),
     "library": ("Picture", "Pictures", "picture", "world"),
     "style": ("Style", "Styles", "style", "world"),
-    "look": ("Look", "Looks", "look", "world"),
+    "look": ("Recipe", "Recipes", "look", "world"),
     "lock": ("Fixed words", "Fixed words", "lock", "world"),
     "voice": ("Voice", "Voices", "voice", "cast"),
     "recording": ("Recording", "Recordings", "wave", "world"),
