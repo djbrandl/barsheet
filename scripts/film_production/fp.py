@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import assistants, base, clock, cut, files as files_, idents, kinds, model, names as names_, paid, rehearsals, requests_store, settings, sources, spoken, standing, stills  # noqa: E402
+from film_production.core import assistants, base, clock, cut, files as files_, guises, idents, kinds, model, names as names_, paid, rehearsals, requests_store, settings, sources, spoken, standing, stills  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 
@@ -326,7 +326,7 @@ class Ledger:
             raise LedgerError(f"ledger corrupt: {posix(self.path)}: {e}")
         check_shape(data, self.path)
         pass_over_rejected(data)
-        self.migrated = migrate(data)  # read-only commands never write; the first save writes v3 and logs this
+        self.migrated = [*migrate(data), *guises.migrate(data)]  # read-only commands never write; the first save writes v3 and logs this
         derive_status(data)  # in memory: an older ledger's stored status followed an older ladder
         self.data = data
         self.outside = self.copies = self.makers = None
@@ -490,6 +490,7 @@ class Ledger:
         check_shape(data, self.path)
         pass_over_rejected(data)
         migrate(data)
+        guises.migrate(data)
         return data
 
 
@@ -1207,20 +1208,20 @@ def has_words(job: dict) -> bool:
     return job.get("target") == OWN or in_use(slot("job", job, "prompt"))
 
 
-def pictured(sc: dict, bible: dict) -> bool:
+def pictured(sc: dict, data: dict) -> bool:
     """Whether the scene is past its pictures with no set of them registered: everyone and every place its shots show has
     one in the world, or each of its runs has a take already."""
     jobs = ladder_jobs(sc)
-    shown = [((bible.get(book) or {}).get(n) or {}).get(key) for sh in sc["shots"] for book, key, names in (
-        ("cast", "sheet", sh.get("cast") or []), ("locations", "plate", [sh["location"]] if sh.get("location") else [])) for n in names]
+    shown = [guises.file(data, (data["bible"].get(book) or {}).get(n)) for sh in sc["shots"] for book, names in (
+        ("cast", sh.get("cast") or []), ("locations", [sh["location"]] if sh.get("location") else [])) for n in names]
     return bool(shown) and all(shown) or bool(jobs) and all(jb["takes"] for jb in jobs)
 
 
-def rung_met(sc: dict, rung: str, bible: dict) -> bool:
-    """Whether a rung of the scene is done; bible: the world's, whose cast and places hold the pictures the shots need."""
+def rung_met(sc: dict, rung: str, data: dict) -> bool:
+    """Whether a rung of the scene is done; data: the world's, whose cast and places hold the pictures the shots need."""
     jobs = ladder_jobs(sc)
     if rung in KINDS["scene"]:
-        return in_use(slot("scene", sc, rung)) or rung == "refs" and pictured(sc, bible)
+        return in_use(slot("scene", sc, rung)) or rung == "refs" and pictured(sc, data)
     if rung == "prompt":
         return bool(jobs) and not shots_without_job(sc) and all(has_words(jb) for jb in jobs)
     if rung == "draft":
@@ -1237,7 +1238,7 @@ def derive_status(data) -> None:
                 sh["status"] = next((k for k in ("paint", "board") if in_use(slot("shot", sh, k))), "new")
             run = []  # the unbroken run of met rungs from beats, never the furthest rung touched
             for rung in ladder(sc):
-                if not rung_met(sc, rung, data["bible"]):
+                if not rung_met(sc, rung, data):
                     break
                 run.append(rung)
             sc["status"] = run[-1] if run else "setup"
@@ -1942,18 +1943,20 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                 speakers = {ln.get("who") for ln in by_shot.get(sh["id"], [])}
                 for n in shown:
                     e = cast_book.get(n)
-                    note = ("not in the cast" if e is None else "no sheet" if not e.get("sheet") else
-                            e["sheet"] if picture_there(L, e.get("sheet")) else f"sheet file missing: {e['sheet']}")
-                    needs.append(_need(f"cast:{n}", "cast", f"{n}'s picture", e and picture_there(L, e.get("sheet")),
+                    pic = guises.file(data, e)
+                    note = ("not in the cast" if e is None else "no sheet" if not pic else
+                            pic if picture_there(L, pic) else f"sheet file missing: {pic}")
+                    needs.append(_need(f"cast:{n}", "cast", f"{n}'s picture", e and picture_there(L, pic),
                                        state_of(e), "cast sheet", note))
                     needs.append(lock_need(f"cast:{n}:behaviour", "cast", f"{n}'s fixed words for behaviour", "behaviour", n))
                     if n in speakers:
                         needs.append(lock_need(f"cast:{n}:voice", "cast", f"{n}'s fixed words for the voice", "voice", n, "voice lock"))
                 if loc:
                     e = places.get(loc)
-                    note = ("not a place of this world" if e is None else "no plate" if not e.get("plate") else
-                            e["plate"] if picture_there(L, e.get("plate")) else f"plate file missing: {e['plate']}")
-                    needs.append(_need(f"place:{loc}", "place", f"{loc}'s picture", e and picture_there(L, e.get("plate")),
+                    pic = guises.file(data, e)
+                    note = ("not a place of this world" if e is None else "no plate" if not pic else
+                            pic if picture_there(L, pic) else f"plate file missing: {pic}")
+                    needs.append(_need(f"place:{loc}", "place", f"{loc}'s picture", e and picture_there(L, pic),
                                        state_of(e), "plate", note))
                     needs.append(lock_need(f"place:{loc}:light", "place", f"{loc}'s fixed words for the light", "light", loc))
                 needs.append(lock_need("look:lens", "look", "the fixed words for the lens", "lens", None))
@@ -2429,21 +2432,21 @@ def cmd_bible(a):
     print(f"bible {a.key}: {value}")
 
 
-def _list_entries(entries: dict, empty: str) -> None:
+def _list_entries(data: dict, what: str, entries: dict, empty: str) -> None:
     if not entries:
         print(empty)
     for name, e in entries.items():
-        print(f"{name} [{state_of(e)}]: " + entry_fields(e))
+        print(f"{name} [{state_of(e)}]: " + entry_fields(data, what, e))
 
 
-def entry_fields(e: dict) -> str:
-    """A cast or place entry's fields as words; its state is shown on its own and its state log never."""
-    return ", ".join(f"{k} {', '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in e.items()
-                     if v not in (None, "") and k not in ("state", "state_log", "made_by", "sheet_sha1", "plate_sha1", "drawn_from"))
+def entry_fields(data: dict, what: str, e: dict) -> str:
+    """A cast or place entry's fields as words, its picture by the file it has; its state is shown on its own and its state log never."""
+    return ", ".join(f"{k} {', '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in guises.plain(data, what, e).items()
+                     if v not in (None, "") and k not in ("state", "state_log", "made_by", "guises_seq"))
 
 
 # what being locked holds: these fields of the entry and its removal (None: every field)
-LOCK_HOLDS = {"cast": ("sheet", "voice"), "location": ("plate",), "library": ("path", "sha1", "bytes", "wanted"),
+LOCK_HOLDS = {"cast": ("sheet", "guises", "voice"), "location": ("plate", "guises"), "library": ("path", "sha1", "bytes", "wanted"),
               "lock": None}
 
 
@@ -2580,27 +2583,15 @@ def check_plate(L: Ledger, name: str, entry: dict, was: dict | None, how: str | 
     """A place is its plate picture, or words until it has one; without the plate it stays draft. was: the place as it
     is now. One that is past draft already keeps its state when its plate's file goes missing: the file is asked for
     when the state or the plate is given, so a ledger with a lost file can still be changed and reverted."""
-    plate, state = entry.get("plate"), state_of(entry)
+    rid, plate, state = guises.pid(entry), guises.file(L.data, entry), state_of(entry)
     if state != "draft":
         if not plate:
             raise refusal(f"The place {name} cannot be {state} without its plate picture.", how)
-        given = was is not None and (state_of(was) == "draft" or was.get("plate") != plate)
+        given = was is not None and (state_of(was) == "draft" or guises.pid(was) != rid)
         if given and not picture_there(L, plate):
             raise refusal(f"The place {name} cannot be {state}: its plate file {plate} is not there.", how)
     elif not plate and not entry.get("about"):
         raise refusal(f"The place {name} needs words that describe it, or its plate picture.", how)
-
-
-def mark_picture(L: Ledger, entry: dict, key: str) -> None:
-    """Keep the contents of the sheet or plate the entry names, as a library entry's are kept: a review on arrival sends
-    only what is still what was named."""
-    p = abs_path(L, entry[key]) if entry.get(key) else None
-    try:
-        entry[f"{key}_sha1"] = facts(p)[0] if p is not None and p.exists() else None
-    except OSError:
-        entry[f"{key}_sha1"] = None
-    if entry[f"{key}_sha1"] is None:
-        del entry[f"{key}_sha1"]
 
 
 def _fill_picture(L: Ledger, a, entries: dict, what: str, key: str) -> int:
@@ -2612,18 +2603,19 @@ def _fill_picture(L: Ledger, a, entries: dict, what: str, key: str) -> int:
     if entry is None:
         raise refusal(f"There is no {'cast member' if what == 'cast' else 'place'} {a.name} in this world.")
     check_unlocked(what, a.name, entry, [key])
-    if picture_there(L, entry.get(key)):
-        raise refusal(f"The {key} of {a.name} is there already: {entry[key]}.", f"fp {what} {L.cli} set {a.name} --{key} P")
+    if picture_there(L, there := guises.file(L.data, entry)):
+        raise refusal(f"The {key} of {a.name} is there already: {there}.", f"fp {what} {L.cli} set {a.name} --{key} P")
     f = need_file(L, a.value)
     if ref_kind(f) != "image":
         raise refusal(f"The {key} of {a.name} is a picture; {f.name} is {ref_kind(f)}.")
-    was, before = {k: v for k, v in entry.items() if k != key}, entry.get(key)  # one that is named here is not there
-    entry[key] = store_path(L, f)
-    mark_picture(L, entry, key)
+    was, before = copy.deepcopy(entry), guises.pid(entry)
+    guises.put(was, None)  # one that is named here is not there
+    rid, more = picture_id(L, what, a.name, entry, store_path(L, f))
+    guises.put(entry, rid)
     check_real_kept(L.data, what, a.name, was, entry)
-    more = with_entry(L, what, a.name) + casting.arrived(sys.modules[__name__], L, what, a.name, before)
-    L.save(f"{what} {a.name} {key} filled: {entry[key]}{more}")
-    print(f"{what} {a.name} [{state_of(entry)}]: " + entry_fields(entry) + more)
+    more += casting.arrived(sys.modules[__name__], L, what, a.name, before)
+    L.save(f"{what} {a.name} {key} filled: {guises.file(L.data, entry)}{more}")
+    print(f"{what} {a.name} [{state_of(entry)}]: " + entry_fields(L.data, what, entry) + more)
     return 0
 
 
@@ -2691,7 +2683,7 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
         return 0
     existed = a.name in entries
     entry = copy.deepcopy(entries.get(a.name, {}))
-    changed = False
+    changed, more = False, ""
     for key in (*path_keys, *text_keys, "about"):
         value = getattr(a, key)
         if value is None:
@@ -2699,6 +2691,9 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
         changed = True
         if key == "about":
             value = free_text(value, "the description", LOOK_MAX)
+        if key == path_keys[0]:
+            picked = value
+            continue
         if value == "":
             entry.pop(key, None)
         elif key == "about":
@@ -2709,8 +2704,9 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
             entry[key] = free_text(value, "the voice name", 120)
         else:
             entry[key] = path_or_ref(L, value) if key in path_keys else value
-        if key == path_keys[0]:
-            mark_picture(L, entry, key)
+    if getattr(a, path_keys[0]) is not None:  # after the words, which its library entry takes
+        rid, more = picture_id(L, what, a.name, entry, path_or_ref(L, picked)) if picked else (None, "")
+        guises.put(entry, rid)
     changed = bool(set_real(L, a, what, a.name, entry)) or changed
     if a.op == "set" and not changed:
         raise refusal(f"Nothing to change: give {what} {a.name} at least one new value.",
@@ -2720,26 +2716,26 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
     check_hand(L, a, entries.get(a.name), f"{what} {a.name}", [k for k in (*text_keys, "about") if getattr(a, k) is not None])
     if what == "location":
         check_plate(L, a.name, entry, entries.get(a.name), f"fp location {L.cli} {a.op} {a.name} --about T | --plate P")
-    before = (entries.get(a.name) or {}).get(path_keys[0])
+    before = guises.pid(entries.get(a.name))
     entries[a.name] = entry
-    more = with_entry(L, what, a.name) + casting.arrived(sys.modules[__name__], L, what, a.name, before) \
-        if getattr(a, path_keys[0]) else ""
+    if getattr(a, path_keys[0]):
+        more += casting.arrived(sys.modules[__name__], L, what, a.name, before)
     L.save(f"{what} {a.name} " + ("updated" if existed else "added") + more)
-    print(f"{what} {a.name} [{state_of(entry)}]: " + (entry_fields(entry) or "(no fields)") + more)
+    print(f"{what} {a.name} [{state_of(entry)}]: " + (entry_fields(L.data, what, entry) or "(no fields)") + more)
     return 0
 
 
 def cmd_cast(a):
     L = Ledger(a.project).load()
     if a.op == "list":
-        return _list_entries(L.data["bible"].setdefault("cast", {}), "no cast")
+        return _list_entries(L.data, "cast", L.data["bible"].setdefault("cast", {}), "no cast")
     return _bible_entry(L, a, "cast", "cast", ("sheet", "voice"), ("height", "colour", "lora", "voice_id", "voice_name"))
 
 
 def cmd_location(a):
     L = Ledger(a.project).load()
     if a.op == "list":
-        return _list_entries(L.data["bible"].setdefault("locations", {}), "no locations")
+        return _list_entries(L.data, "location", L.data["bible"].setdefault("locations", {}), "no locations")
     return _bible_entry(L, a, "locations", "location", ("plate",), ())
 
 
@@ -6572,7 +6568,7 @@ def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
             for x in pictures.faces(L.data, name) if kind == "cast" else ():
                 put(f"{name}'s face", x.get("path"), at)
             if pictures.fills(entry) != ("cast" if kind == "cast" else "location", name):  # a new sheet is made from the words, not from the old one
-                put(f"{name}'s {what}", one.get(what), at)
+                put(f"{name}'s {what}", guises.file(L.data, one), at)
             for rid in real_designs.refs(one):
                 put(f"source picture {rid}", (lib.get(rid) or {}).get("path"), at)
     for rid in real_designs.refs(entry):
@@ -6732,26 +6728,31 @@ def library_add(L: Ledger, f: Path) -> dict:
     return entry
 
 
-def owned_entry(L: Ledger, what: str, name: str) -> tuple[dict | None, bool]:
-    """(the library entry of a cast member's sheet or a place's plate, whether it was made here): jobs send library entries
-    only, so a picture without one gets it. One file is one entry. (None, False): there is no picture file."""
-    book, key, role, field = OWNED[what]
-    entry = L.data["bible"][book][name]
-    if not picture_there(L, entry.get(key)) or abs_path(L, entry[key]).suffix.lower() not in REF_KINDS["image"]:
-        return None, False
-    f = abs_path(L, entry[key])
-    hit = next((x for x in L.data.setdefault("library", []) if x.get("path") == store_path(L, f)), None)
-    if hit:
-        return hit, False
-    made = library_add(L, f)
-    made.update({"tags": [role], field: [name], "about": str(entry.get("about") or "")[:ABOUT_MAX]})
-    return made, True
+def owned_entry(L: Ledger, what: str, name: str) -> dict | None:
+    """The library entry of a cast member's sheet or a place's plate; None when there is no picture file."""
+    entry = guises.picture(L.data, L.data["bible"][OWNED[what][0]][name])
+    there = entry and picture_there(L, entry.get("path")) and abs_path(L, entry["path"]).suffix.lower() in REF_KINDS["image"]
+    return entry if there else None
 
 
-def with_entry(L: Ledger, what: str, name: str) -> str:
-    """owned_entry for the save that sets the picture: what the save adds to its words."""
-    entry, made = owned_entry(L, what, name)
-    return f"; library {entry['id']} added" if made else ""
+def picture_id(L: Ledger, what: str, name: str, entry: dict, stored: str) -> tuple[str, str]:
+    """(the library id of a file that becomes somebody's picture, what the save says of it): one file is one library entry, and one
+    that has none gets it, also a file that is not there yet. stored: the file as the ledger names it, or a library id."""
+    lib = L.data.setdefault("library", [])
+    by_id = next((x for x in lib if x["id"] == stored), None)
+    if by_id and (by_id.get("wanted") or by_id.get("kind") != "image"):
+        raise refusal(f"Library {stored} is not a picture that is there.", f"fp ref {L.cli} list")
+    if hit := by_id or next((x for x in lib if x.get("path") == stored and not x.get("wanted")), None):
+        return hit["id"], ""
+    f = abs_path(L, stored)
+    if f.is_file() and f.suffix.lower() in REF_KINDS["image"]:
+        made = library_add(L, f)
+    else:
+        made = guises.entry_of(L.data, stored)
+        if f.exists():
+            made["sha1"], made["bytes"], _ = facts(f)
+    made.update({"tags": [OWNED[what][2]], OWNED[what][3]: [name], "about": str(entry.get("about") or "")[:ABOUT_MAX]})
+    return made["id"], f"; library {made['id']} added"
 
 
 # cast and places: (the book, its picture's field, the role a job sends it as and its tag, the library's field for its name)
@@ -7877,10 +7878,9 @@ def cmd_film(a):
     elif a.review_arrivals == "on":
         if reviews_arrivals(L, film) is None:  # on already: what waits since then still counts
             film[arrivals.FIELD] = {"on_since": now(), "go": arrivals.give(L.dir)}
-            for book, key in (("cast", "sheet"), ("locations", "plate")):  # they go with a take: as they are now
-                for e in (data["bible"].get(book) or {}).values():
-                    if e.get(key) and f"{key}_sha1" not in e:
-                        mark_picture(L, e, key)
+            for e in [guises.picture(data, one, g["id"]) for _, _, one, g in guises.every(data)]:  # they go with a take: as they are now
+                if e and not e.get("sha1") and picture_there(L, e.get("path")):
+                    e["sha1"], e["bytes"], _ = facts(abs_path(L, e["path"]))
         else:
             was_go = None
         changed.append("review on arrival on: what the director adds from now on is uploaded to Google for Gemini's facts")
@@ -8208,7 +8208,10 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
             if name not in now_:
                 rule((what, name), "", check_unnamed, data, what, name)
     for name, entry in (data["bible"].get("locations") or {}).items():
-        rule(("plate", name), "", check_plate, L, name, entry, (L.data["bible"].get("locations") or {}).get(name))
+        rule(("plate", name), "", check_plate, then, name, entry, (L.data["bible"].get("locations") or {}).get(name))
+    for kind, name, _, g in guises.every(data):
+        if g.get("picture"):
+            rule(("picture", kind, name, g["id"], g["picture"]), f"the picture of {name}", find_ref, data, g["picture"])
     jobs = {jb["id"]: jb for sc in L.data["scenes"] for jb in sc["jobs"]}
     for sc in data["scenes"]:
         sid = sc["id"]
@@ -8308,6 +8311,8 @@ def _typed_files(key, x):
     if isinstance(x, dict):
         for k, y in x.items():
             yield from _typed_files(k, y)
+        if x.get("tags") is not None and not x.get("sha1"):  # a library entry whose file's contents are not noted
+            yield from _typed_files("video", x.get("path"))
     elif key in FILE_FIELDS and isinstance(x, str) and x and not re.match(r"[A-Za-z]{2,}:", x):  # not memory:...
         yield x
 
@@ -8337,7 +8342,7 @@ def revert_notices(L: Ledger, save: dict) -> list[str]:
         p, was, now_ = c["path"], c.get("before"), c.get("after")
         if p[0] in ("bible", "scenes"):
             out += [f"The file {f} is not there any more. Its name goes back, the picture or sound does not."
-                    for f in _typed_files(p[-1], was) if not abs_path(L, f).exists()]
+                    for f in (*_typed_files(p[-1], was), *(guises.files_in(L.data, was, p[-1]) if p[0] == "bible" else ())) if not abs_path(L, f).exists()]
         if p[2:3] == ["audio"] and len(p) == 4 and "before" not in c and (now_ or {}).get("made_from"):
             out.append(f"Sound {p[3]} was made by a voice run. The run, its cost and the file stay on record; only the "
                        f"sound leaves the scene.")
@@ -8387,7 +8392,9 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         if c["path"][0] in ("removed_films", "removed"):
             data.setdefault(c["path"][0], [])
     try:
+        guises.unfold(data, found)
         changes.put_back(data, found)
+        guises.migrate(data)
         if data.get("names") != L.data.get("names"):  # a name goes back: everything is told in it again
             if name := idents.twice(L.data, data["names"]):
                 raise refusal(f"There is another {name} in this world now, so this name cannot go back. Give that one another name first.")
@@ -8496,7 +8503,7 @@ def outside_files(L: Ledger) -> list[str]:
 def _registered(L: Ledger) -> list[str]:
     """Every text, picture, sound and video the ledger names, as it names them."""
     data = {k: v for k, v in L.data.items() if k != "log"}
-    return list(dict.fromkeys([*(x["path"] for x in _files_of(data)), *_typed_files("", data)]))
+    return list(dict.fromkeys([*(x["path"] for x in _files_of(data)), *_typed_files("", data), *(p for x in library_of(data) for p in _typed_files("", x))]))
 
 
 def named_files(L: Ledger) -> dict[str, Path]:

@@ -21,7 +21,8 @@ from pathlib import Path
 
 if (_scripts := str(Path(__file__).resolve().parents[1])) not in sys.path:
     sys.path.insert(0, _scripts)
-from film_production.core import cut, files  # noqa: E402
+from film_production import changes as fp_changes  # noqa: E402
+from film_production.core import cut, files, guises  # noqa: E402
 
 FIELD = "review_arrivals"  # on the film: {"on_since", "go"}
 GOES = ".film_desk_turns/arrivals"  # in the projects folder: <go>.json per switch that is on, {"world", "folder"}
@@ -186,10 +187,16 @@ def _directors(e: dict) -> bool:
 def vouched(data, film: dict, world: Path, place: list, values: dict) -> bool:
     """Whether the picture held at a place of the ledger ({field: value}: its path and its contents) is the director's: a
     save of theirs put exactly it there, or it was there when the switch went on."""
+    return _put(data, film, world, {tuple(place): values})
+
+
+def _put(data, film: dict, world: Path, held: dict) -> bool:
+    """vouched() for what stands at several places at once: {place: {field: value}}."""
     n0 = since(data, film, world)
+    values = {(*place, f): v for place, its in held.items() for f, v in its.items()}
     if n0 is None or not all(values.values()):
         return False
-    at, crossed, depth = dict(values), False, len(place)  # at: what the place held after the save that is looked at
+    at, crossed = dict(values), False  # at: what the places held after the save that is looked at
     for e, changes in reversed(list(_saves(data))):
         if e["n"] <= n0 and not crossed:
             crossed = True
@@ -197,15 +204,32 @@ def vouched(data, film: dict, world: Path, place: list, values: dict) -> bool:
                 return True
         was = dict(at)
         for c in changes:
-            if c["path"] == place:
-                old = c.get("before") if isinstance(c.get("before"), dict) else {}
-                was = {f: old.get(f) for f in at}
-            elif c["path"][:depth] == place and len(c["path"]) == depth + 1 and c["path"][depth] in at:
-                was[c["path"][depth]] = c.get("before")
+            path = tuple(c["path"])
+            for spot in was:
+                if spot[:len(path)] == path:
+                    old = fp_changes.at(c.get("before"), spot[len(path):])
+                    was[spot] = None if old is fp_changes.MISSING else old
         if was != at and at == values and _directors(e):
             return True
         at = was
     return False
+
+
+def look_vouched(data, film: dict, world: Path, kind: str, name: str, gid: str, entry: dict) -> bool:
+    """Whether the picture in use of a look is the director's: they made this library entry its picture with the file it has, or gave it
+    this file, or both were so when the switch went on. Until 2026-12-27 the picture stood as a path on the character or the place:
+    what was saved then is judged by that."""
+    book, word, _ = guises.KINDS[kind]
+    place, file = ("bible", book, name, "guises", gid), {k: entry.get(k) for k in ("path", "sha1")}
+    n0, held = since(data, film, world), {("library", entry["id"]): file, place: {"picture": entry["id"]}}
+    since_ = [c for e, changes in _saves(data) if n0 is not None and e["n"] > n0 for c in changes]
+    at = lambda c, spot, side: fp_changes.at(c.get(side), spot[len(c["path"]):]) if spot[:len(c["path"])] == tuple(c["path"]) else fp_changes.MISSING  # noqa: E731
+    if gid != guises.FIRST or any(at(c, (*place, "picture"), side) is not fp_changes.MISSING for c in since_ for side in ("before", "after")):
+        return _put(data, film, world, held)
+    old = {("bible", book, name): {word: file["path"], f"{word}_sha1": file["sha1"]}}
+    if any(at(c, ("bible", book, name, word), side) is not fp_changes.MISSING for c in since_ for side in ("before", "after")):
+        return _put(data, film, world, old)
+    return _put(data, film, world, held)
 
 
 def _linked(data, film: dict, world: Path, holder: list, field: str, names) -> bool:

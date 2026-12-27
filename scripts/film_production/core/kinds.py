@@ -19,6 +19,7 @@ KINDS = {  # key: (word, plural, icon, the kind it belongs to)
     "audio": ("Sound", "Sounds", "speaker", "scene"),
     "cast": ("Character", "Characters", "cast", "world"),
     "location": ("Place", "Places", "place", "world"),
+    "guise": ("Look", "Looks", "look", "cast"),
     "library": ("Picture", "Pictures", "picture", "world"),
     "style": ("Style", "Styles", "style", "world"),
     "look": ("Look", "Looks", "look", "world"),
@@ -157,7 +158,7 @@ RUNG_STEP = {  # what is made on the way (a rung, or a part of a film), and the 
     "previs": "assets", "blockout": "assets", "refs": "assets", "paint": "assets", "prompt": "shoot", "draft": "shoot", "final": "shoot", "take": "shoot", "finish": "cut"}
 KIND_STEP = {  # the step whose page shows a kind of thing
     "story": "idea", "song": "idea", "script": "script", "line": "script", "scene": "storyboard", "beat": "storyboard", "shot": "storyboard",
-    "cast": "assets", "location": "assets", "voice": "assets", "recording": "assets", "library": "assets", "ref": "assets", "look": "assets", "style": "assets", "lock": "assets",
+    "cast": "assets", "location": "assets", "guise": "assets", "voice": "assets", "recording": "assets", "library": "assets", "ref": "assets", "look": "assets", "style": "assets", "lock": "assets",
     "job": "shoot", "take": "shoot", "timeline": "cut", "audio": "cut"}
 
 # ----------------------------------------------------------------------------- fields
@@ -368,6 +369,11 @@ FIELDS = {  # {kind: {field: (label, the one line under it or None)}}
         "written": ("Date", None),
         "why": ("Reason", None),
         "words": ("Words", None),
+    },
+    "guise": {
+        "name": ("Name", None),
+        "about": ("What differs", "From how they are described"),
+        "picture": ("Picture", None),
     },
     "look": {
         "title": ("Name", None),

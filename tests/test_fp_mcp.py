@@ -253,7 +253,8 @@ def test_a_project_relative_path_means_the_project(world):
     touch(alpha / "scenes" / "s01" / "beats_v001.md", BEATS)
     text, err = call(cfg, "beats_check", ["scenes/s01/beats_v001.md", "--beats-only"])
     assert not err and ("PASS" in text or "FAIL" in text)
-    text, err = call(platform, "fp", ["ref", "alpha", "add", "alpha/refs/hall.png"])     # the platform: from projects/
+    touch(alpha / "refs" / "hall two.png", "two")
+    text, err = call(platform, "fp", ["ref", "alpha", "add", "alpha/refs/hall two.png"])     # the platform: from projects/
     assert not err, text
 
 
@@ -417,6 +418,7 @@ def test_a_turn_does_not_change_a_finals_grade(world, monkeypatch):
 
 def test_a_turn_runs_the_reshapes_commands(world):
     cfg, platform, alpha, *_ = world
+    a, b = (f"r{len(fp.library_of(fp.Ledger(str(alpha)).load().data)) + i:03d}" for i in (1, 2))  # after the pictures in use
     for args in (["film", "alpha", "add", "--title", "The Second Film"],
                  ["film", "alpha", "list", "--json"],
                  ["lock", "alpha", "add", "--kind", "voice", "--owner", "Bronson", "--text", "low gravel, slow"],
@@ -425,18 +427,18 @@ def test_a_turn_runs_the_reshapes_commands(world):
                  ["location", "alpha", "state", "Hall", "tested", "--evidence", "j_a/1"],
                  ["ref", "alpha", "want", "--kind", "image", "--about", "the hall at dusk", "--route", "nano-banana-3",
                   "--prompt", "a long hall at dusk"],
-                 ["ref", "alpha", "fill", "r001", "refs/stray.png", "--surface", "Google's app", "--uses", "2"],
-                 ["ref", "alpha", "state", "r001", "tested", "--evidence", "j_a/1"],
+                 ["ref", "alpha", "fill", a, "refs/stray.png", "--surface", "Google's app", "--uses", "2"],
+                 ["ref", "alpha", "state", a, "tested", "--evidence", "j_a/1"],
                  ["ref", "alpha", "want", "--kind", "image", "--about", "the hall", "--route", "krea2"],
-                 ["ref", "alpha", "set", "r002", "--fields", json.dumps({"camera": "Eye level, wide shot: a hall.", "light": "a lamp"})],
-                 ["ref", "alpha", "check", "r002"],
+                 ["ref", "alpha", "set", b, "--fields", json.dumps({"camera": "Eye level, wide shot: a hall.", "light": "a lamp"})],
+                 ["ref", "alpha", "check", b],
                  ["ready", "alpha"]):
         text, err = call(cfg, "fp", args)
         assert not err, (args, text)
     led = read_world(alpha)
     assert [f["title"] for f in led["films"]][-1] == "The Second Film"
     assert fp.state_of(led["bible"]["cast"]["Zed"]) == "tested" and fp.state_of(led["locks"][0]) == "tested"
-    r1, r2 = fp.library_of(led)
+    *_, r1, r2 = fp.library_of(led)
     assert r2["prompt"] == "Eye level, wide shot: a hall. a lamp."
     assert (r1["path"], r1.get("route"), fp.state_of(r1)) == ("refs/stray.png", "nano-banana-3", "tested")
     said = refused(cfg, "fp", ["take", "alpha", "j_a", "2", "reject", "--symptom", "identity"])  # a verdict
@@ -670,4 +672,4 @@ def test_a_draft_adds_a_place_in_words(world):
     cfg, _, alpha, *_ = world
     text, err = call(cfg, "fp", ["location", "alpha", "add", "Yard", "--about", "a walled yard, wet stone"])
     assert not err, text
-    assert "plate" not in read_world(alpha)["bible"]["locations"]["Yard"]
+    assert "guises" not in read_world(alpha)["bible"]["locations"]["Yard"]

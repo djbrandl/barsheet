@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 from film_production import changes as fp_changes
-from film_production.core import cut, files as files_, idents, model, names as names_, sources
+from film_production.core import cut, files as files_, guises, idents, model, names as names_, sources
 
 LETTER = {"cast": "c", "location": "p"}
 KEPT = "before_names"  # in the world's backups: the ledger and the texts as they were before the conversion; never emptied
@@ -294,8 +294,7 @@ def _marks(fp, L) -> dict:
             for kind in ("board", "paint"):
                 if (cur := fp.current(sources.slot(sh, kind)) if sources.slot(sh, kind) else None) and cur.get("sources"):
                     out[sh["id"], kind] = cur["sources"], "shot", sources.of_shot(data, sh)
-    for book in sources.DRAWN:
-        out |= {(book, n): (x, "drawn_from", sources.of_words(data, x)) for n, x in (data["bible"].get(book) or {}).items() if x.get("drawn_from")}
+    out |= {(kind, n, g["id"]): (g, "drawn_from", sources.of_words(data, x, g)) for kind, n, x, g in guises.every(data) if g.get("drawn_from")}
     return out
 
 

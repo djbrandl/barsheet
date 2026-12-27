@@ -306,21 +306,6 @@ const designItem = (kind, x) => {
     : [act("write_ai", `Have ${ai()} propose six designs`), () => askDraft(live.ctx, "cast-designs", `cast:${x.name}`)];
 };
 
-/** A job sends library entries only: the entry this card's picture has, or the one press that makes it one. */
-function inLibrary(file, fields, what) {
-  const L = live;
-  const out = h("div", { class: "fm-out" });
-  const btn = button(act("add", "Add to library"), { small: true, title: `So a run can send ${what}`, onClick: async () => {
-    btn.disabled = true;
-    const res = await runOp(L.project, { op: "ref.add", file: file.path, ...fields }, { host: out, model: L.data.model });
-    btn.disabled = false;
-    if (!res) return;
-    toast(`${what} is in the library now, so a run can send it.`);
-    await refresh(true);
-  } });
-  return [btn, out];
-}
-
 // ----------------------------------------------------------------------------- look and locks
 function lockRow(k) {
   const L = live;
@@ -1040,10 +1025,8 @@ function personView(kind, x) {
   const out = h("div", { class: "fm-out" });
   live.out = out;
   const left = h("div", {}, h("h2", {}, KINDS.library.plural), out,
-    file && !entry ? h("p", { class: "small" }, file.exists ? "The picture in use is not in the library, so a run cannot send it yet. " : `Its file ${file.name} is not there any more. `,
-      file.exists ? inLibrary(file, { ...belongs(kind, x), ...(x.about ? { about: x.about } : {}) }, `${x.name}'s picture`) : null) : null,
+    file && !file.exists ? h("p", { class: "small" }, `Its file ${file.name} is not there any more. `) : null,
     h("div", { class: "pic-cards" },
-      file && file.exists && !entry ? h("figure", { class: "pic-card used" }, h("img", { src: file.url, alt: `${x.name}'s picture`, on: { click: () => openFile(file, live.project) } }), h("figcaption", {}, flag("done", "In use"), `${x.name}'s picture`)) : null,
       its.map((e) => pictureCard(kind, x, e, out)),
       h("button", { type: "button", class: "pic-add", on: { click: () => addPicture(kind, x, out) } }, face(act("add", "Add picture")), h("span", { class: "small muted" }, "Describe it, or drop a file here"))));
   takesDrop(left, (f) => ownPicture(kind, x, f, out));

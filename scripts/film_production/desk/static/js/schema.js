@@ -66,6 +66,12 @@ export const KINDS = {
   "icon": "place",
   "of": "world"
  },
+ "guise": {
+  "word": "Look",
+  "plural": "Looks",
+  "icon": "look",
+  "of": "cast"
+ },
  "library": {
   "word": "Picture",
   "plural": "Pictures",
@@ -544,6 +550,7 @@ export const KIND_STEP = {
  "shot": "storyboard",
  "cast": "assets",
  "location": "assets",
+ "guise": "assets",
  "voice": "assets",
  "recording": "assets",
  "library": "assets",
@@ -1463,6 +1470,18 @@ export const FIELDS = {
   },
   "words": {
    "label": "Words"
+  }
+ },
+ "guise": {
+  "name": {
+   "label": "Name"
+  },
+  "about": {
+   "label": "What differs",
+   "help": "From how they are described"
+  },
+  "picture": {
+   "label": "Picture"
   }
  },
  "look": {

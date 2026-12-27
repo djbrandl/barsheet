@@ -313,7 +313,7 @@ import redraft  # noqa: E402  (reads a loaded ledger)
 import run_queue  # noqa: E402  (keeps an order; starts nothing)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
 from film_production.core import wires  # noqa: E402  (what went wrong with a service, in a sentence)
-from film_production.core import assistants, cut, files as files_, guides, money as money_, names as names_, pace, paid, sends as sends_, standing, stills  # noqa: E402
+from film_production.core import assistants, cut, files as files_, guides, guises, money as money_, names as names_, pace, paid, sends as sends_, standing, stills  # noqa: E402
 
 log = logging.getLogger("film-desk")
 
@@ -2414,8 +2414,8 @@ class App:
         take = cut.shown_take(scenes)
         shots = [sh for sc in scenes for sh in sc["shots"]]
         bible = L.data["bible"]
-        shown = [((bible.get(book) or {}).get(n) or {}).get(key) for sh in shots for book, key, names in (
-            ("cast", "sheet", sh.get("cast") or []), ("locations", "plate", [sh.get("location")])) for n in names if n]
+        shown = [guises.file(L.data, (bible.get(book) or {}).get(n)) for sh in shots for book, names in (
+            ("cast", sh.get("cast") or []), ("locations", [sh.get("location")])) for n in names if n]
         boards = [(fp.current(fp.slot("shot", sh, "board")) or {}).get("path") for sh in shots]
         for path in (take and take.get("path"), *boards, *shown):
             obj = self.file_obj(name, base, path) if path else None
@@ -2437,7 +2437,7 @@ class App:
                 "versions": [self.version_view(name, base, x) for x in reversed(sl["versions"])]} if cur else None
 
     def rung_view(self, L: fp.Ledger, name: str, base: Path, sc: dict, rung: str) -> dict:
-        met = fp.rung_met(sc, rung, L.data["bible"])
+        met = fp.rung_met(sc, rung, L.data)
         base_row = {"rung": rung, "step": fp.step(rung), "met": met, "detail": None, "current": None}
         if rung in fp.KINDS["scene"]:
             sl = fp.slot("scene", sc, rung)
@@ -2608,14 +2608,14 @@ class App:
                 "assets": fp.asset_counts(data),
                 "notices": fp.same_failure_notices(data, film),
                 "waiting": waiting, "scenes": scenes,
-                "cast": [self.cast_view(name, base, k, e) for k, e in (bible.get("cast") or {}).items()],
-                "locations": [{"name": k, "plate": self.file_obj(name, base, (e or {}).get("plate"))}
+                "cast": [self.cast_view(name, base, data, k, e) for k, e in (bible.get("cast") or {}).items()],
+                "locations": [{"name": k, "plate": self.file_obj(name, base, guises.file(data, e))}
                               for k, e in (bible.get("locations") or {}).items()],
                 "log": [{"date": e.get("date"), "event": e.get("event")} for e in reversed(data["log"][-20:])]}
 
-    def cast_view(self, name: str, base: Path, who: str, entry: dict) -> dict:
+    def cast_view(self, name: str, base: Path, data: dict, who: str, entry: dict) -> dict:
         e = entry or {}
-        return {"name": who, "sheet": self.file_obj(name, base, e.get("sheet")),
+        return {"name": who, "sheet": self.file_obj(name, base, guises.file(data, e)),
                 "voice": self.file_obj(name, base, e.get("voice")), "height": e.get("height"),
                 "colour": e.get("colour"), "lora": e.get("lora")}
 
@@ -2712,16 +2712,16 @@ class App:
 
         cast = []
         for who, e in (bible.get("cast") or {}).items():
-            row = self.cast_view(name, base, who, e)
+            row = self.cast_view(name, base, data, who, e)
             row["test"] = self.test_state(merged, who, route)
             cast.append(row)
-            note((e or {}).get("sheet"))
+            note(guises.file(data, e))
             note((e or {}).get("voice"))
         locations = []
         for where, e in (bible.get("locations") or {}).items():
-            locations.append({"name": where, "plate": self.file_obj(name, base, (e or {}).get("plate")),
+            locations.append({"name": where, "plate": self.file_obj(name, base, guises.file(data, e)),
                               "test": self.test_state(merged, where, route)})
-            note((e or {}).get("plate"))
+            note(guises.file(data, e))
         scenes = []
         for sc in fp.scenes_in_order(data):
             for kind in ("refs", "stills"):
@@ -3030,9 +3030,9 @@ class App:
         names = list(dict.fromkeys([*(n for n in names if n in book), *v["cast"]]))
         blank = {k: "" for f in c.FIELDS for k in (f, f"{f}_why")}
         before = lambda n: {f: found["before"].get(f"{n}/{f}") for f in c.FIELDS}
-        sheet = lambda n: (book.get(n) or {}).get("sheet")
+        sheet = lambda n: guises.pid(book.get(n))
         pictures = lambda n: [{"id": e["id"], "about": e.get("about") or ""} for e in fp.library_of(L.data)
-                              if e.get("kind") == "image" and not e.get("wanted") and n in fp.links(e, "cast") and e.get("path") != sheet(n)]
+                              if e.get("kind") == "image" and not e.get("wanted") and n in fp.links(e, "cast") and e["id"] != sheet(n)]
         return {**{k: x for k, x in v.items() if k != "cast"}, "times": list(c.TIMES), "before": found["before"].get("time"),
                 "scene_props_before": found["before"].get("scene_props"),
                 "cast": [{"name": n, **blank, **v["cast"].get(n, {}), "before": before(n), "pictures": pictures(n)} for n in names],
@@ -4133,15 +4133,15 @@ class App:
             if "made_by" in c["path"] and len(found) > 1:
                 continue  # it goes with the property's own row
             if depth is None or (c["path"][-3:-2] == ["versions"] and c["path"][-1] in ("sha1", "bytes", "edited", "edited_by"))\
-                    or c["path"][-1] in ("sheet_sha1", "plate_sha1", "drawn_from") or "sources" in c["path"][-2:]:
+                    or c["path"][-1] in ("sheet_sha1", "plate_sha1", "drawn_from", "guises_seq") or "sources" in c["path"][-2:]:
                 continue  # of an edit in place the logged words say it: who and when
             if c["path"][0] == "sessions" and len(c["path"]) > 1:
                 row = session_row(c, titles)
                 rows += [{**row, **{k: self.scrub(row[k], name) for k in ("before", "after")}}] if row else []
                 continue
             # a field is hidden by its own name, an entry by what is in it
-            before, after = (hide_replies({c["path"][-1]: c.get(k)})[c["path"][-1]] for k in ("before", "after"))
-            path = c["path"]
+            before, after = (guises.told(data, c["path"], hide_replies({c["path"][-1]: c.get(k)})[c["path"][-1]])[1] for k in ("before", "after"))
+            path = guises.told(data, c["path"], None)[0]
             before, after = (said_marks(x, path[-2:-1] == ["versions"]) for x in (before, after))
             if path[-3:-2] == ["versions"] and path[-1] == "verdict":
                 before, after, path = fp.mark_of({"verdict": before}), fp.mark_of({"verdict": after}), [*path[:-1], "mark"]
@@ -4265,7 +4265,7 @@ class App:
         elif kind in ("cast", "location"):
             entry = (data["bible"].get("cast" if kind == "cast" else "locations") or {}).get(ident)
             if entry is not None:
-                flatten(entry, "", out)
+                flatten(guises.plain(data, kind, entry), "", out)
         elif kind == "library":
             entry = next((x for x in fp.library_of(data) if x.get("id") == ident), None)
             if entry is not None:
@@ -4439,10 +4439,10 @@ class App:
                                       "file": self.file_obj(name, base, x.get("path"))}
                                      for x in sc.get("audio") or [] if isinstance(x.get("id"), str)]})
         bible = data["bible"]
-        cast = [{"name": who, **(e or {}), **fp.real_designs.view(e), "sheet_file": self.file_obj(name, base, (e or {}).get("sheet")),
+        cast = [{"name": who, **(e or {}), **fp.real_designs.view(e), "sheet": guises.file(data, e), "sheet_file": self.file_obj(name, base, guises.file(data, e)),
                  "voice_file": self.file_obj(name, base, (e or {}).get("voice"))}
                 for who, e in (bible.get("cast") or {}).items()]
-        places = [{"name": where, **(e or {}), **fp.real_designs.view(e), "plate_file": self.file_obj(name, base, (e or {}).get("plate"))}
+        places = [{"name": where, **(e or {}), **fp.real_designs.view(e), "plate": guises.file(data, e), "plate_file": self.file_obj(name, base, guises.file(data, e))}
                   for where, e in (bible.get("locations") or {}).items()]
         library = [self.library_row(name, base, L, x, used) for x in fp.library_of(data)]
         labels = {**{k: t.get("label") for k, t in reg.TARGETS.items()}, fp.OWN: "My own video"}
@@ -4555,11 +4555,11 @@ class App:
         pictures = lambda kind, n: x.pictures() if (x := world.named(kind, n)) else {"pictures": [], "in_use": None, "wanted": None}
         makers = lambda kind, n: x.makers() if (x := world.named(kind, n)) else {}
         cast = [{"name": who, **called("cast", who), "made": makers(fp.model.Character, who), "about": (e or {}).get("about") or "", "height": (e or {}).get("height"),
-                 "colour": (e or {}).get("colour"), "sheet": self.file_obj(name, base, (e or {}).get("sheet")),
+                 "colour": (e or {}).get("colour"), "sheet": self.file_obj(name, base, guises.file(data, e)),
                  **fp.real_designs.view(e), **state(e), "locks": owned(who, ("behaviour", "voice", "other")), **pictures(fp.model.Character, who)}
                 for who, e in (bible.get("cast") or {}).items()]
         places = [{"name": where, **called("location", where), "made": makers(fp.model.Place, where), "about": (e or {}).get("about") or "",
-                   "plate": self.file_obj(name, base, (e or {}).get("plate")), **fp.real_designs.view(e), **state(e),
+                   "plate": self.file_obj(name, base, guises.file(data, e)), **fp.real_designs.view(e), **state(e),
                    "locks": owned(where, ("light", "other")), **pictures(fp.model.Place, where)}
                   for where, e in (bible.get("locations") or {}).items()]
         voices = [{"name": who, **dict(zip(("id", "was"), ids.get(("c", who), (None, [])))), "voice_id": (e or {}).get("voice_id"), "voice_name": (e or {}).get("voice_name"),
@@ -4742,8 +4742,8 @@ class App:
                                                                                 "t", "t_end", "report")}
                                                       | ({"without": f["without"]} if f.get("without") else {}))
         kind, _, ident = key.partition(":")
-        book, field = {"cast": ("cast", "sheet"), "location": ("locations", "plate")}.get(kind, (None, "path"))
-        entry = (((L.data.get("bible") or {}).get(book) or {}).get(ident) if book else
+        book = guises.KINDS[kind][0] if kind in guises.KINDS else None
+        entry = (guises.picture(L.data, ((L.data.get("bible") or {}).get(book) or {}).get(ident)) if book else
                  next((x for x in fp.library_of(L.data) if x.get("id") == ident), None) if kind == "library" else None) or {}
         for r in L.data.get("reports") or []:
             if r.get("item") != key:
@@ -4751,7 +4751,7 @@ class App:
             try:
                 read = r["of"] if isinstance(r.get("of"), str) else ""
                 of = fp.abs_path(L, read)
-                gone = kind in ("cast", "location", "library") and not (entry.get(field) and arrivals.covers(entry[field], read))
+                gone = kind in ("cast", "location", "library") and not (entry.get("path") and arrivals.covers(entry["path"], read))
                 with files_.for_show(base):
                     stale = gone or not read or not (of.is_file() or of.is_dir()) or fp.facts(of)[0] != r.get("of_sha1")
             except (OSError, ValueError, fp.UserError):
@@ -5846,7 +5846,7 @@ class App:
         cast = L.data["bible"].get("cast") or {}
         if ident not in cast:
             return None
-        row = self.cast_view(name, base, ident, cast[ident])
+        row = self.cast_view(name, base, L.data, ident, cast[ident])
         lines = [f"cast member {q(ident)}"]
         for k in ("sheet", "voice"):
             lines.append(f"{k} {q(row[k]['path'])}" + ("" if row[k]["exists"] else " (missing)") if row[k]
@@ -5869,7 +5869,7 @@ class App:
         places = L.data["bible"].get("locations") or {}
         if ident not in places:
             return None
-        plate = self.file_obj(name, base, (places[ident] or {}).get("plate"))
+        plate = self.file_obj(name, base, guises.file(L.data, places[ident]))
         lines = [f"location {q(ident)}",
                  f"plate {q(plate['path'])}" + ("" if plate["exists"] else " (missing)") if plate else "no plate",
                  self.about_line(places[ident]), *self.real_lines(L, name, base, "location", ident, places[ident]),

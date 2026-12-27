@@ -17,6 +17,7 @@ from test_arrivals import w  # noqa: F401  (w is a fixture)
 from test_film_desk import desk, touch  # noqa: F401  (desk is a fixture)
 from test_film_desk_runs import rw  # noqa: F401  (a fixture)
 from test_making import edit, entry, env, four, fp_run, ledger, png  # noqa: F401  (env and four are fixtures)
+from world_file import picture_of
 
 import fp
 
@@ -130,8 +131,7 @@ def test_the_copies_for_a_picture_made_by_hand_go_without_them_too(env):
 
 def test_a_kept_picture_is_the_sheet_with_its_contents_marked(four):
     assert fp_run(four.p, "picture", "keep", "r001", "c02") == 0
-    ada = ledger(four.p)["bible"]["cast"]["Ada"]
-    assert ada["sheet_sha1"] == fp.facts(four.p / ada["sheet"])[0] == entry(four.p)["sha1"]
+    assert entry(four.p)["sha1"] == fp.facts(four.p / picture_of(ledger(four.p), "Ada"))[0]
 
 
 def test_only_the_kept_picture_arrives_and_it_does_once(w):  # noqa: F811

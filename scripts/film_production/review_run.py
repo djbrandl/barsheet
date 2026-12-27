@@ -64,7 +64,7 @@ from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import arrivals, cut_reel, fp, gemini_tool, review_flags, targets  # noqa: E402
-from film_production.core import cut as cut_, files as files_, idents  # noqa: E402
+from film_production.core import cut as cut_, files as files_, guises, idents  # noqa: E402
 
 EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_SIGNIN, EXIT_QUOTA, EXIT_UNREGISTERED, EXIT_CREDITS, EXIT_TURNED = range(10)
 DEFAULT_MAX_MB = 20.0
@@ -502,13 +502,13 @@ def resolve(L, key: str) -> Item:
         files = [f] if f.is_file() else folder_media(f)
         return Item(key, "library", f"library entry {ident}", f, files, entry=entry)
     if kind in ("cast", "location"):
-        book, field = ("cast", "sheet") if kind == "cast" else ("locations", "plate")
+        book, field, _ = guises.KINDS[kind]
         entry = (L.data["bible"].get(book) or {}).get(ident)
         if entry is None:
             raise fp.UserError(f"no {kind} {ident}")
-        if not entry.get(field):
+        if not (stored := guises.file(L.data, entry)):
             raise fp.UserError(f"{kind} {ident} has no {field}")
-        root = need_media(fp.abs_path(L, entry[field]), f"the {field} of {ident}")
+        root = need_media(fp.abs_path(L, stored), f"the {field} of {ident}")
         return Item(key, kind, f"the {field} of {kind} {ident}", root, pictures_of(root), name=ident, entry=entry)
     if kind == "film":
         film = fp.find_film(L.data, ident)
@@ -618,16 +618,17 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
     film = next((f for f in L.data["films"] if f["id"] == item.ctx.get("arrival")), None)
     gone = fp.pictures.removed(fp, L)
 
-    def pictures(stored, sha1, place, fields) -> list[Path]:
-        """The pictures at a place of the ledger; none when they may not go with a review no press started."""
+    def pictures(e: dict, theirs) -> list[Path]:
+        """The pictures of a library entry; none when they may not go with a review no press started. theirs(): whether the director put
+        it where it stands."""
+        stored, sha1 = e.get("path"), e.get("sha1")
         p = fp.abs_path(L, stored) if stored else None
         if p is None or not p.exists() or (p.is_file() and media_kind(p) != "image"):
             return []
         pics = [x for x in map(Path.resolve, pictures_of(p)) if x not in gone]
         if item.ctx.get("arrival"):
             why = (OUTSIDE if not all(inside(L, x) for x in pics) else NOT_AS_KEPT if not sha1 or fp.facts(p)[0] != sha1
-                   else None if film and arrivals.vouched(L.data, film, L.dir, place, dict(zip(fields, (stored, sha1))))
-                   and (place[0] != "library" or arrivals.job_ref_vouched(L.data, film, L.dir, job["id"], place[1])) else NOT_YOURS)
+                   else None if film and theirs() else NOT_YOURS)
             if why:
                 kept.setdefault(stored, why)
                 return []
@@ -639,18 +640,21 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
     mine = [sh for _, sh, _ in in_file(L, item.ctx["sc"], job, item.ctx["take"]) if sh]
     names = list(dict.fromkeys(n for sh in mine for n in sh.get("cast") or []))
     places = list(dict.fromkeys(sh["location"] for sh in mine if sh.get("location")))
-    for book, field, who in (("cast", "sheet", names), ("locations", "plate", places)):
+    sent_by = lambda e: arrivals.vouched(L.data, film, L.dir, ["library", e["id"]], {k: e.get(k) for k in ("path", "sha1")}) \
+        and arrivals.job_ref_vouched(L.data, film, L.dir, job["id"], e["id"])  # noqa: E731
+    for kind, who in (("cast", names), ("location", places)):
+        book, field, _ = guises.KINDS[kind]
         for n in who:
             if item.ctx.get("arrival") and not (film and any(
-                    arrivals.shown_vouched(L.data, film, L.dir, sh["id"], "cast" if book == "cast" else "location", n) for sh in mine
+                    arrivals.shown_vouched(L.data, film, L.dir, sh["id"], kind, n) for sh in mine
                     if n in (sh.get("cast") or []) or n == sh.get("location"))):
                 none.append(f"the {field} of {n}: {NOT_YOURS}")
                 continue
-            entry = (L.data["bible"].get(book) or {}).get(n) or {}
-            stored = entry.get(field)
-            pics, what = pictures(stored, entry.get(f"{field}_sha1"), ["bible", book, n], (field, f"{field}_sha1")), f"the {field} of {n}"
+            entry = guises.picture(L.data, (L.data["bible"].get(book) or {}).get(n)) or {}
+            stored = entry.get("path")
+            pics, what = pictures(entry, lambda: arrivals.look_vouched(L.data, film, L.dir, kind, n, guises.FIRST, entry)), f"the {field} of {n}"
             if not pics:
-                pics = [p for e in sent if n in (e.get(book) or []) for p in pictures(e.get("path"), e.get("sha1"), ["library", e["id"]], ("path", "sha1"))]
+                pics = [p for e in sent if n in (e.get(book) or []) for p in pictures(e, lambda: sent_by(e))]
                 what = f"a picture of {n} the job sends"
             if not pics:
                 none.append(f"the {field} of {n}: {kept[stored]}" if stored in kept else

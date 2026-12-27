@@ -499,25 +499,22 @@ def test_words_typed_in_the_nine_fields_while_they_are_saved_are_saved_next(pdes
     assert got["second"] == {"op": "ref.set", "id": "r001", "fields": {"hair": "red hair"}}
 
 
-def test_a_sheet_the_library_lacks_says_a_run_cannot_send_it_until_it_is_added(pdesk, page):  # noqa: F811
+def test_a_sheet_written_by_hand_as_a_path_is_in_the_library_and_in_use_at_once(pdesk, page):  # noqa: F811
     d = pdesk
     touch(d.projects / "beta/refs/ana.png", b"\x89PNG\r\n\x1a\nana")
     ok(d, {"op": "cast.set", "name": "Ana", "sheet": "refs/ana.png"})
-    led = d.ledger("beta")  # a sheet set before a save gave it its entry has none
+    led = d.ledger("beta")  # as a ledger from before 2026-12-27 holds it
     led["library"] = []
+    led["bible"]["cast"]["Ana"].pop("guises")
+    led["bible"]["cast"]["Ana"]["sheet"] = "refs/ana.png"
     (d.projects / "beta" / fp.LEDGER).write_text(json.dumps(led), encoding="utf-8")
-    sheet = d.get("/api/projects/beta/assets")[1]["cast"][0]
-    before = answers(d)
-    ok(d, {"op": "ref.add", "file": sheet["sheet"]["path"], "tags": ["character"], "cast": [sheet["name"]]})
+    ana = d.get("/api/projects/beta/assets")[1]["cast"][0]
+    assert ana["sheet"]["path"] == "refs/ana.png" and ana["pictures"] == [ana["in_use"]]
     got = page(PAGE + """
       await page.mount(el, ctx('cast:Ana'));
-      const first = text(el);
-      DATA.assets = DATA.after.assets;
-      await page.update({ ...ctx('cast:Ana'), arrival: 2 });
-      out({ first, then: text(el) });
-    """, {**before, "after": answers(d)})
-    assert "a run cannot send it yet" in got["first"] and "Add to library" in got["first"]
-    assert "a run cannot send it" not in got["then"] and "No run sends it yet." in got["then"]
+      out(text(el));
+    """, answers(d))
+    assert "No run sends it yet." in got  # said of the one in use alone
 
 
 def test_a_character_has_its_pictures_side_by_side_with_the_same_presses_on_each(pdesk, page):  # noqa: F811

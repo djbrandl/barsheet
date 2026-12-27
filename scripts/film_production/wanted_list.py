@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from film_production.core import stills
+from film_production.core import guises, stills
 from film_production.pictures import FACE
 
 OWN, NEEDS, FILM = "own", "needs", "film"  # it keeps its own press | something is missing first | it is wanted for another film
@@ -68,7 +68,7 @@ def first(fp, L, entry: dict) -> list[str]:
     faces = [f"{name}'s face" for name in fp.links(entry, "cast") if f"{name}'s face" in wanted]
     return faces + [name for kind, (book, key) in fp.pictures.BOOKS.items() for name in fp.links(entry, book)
                     if own != (kind, name) and f"{name}'s face" not in faces and isinstance(one := (L.data["bible"].get(book) or {}).get(name), dict)
-                    and not fp.picture_there(L, one.get(key))
+                    and not fp.picture_there(L, guises.file(L.data, one))
                     and not (kind == "cast" and any(fp.picture_there(L, x.get("path")) for x in fp.pictures.faces(L.data, name)))]
 
 
@@ -150,7 +150,7 @@ def rows(fp, L, film: str | None = None, tool: str | None = None) -> dict:
     for kind, (book, key) in pictures.BOOKS.items():
         for name, one in (data["bible"].get(book) or {}).items():
             one = one or {}
-            if fp.picture_there(L, one.get(key)):
+            if fp.picture_there(L, guises.file(data, one)):
                 continue
             at = pictures.wanted_for(data, kind, name)
             if at:
@@ -206,7 +206,7 @@ def take_up(fp, proj, row: dict, tool: str | None = None) -> tuple[str | None, s
             one = (L.data["bible"].get(book) or {}).get(name)
             if one is None:
                 return None, f"{name} is not in the world any more"
-            if fp.picture_there(L, one.get(key)):
+            if fp.picture_there(L, guises.file(L.data, one)):
                 return None, FILLED
             entry = pictures.wanted_for(L.data, kind, name)
             if entry is None:

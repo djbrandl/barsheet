@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
-from . import cut, kinds, names, rehearsals
+from . import cut, guises, kinds, names, rehearsals
 
 LIVE = ("going", "no_answer", "unfetched", "failed", "queued")
 GOING = ("going", "no_answer", "unfetched", "failed")  # one that is lined up is begun by nobody but the director
@@ -75,8 +75,7 @@ class Things:
     def pictured(self, key: str) -> bool:
         """Whether somebody or some place has a picture whose file is there."""
         kind, _, name = key.partition(":")
-        book, slot = self.fp.OWNED[kind][:2]
-        return self._once("pictured", key, lambda: self.fp.picture_there(self.L, ((self.data["bible"].get(book) or {}).get(name) or {}).get(slot)))
+        return self._once("pictured", key, lambda: self.fp.picture_there(self.L, guises.file(self.data, (self.data["bible"].get(self.fp.OWNED[kind][0]) or {}).get(name))))
 
     def seen_in(self, sc: dict, shot_id: str) -> list[str]:
         """The keys of who and where a shot shows."""
@@ -379,12 +378,12 @@ class Things:
                 key = f"{kind}:{name}"
                 out[key] = {"n": None, "name": name, "own": True, "scene": None, "state": "has_picture" if self.pictured(key) else "no_picture"}
         sent = {r.get("ref") for sc in self.data["scenes"] for jb in sc["jobs"] for r in jb.get("refs") or []}
-        faces = {(row or {}).get(slot) for book, slot, *_ in (self.fp.OWNED["cast"], self.fp.OWNED["location"]) for row in (bible.get(book) or {}).values()}
+        faces = {g.get("picture") for *_, g in guises.every(self.data)}
         heard = {ln.get("clip") for sc in self.data["scenes"] for ln in sc.get("lines") or []}
         sent |= heard | {(e.get("cut_from") or {}).get("ref") for e in self.data.get("library") or [] if e["id"] in heard}  # what lines are cut from
         for e in self.data.get("library") or []:
             put(f"library:{e['id']}", ("to_choose" if any(not c.get("removed") for c in self.fp.pictures.listed(e)) else "not_made") if e.get("wanted") else "missing" if not self.fp.picture_there(self.L, e.get("path")) else
-                "in_use" if e["id"] in sent or e.get("path") in faces else "not_in_use")
+                "in_use" if e["id"] in sent or e["id"] in faces else "not_in_use")
         for k in self.data.get("locks") or []:
             put(f"lock:{k['id']}", "in_use" if any(self.fp.lock_goes(self.data, k, jb) for sc in self.data["scenes"] for jb in sc["jobs"]) else "not_in_use")
         for kind, uses in (("style", self.fp.style_uses), ("look", self.fp.look_uses)):

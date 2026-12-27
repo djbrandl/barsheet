@@ -18,6 +18,7 @@ from film_production import fp, plan_picture  # noqa: E402
 from film_production.core import stills  # noqa: E402
 from film_production.core.nano_banana import ON_PLAN  # noqa: E402
 from test_film_desk_runs import FAKE, TOOLS, refused, runs, tool_done  # noqa: E402
+from world_file import picture_of  # noqa: E402
 from test_making import entry, fp_run, ledger, png  # noqa: E402
 from test_stills import end, facts  # noqa: E402
 
@@ -107,7 +108,7 @@ def test_the_picture_is_made_with_the_one_tool_and_costs_nothing(env):
     code, out = env.run("r001", "--go")
     assert code == 0, out
     e, m, (a,) = entry(env.p), entry(env.p)["made_with"], env.asked()
-    assert e["path"] == f"refs/r001_{ROUTE}_1.jpg" and "wanted" not in e and ledger(env.p)["bible"]["cast"]["Ada"]["sheet"] == e["path"]
+    assert e["path"] == f"refs/r001_{ROUTE}_1.jpg" and "wanted" not in e and picture_of(ledger(env.p), "Ada") == e["path"]
     assert (m["by"], m["plan"], m["route"], m["model"], m["width"], m["prompt"]) == ("sent", True, ROUTE, plan_picture.MODEL, 96, a["ask"]["Prompt"])
     assert ledger(env.p)["costs"] == [] and "usd" not in m and a["ask"]["AspectRatio"] == "16:9" and "ImagePaths" not in a["ask"]
     assert "tools: [generate_image]" in a["agent"] and a["argv"][-2:] == ["--agent", "painter"] and not Path(a["cwd"]).exists()

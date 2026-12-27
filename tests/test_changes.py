@@ -13,6 +13,8 @@ import pytest
 
 from test_film_production import QUICK_PLAN, init, ledger, ok, proj, run, scene, shotlist, touch  # noqa: F401
 
+from world_file import picture_of  # noqa: E402
+
 from film_production import changes, fp  # noqa: E402  (test_film_production puts scripts/ on the path)
 
 
@@ -271,7 +273,7 @@ def test_a_locked_thing_is_unlocked_first(capsys, world):
     assert "Ann is locked. Unlock it first." in refused(capsys, world, n)
     undo(capsys, world)  # the locking itself goes back
     undo(capsys, world, n)
-    assert ledger(world)["bible"]["cast"]["Ann"]["sheet"] == "refs/ann.png"
+    assert picture_of(ledger(world), "Ann") == "refs/ann.png"
 
 
 def test_a_tested_place_keeps_its_plate(capsys, world):
@@ -283,7 +285,7 @@ def test_a_tested_place_keeps_its_plate(capsys, world):
     undo(capsys, world)
     undo(capsys, world, n)  # back to its words
     yard = ledger(world)["bible"]["locations"]["Yard"]
-    assert "plate" not in yard and yard["about"] == "wet stones"
+    assert not picture_of(ledger(world), "Yard", "locations") and yard["about"] == "wet stones"
 
 
 def test_a_run_a_spend_and_a_report_stay(capsys, world):

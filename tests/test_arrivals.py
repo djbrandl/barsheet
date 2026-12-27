@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from world_file import read_world  # noqa: E402
+from world_file import picture_of, read_world  # noqa: E402
 from test_film_desk import desk  # noqa: F401  (a fixture)
 from test_film_desk_runs import TOOLS, until, runs, rw, touch  # noqa: F401
 from film_production import fp
@@ -93,7 +93,8 @@ def test_pictures_of_a_scene_a_shot_and_the_library_arrive_and_a_guide_and_a_she
     w.do("art", "s01", "blockout", "add", touch(w.p / "blockout/s01/guide_v002.mp4", b"g" * 50))
     w.do("cast", "set", "Ana", "--sheet", touch(w.p / "cast/ana2.png", b"a" * 50))
     w.look(5)
-    assert sorted(w.items()) == ["library:r004", "rung:s01/stills", "shot:s01_01"]
+    lamp = next(x["id"] for x in w.data()["library"] if x["path"] == "refs/lamp.png")
+    assert sorted(w.items()) == [f"library:{lamp}", "rung:s01/stills", "shot:s01_01"]
 
 
 def test_what_is_ruled_replaced_or_put_back_before_its_turn_is_not_sent(w):
@@ -489,7 +490,7 @@ def test_only_what_was_registered_goes(w):
     assert w.sent() == [] and [x["key"] for x in st["left"]] == [one, "rung:s01/stills"] and st["waiting"] == []
     assert all("not what was added" in x["said"] for x in st["left"])
     # a sheet that was replaced in its place stays here, and the take goes without it
-    touch(w.p / w.data()["bible"]["cast"]["Ana"]["sheet"], b"someone else" * 9)
+    touch(w.p / picture_of(w.data(), "Ana"), b"someone else" * 9)
     new = w.take()
     w.look(2)
     names = [n for n, _ in json.loads(w.sent()[0])["files"]]

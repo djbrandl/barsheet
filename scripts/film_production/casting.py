@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import re
 
-from film_production.core import cut, h3, model, names
+from film_production.core import cut, guises, h3, model, names
 from film_production.core.paid import PAID
 
 HEARS = {**PAID, "h3": h3.MODEL}  # the models that can be sent a sound
@@ -132,7 +132,7 @@ def subjects(fp, L, sc: dict, shots: list[str], job: dict | None = None) -> list
         said = finder(known, text)(text)
         cast, places = [x for x in said if x in (book.get("cast") or {})], [x for x in said if x in (book.get("locations") or {})]
     there = [(what, x) for what, x in dict.fromkeys([("cast", x) for x in cast] + [("location", x) for x in places])
-             if what == "cast" and scene_picture(fp, L, sc, x) or fp.picture_there(L, ((book.get(fp.OWNED[what][0]) or {}).get(x) or {}).get(fp.OWNED[what][1]))]
+             if what == "cast" and scene_picture(fp, L, sc, x) or fp.picture_there(L, guises.file(L.data, (book.get(fp.OWNED[what][0]) or {}).get(x)))]
     film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
     style = fp.styles.chosen(L.data, film)[0]
     lib = {e["id"]: e for e in fp.library_of(L.data)}
@@ -148,7 +148,7 @@ def scene_picture(fp, L, sc: dict, name: str) -> dict | None:
 
 def pictured(fp, L, sc: dict, what: str, name: str) -> dict | None:
     """The library entry a run of this scene sends for a subject."""
-    return (scene_picture(fp, L, sc, name) if what == "cast" else None) or fp.owned_entry(L, what, name)[0]
+    return (scene_picture(fp, L, sc, name) if what == "cast" else None) or fp.owned_entry(L, what, name)
 
 
 def swap(fp, L, sc: dict, name: str, was: dict | None) -> list[str]:
@@ -376,13 +376,13 @@ def left_out(fp, L, sc: dict, job: dict, rids=()) -> None:
 
 
 def arrived(fp, L, what: str, name: str, before: str | None) -> str:
-    """A sheet or plate is new: the jobs that sent the one before it send this one in its place, picked take or not (a take
+    """A sheet or plate is new (before: the library id of the one until now): the jobs that sent the one before it send this one in its place, picked take or not (a take
     keeps its own record of what it was made with), and those whose shots show its subject and send none get it, but for a job
     with a picked take, whose prompt would not name one more. What to add to the change's line."""
-    entry, _ = fp.owned_entry(L, what, name)
+    entry = fp.owned_entry(L, what, name)
     if not entry:
         return ""
-    old = next((e["id"] for e in fp.library_of(L.data) if before and e.get("path") == before and e["id"] != entry["id"]), None)
+    old = before if before != entry["id"] else None
     told = []
     for sc in L.data["scenes"]:
         for job in sc["jobs"]:

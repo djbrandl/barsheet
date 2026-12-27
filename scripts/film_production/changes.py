@@ -122,6 +122,8 @@ def _put_back(data, c: dict) -> None:
     box = at(data, path[:-1])
     if box is MISSING and path[-2:-1] == ["made_by"] and isinstance(owner := at(data, path[:-2]), dict):
         box = owner["made_by"] = {}
+    if box is MISSING and path[-2:-1] == ["guises"] and isinstance(owner := at(data, path[:-2]), dict):  # the last look with a picture went
+        box = owner["guises"] = []
     if not isinstance(box, (dict, list)):
         raise ChangedSince(path)
     now, after = at(data, path), c.get("after", MISSING)

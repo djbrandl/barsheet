@@ -23,8 +23,8 @@ The v3 core below, plus the v4 fields, plus the v5 fields after them.
   "format": {"aspect": "16:9", "fps": 24, "target_length_s": 40, "bpm": 180, "meter": "3/4", "bar_s": 1.0},
   "route": {"video": "seedance-2.5", "platform": "fal", "stills": "krea2", "previs": "blender-clay"},
   "bible": {"story": "story.md", "canon": "canon.md", "style_recipe": "...",
-            "lessons": ["pipelines/film/references/lessons.md"], "cast": {"Ada": {"sheet": "...", "voice": "...", "height": "6'8\"",
-            "colour": "red", "lora": "..."}}, "locations": {"gold ballroom": {"plate": "refs/720p/dance hall gold.png"}}},
+            "lessons": ["pipelines/film/references/lessons.md"], "cast": {"Ada": {"guises": [{"id": "g01", "picture": "r005"}], "voice": "...", "height": "6'8\"",
+            "colour": "red", "lora": "..."}}, "locations": {"gold ballroom": {"guises": [{"id": "g01", "picture": "r007"}]}}},
   "scenes": [
     {"id": "s01", "name": "...", "order": 1, "purpose": "This scene exists so that ...", "track": "full",
      "plan": {"current": "v1", "versions": [
@@ -143,14 +143,18 @@ The world (top level) and each film may hold `background`: free text, at most 12
 
 The world may hold `models`: `{"<step>": "fable|opus|sonnet|haiku|gemini"}`, who answers a conversation about that step first; a step not named has Claude with the account's default. The desk skips an entry the command would refuse (added with no schema bump).
 
-Each film may hold `review_arrivals`: `{"on_since", "go"}` while its review on arrival is on, absent when off (added with no schema bump). It counts only while `go` names a file in `projects/.film_desk_turns/arrivals/` that was made for this very folder (a copy of the folder is another) and the save that wrote it is the director's in `log` (`arrivals.py`). What the desk tried is in `takes/runs/arrivals.json`. A cast entry's `sheet_sha1` and a place's `plate_sha1` are the contents when the picture was named (or when a film's switch went on): a review on arrival sends the picture only while they match.
+Each film may hold `review_arrivals`: `{"on_since", "go"}` while its review on arrival is on, absent when off (added with no schema bump). It counts only while `go` names a file in `projects/.film_desk_turns/arrivals/` that was made for this very folder (a copy of the folder is another) and the save that wrote it is the director's in `log` (`arrivals.py`). What the desk tried is in `takes/runs/arrivals.json`. A library entry's `sha1` is the contents when its file was named (or when a film's switch went on, for one without): a review on arrival sends a picture only while they match.
+
+## Looks (`guises`, since 2026-12-27, no schema bump)
+A character and a place are made of looks (`core/guises.py`; the stored word is `guise`, because `looks` holds the recipes). `guises: [{"id": "g01", "name", "about", "picture": "r005", "drawn_from"}]`, ids never reused (`guises_seq`). The first look is always `g01`: the thing as it is described, there without being stored, never removed. `picture` is the library id of the picture in use, the one pointer there is: no path stands on a character or a place. `drawn_from` is a mark of the description that picture was made for.
+A ledger from before held a path in `sheet` (a character) or `plate` (a place), with `sheet_sha1`/`plate_sha1` and `drawn_from` beside it. Loading brings it into this shape in memory (`guises.migrate`), and the first save writes it: a file the library does not have gets an entry of its own. A `sheet` or `plate` that is written by hand is read the same way. Undo of a change from before works: what it changed is laid back out first (`guises.unfold`).
 
 Each film may hold `song`: `{path, label, sha1, bytes, seconds (null: not known), date}`, its finished song, played under every scene that has no `song` sound of its own (added with no schema bump). Each film may hold `budget_usd`: dollars above 0, or null; absent reads as none (added with no schema bump). A variant holds `forked_from: {"film": "f01", "title": "...", "films": ["f01"]}` (the parent, its title then; the films it comes from, the nearest first, absent in one made before they were kept), its scenes `forked_from: {"film": "f02", "scenes": ["s03", "s01"]}` (the variant it was copied for; the scenes it comes from, the nearest first; added with no schema bump). How long runs took is not in the ledger: `takes/runs/times.jsonl`, one JSON line per run (`{kind, runner, run, item, size, seconds, at}`).
 
 Spoken lines and their recordings (`clip`, `cut_from`), cast voices, a voice sound's `made_from` and the song brief: `ledger-sound.md`.
 
 A `story`, `script` or `song` version may hold `edited` (when its file was last edited in place, `fp art ... amend`) and
-`edited_by` (`claude|director`); `sources` holds what it was made from ({"script": {"v", "sha1"}}; a shot's picture {"shot": mark}), kept by every save (`core/sources.py`); the out-of-date checks compare it, and use the later of `date` and `edited` for a version without it. A sheet or plate has `drawn_from`, a mark of the description it was made for; a scene has `left_apart`, what the director left beside its plan. Removing versions
+`edited_by` (`claude|director`); `sources` holds what it was made from ({"script": {"v", "sha1"}}; a shot's picture {"shot": mark}), kept by every save (`core/sources.py`); the out-of-date checks compare it, and use the later of `date` and `edited` for a version without it. A look has `drawn_from`, a mark of the description its picture was made for; a scene has `left_apart`, what the director left beside its plan. Removing versions
 (`fp art ... remove`) drops their entries and keeps their numbers in `removed_max`, as above (`edited` and `edited_by` were added with no
 schema bump).
 
