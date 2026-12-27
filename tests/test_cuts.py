@@ -1,6 +1,7 @@
 """A film's cuts as the ledger holds them (core/cuts.py, cutting.py): taken from an older ledger as they played, several of a film with
 one in use, a shot and a take that play twice, and what a save, a copy, a removal and Undo do to them."""
 import copy
+import json
 import random
 
 import pytest
@@ -594,6 +595,384 @@ def test_what_cannot_be_undone_from_before_says_what_to_do(full, capsys, path, w
     assert word in said and "instead" in said or "take that back there" in said
 
 
+def test_a_take_set_aside_while_its_shot_is_gone_plays_again_with_undo(full):
+    p, was = full, of_shots(full)
+    run(p, "shot", "s01", "remove", "s01_sh020")
+    gone = last(p)
+    run(p, "take", "j1", "1", "reject")
+    run(p, "revert", last(p))
+    run(p, "revert", gone)
+    assert of_shots(p) == was and [x[1] for x in plays(p)] == ["j1/1"]
+
+
+def test_a_take_set_aside_and_used_again_while_its_shot_is_gone_plays_when_the_shot_is_back(full):
+    p = full
+    run(p, "shot", "s01", "remove", "s01_sh020")
+    gone = last(p)
+    run(p, "take", "j1", "1", "reject")
+    run(p, "take", "j1", "1", "approve")
+    run(p, "revert", gone)
+    assert of_shots(p) == [("sh010", "j1/1", {}), ("sh020", "j1/1", {})]
+
+
+def test_a_shot_that_comes_back_does_not_play_a_take_that_is_still_set_aside(full):
+    p = full
+    run(p, "take", "j1", "2", "approve")
+    run(p, "shot", "s01", "remove", "s01_sh020")
+    gone = last(p)
+    run(p, "take", "j1", "2", "reject")
+    run(p, "revert", gone)
+    assert of_shots(p) == [("sh010", "j1/1", {}), ("sh020", "j1/1", {})]
+
+
+def test_a_take_set_aside_while_its_scene_is_in_another_film_is_back_in_every_cut(full):
+    p = full
+    run(p, "cut", "new")
+    run(p, "film", "add", "--title", "Second")
+    was = load(p)["films"][0]["cuts"]
+    run(p, "scene", "set", "s01", "--film", "f02")
+    moved = last(p)
+    run(p, "take", "j1", "1", "reject")
+    run(p, "revert", last(p))
+    run(p, "revert", moved)
+    assert load(p)["films"][0]["cuts"] == was
+
+
+@pytest.fixture
+def three(full):
+    """`full` with a third shot, whose own run has a take in use."""
+    p = full
+    run(p, "shot", "s01", "add", "s01_sh030", "--range", "6", "9")
+    run(p, "job", "s01", "copy", "j1")
+    jid = other(p)
+    run(p, "job", "s01", "set", jid, "--shots", "s01_sh030")
+    run(p, "take", jid, "add", str(touch(p / f"jobs/{jid}/take_1.mp4", b"third")))
+    led = load(p)
+    led["scenes"][0]["jobs"][-1]["takes"][0]["filmed"] = [{"id": "s01_sh030", "length_s": 9}]
+    save(p, led)
+    run(p, "take", jid, "1", "approve")
+    return p
+
+
+def order_of(p) -> list:
+    return [x[0] for x in of_shots(p)]
+
+
+def test_undo_of_use_it_again_leaves_a_later_move(three):
+    p = three
+    on_cut(p, "again", "--shot", "sh010")
+    again = last(p)
+    on_cut(p, "earlier", "--shot", "sh030")
+    assert order_of(p) == ["sh010", "sh010", "sh030", "sh020"]
+    run(p, "revert", again)
+    assert order_of(p) == ["sh010", "sh030", "sh020"] and held(p)["arranged"] == ["s01"]
+    run(p, "revert", last(p))
+    assert order_of(p) == ["sh010", "sh010", "sh030", "sh020"]
+
+
+def test_undo_of_use_it_again_with_nothing_moved_since_is_the_plans_order(three):
+    p, was = three, held(three)
+    on_cut(p, "again", "--shot", "sh010")
+    again = last(p)
+    on_cut(p, "trim", "--shot", "sh030", "--from", "0", "--to", "2")
+    run(p, "revert", again)
+    assert order_of(p) == ["sh010", "sh020", "sh030"] and held(p)["arranged"] == was["arranged"] == []
+
+
+def test_undo_of_a_move_leaves_the_later_move(three):
+    p = three
+    on_cut(p, "later", "--shot", "sh010")
+    first = last(p)
+    on_cut(p, "earlier", "--shot", "sh030")
+    assert order_of(p) == ["sh020", "sh030", "sh010"]
+    run(p, "revert", first)
+    assert order_of(p) == ["sh010", "sh030", "sh020"]
+    run(p, "revert", last(p))
+    assert order_of(p) == ["sh020", "sh030", "sh010"]
+
+
+def test_what_was_moved_and_undone_while_a_shot_was_gone_leaves_its_place(three):
+    p = three
+    on_cut(p, "earlier", "--shot", "sh030")
+    was = load(p)["films"][0]["cuts"][0]
+    run(p, "shot", "s01", "remove", "s01_sh030")
+    gone = last(p)
+    for what in (("again", "--shot", "sh010"), ("later", "--shot", "sh010"), ("off", "--shot", "sh010")):
+        on_cut(p, *what)
+        run(p, "revert", last(p))
+    run(p, "revert", gone)
+    assert {**load(p)["films"][0]["cuts"][0], "pieces_seq": 0} == {**was, "pieces_seq": 0}
+
+
+def test_a_shot_removed_behind_a_piece_that_goes_with_undo_stands_where_that_one_stood(three):
+    p = three
+    on_cut(p, "again", "--shot", "sh010")
+    again = last(p)
+    run(p, "shot", "s01", "remove", "s01_sh020")
+    gone = last(p)
+    run(p, "revert", again)
+    run(p, "revert", gone)
+    assert order_of(p) == ["sh010", "sh020", "sh030"]
+
+
+def test_undo_of_a_trim_leaves_a_sound_that_lay_free_as_it_was_and_the_trim_done_again_moves_it(three):
+    p = three
+    on_cut(p, "again", "--shot", "sh030")
+    led = load(p)
+    sound = cuts.in_use(led["films"][0])["sounds"][0]
+    sound.pop("piece")
+    sound["at_s"] = 7  # laid by its time alone
+    save(p, led)
+    was = held(p)["sounds"]
+    on_cut(p, "trim", "--shot", "sh010", "--from", "0", "--to", "2")
+    assert heard_at(p) == [6]
+    run(p, "revert", last(p))
+    assert held(p)["sounds"] == was
+    run(p, "revert", last(p))
+    assert heard_at(p) == [6]
+
+
+def seen(p) -> dict:
+    """What every cut holds, without the numbers next to be given and the ids of the pieces."""
+    out = {}
+    for f in load(p)["films"]:
+        for c in f["cuts"]:
+            at = {x["id"]: (k, i) for k in ("pieces", "left_out") for i, x in enumerate(c[k])}
+            out[f["id"], c["id"]] = f["cut"], c["name"], c["arranged"], [[{k: v for k, v in x.items() if k not in ("id", "after")} for x in c[box]] for box in (
+                "pieces", "left_out")], [{**x, "piece": at.get(x.get("piece")), "held": (x.get("held") or {}).get("at_s")} for x in c["sounds"]]
+    return out
+
+
+@pytest.mark.parametrize("n", range(8))
+def test_undo_right_after_any_press_is_the_world_before_it(three, n):
+    """Presses made up for n; each is undone and done again, and in the end all of them are undone, the newest first."""
+    p, r, did = three, random.Random(n), []
+    run(p, "audio", "s01", "add", str(touch(p / "audio/two.wav", b"two")), "--kind", "voice", "--at", "1")
+    for _ in range(6):
+        led = load(p)
+        if not (having := [x for x in led["scenes"] if x["shots"] and x["jobs"]]):
+            break
+        sc = r.choice(having)
+        sid, shot, jb = sc["id"], r.choice(sc["shots"])["id"], r.choice(sc["jobs"])
+        cut_ = [("scene", "cut", sid, x, "--shot", shot) for x in ("earlier", "later", "off", "on", "again", "whole")] + [("scene", "cut", sid, "planned")]
+        cut_ += [("scene", "cut", sid, "trim", "--shot", shot, "--from", str(a), "--to", str(a + 1.5)) for a in (0, 1)]
+        things = [("shot", sid, "remove", shot), ("shot", sid, "set", shot, "--length", "2"), ("shot", sid, "copy", shot), ("scene", "copy", sid), ("scene", "remove", sid),
+                  ("film", "fork", sc["film"]), ("cut", "new"), ("cut", "new")]
+        takes = [("take", jb["id"], str(t["n"]), x) for t in jb["takes"] for x in ("approve", "reject")]
+        was, n0 = seen(p), len(led["log"])
+        if len(led["films"]) > 1:
+            things = things[:-2]
+        fp.main([(what := r.choice(r.choice([x for x in (cut_, things, takes) if x])))[0], str(p), *what[1:]])
+        now = seen(p)
+        if len(load(p)["log"]) == n0 or not load(p)["log"][-1].get("changes"):
+            continue
+        run(p, "revert", last(p))
+        assert seen(p) == was, (did, what)
+        run(p, "revert", last(p))
+        assert seen(p) == now, (did, what)
+        did.append((last(p), what, was))
+    for i, what, was in reversed(did):
+        run(p, "revert", i)
+        assert seen(p) == was, what
+
+
+def test_undo_of_as_planned_brings_a_shot_used_twice_back_where_it_stood(three):
+    p = three
+    for what in (("again", "--shot", "sh020"), ("later", "--shot", "sh010")):
+        on_cut(p, *what)
+    was = held(p)
+    assert order_of(p) == ["sh020", "sh010", "sh020", "sh030"]
+    on_cut(p, "planned")
+    assert order_of(p) == ["sh010", "sh020", "sh030"]
+    run(p, "revert", last(p))
+    assert held(p) == was
+
+
+def test_a_change_that_cannot_be_undone_names_the_one_that_stands_in_the_way(three, capsys):
+    p = three
+    run(p, "cut", "new")
+    n = last(p)
+    on_cut(p, "later", "--shot", "sh010")
+    moved = last(p)
+    on_cut(p, "off", "--shot", "sh020")
+    run(p, "revert", last(p))
+    assert f"by change {moved} " in will_not(p, capsys, "revert", str(n))
+    run(p, "revert", moved)
+    run(p, "revert", n)
+    assert len(load(p)["films"][0]["cuts"]) == 1
+
+
+def test_undo_of_a_new_cut_or_a_variant_after_a_removal_was_undone(three):
+    p = three
+    run(p, "scene", "copy", "s01")
+    was = load(p)["films"]
+    for new in (("cut", "new"), ("film", "fork", "f01")):
+        run(p, *new)
+        n = last(p)
+        for what in (("scene", "remove", "s01"), ("shot", "s01", "remove", "s01_sh020")):
+            made = load(p)["films"]
+            run(p, *what)
+            run(p, "revert", last(p))
+            assert load(p)["films"] == made  # its sounds stand where they stood
+        run(p, "revert", n)
+        assert [{k: v for k, v in f.items() if k != "cuts_seq"} for f in load(p)["films"]] == [{k: v for k, v in f.items() if k != "cuts_seq"} for f in was]
+
+
+# --------------------------------------------------------------------------- Undo of what was done before a film held its cut
+def then_saved(p, was: dict, now: dict, event: str) -> int:
+    """The number of a save that made `now` of `was`, both of before a film held its cut; the world is at `now`."""
+    n = len(now["log"]) + 1
+    now["log"].append({"date": "2026-12-01T10:00:00Z", "event": event, "n": n, "by": "director", "changes": fp.changes.diff(
+        {k: v for k, v in was.items() if k != "log"}, {k: v for k, v in now.items() if k != "log"})})
+    save(p, now)
+    return n
+
+
+def as_planned(p, *sounds) -> tuple[dict, dict]:
+    """(the world of before, its scene), as planned and with nothing trimmed; sounds: when each starts."""
+    led = before(p)
+    sc = led["scenes"][0]
+    one = sc["audio"][0]
+    sc.pop("cut_order")
+    sc["jobs"][0]["takes"][1].pop("trim")
+    sc["audio"] = [{**one, "id": f"a0{i}", "at_s": t} for i, t in enumerate(sounds, 1)]
+    return led, sc
+
+
+@pytest.mark.parametrize("opened", [False, True])
+def test_a_trimmed_shot_removed_before_comes_back_with_its_trim(three, opened):
+    p, jid = three, other(three)
+    was, sc = as_planned(p)
+    take = sc["jobs"][-1]["takes"][0]
+    take.update(verdict="approved", trim={"sh030": {"in_s": 7, "out_s": 8}})
+    now = copy.deepcopy(was)
+    sc = now["scenes"][0]
+    sc["shots"], sc["jobs"][-1]["shots"] = sc["shots"][:2], []
+    n = then_saved(p, was, now, "shot s01_sh030 removed")
+    if opened:
+        run(p, "scene", "set", "s02", "--name", "Any save")
+    run(p, "revert", str(n))
+    assert of_shots(p)[-1] == ("sh030", f"{jid}/1", {"in_s": 7, "out_s": 8}) and plays(p)[-1] == (["s01_sh030"], f"{jid}/1", 6, 7)
+
+
+def test_a_sound_starts_when_it_did_when_a_newer_run_is_used_before(full):
+    """A sound lay under sh020 trimmed to 1-3; the run whose take is used now begins elsewhere."""
+    p = full
+    led, sc = as_planned(p, 3.5)
+    sc["jobs"][0]["takes"][1]["trim"] = {"sh020": {"in_s": 1, "out_s": 3}}
+    sc["audio"][0]["under"] = {"shot": "s01_sh020", "src_s": 2.5, "t": 3.5}
+    save(p, led)
+    assert heard_at(p) == [3.5]
+    run(p, "scene", "set", "s02", "--name", "Any save")
+    assert heard_at(p) == [3.5]
+    on_cut(p, "trim", "--shot", "sh020", "--from", "1", "--to", "2.5")  # it is in step with its shot again
+    assert heard_at(p) == [4.5]
+    run(p, "revert", last(p))
+    assert heard_at(p) == [3.5]
+    run(p, "revert", last(p))
+    assert heard_at(p) == [4.5]
+
+
+def test_undo_of_a_shorter_shot_and_of_a_removed_take_from_before_sounds_as_it_did(full):
+    p = full
+    was, sc = as_planned(p, 5)
+    now = copy.deepcopy(was)
+    now["scenes"][0]["shots"][0]["range_s"], now["scenes"][0]["shots"][1]["range_s"], now["scenes"][0]["audio"][0]["at_s"] = [0, 2], [2, 5], 4
+    n = then_saved(p, was, now, "shot s01_sh010 is shorter")
+    assert heard_at(p) == [4]
+    run(p, "revert", str(n))
+    assert heard_at(p) == [5]
+
+
+def test_undo_of_a_removed_trimmed_take_from_before_leaves_its_sound_where_it_is(full):
+    p = full
+    was, sc = as_planned(p, 3)
+    sc["jobs"][0]["takes"][1]["trim"] = {"sh010": {"in_s": 0, "out_s": 1}}
+    now = copy.deepcopy(was)
+    now["scenes"][0]["jobs"][0]["takes"].pop()
+    n = then_saved(p, was, now, "take j1/2 removed")
+    assert heard_at(p) == [3]
+    run(p, "revert", str(n))
+    assert heard_at(p) == [3] and of_shots(p)[0] == ("sh010", "j1/2", {"in_s": 0, "out_s": 1})
+
+
+def test_a_take_removed_before_comes_back_behind_the_newer_one_used_since(full):
+    p = full
+    was, sc = as_planned(p)
+    sc["jobs"][0]["takes"][0]["verdict"], sc["jobs"][0]["takes"][1]["verdict"] = "approved", "pending"
+    now = copy.deepcopy(was)
+    now["scenes"][0]["jobs"][0]["takes"].pop(0)
+    n = then_saved(p, was, now, "take j1/1 removed")
+    run(p, "take", "j1", "2", "approve")
+    run(p, "revert", str(n))
+    assert [x[1] for x in plays(p)] == ["j1/2"]
+
+
+def test_a_shot_removed_before_plays_its_own_run_again_though_a_newer_run_plays_the_others(full):
+    p, jid = full, other(full)
+    was, sc = as_planned(p)
+    sc["jobs"][0]["takes"][1]["trim"] = {"sh020": {"in_s": 3.5, "out_s": 5}}
+    sc["jobs"][1]["takes"][0]["verdict"] = "approved"
+    now = copy.deepcopy(was)
+    sc = now["scenes"][0]
+    sc["shots"].pop()
+    sc["jobs"][0]["shots"] = ["s01_sh010"]
+    n = then_saved(p, was, now, "shot s01_sh020 removed")
+    run(p, "revert", str(n))
+    assert plays(p) == [(["s01_sh010"], f"{jid}/1", 0, 3), (["s01_sh020"], "j1/2", 3, 4.5)]
+
+
+def copied_before(p) -> tuple[dict, dict]:
+    """(before, after) a scene was copied, with sounds laid."""
+    was, sc = as_planned(p, 4, 1)
+    sc["cut_order"] = ["sh020", "sh010"]
+    now = copy.deepcopy(was)
+    new = json.loads(json.dumps(now["scenes"][0]).replace("s01", "s03"))
+    new["order"], new["jobs"] = 3, []
+    now["scenes"].append(new)
+    return was, now
+
+
+@pytest.mark.parametrize("since", [(), ("scene", "set", "s02", "--name", "Any save"), ("scene", "cut", "s01", "later", "--shot", "sh020")])
+def test_undo_of_a_scene_copied_before(full, since):
+    p = full
+    n = then_saved(p, *copied_before(p), "scene s01 copied")
+    if since:
+        run(p, *since)
+    run(p, "revert", str(n))
+    assert [s["id"] for s in load(p)["scenes"]] == ["s01", "s02"] and {x["id"].split("/")[0] for x in held(p)["sounds"]} == {"s01"}
+    assert len(plays(p)) == 2 or since[:2] == ("scene", "cut")
+
+
+def test_undo_of_a_scene_copied_before_and_cut_since_names_the_change_to_undo_first(full, capsys):
+    p = full
+    n = then_saved(p, *copied_before(p), "scene s01 copied")
+    run(p, "scene", "cut", "s03", "later", "--shot", "sh020")
+    then = last(p)
+    assert f"by change {then}" in will_not(p, capsys, "revert", str(n))
+    run(p, "revert", then)
+    run(p, "revert", last(p))
+    run(p, "revert", last(p))
+    run(p, "revert", str(n))
+    assert [s["id"] for s in load(p)["scenes"]] == ["s01", "s02"]
+
+
+@pytest.mark.parametrize("since", [False, True])
+def test_undo_of_a_variant_made_before(full, since):
+    p = full
+    was, sc = as_planned(p, 4, 1)
+    now = copy.deepcopy(was)
+    new = json.loads(json.dumps(now["scenes"][0]).replace("s01", "s03"))
+    new.update(film="f02", jobs=[])
+    now["scenes"].append(new)
+    now["films"].append({**copy.deepcopy(now["films"][0]), "id": "f02", "title": "A variant", "finish": None, "forked_from": {"film": "f01"}})
+    n = then_saved(p, was, now, "film f02 is a variant")
+    if since:
+        run(p, "scene", "set", "s02", "--name", "Any save")
+    run(p, "revert", str(n))
+    assert [f["id"] for f in load(p)["films"]] == ["f01"] and [s["id"] for s in load(p)["scenes"]] == ["s01", "s02"]
+
+
 def test_put_back_as_planned_keeps_a_sound_in_step_with_a_shot_that_was_left_out(full):
     p = full
     on_cut(p, "trim", "--shot", "sh020", "--from", "3.5", "--to", "6")
@@ -685,7 +1064,30 @@ def made_up(n: int) -> tuple[dict, list[dict]]:
         sc["cut_off"] = r.sample(names, r.randint(1, len(names) - 1))
     if len({x for x in sc.get("cut_off", [])} | {s["id"][4:] for s in shots if not s["range_s"]}) == len(names):
         sc.pop("cut_off")
+    if n % 2:
+        cut_then(sc, shots, random.Random(-n))
     return {"films": [{"id": "f01", "title": "", "finish": None}], "scenes": [sc]}, shots
+
+
+def cut_then(sc: dict, shots: list[dict], r: random.Random) -> None:
+    """A few presses of before on the scene: moved, left out, trimmed, each with what lay under it; a take used or set aside, which moved no sound."""
+    for _ in range(r.randint(1, 6)):
+        step, sid = r.choice(["earlier", "later", "off", "on", "trim", "whole", "use", "use", "aside"]), r.choice([s["id"] for s in shots if s["range_s"]])
+        if step in ("use", "aside"):
+            jb = r.choice(sc["jobs"])
+            t = r.choice(jb["takes"])
+            for x in jb["takes"] if step == "use" else ():
+                x["verdict"] = "superseded" if x["verdict"] == "approved" else x["verdict"]
+            t["verdict"] = "approved" if step == "use" else "rejected"
+            continue
+        on, off, before_ = cut_was.on_the_cut(sc, sid), sid in cut_was.off_of(sc, shots), cut_was.moments(sc, shots)
+        if step in ("trim", "whole") and (not on or off) or (step == "on") != off or step == "off" and len(cut_was.arranged(sc, shots)) < 2:
+            continue
+        if step in ("trim", "whole"):
+            cut_was.set_trim(sc, on[1], sid, {"in_s": r.choice([0, 0.5, 1]), "out_s": r.choice([1.5, 2, 3])} if step == "trim" else None)
+        else:
+            cut_was.arrange(sc, shots, step, sid)
+        cut_was.follow(sc, before_, cut_was.moments(sc, shots))
 
 
 def same_on_both(n: int) -> str | None:
@@ -726,5 +1128,5 @@ def same_on_both(n: int) -> str | None:
     return None
 
 
-def test_every_made_up_scene_plays_as_it_did_with_shots_only_the_plan_has_too():
-    assert [(n, x) for n in range(400) if (x := same_on_both(n))] == []
+def test_every_made_up_scene_plays_and_sounds_as_it_did_with_shots_only_the_plan_has_too():
+    assert [(n, x) for n in range(800) if (x := same_on_both(n))] == []

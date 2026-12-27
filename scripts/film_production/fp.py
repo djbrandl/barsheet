@@ -8446,8 +8446,13 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         if c["path"][0] in ("removed_films", "removed"):
             data.setdefault(c["path"][0], [])
     since = [c for s in reversed(history(L.data)) if s["n"] and s["n"] > n for c in s["changes"]]
+    old = n <= cuts.born(L.data["log"], L.migrated)
     try:
         guises.unfold(data, found, n)
+        if old:  # told as the cuts hold it now; its looks stay as they were then, where unfold has put the world's
+            found = cuts.added_before(L.data, found, since, lambda d: [*_to_plain(d), *film_format.migrate(d), *cuts.migrate(d)])
+            if path := next((c["changed"] for c in found if "changed" in c), None):
+                raise changes.ChangedSince(path)
         changes.put_back(data, cuts.to_undo(L.data, found, since))
         if path := cuts.half(data, found):
             raise changes.ChangedSince(path)
@@ -8458,7 +8463,7 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         cuts.keep(data, L.data)
         if save["reverts"] is None:  # else what goes was there before the save that is undone now
             cuts.forget(data, found)
-        cut.undone(L.data, data, found, since, lambda d, sc: sibling("cut_reel").shots_of(L, sc)[0])
+        cut.undone(L.data, data, found, since, old, lambda d, sc: sibling("cut_reel").shots_of(L, sc)[0])
         after = copy.copy(L)
         after.data = data
         resent = casting.after_undo(here, after, L.data, n, found)
@@ -8469,8 +8474,10 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
                 idents.make_way(data["names"], i)
             data = idents.renamed({**data, "names": L.data["names"]}, data["names"], L.text, L._as_read())
     except changes.ChangedSince as e:
-        later = next((s for s in history(L.data) if s["n"] and s["n"] > n and any(
-            c["path"][:len(e.path)] == e.path or e.path[:len(c["path"])] == c["path"] for c in s["changes"])), None)
+        touched = [s for s in history(L.data) if s["n"] and s["n"] > n and any(
+            c["path"][:len(e.path)] == e.path or e.path[:len(c["path"])] == c["path"] for c in s["changes"])]
+        # one that was undone since, and that Undo, are not in the way: undoing either would bring it back
+        later = next((s for s in touched if not s["reverted_by"] and (s["reverts"] or 0) <= n), touched[0] if touched else None)
         raise refusal("What this changed was changed again since" + (
             f", by change {later['n']} ({plain_event(later['events'][0])}). {on_record(L, later) or 'Undo that one first.'}"
             if later else "."))
