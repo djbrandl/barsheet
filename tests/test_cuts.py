@@ -865,6 +865,12 @@ def test_a_sound_starts_when_it_did_when_a_newer_run_is_used_before(full):
     assert heard_at(p) == [3.5]
     run(p, "scene", "set", "s02", "--name", "Any save")
     assert heard_at(p) == [3.5]
+    on_cut(p, "trim", "--shot", "sh020", "--from", "1", "--to", "2.5")  # it is in step with its shot again
+    assert heard_at(p) == [4.5]
+    run(p, "revert", last(p))
+    assert heard_at(p) == [3.5]
+    run(p, "revert", last(p))
+    assert heard_at(p) == [4.5]
 
 
 def test_undo_of_a_shorter_shot_and_of_a_removed_take_from_before_sounds_as_it_did(full):

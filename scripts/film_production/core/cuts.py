@@ -705,8 +705,8 @@ def in_step(changes: list[dict]) -> bool:
 
 
 def let_go_or_back(changes: list[dict]) -> set[str]:
-    """The sounds whose piece left the cut, or came back, in a save, and those that went from under one."""
-    return {at[1] for c in changes if (at := inside(c["path"]))[:1] == ["sounds"] and (at[2:] == ["held"] or at[2:] == ["piece"] and "after" not in c)}
+    """The sounds whose piece left the cut, or came back, in a save, those that went from under one, and those that found theirs again (`step`)."""
+    return {at[1] for c in changes if (at := inside(c["path"]))[:1] == ["sounds"] and (at[2:] in (["held"], ["step"]) or at[2:] == ["piece"] and "after" not in c)}
 
 
 def free_then(data: dict, changes: list[dict], later: list[dict]) -> dict[tuple, float]:
