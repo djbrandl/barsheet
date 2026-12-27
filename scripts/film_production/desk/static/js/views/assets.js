@@ -416,44 +416,9 @@ function guidesSection(d) {
 }
 
 // ----------------------------------------------------------------------------- wanted
-/** What to attach when making a wanted picture by hand, from the model: cast sheets, place plates, and the source
-    pictures of each that is a real design, and of the entry itself. */
-function attachList(e, model) {
-  if (!model) return [];
-  const out = [];
-  if (e.parent && e.parent.file && e.parent.file.exists) out.push({ what: "the picture to change", first: true, file: e.parent.file });
-  const sources = (x, of) => {
-    for (const id of arr(x && x.real_refs)) {
-      const pic = arr(model.library).find((y) => y.id === id);
-      if (pic && pic.file && pic.file.exists && !out.some((o) => o.file.path === pic.file.path)) out.push({ what: `source picture ${id}`, of, file: pic.file });
-    }
-  };
-  for (const n of arr(e.cast)) {
-    const c = arr(model.cast).find((x) => x.name === n);
-    for (const f of arr(model.library)) if (isFace(f, n) && !f.wanted && f.file && f.file.exists && !out.some((o) => o.file.path === f.file.path)) out.push({ what: `${n}'s face`, of: n, file: f.file });
-    if (c && c.sheet_file && c.sheet_file.exists && !out.some((o) => o.file.path === c.sheet_file.path)) out.push({ what: `${n}'s picture`, of: n, file: c.sheet_file });
-    sources(c, n);
-  }
-  for (const n of arr(e.locations)) {
-    const l = arr(model.locations).find((x) => x.name === n);
-    if (l && l.plate_file && l.plate_file.exists) out.push({ what: `${n}'s picture`, of: n, file: l.plate_file });
-    sources(l, n);
-  }
-  for (const n of arr(e.props)) {
-    const p = arr(model.props).find((x) => x.name === n);
-    if (p && p.picture_file && p.picture_file.exists) out.push({ what: `${n}'s picture`, of: n, file: p.picture_file });
-    sources(p, n);
-  }
-  sources(e);
-  for (const id of arr(e.style && e.style.now && e.style.now.refs)) { // last: the prompt says so
-    const pic = arr(model.library).find((y) => y.id === id);
-    if (pic && pic.file && pic.file.exists && !out.some((o) => o.file.path === pic.file.path)) out.push({ what: "the style's example", file: pic.file });
-  }
-  // in the order the prompt names them, then the others, then its own source pictures: as fp lays them out
-  const words = (e.prompt || "").toLowerCase();
-  const at = (x) => { if (x.first) return -1; if (!x.of) return words.length + 1; const i = words.indexOf(x.of.toLowerCase()); return i < 0 ? words.length : i; };
-  return out.sort((a, b) => at(a) - at(b));
-}
+/** What goes along with a wanted picture, or is attached to it by hand: what the server says it sends, in its order. */
+const attachList = (e) => arr(e.along).filter((x) => x.file && x.file.exists);
+const alongLinks = (list) => list.map((a, i) => [i ? ", " : "", a.file.url ? h("a", { href: a.file.url, target: "_blank", rel: "noopener" }, a.what) : a.what]);
 
 /**
  * Copy the wanted entry's prompt. A refusal (no clipboard, permission denied) is said in a plain line beside the
@@ -631,7 +596,7 @@ const makesHere = (e) => e.kind === "image" && ["local", "sent", "plan"].include
 function wantedBody(e, model) {
   const L = live;
   const maker = makerOf(model, e.route);
-  const attach = maker && !maker.pictures ? [] : attachList(e, model); // that one takes words only
+  const attach = maker && !maker.pictures ? [] : attachList(e); // that one takes words only
   const surface = kept(`surface:${e.id}`, h("input", { class: "input", type: "text", placeholder: maker && maker.how === "hand" ? maker.name : "" }));
   const uses = kept(`uses:${e.id}`, h("input", { class: "input narrow", type: "number", min: "0", step: "1" }));
   const out = h("div", { class: "fm-out" });
@@ -643,7 +608,7 @@ function wantedBody(e, model) {
   return [
     facts([
       ["made with", e.kind === "image" ? madeWith(formCtx(), e, { out, model }) : e.route ? routeWords(model, e.route) : h("span", { class: "faint" }, "not chosen")],
-      ["sent along", !["sent", "plan"].includes(e.how) || !attach.length ? null : attach.map((a, i) => [i ? ", " : "", h("a", { href: a.file.url, target: "_blank", rel: "noopener" }, a.what)])],
+      ["sent along", !["sent", "plan"].includes(e.how) || !attach.length ? null : alongLinks(attach)],
       ["for", [arr(e.cast).join(", "), arr(e.locations).join(", "), arr(e.props).join(", "), arr(e.scenes).join(", ")].filter(Boolean).join("; ")],
       ["tags", arr(e.tags).join(", ")],
     ]),
@@ -654,7 +619,7 @@ function wantedBody(e, model) {
     makeBlock(formCtx(), e, { href, model, looks: L.data.assets.looks }),
     here ? elsewhere(e, copyBtn, made) : h("div", { class: "as-made" }, h("div", { class: "row wrap" }, copyBtn,
       attach.length
-        ? h("span", { class: "small" }, h("span", { class: "muted" }, "Attach: "), attach.map((a, i) => [i ? ", " : "", h("a", { href: a.file.url, target: "_blank", rel: "noopener" }, a.what)]))
+        ? h("span", { class: "small" }, h("span", { class: "muted" }, "Attach: "), alongLinks(attach))
         : maker && maker.how === "hand" && !faceFirst(e).length ? h("span", { class: "small faint" }, "Nothing to attach: it names no cast member or place with a picture.") : null,
       faceFirst(e).map((f) => h("span", { class: "small warn" }, "Make ", h("a", { href: href("assets", `library:${f.id}`) }, `${f.cast[0]}'s face`), " first: this picture is matched to it."))),
       hand, made),
@@ -876,7 +841,12 @@ function choiceOf(L) {
   const cut = item.indexOf(":");
   const [kind, id] = cut < 0 ? [item, ""] : [item.slice(0, cut), item.slice(cut + 1)];
   const called = (list) => arr(list).find((y) => y.name === id) || arr(list).find((y) => y.id && y.id === L.who) || arr(list).find((y) => arr(y.was).includes(id)); // by its name, by who was open here, or by an earlier name
-  const person = (list, k) => { const x = called(list); return x ? { kind: k, x, item, moved: x.name !== id } : null; };
+  const asked = /^(.+)\/(g\d{2,})$/.exec(id); // cast:Vera/g02: that look of hers, open; the address is then hers
+  const person = (list, k) => {
+    const whose = asked && arr(list).find((y) => y.name === asked[1]);
+    if (whose) { lookOpen.set(`${live.project}/${keyOf(k, whose)}`, asked[2]); return { kind: k, x: whose, item, moved: true }; }
+    const x = called(list); return x ? { kind: k, x, item, moved: x.name !== id } : null;
+  };
   const first = () => (arr(a.cast)[0] ? { kind: "cast", x: a.cast[0], item } : arr(a.places)[0] ? { kind: "location", x: a.places[0], item } : arr(a.props)[0] ? { kind: "prop", x: a.props[0], item } : { kind: "none", item });
   switch (kind) {
     case "cast": return person(a.cast, "cast") || first();

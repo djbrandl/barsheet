@@ -542,6 +542,13 @@ def check_shape(data, path: Path) -> None:
                      ("films", list), ("locks", list), ("sessions", list), ("looks", list), ("styles", list)):  # v4 and v5; absent on older schemas
         if key in data and not isinstance(data[key], typ):
             bad(f"'{key}' is not a {typ.__name__}")
+    for book in guises.WORD:
+        if book in data["bible"]:
+            held = data["bible"][book] = data["bible"][book] or {}
+            if not isinstance(held, dict):
+                bad(f"'{book}' is not a dict")
+            if odd := next((n for n, one in held.items() if one is not None and not isinstance(one, dict)), None):
+                bad(f"'{book}' entry {odd} is not a dict")
     for key in ("library", "learnings", "flags", "reports", "films", "locks", "sessions", "looks", "styles"):
         if not all(isinstance(x, dict) and isinstance(x.get("id"), str) for x in data.get(key) or []):
             bad(f"'{key}' entries need an id")
@@ -2250,7 +2257,7 @@ def cmd_init(a):
     stamp = now()
     film = {"id": "f01", "title": pf["title"], "about": "", "order": 1, "target_length_s": None,  # None: the format's
             "artifacts": {k: empty_slot() for k in FILM_KINDS}, "finish": None, "created": stamp}
-    L.data = {"schema": SCHEMA, "names": {}, "project": L.dir.name, "title": pf["title"], "created": stamp, "updated": stamp,
+    L.data = {"schema": SCHEMA, "names": {}, "guises_from": 0, "project": L.dir.name, "title": pf["title"], "created": stamp, "updated": stamp,
               "format": pf["format"], "route": pf["route"],
               "bible": {"story": None, "canon": None, "style_recipe": None, "lessons": [], "cast": {}, "locations": {}, "props": {}},
               "artifacts": {"song": empty_slot()}, "films": [film], "films_seq": 1, "locks": [], "locks_seq": 0,
@@ -3035,13 +3042,15 @@ def _set_scene(L: Ledger, a, sc: dict):
             if key == "location":
                 check_named(L.data, "location", [value] if value else [])
                 was_there, value = casting.shown(sys.modules[__name__], L, sc), value or None
+                if not sc.get("location") and {sh.get("location") for sh in sc["shots"]} == {value}:  # the place they all named by themselves is the scene's now
+                    for sh in sc["shots"]:
+                        sh["location"] = None
             if key == "name" and not value:
                 raise refusal("The scene's name is empty.")
             sc[key] = value
             own(L, sc, [key])
             events.append(f"{key} \"{value}\"" if key != "location" else f"place {value or '(cleared)'}")
             if key == "location":
-                casting.in_scene(sc)
                 events[-1] += casting.follow(sys.modules[__name__], L, sc, was_there)
     if a.order is not None:
         sc["order"] = a.order
@@ -3906,7 +3915,7 @@ def cmd_shot(a):
         if getattr(a, key) is not None:
             shot[key] = getattr(a, key) or None  # "" clears the field
             if key == "location":
-                casting.in_scene(sc)
+                casting.in_scene(sc, [shot])
             changed.append(key)
     if a.lens is not None:
         if a.lens <= 0:
@@ -4546,12 +4555,14 @@ def _rehearse_job(L: Ledger, sc: dict, job: dict) -> int:
             if i not in found and (jb := next((x for x in left if close(x, shots)), None)):
                 found[i] = jb
                 left.remove(jb)
+    row = casting.seated(job)
     for i, (shots, secs) in enumerate(pieces):
         new = {"shots": shots, "duration_s": num(round(secs, 3)), "refs": rehearsals.sent(job.get("refs") or [])}
         casting.hear(sys.modules[__name__], L, sc, {**new, "target": "h3", "without": job.get("without")})
         if jb := found.get(i):
             if moved := [k for k, v in new.items() if jb.get(k) != v]:
                 jb.update(copy.deepcopy(new))
+                casting.reseat(jb, row)
                 said.append(f"job {jb['id']} set: {', '.join({'duration_s': 'duration', 'refs': 'pictures and sounds'}.get(k, k) for k in moved)} as job {job['id']}")
             continue
         jid = free_id(L, ids, "j1", _taken_ids(L))
@@ -4560,6 +4571,7 @@ def _rehearse_job(L: Ledger, sc: dict, job: dict) -> int:
                            **({"without": list(job["without"])} if job.get("without") else {}),
                            "h3": {**no_h3("none"), "width": w_h[0], "height": w_h[1]}, "prompt": empty_slot(),
                            "inputs": {"video": None, "images": 0, "audio": 0}, "takes": []})
+        casting.reseat(sc["jobs"][-1], row)
         said.append(f"job {jid} added, a rehearsal of {job['id']}")
     for extra in left:  # the run is shorter now: a part with a prompt or a take of its own stays to be looked at
         if not extra["takes"] and not has_words(extra) and not any(set(extra["shots"]) == set(shots) for shots, _ in pieces):
@@ -4837,7 +4849,7 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
     reference in one role; a reference may be sent in several roles."""
     jid = job["id"]
     refs = job.setdefault("refs", [])
-    sub = a.rest[0] if a.rest else None
+    sub, row = a.rest[0] if a.rest else None, casting.seated(job)
     me = sys.modules[__name__]
     if sub == "fill" and len(a.rest) == 1:
         casting.write_down(me, L, sc)
@@ -4852,6 +4864,7 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
     if sub == "clear" and len(a.rest) == 1:
         n, was = len(refs), [r.get("ref") for r in refs]
         job["refs"] = []
+        job.pop("seats", None)
         casting.left_out(me, L, sc, job, was)
         L.save(f"job {jid} refs cleared ({n})")
         print(f"job {jid} refs cleared ({n})")
@@ -4891,6 +4904,7 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
             hit = the_entry()
             job["refs"] = [r for r in refs if r is not hit]
             done = f"job {jid} ref {rid} as {a.role} removed"
+        casting.reseat(job, row)
         casting.left_out(me, L, sc, job, [rid])
         L.save(done)
         print(done)
@@ -4926,6 +4940,7 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
         hit.update({"role": role, "at_s": num(at_s) if at_s is not None else None})
         refs.remove(hit)
         refs.insert(pos - 1, hit)
+        casting.reseat(job, row)
         done = (f"job {jid} ref {rid} set: {role}" + (f" (was {was})" if role != was else "")
                 + (f" at {num(at_s)} s" if at_s is not None else "") + (", time cleared" if cleared else "")
                 + f", position {pos} of {len(refs)}")
@@ -4944,6 +4959,7 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
     if not 1 <= pos <= len(refs) + 1:
         raise refusal(f"The position is 1 to {len(refs) + 1}.")
     refs.insert(pos - 1, item)
+    casting.reseat(job, row)
     casting.left_out(me, L, sc, job)
     done = (f"job {jid} ref {rid} ({entry.get('kind')}) added as {a.role}"
             + (f" at {num(at)} s" if at is not None else "") + f", position {pos} of {len(refs)}")
@@ -6595,7 +6611,7 @@ def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
     others, then the picture's own source pictures; one that is not there is left out, and so is a file that is no picture:
     a world that came as an archive can name any file of this PC. A desk turn gets the world's own alone."""
     out, bible, words = [], L.data["bible"], krea_prompt.words_of(entry).lower()
-    lib = {x["id"]: x for x in library_of(L.data)}
+    lib, me = {x["id"]: x for x in library_of(L.data)}, sys.modules[__name__]
 
     def put(what, stored, at):
         f = abs_path(L, stored) if isinstance(stored, str) and stored.strip() else None
@@ -6610,9 +6626,9 @@ def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
             at = at if at >= 0 else len(words)
             for x in pictures.faces(L.data, name) if kind == "cast" else ():
                 put(f"{name}'s face", x.get("path"), at)
-            gid, own_ = guises.worn(L.data, entry, word, name), pictures.fills(entry) == (word, name)
-            if not own_ or gid != guises.FIRST:  # a new sheet is made from the words, not from the old one; one of a further look, from the first
-                put(f"{name}'s {what}", (None if own_ else guises.file(L.data, one, gid)) or guises.file(L.data, one), at)
+            own_ = pictures.fills(entry) == (word, name)
+            if not own_ or guises.worn(L.data, entry, word, name) != guises.FIRST:  # a new sheet is made from the words, not from the old one; one of a further look, from the first
+                put(f"{name}'s {what}", guises.file(L.data, one, guises.FIRST if own_ else casting.look_sent(me, L, entry, word, name)), at)
             for rid in real_designs.refs(one):
                 put(f"source picture {rid}", (lib.get(rid) or {}).get("path"), at)
     for rid in real_designs.refs(entry):
@@ -8451,6 +8467,8 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         guises.unfold(data, found, n)
         changes.put_back(data, found)
         guises.migrate(data)
+        guises.fold(data, found, n)
+        guises.strays(data)
         if data.get("names") != L.data.get("names"):  # a name goes back: everything is told in it again
             if name := idents.twice(L.data, data["names"]):
                 raise refusal(f"There is another {name} in this world now, so this name cannot go back. Give that one another name first.")
@@ -8493,6 +8511,8 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
                 raise refusal(f"The file {x['path']} is gone or has changed since, so this cannot be put back.")
     writes += naming.packages_back(here, L, data, found)
     for jb in (jb for sc in data["scenes"] for jb in sc["jobs"]):  # a take that is back from before its prompt's names were held by id
+        if jb.get("seats") == []:  # an undo took the last one out
+            del jb["seats"]
         for t in jb["takes"]:
             if isinstance((t.get("made_with") or {}).get("prompt"), dict):
                 t["made_with"] = naming.sent_then(L, jb, t["made_with"])

@@ -10,7 +10,7 @@ import pytest
 from test_film_production import init, ledger, ok, proj, run, touch  # noqa: F401  (proj is a fixture)
 from world_file import picture_of
 
-from film_production import fp  # noqa: E402
+from film_production import fp, wanted_list  # noqa: E402
 from film_production.core import guises  # noqa: E402
 
 
@@ -203,6 +203,27 @@ def brief(world):
     return json.dumps(fp.model.World(fp, L).job("j50").to_brief().as_json())
 
 
+def gap_lines(world):
+    L = fp.Ledger(str(world)).load()
+    sc = next(x for x in L.data["scenes"] if x["id"] == "s05")
+    return [x for x in fp.casting.gaps(fp, L, sc, sc["jobs"][0])["lines"] if "not send" in x]
+
+
+def last(world):
+    return ledger(world)["log"][-1]["n"]
+
+
+def pick(world):
+    """Every take of the run is picked, as the director leaves it."""
+    f = world / fp.LEDGER
+    data = json.loads(f.read_text(encoding="utf-8"))
+    jb = next(x for x in data["scenes"] if x["id"] == "s05")["jobs"][0]
+    jb["takes"] = [{"n": 1, "path": "takes/j50_t1.mp4", "sha1": None, "verdict": "approved", "usd": 0, "date": fp.now()}]
+    f.write_text(json.dumps(data), encoding="utf-8")
+    L = fp.Ledger(str(world)).load()
+    assert fp.cut.all_picked(next(x for x in L.data["scenes"] if x["id"] == "s05")["jobs"][0])
+
+
 def test_a_scene_with_another_look_sends_its_picture_and_says_its_words(capsys, shot_world):
     w = shot_world
     gown = next(x["id"] for x in ledger(w)["library"] if x["path"] == "refs/gown.png")
@@ -224,8 +245,9 @@ def test_a_look_without_a_picture_sends_none_and_stops_nothing(capsys, shot_worl
     ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Disguise", "--about", "A false beard")
     ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
     assert sent(w) == ["refs/shop.png"] and "A false beard" in brief(w)
+    assert any('Vera in the look "Disguise"' in x and "makes up" in x for x in gap_lines(w))
     ok(capsys, "guise", w, "wear", "s05", "cast:Vera")
-    assert set(sent(w)) == {"refs/vera.png", "refs/shop.png"}
+    assert sent(w) == ["refs/vera.png", "refs/shop.png"] and not gap_lines(w)
 
 
 def test_a_removed_look_leaves_its_scenes_the_first_one_and_its_id_is_not_given_again(capsys, shot_world):
@@ -327,3 +349,227 @@ def test_a_change_from_before_is_undone_where_the_place_was_on_the_shot(capsys, 
     (w / fp.LEDGER).write_text(json.dumps(data), encoding="utf-8")
     ok(capsys, "revert", w, n + 1)
     assert [guises.place_of(of(w), x) for x in of(w)["shots"]] == ["Shop", "Yard"]
+
+
+# ----------------------------------------------------------------------------- which picture of a run is whose
+@pytest.mark.parametrize("picked", [False, True])
+def test_a_picture_that_comes_back_stands_where_it_stood(capsys, shot_world, picked):
+    w = shot_world
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Disguise")
+    if picked:
+        pick(w)
+    before = sent(w)
+    assert before == ["refs/vera.png", "refs/shop.png"]
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
+    assert sent(w) == ["refs/shop.png"]
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera")
+    assert sent(w) == before and "seats" not in of(w)["jobs"][0]
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
+    ok(capsys, "revert", w, last(w))
+    assert sent(w) == before and "seats" not in of(w)["jobs"][0]
+
+
+@pytest.mark.parametrize("picked", [False, True])
+def test_the_first_picture_of_a_look_that_is_worn_stands_where_the_one_before_stood(capsys, shot_world, picked):
+    w = shot_world
+    if picked:
+        pick(w)
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Gown")
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
+    ok(capsys, "picture", w, "want", "cast:Vera/g02", "--route", "nano-banana-3")
+    ok(capsys, "ref", w, "fill", "r004", touch(w / "refs/new.png", "new"))
+    assert sent(w) == ["refs/new.png", "refs/shop.png"]
+
+
+def test_a_seat_keeps_its_place_when_the_others_are_changed_by_hand(capsys, shot_world):
+    w = shot_world
+    ok(capsys, "job", w, "s05", "ref", "j50", "add", "r003", "--role", "look", "--pos", "1")
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Gown")
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
+    assert sent(w) == ["refs/gown.png", "refs/shop.png"]
+    ok(capsys, "job", w, "s05", "ref", "j50", "remove", "r003")
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera")
+    assert sent(w) == ["refs/vera.png", "refs/shop.png"]
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
+    ok(capsys, "job", w, "s05", "ref", "j50", "clear")
+    assert "seats" not in of(w)["jobs"][0]
+
+
+def test_a_place_without_a_picture_gives_its_place_in_the_row_to_the_next(capsys, shot_world):
+    w = shot_world
+    ok(capsys, "location", w, "add", "Yard", "--about", "a muddy yard")
+    ok(capsys, "scene", w, "set", "s05", "--location", "Shop")
+    ok(capsys, "job", w, "s05", "ref", "j50", "set", "r002", "--pos", "1")
+    pick(w)
+    ok(capsys, "scene", w, "set", "s05", "--location", "Yard")
+    assert sent(w) == ["refs/vera.png"]
+    ok(capsys, "location", w, "fill", "Yard", touch(w / "refs/yard.png", "yard"))
+    assert sent(w) == ["refs/yard.png", "refs/vera.png"]
+    ok(capsys, "scene", w, "set", "s05", "--location", "Shop")
+    assert sent(w) == ["refs/shop.png", "refs/vera.png"]
+
+
+@pytest.mark.parametrize("picked", [False, True])
+def test_two_who_share_a_picture_are_told_apart_when_one_gets_another(capsys, shot_world, picked):
+    w = shot_world
+    ok(capsys, "cast", w, "add", "Nora", "--about", "her sister", "--sheet", "r001")
+    for sh in ("s05_sh010", "s05_sh020"):
+        ok(capsys, "shot", w, "s05", "set", sh, "--cast", "Vera,Nora")
+    if picked:
+        pick(w)
+    assert sent(w) == ["refs/vera.png", "refs/shop.png"] and not gap_lines(w)
+    ok(capsys, "guise", w, "add", "cast:Nora", "--name", "Gown")
+    ok(capsys, "guise", w, "set", "cast:Nora/g02", "--picture", "r003")
+    ok(capsys, "guise", w, "wear", "s05", "cast:Nora/g02")
+    assert sent(w) == ["refs/vera.png", "refs/shop.png", "refs/gown.png"] and not gap_lines(w)
+    ok(capsys, "guise", w, "wear", "s05", "cast:Nora")
+    assert sent(w) == ["refs/vera.png", "refs/shop.png"] and not gap_lines(w)
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Bare")
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
+    assert "refs/vera.png" in sent(w)  # Nora's still
+    assert "Vera" in " ".join(gap_lines(w)) and "Nora" not in " ".join(gap_lines(w))
+
+
+def test_the_wanted_picture_of_a_look_that_goes_is_not_the_first_looks(capsys, shot_world):
+    w = shot_world
+    ok(capsys, "cast", w, "add", "Mia", "--about", "a baker")
+    for sh in ("s05_sh010", "s05_sh020"):
+        ok(capsys, "shot", w, "s05", "set", sh, "--cast", "Mia")
+    ok(capsys, "guise", w, "add", "cast:Mia", "--name", "Burnt", "--about", "her sleeves are burnt")
+    added = last(w)
+    ok(capsys, "picture", w, "want", "cast:Mia/g02", "--route", "nano-banana-3")
+    ok(capsys, "guise", w, "remove", "cast:Mia/g02")
+    gone = last(w)
+    assert "is wanted for it already" not in ok(capsys, "picture", w, "want", "cast:Mia", "--route", "nano-banana-3")
+    ok(capsys, "ref", w, "fill", "r004", touch(w / "refs/burnt.png", "burnt"))
+    assert picture_of(ledger(w), "Mia") is None and "refs/burnt.png" not in sent(w)
+    ok(capsys, "revert", w, last(w))
+    ok(capsys, "revert", w, gone)
+    assert next(x for x in ledger(w)["library"] if x["id"] == "r004")["fills"] == "cast:Mia"
+    ok(capsys, "revert", w, added)  # the same when the look goes with an Undo
+    assert not next(x for x in ledger(w)["library"] if x["id"] == "r004").get("fills")
+
+
+# ----------------------------------------------------------------------------- what an Undo and another place leave alone
+def test_undoing_something_else_from_before_leaves_the_scenes_place(capsys, shot_world):
+    w, f = shot_world, shot_world / fp.LEDGER
+    ok(capsys, "location", w, "add", "Hall", "--about", "a hall")
+    ok(capsys, "shot", w, "s05", "set", "s05_sh020", "--location", "Hall")
+    ok(capsys, "shot", w, "s05", "set", "s05_sh010", "--action", "She waits.")
+    action = last(w)
+    ok(capsys, "shot", w, "s05", "set", "s05_sh010", "--location", "Hall")
+    ok(capsys, "shot", w, "s05", "set", "s05_sh010", "--location", "Shop")
+    place = last(w)
+    old_shape(w)
+    ok(capsys, "scene", w, "set", "s05", "--location", "Shop")
+    ok(capsys, "revert", w, action)
+    assert of(w)["location"] == "Shop" and not of(w)["shots"][0].get("action")
+    assert [guises.place_of(of(w), x) for x in of(w)["shots"]] == ["Shop", "Hall"]
+    ok(capsys, "revert", w, place)  # one that is about a place moves its shot only
+    assert of(w)["location"] == "Shop" and [guises.place_of(of(w), x) for x in of(w)["shots"]] == ["Hall", "Hall"]
+    assert f.is_file()
+
+
+def test_a_shots_own_place_stays_its_own_wherever_the_scene_goes(capsys, shot_world):
+    w = shot_world
+    ok(capsys, "location", w, "add", "Barn", "--about", "a barn", "--plate", touch(w / "refs/barn.png", "barn"))
+    ok(capsys, "scene", w, "set", "s05", "--location", "Shop")
+    ok(capsys, "shot", w, "s05", "set", "s05_sh020", "--location", "Barn")
+    ok(capsys, "scene", w, "set", "s05", "--location", "Barn")
+    ok(capsys, "scene", w, "set", "s05", "--location", "Shop")
+    assert [guises.place_of(of(w), x) for x in of(w)["shots"]] == ["Shop", "Barn"]
+    assert "refs/barn.png" in sent(w) and "refs/shop.png" in sent(w)
+
+
+# ----------------------------------------------------------------------------- what goes along
+def test_a_chosen_picture_whose_file_is_gone_leaves_the_sheet_as_before(capsys, shot_world):
+    w, f = shot_world, shot_world / fp.LEDGER
+    data = old_shape(w)
+    next(x for x in data["scenes"] if x["id"] == "s05")["continuity"] = {"cast": {"Vera": {"picture": "r003"}}}
+    f.write_text(json.dumps(data), encoding="utf-8")
+    (w / "refs/gown.png").unlink()
+    ok(capsys, "job", w, "s05", "add", "j51", "--shots", "s05_sh010", "--duration", "5")
+    assert [r["ref"] for r in of(w)["jobs"][1]["refs"]] == ["r001", "r002"]
+
+
+def test_a_picture_asked_for_sends_what_a_run_of_its_scene_sends(capsys, shot_world):
+    w = shot_world
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Gown", "--about", "a gown")
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
+    ok(capsys, "ref", w, "want", "--kind", "image", "--about", "Vera at the counter", "--cast", "Vera", "--location", "Shop", "--guise", "cast:Vera/g02")
+
+    def along(rid):
+        L = fp.Ledger(str(w)).load()
+        return {x: f.name for x, f in fp.hand_references(L, fp.find_ref(L.data, rid))}
+    assert along("r004") == {"Shop's plate": "shop.png"}
+    ok(capsys, "picture", w, "want", "cast:Vera/g02")
+    assert along("r005") == {"Vera's sheet": "vera.png"}  # her look's own picture is made from how she is
+    ok(capsys, "guise", w, "set", "cast:Vera/g02", "--picture", "r003")
+    assert along("r004") == {"Shop's plate": "shop.png", "Vera's sheet": "gown.png"}
+
+
+@pytest.mark.parametrize("props, said", [(["Cup"], "'props' is not a dict"), ("Cup", "'props' is not a dict"), ({"Cup": "a cup"}, "'props' entry Cup is not a dict")])
+def test_props_written_wrong_by_hand_are_refused_in_one_sentence(capsys, world, props, said):
+    f = world / fp.LEDGER
+    data = json.loads(f.read_text(encoding="utf-8"))
+    data["bible"]["props"] = props
+    f.write_text(json.dumps(data), encoding="utf-8")
+    code, _, err = run(capsys, "status", world)
+    assert code and said in err and len(err.strip().splitlines()) == 1
+
+
+@pytest.mark.parametrize("props", [None, []])
+def test_props_that_are_empty_open(capsys, world, props):
+    f = world / fp.LEDGER
+    data = json.loads(f.read_text(encoding="utf-8"))
+    data["bible"]["props"] = props
+    f.write_text(json.dumps(data), encoding="utf-8")
+    assert "no props" in ok(capsys, "prop", world, "list")
+    ok(capsys, "prop", world, "add", "Cup", "--about", "a cup")
+
+
+def test_a_world_that_begins_today_has_its_marker_from_the_start(capsys, proj):  # noqa: F811
+    init(capsys, proj)
+    was = ledger(proj)
+    assert was["guises_from"] == 0
+    ok(capsys, "scene", proj, "add", "s01", "--name", "One")
+    ok(capsys, "revert", proj, last(proj))
+    assert {k: v for k, v in ledger(proj).items() if k not in ("log", "updated")} == {k: v for k, v in was.items() if k not in ("log", "updated")}
+
+
+# ----------------------------------------------------------------------------- wanted, and locked
+def wanted_rows(world):
+    L = fp.Ledger(str(world)).load()
+    listed = wanted_list.rows(fp, L)
+    return {x["item"]: x for x in [*listed["make"], *listed["left"]]}
+
+
+def test_a_look_that_a_scene_wears_is_wanted_by_that_alone(capsys, shot_world):
+    w = shot_world
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Gown", "--about", "a gown")
+    assert "cast:Vera/g02" not in wanted_rows(w)
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
+    assert "cast:Vera/g02" in wanted_rows(w) and "cast:Vera" not in wanted_rows(w)
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera")
+    assert "cast:Vera/g02" not in wanted_rows(w)
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
+    ok(capsys, "picture", w, "want", "cast:Vera/g02")
+    assert "library:r004" in wanted_rows(w) and "cast:Vera/g02" not in wanted_rows(w)
+
+
+def test_what_a_lock_holds_is_the_picture_in_use(capsys, shot_world):
+    w, f = shot_world, shot_world / fp.LEDGER
+    data = json.loads(f.read_text(encoding="utf-8"))
+    e = next(x for x in data["library"] if x["id"] == "r001")
+    e["candidates"], e["candidates_seq"] = [{"id": "c01", "path": "refs/gown.png", "sha1": None}], 1
+    f.write_text(json.dumps(data), encoding="utf-8")
+    ok(capsys, "cast", w, "state", "Vera", "locked")
+    raw = f.read_bytes()
+    out = ok(capsys, "picture", w, "keep", "r001", "c01")
+    assert "Vera is locked: c01 is kept with the others, and the picture in use stays until you unlock it" in out and f.read_bytes() == raw
+    ok(capsys, "picture", w, "add", "cast:Vera", "--about", "from behind")
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Gown")
+    ok(capsys, "guise", w, "set", "cast:Vera/g02", "--picture", "r003")  # its first: nothing in use changes
+    code, _, err = run(capsys, "guise", w, "set", "cast:Vera/g02", "--picture", "r001")
+    assert code == 1 and "Vera is locked" in err
+    assert picture_of(ledger(w), "Vera") == "refs/vera.png"

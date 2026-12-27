@@ -4164,7 +4164,7 @@ class App:
             if "made_by" in c["path"] and len(found) > 1:
                 continue  # it goes with the property's own row
             if depth is None or (c["path"][-3:-2] == ["versions"] and c["path"][-1] in ("sha1", "bytes", "edited", "edited_by"))\
-                    or c["path"][-1] in ("sheet_sha1", "plate_sha1", "drawn_from", "guises_seq") or "sources" in c["path"][-2:]:
+                    or c["path"][-1] in ("sheet_sha1", "plate_sha1", "drawn_from", "guises_seq", "seats") or "sources" in c["path"][-2:]:
                 continue  # of an edit in place the logged words say it: who and when
             if c["path"][0] == "sessions" and len(c["path"]) > 1:
                 row = session_row(c, titles)

@@ -130,7 +130,8 @@ def command(fp, a) -> int:
         fp.own(L, g, words)
     more = [f"{k} \"{v}\"" for k, v in words.items()]
     if a.picture is not None:
-        fp.check_unlocked(kind, name, one, [word])
+        if fp.pictures.held(fp, one, gid):
+            fp.check_unlocked(kind, name, one, [word])
         before, rid, added = guises.pid(one, gid), None, ""
         if a.picture:
             stored = a.picture if re.fullmatch(r"r\d+", a.picture) else fp.path_or_ref(L, a.picture)
