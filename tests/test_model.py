@@ -191,6 +191,6 @@ def test_a_scene_is_past_its_pictures_when_everyone_in_it_has_one():
     sc = {"id": "s01", "track": "direct", "artifacts": {}, "jobs": [], "shots": [{"id": "s01_01", "cast": ["Ada"], "location": "Hall"}]}
     data = {"bible": {"cast": {"Ada": {"guises": [{"id": "g01", "picture": "r001"}]}}, "locations": {"Hall": {}}},
             "library": [{"id": "r001", "path": "a.png"}, {"id": "r002", "path": "h.png"}]}
-    assert not fp.pictured(sc, data) and not fp.pictured({**sc, "shots": [{"id": "s01_01"}]}, data)
+    assert not fp.pictured(data, sc) and not fp.pictured(data, {**sc, "shots": [{"id": "s01_01"}]})
     data["bible"]["locations"]["Hall"]["guises"] = [{"id": "g01", "picture": "r002"}]
-    assert fp.pictured(sc, data) and fp.rung_met(sc, "refs", data)
+    assert fp.pictured(data, sc) and fp.rung_met(data, sc, "refs")
