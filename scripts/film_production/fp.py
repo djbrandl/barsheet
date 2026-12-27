@@ -3240,7 +3240,7 @@ def _print_plan(L: Ledger, sc: dict, v: str | None, to: str | None):
     if any(x.get("path") and abs_path(L, str(x["path"])).resolve() == f for _, sl in slots_of(L.data) if isinstance(sl, dict) for x in sl.get("versions") or []):
         raise refusal("That file is a version's own. Name another one.")
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(text, encoding="utf-8", newline="\n")
+    files_.swap_in(f, text.encode("utf-8"))
     print(f"plan {entry['v']} of {sc['id']}, as its shots are now: {posix(f)}")
 
 
