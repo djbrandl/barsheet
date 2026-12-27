@@ -121,13 +121,14 @@ def write_down(fp, L, sc: dict, text: str | None = None) -> int:
         sc["location"] = there.pop()
         model.mark(sc, ["location"], model.AI)
         L.made.add((id(sc), "location"))
-    in_scene(sc)
+    in_scene(sc, [sh for sh in sc["shots"] if sh["id"] in told and model.maker(sh, "location") != model.HAND])
     return sum(before[sh["id"]] != is_(sh) for sh in sc["shots"])
 
 
-def in_scene(sc: dict) -> None:
-    """A shot says its place only where it is not the scene's."""
-    for sh in sc["shots"]:
+def in_scene(sc: dict, shots: list[dict]) -> None:
+    """These shots, whose place was just said, hold it only where it is not the scene's. A place that a shot has of its own stays its own
+    wherever the scene goes, so nothing else is looked at."""
+    for sh in shots:
         if sh.get("location") and sh["location"] == sc.get("location"):
             sh["location"] = None
 
@@ -148,16 +149,23 @@ def subjects(fp, L, sc: dict, shots: list[str], job: dict | None = None) -> list
         cast, places = [x for x in said if x in (book.get("cast") or {})], [x for x in said if x in (book.get("locations") or {})]
         things = [x for x in said if x in (book.get("props") or {})]
     there = [(what, x) for what, x in dict.fromkeys([("cast", x) for x in cast] + [("location", x) for x in places] + [("prop", x) for x in things])
-             if fp.picture_there(L, guises.file(L.data, guises.member(L.data, what, x), guises.worn(L.data, sc, what, x)))]
+             if fp.picture_there(L, guises.file(L.data, guises.member(L.data, what, x), look_sent(fp, L, sc, what, x)))]
     film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
     style = fp.styles.chosen(L.data, film)[0]
     lib = {e["id"]: e for e in fp.library_of(L.data)}
     return there + [("style", r) for r in (style or {}).get("refs") or [] if r in lib and fp.picture_there(L, lib[r].get("path"))]
 
 
+def look_sent(fp, L, holder: dict, what: str, name: str) -> str:
+    """The look whose picture goes along for a subject of a scene, or of a picture that shows it: the one it has there, with or without a
+    picture. Only where one was chosen and its file is gone is it the first."""
+    gid, one = guises.worn(L.data, holder, what, name), guises.member(L.data, what, name)
+    return guises.FIRST if guises.pid(one, gid) and not fp.picture_there(L, guises.file(L.data, one, gid)) else gid
+
+
 def pictured(fp, L, sc: dict, what: str, name: str) -> dict | None:
     """The library entry a run of this scene sends for a subject: the picture in use of the look it has there."""
-    return fp.owned_entry(L, what, name, guises.worn(L.data, sc, what, name))
+    return fp.owned_entry(L, what, name, look_sent(fp, L, sc, what, name))
 
 
 def shown(fp, L, sc: dict) -> dict[str, dict]:
@@ -165,28 +173,81 @@ def shown(fp, L, sc: dict) -> dict[str, dict]:
     return {jb["id"]: {x: pictured(fp, L, sc, *x)["id"] for x in subjects(fp, L, sc, jb.get("shots") or []) if x[0] in fp.OWNED} for jb in sc["jobs"]}
 
 
+# Which picture of a run is whose. A picture is of whoever has it in use in the scene, and of as many as share it. One of them whose picture
+# goes leaves a seat, job.seats [{of: cast:Vera, at: 0}]: where in the row of pictures and seats its next one stands. `at` is None for one
+# whose picture stayed there for another that shares it: its next one stands at the end.
+def seated(job: dict) -> list[dict]:
+    """The job's references with the seats among them, each where it is."""
+    row, seats = list(job.get("refs") or []), job.get("seats") or []
+    for s in sorted((s for s in seats if s.get("at") is not None), key=lambda s: s["at"]):
+        row.insert(s["at"], s)
+    return row + [s for s in seats if s.get("at") is None]
+
+
+def seat(job: dict, row: list[dict]) -> None:
+    """Store seated() again, after a change."""
+    job["refs"] = [r for r in row if "of" not in r]
+    seats = [{"of": r["of"], "at": None if r["at"] is None else i} for i, r in enumerate(row) if "of" in r]
+    if seats:
+        job["seats"] = seats
+    else:
+        job.pop("seats", None)
+
+
+def reseat(job: dict, row: list[dict]) -> None:
+    """After the references were changed by hand (row: seated() before): each seat stands behind the one it stood behind."""
+    out = list(job.get("refs") or [])
+    for i, s in enumerate(row):
+        if "of" in s:
+            ahead = next((x for x in reversed(row[:i]) if x in out), None)
+            out.insert(out.index(ahead) + 1 if ahead else 0, s)
+    seat(job, out)
+
+
+def _change(fp, L, sc: dict, job: dict, old: dict, new: dict) -> bool:
+    """Bring a job from the pictures its subjects had to those they have ({subject: library id}): the one of now stands where the one before
+    stood. A take keeps its own record of what it was made with. One the job never sent joins at the end, but for a job whose takes are
+    picked, whose prompt would not name one more. Returns whether the job sends something else now."""
+    before, row, limit = [dict(r) for r in job.get("refs") or []], seated(job), fp.picture_limit(sc, job.get("target"))
+    role = lambda x: fp.OWNED[x[0]][2]  # noqa: E731
+    sent = {x for x, a in old.items() if any(r.get("ref") == a and r.get("role") == role(x) for r in row)}
+    for x in sorted(sent, key=lambda x: x not in new):  # of two that shared one, the one with a picture now stands there
+        if new.get(x) == old[x]:
+            continue
+        i = next((i for i, r in enumerate(row) if r.get("ref") == old[x] and r.get("role") == role(x)), None)
+        row = [r for r in row if r.get("of") != key(*x)]
+        if i is None or old[x] in new.values():
+            row.append({"of": key(*x), "at": None})
+        else:
+            i = next(n for n, r in enumerate(row) if r.get("ref") == old[x] and r.get("role") == role(x))
+            row[i] = {"of": key(*x), "at": i}
+    here = {key("location", p) for s, (_, p) in who_in(fp, L, sc).items() if p and s in (job.get("shots") or [])}
+    for x, rid in new.items():
+        if any(r.get("ref") == rid for r in row):
+            row = [r for r in row if r.get("of") != key(*x)]
+            continue
+        mine = next((s for s in row if s.get("of") == key(*x)), None) or next(  # else that of a place which the job is not in any more
+            (s for s in row if x[0] == "location" and str(s.get("of")).startswith("location:") and s["of"] not in here), None)
+        if mine and key(*x) not in (job.get("without") or []) and (limit is None or sum(r.get("role") in PICTURES for r in row) < limit):
+            row[next(i for i, r in enumerate(row) if r is mine)] = {"ref": rid, "role": role(x), "at_s": None}
+    if row or job.get("refs"):
+        seat(job, row)
+    if not cut.all_picked(L.data, sc, job):
+        came = [x for x in unsent(fp, L, sc, job) if x in new and x not in old]
+        if came:
+            add(fp, L, sc, job.get("target"), job.setdefault("refs", []), came)
+    return before != (job.get("refs") or [])
+
+
+def _told(jobs: list[str]) -> str:
+    return f"; sent by job{'s' if len(jobs) > 1 else ''} {', '.join(jobs)}" if jobs else ""
+
+
 def follow(fp, L, sc: dict, was: dict[str, dict]) -> str:
-    """After the scene names another place or another look (was: shown() before): its runs send the picture of now where they sent the one
-    before, in the same place among the others, and none where there is none now. A take keeps its own record of what it was made with. A
-    run gets one it never sent as arrived() gives it. What to add to the change's line."""
-    now_, told = shown(fp, L, sc), []
-    for job in sc["jobs"]:
-        old, new, refs = was.get(job["id"]) or {}, now_[job["id"]], job.get("refs") or []
-        fresh, before = [x for x in new if x not in old], [dict(r) for r in refs]
-        for x, rid in old.items():
-            hit = next((r for r in refs if r.get("ref") == rid and r.get("role") == fp.OWNED[x[0]][2]), None)
-            if not hit or rid in new.values():
-                continue
-            to = x if x in new else next((y for y in fresh if y[0] == x[0] == "location"), None)
-            if to and all(r.get("ref") != new[to] for r in refs):
-                hit["ref"] = new[to]
-            else:
-                refs.remove(hit)
-        if not cut.all_picked(L.data, sc, job):
-            add(fp, L, sc, job.get("target"), job.setdefault("refs", []), [x for x in unsent(fp, L, sc, job) if x in fresh])
-        if before != (job.get("refs") or []):
-            told.append(job["id"])
-    return f"; sent by job{'s' if len(told) > 1 else ''} {', '.join(told)}" if told else ""
+    """After the scene names another place or another look (was: shown() before): its runs send the pictures of now. What to add to the
+    change's line."""
+    now_ = shown(fp, L, sc)
+    return _told([jb["id"] for jb in sc["jobs"] if _change(fp, L, sc, jb, was.get(jb["id"]) or {}, now_[jb["id"]])])
 
 
 # ----------------------------------------------------------------------------- the recordings of its lines
@@ -275,7 +336,9 @@ def aimed(fp, L, sc: dict, job: dict) -> list[str]:
         return hear(fp, L, sc, job)
     clips = {ln.get("clip") for ln in sc.get("lines") or []} - {None}
     if any(r.get("ref") in clips and r.get("role") == "voice" for r in job.get("refs") or []):
+        row = seated(job)
         job["refs"] = [r for r in job["refs"] if not (r.get("ref") in clips and r.get("role") == "voice")]
+        reseat(job, row)
     return []
 
 
@@ -283,14 +346,17 @@ def key(what: str, name: str) -> str:
     return f"{what}:{name}"
 
 
-def shows(fp, data, rid: str) -> set[str]:
-    """What a library picture is of, or which line a recording holds, as keys."""
+def shows(fp, L, sc: dict, rid: str) -> set[str]:
+    """What a library picture is of for a run of this scene, or which line a recording holds, as keys: whom the library says it shows in
+    the look they have there, and whose picture in use there it is."""
+    data = L.data
     e = next((x for x in fp.library_of(data) if x["id"] == rid), {})
     if e.get("kind") == "audio":
         return {key("line", f"{sc['id']}/{ln['id']}") for sc in data["scenes"] for ln in sc.get("lines") or [] if ln.get("clip") == rid}
     if e.get("kind") != "image":
         return set()
-    return {key("style", rid), *(key("cast", n) for n in fp.links(e, "cast")), *(key("location", n) for n in fp.links(e, "locations")), *(key("prop", n) for n in fp.links(e, "props"))}
+    said = [(kind, n, guises.worn(data, e, kind, n)) for kind, (book, *_) in guises.KINDS.items() for n in fp.links(e, book)]
+    return {key("style", rid), *(key(kind, n) for kind, n, gid in [*said, *guises.holders(data, rid)] if gid == look_sent(fp, L, sc, kind, n))}
 
 
 def takes_pictures(sc: dict, job: dict) -> bool:
@@ -307,7 +373,7 @@ def unsent(fp, L, sc: dict, job: dict) -> list[tuple[str, str]]:
     those left out by hand."""
     if not takes_pictures(sc, job):
         return []
-    sent = set().union(*(shows(fp, L.data, r.get("ref")) for r in job.get("refs") or [])) | set(job.get("without") or [])
+    sent = set().union(*(shows(fp, L, sc, r.get("ref")) for r in job.get("refs") or [])) | set(job.get("without") or [])
     return [x for x in [*subjects(fp, L, sc, job.get("shots") or [], job), *heard(fp, L, sc, job)] if key(*x) not in sent]
 
 
@@ -335,6 +401,19 @@ def unnamed(fp, L, sc: dict, job: dict) -> list[str]:
     return out
 
 
+def undrawn(fp, L, sc: dict, job: dict) -> list[str]:
+    """The further looks that the job's shots show and that have no picture, in words: each is wanted, since a scene has it."""
+    who, shots = who_in(fp, L, sc), job.get("shots") or []
+    mine, show = [who[s] for s in shots if s in who], [sh for sh in sc["shots"] if sh["id"] in shots]
+    all_ = [*(("cast", n) for c, _ in mine for n in c), *(("location", p) for _, p in mine if p), *(("prop", n) for sh in show for n in guises.props_of(sh))]
+    out = []
+    for what, name in dict.fromkeys(all_):
+        one, gid = guises.member(L.data, what, name), look_sent(fp, L, sc, what, name)
+        if gid != guises.FIRST and not fp.picture_there(L, guises.file(L.data, one, gid)):
+            out.append(f"{name} in the look \"{guises.called(guises.row(one, gid))}\"")
+    return out
+
+
 def gaps(fp, L, sc: dict, job: dict) -> dict:
     """What stands between a job and its pictures: {"unsent": [words] it can still take, "unnamed": [labels], "lines": [sentences]}.
     Nothing for a job whose job.json was written by hand: that file says what it sends."""
@@ -346,11 +425,14 @@ def gaps(fp, L, sc: dict, job: dict) -> dict:
     a, b = [words(fp, L, *x) for x in out if x[0] != "line"], unnamed(fp, L, sc, job)
     sounds = [(words(fp, L, *x), no_room(fp, L, job["target"], job.get("refs") or [], x[1])) for x in out if x[0] == "line"]
     limit = fp.picture_limit(sc, job.get("target"), reg) if job.get("target") in reg.TARGETS else None
+    bare = undrawn(fp, L, sc, job) if takes_pictures(sc, job) else []
     full = limit is not None and sum(r.get("role") in PICTURES for r in job.get("refs") or []) >= limit
     lines = []
     if a:
         lines.append(f"This job does not send {', '.join(a)}: " + (
             f"it sends {limit} pictures already, as many as its model takes." if full else "the model makes up what it is not shown."))
+    if bare:
+        lines.append(f"This job does not send {names.listed(bare)}: no picture of {'that look is' if len(bare) == 1 else 'those looks is'} there yet, so the model makes up what it is not shown.")
     if free := [w for w, why in sounds if not why]:
         lines.append(f"This job does not send {', '.join(free)}: the model makes up how {'they are' if len(free) > 1 else 'it is'} said.")
     lines += [f"This job does not send {w}: {why}." for w, why in sounds if why]
@@ -391,8 +473,8 @@ def attach(fp, L, sc: dict, job: dict) -> list[str]:
 def left_out(fp, L, sc: dict, job: dict, rids=()) -> None:
     """After a reference was removed by hand: what the job then no longer shows is not put back by itself."""
     mine = {key(*x) for x in [*subjects(fp, L, sc, job.get("shots") or [], job), *heard(fp, L, sc, job)]}
-    gone = set().union(set(), *(shows(fp, L.data, r) for r in rids)) & mine
-    kept = set().union(set(), *(shows(fp, L.data, r.get("ref")) for r in job.get("refs") or []))
+    gone = set().union(set(), *(shows(fp, L, sc, r) for r in rids)) & mine
+    kept = set().union(set(), *(shows(fp, L, sc, r.get("ref")) for r in job.get("refs") or []))
     out = sorted((set(job.get("without") or []) | gone) - kept)
     if out:
         job["without"] = out
@@ -401,22 +483,20 @@ def left_out(fp, L, sc: dict, job: dict, rids=()) -> None:
 
 
 def arrived(fp, L, what: str, name: str, before: str | None, gid: str = guises.FIRST) -> str:
-    """The picture of a look is new (before: the library id of the one until now): the jobs of the scenes that have this look and sent the
-    one before it send this one in its place, picked take or not (a take keeps its own record of what it was made with), and those whose
-    shots show its subject and send none get it, but for a job with a picked take, whose prompt would not name one more. What to add to
-    the change's line."""
-    entry = fp.owned_entry(L, what, name, gid)
+    """The picture of a look is new (before: the library id of the one until now): the jobs of the scenes that have this look send it. What
+    to add to the change's line."""
+    entry, x, told = fp.owned_entry(L, what, name, gid), (what, name), []
     if not entry:
         return ""
-    old = before if before != entry["id"] else None
-    told = []
     for sc in L.data["scenes"]:
-        for job in sc["jobs"] if guises.worn(L.data, sc, what, name) == gid else []:
-            refs = job.get("refs") or []
-            hit = next((r for r in refs if old and r.get("ref") == old and r.get("role") == fp.OWNED[what][2]), None)
-            if hit and not any(r.get("ref") == entry["id"] for r in refs):
-                hit["ref"] = entry["id"]
+        if guises.worn(L.data, sc, what, name) != gid:
+            continue
+        now_ = shown(fp, L, sc)
+        for job in sc["jobs"]:
+            new = now_[job["id"]]
+            old = {y: rid for y, rid in new.items() if y != x}
+            if before != entry["id"] and any(r.get("ref") == before and r.get("role") == fp.OWNED[what][2] for r in job.get("refs") or []):
+                old[x], new = before, {**new, x: entry["id"]}  # also a job that sends it and has no shot of it
+            if _change(fp, L, sc, job, old, new):
                 told.append(job["id"])
-            elif not cut.all_picked(L.data, sc, job) and (what, name) in unsent(fp, L, sc, job) and add(fp, L, sc, job.get("target"), job.setdefault("refs", []), [(what, name)])[0]:
-                told.append(job["id"])
-    return f"; sent by job{'s' if len(told) > 1 else ''} {', '.join(told)}" if told else ""
+    return _told(told)

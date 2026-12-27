@@ -5,7 +5,8 @@ record: the list is read from the ledger each time.
 In it are the pictures that cost nothing: those of this PC first, then those that are made on a plan (core/picture_model.py PLAN). A paid
 one waits for its own press, which shows its price; one that is made by hand keeps its own press too.
 
-A row stands for a library entry (library:r005) or for a sheet or plate that nobody asked for yet (cast:Ada, location:Hall); the entry
+A row stands for a library entry (library:r005) or for a picture that nobody asked for yet: a sheet or plate (cast:Ada, location:Hall), or
+that of a further look which a scene has (cast:Ada/g02). A look that no scene has is not wanted by itself. The entry
 of the second is written when its picture's turn comes (take_up), so a list that is stopped leaves nothing behind that was not
 reached. A picture that sends reference pictures and shows a cast member or a place without its picture waits for that one: it comes
 after it in the list, and is left out when that one is not made. Stdlib only."""
@@ -50,6 +51,20 @@ def elsewhere(used: dict, film: str | None, **named) -> bool:
     return bool(all_) and not any(x in here.get(k, ()) for k, x in all_) and any(x in o[k] for k, x in all_ for o in others)
 
 
+def looks_worn(data, kind: str, name: str) -> dict[str, list[dict]]:
+    """{look: the scenes that have it} of a cast member, a place or a prop, for the further looks."""
+    out: dict[str, list[dict]] = {}
+    for sc in data["scenes"]:
+        if (gid := guises.worn(data, sc, kind, name)) != guises.FIRST:
+            out.setdefault(gid, []).append(sc)
+    return out
+
+
+def whose(data, kind: str, name: str, gid: str) -> str:
+    """What a picture of a look is called where one waits for it."""
+    return name if gid == guises.FIRST else f"{name} in the look {guises.called(guises.row(guises.member(data, kind, name), gid))}"
+
+
 def label(fp, entry: dict) -> str:
     what = fp.pictures.fills(entry)
     if what:
@@ -63,13 +78,13 @@ def first(fp, L, entry: dict) -> list[str]:
     """The cast and places a picture shows that have no picture to send along yet, when its model takes pictures."""
     if not stills.away(entry.get("route")) or fp.pictures.parent(entry):
         return []
-    if gives(fp, entry)[:1] == [face_of(entry)]:
+    if gives(fp, L.data, entry)[:1] == [face_of(entry)]:
         return []
     own, wanted = fp.pictures.fills(entry), {face_of(x) for x in fp.library_of(L.data) if x.get("wanted")} - {None}
     faces = [f"{name}'s face" for name in fp.links(entry, "cast") if f"{name}'s face" in wanted]
-    return faces + [name for kind, (book, key) in fp.pictures.BOOKS.items() for name in fp.links(entry, book)
+    return faces + [whose(L.data, kind, name, gid) for kind, (book, key) in fp.pictures.BOOKS.items() for name in fp.links(entry, book)
                     if own != (kind, name) and f"{name}'s face" not in faces and isinstance(one := (L.data["bible"].get(book) or {}).get(name), dict)
-                    and not fp.picture_there(L, guises.file(L.data, one))
+                    and not fp.picture_there(L, guises.file(L.data, one, gid := fp.casting.look_sent(fp, L, entry, kind, name)))
                     and not (kind == "cast" and any(fp.picture_there(L, x.get("path")) for x in fp.pictures.faces(L.data, name)))]
 
 
@@ -79,10 +94,12 @@ def face_of(entry: dict) -> str | None:
     return f"{cast[0]}'s face" if FACE in (entry.get("tags") or []) and isinstance(cast, list) and len(cast) == 1 else None
 
 
-def gives(fp, entry: dict) -> list[str]:
+def gives(fp, data, entry: dict) -> list[str]:
     """What a picture is for the ones after it, in first()'s words."""
     face, what = face_of(entry), fp.pictures.fills(entry)
-    return [face, entry["cast"][0]] if face else [what[1]] if what else []
+    if face:
+        return [face, *(whose(data, "cast", entry["cast"][0], gid) for gid in [guises.FIRST, *looks_worn(data, "cast", entry["cast"][0])])]
+    return [whose(data, *what, guises.worn(data, entry, *what))] if what else []
 
 
 def why_not(fp, L, entry: dict, tool: str | None = None) -> tuple[str, str] | None:
@@ -141,7 +158,7 @@ def rows(fp, L, film: str | None = None, tool: str | None = None) -> dict:
         mark, own, size = shown(fp, L, entry)
         route = pictures.ready(fp, data, entry)["route"]
         make.append({**row, "how": stills.how(route), "maker": stills.of(route).name, "mark": mark, "own": own, "size": size,
-                     "_first": first(fp, L, entry), "_gives": gives(fp, entry)})
+                     "_first": first(fp, L, entry), "_gives": gives(fp, data, entry)})
 
     def for_entry(x):
         taken.add(x["id"])
@@ -151,16 +168,18 @@ def rows(fp, L, film: str | None = None, tool: str | None = None) -> dict:
     for kind, (book, key) in pictures.BOOKS.items():
         for name, one in (data["bible"].get(book) or {}).items():
             one = one or {}
-            if fp.picture_there(L, guises.file(data, one)):
-                continue
-            at = pictures.wanted_for(data, kind, name)
-            if at:
-                for_entry(at)
-                continue
-            entry = pictures.entry_for(fp, data, kind, name)
-            put(f"{kind}:{name}", entry, (FILM, "it is for another film") if elsewhere(used, film, **{book: [name]}) else
-                (NEEDS, "it is locked") if fp.state_of(one) == "locked" else
-                (NEEDS, "nothing is written about it yet") if not pictures.said_of(fp, data, kind, name) else why_not(fp, L, entry, tool))
+            for gid, scenes in {guises.FIRST: None, **looks_worn(data, kind, name)}.items():
+                if fp.picture_there(L, guises.file(data, one, gid)):
+                    continue
+                at = pictures.wanted_for(data, kind, name, gid)
+                if at:
+                    for_entry(at)
+                    continue
+                entry = pictures.entry_for(fp, data, kind, name, gid=gid)
+                away = elsewhere(used, film, **{book: [name]}) if scenes is None else film is not None and all(sc.get("film") != film for sc in scenes)
+                put(f"{kind}:{name}" + ("" if scenes is None else f"/{gid}"), entry, (FILM, "it is for another film") if away else
+                    (NEEDS, "it is locked") if pictures.held(fp, one, gid) else
+                    (NEEDS, "nothing is written about it yet") if not pictures.said_of(fp, data, kind, name, gid) else why_not(fp, L, entry, tool))
     for x in fp.library_of(data):
         if x.get("wanted") and x["id"] not in taken:
             for_entry(x)
@@ -194,7 +213,8 @@ def take_up(fp, proj, row: dict, tool: str | None = None) -> tuple[str | None, s
     pictures = fp.pictures
     with fp.ledger_lock(proj):
         L = fp.Ledger(str(proj)).load()
-        kind, _, name = row["item"].partition(":")
+        kind, name, gid = guises.split(row["item"])
+        gid = gid or guises.FIRST
         said = None
         if kind == "library":
             entry = next((x for x in fp.library_of(L.data) if x.get("id") == name), None)
@@ -207,16 +227,18 @@ def take_up(fp, proj, row: dict, tool: str | None = None) -> tuple[str | None, s
             one = (L.data["bible"].get(book) or {}).get(name)
             if one is None:
                 return None, f"{name} is not in the world any more"
-            if fp.picture_there(L, guises.file(L.data, one)):
+            if guises.row(one, gid) is None:
+                return None, f"{name} does not have this look any more"
+            if fp.picture_there(L, guises.file(L.data, one, gid)):
                 return None, FILLED
-            entry = pictures.wanted_for(L.data, kind, name)
+            entry = pictures.wanted_for(L.data, kind, name, gid)
             if entry is None:
                 lib = L.data.setdefault("library", [])
                 rid, n = fp.next_id(lib, "r", L.data, "library_seq")
-                entry = pictures.entry_for(fp, L.data, kind, name, rid)
+                entry = pictures.entry_for(fp, L.data, kind, name, rid, gid=gid)
                 lib.append(entry)
                 L.data["library_seq"] = n
-                said = f"library {rid} wanted: {name}'s {key}, route {entry['route']}"
+                said = f"library {rid} wanted: {name}'s {key}{pictures.in_words(one, gid)}, route {entry['route']}"
         why = why_not(fp, L, entry, tool)
         if why:
             return None, why[1]

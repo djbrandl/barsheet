@@ -163,7 +163,9 @@ def take_off(fp, L, sc: dict, ln: dict) -> None:
     if was and not _held(sc, was):
         for job in sc["jobs"]:
             if any(r.get("ref") == was for r in job.get("refs") or []):
+                row = fp.casting.seated(job)
                 job["refs"] = [r for r in job["refs"] if r.get("ref") != was]
+                fp.casting.reseat(job, row)
         _let_go(fp, L, was)
 
 

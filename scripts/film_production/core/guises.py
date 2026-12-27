@@ -84,9 +84,26 @@ def forget(data: dict, kind: str, name: str, gid: str | None = None) -> list[str
     for rows_ in (data.get("scenes") or [], data.get("library") or []):
         for x in rows_:
             if (now_ := said(x, KINDS[kind][0]).get(name)) and gid in (None, now_):
-                choose(x, kind, name, None)
+                _drop(x, kind, name)
                 out += [x["id"]] if rows_ is data.get("scenes") else []
     return out
+
+
+def _drop(x: dict, kind: str, name: str) -> None:
+    """A scene or a library entry says nothing more of a look that is gone. A picture that was wanted for that look is nobody's to be: it
+    does not become the picture of the look that stays."""
+    choose(x, kind, name, None)
+    if x.get("wanted") and x.get("fills") == f"{kind}:{name}":
+        del x["fills"]
+
+
+def strays(data: dict) -> None:
+    """forget() for every look that is said somewhere and is not there: after an undo took its adding back."""
+    for x in [*(data.get("scenes") or []), *(data.get("library") or [])]:
+        for kind, (book, *_) in KINDS.items():
+            for name, gid in list(said(x, book).items()):
+                if (one := member(data, kind, name)) is not None and row(one, gid) is None:
+                    _drop(x, kind, name)
 
 
 def new(one: dict, name: str, about: str = "") -> dict:
@@ -346,24 +363,70 @@ def _pictures(data: dict) -> list[str]:
     return [f"the pictures of {moved} characters and places are held by their library id" + (f"; library {', '.join(made)} added" if made else "")]
 
 
+def _by_scene(changes: list[dict]) -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {}
+    for c in changes:
+        if c["path"][0] == "scenes" and len(c["path"]) > 1:
+            out.setdefault(c["path"][1], []).append(c)
+    return out
+
+
+def _placed(sc: dict, mine: list[dict]) -> list[dict]:
+    """The shots of a scene whose place these changes from before hold: with the shot itself, or by itself."""
+    def holds(c, sid):
+        p = c["path"]
+        if len(p) < 3 or p[2] != "shots":
+            return len(p) == 2
+        return len(p) == 3 or p[3] == sid and (len(p) == 4 or p[4] == "location")
+    return [sh for sh in sc.get("shots") or [] if any(holds(c, sh["id"]) for c in mine)]
+
+
+def _pictured(c: dict, name: str) -> bool:
+    """Whether a change from before holds the picture that a scene's continuity named for somebody."""
+    at, where = tuple(c["path"][2:]), ("continuity", "cast", name, "picture")
+    if at != where[:len(at)]:
+        return False
+    sides = [c[k] for k in ("before", "after") if k in c]
+    for key in where[len(at):]:
+        sides = [x[key] for x in sides if isinstance(x, dict) and key in x]
+    return bool(sides)
+
+
+def fold(data: dict, changes: list[dict], n: int) -> None:
+    """After change n from before was undone: a shot it put back says its place only where it is not the scene's, and the place that all
+    shots of the scene have then is the scene's, as migrate() has it, unless the scene was given its place since."""
+    if n > data.get("guises_from", 0):
+        return
+    for sid, mine in _by_scene(changes).items():
+        sc = next((x for x in data["scenes"] if x["id"] == sid), None)
+        put_back = _placed(sc, mine) if sc else []
+        there = {place_of(sc, sh) for sh in put_back and sc["shots"]}
+        since = any(c["path"][:3] == ["scenes", sid, "location"] for e in data.get("log") or [] if isinstance(e, dict) for c in e.get("changes") or [])
+        if len(there) == 1 and None not in there and not since:
+            sc["location"] = there.pop()
+        for sh in put_back:
+            if sh.get("location") == sc.get("location"):
+                sh["location"] = None
+
+
 def unfold(data: dict, changes: list[dict], n: int) -> None:
     """Before change n is undone: when it is from before `migrate`, what it changed stands again where it stood then, so that the undo finds
     it and tells whether it was changed since. migrate() after it brings the outcome back into today's shape."""
     if n > data.get("guises_from", 0):
         return
-    for sid in {c["path"][1] for c in changes if c["path"][0] == "scenes" and len(c["path"]) > 1}:
-        sc, mine = next((x for x in data["scenes"] if x["id"] == sid), None), [c for c in changes if c["path"][:2] == ["scenes", sid]]
+    for sid, mine in _by_scene(changes).items():
+        sc = next((x for x in data["scenes"] if x["id"] == sid), None)
         if sc is None:
             continue
-        if any(len(c["path"]) == 2 or c["path"][2] == "shots" and (len(c["path"]) < 5 or c["path"][4] in ("location", "made_by")) for c in mine):
-            where = sc.pop("location", None)
-            for sh in sc["shots"]:
-                sh["location"] = sh.get("location") or where
+        for sh in _placed(sc, mine):
+            sh["location"] = place_of(sc, sh)
+        if any(len(c["path"]) == 2 for c in mine):  # the whole scene, as it was then
+            sc.pop("location", None)
             if isinstance(sc.get("made_by"), dict) and sc["made_by"].pop("location", None) and not sc["made_by"]:
                 del sc["made_by"]
         if any(len(c["path"]) == 2 or c["path"][2] == "continuity" for c in mine):
             for name in list(said(sc, "cast")):
-                if rid := pid(member(data, "cast", name), worn(data, sc, "cast", name)):
+                if any(_pictured(c, name) for c in mine) and (rid := pid(member(data, "cast", name), worn(data, sc, "cast", name))):
                     cont = sc["continuity"] = sc["continuity"] if isinstance(sc.get("continuity"), dict) else {}
                     cont.setdefault("cast", {}).setdefault(name, {})["picture"] = rid
                     choose(sc, "cast", name, None)

@@ -37,6 +37,12 @@ EDIT_TITLE = "the settings for changing a picture"
 REPAINT = 0.6  # the share of a picture that one like it repaints
 
 
+def held(fp, one: dict | None, gid: str = guises.FIRST) -> bool:
+    """Whether a lock holds the picture of a look: the one in use does not change until its subject is unlocked. A further look that has
+    none yet takes its first."""
+    return fp.state_of(one) == "locked" and (gid == guises.FIRST or bool(guises.pid(one, gid)))
+
+
 # ----------------------------------------------------------------------------- reading an entry
 def listed(entry) -> list[dict]:
     """An entry's candidates that name a file, whatever else is written there."""
@@ -177,6 +183,11 @@ def told(fp, what: str) -> str:
         if what.startswith(start):
             return said
     return re.sub(r"'s (sheet|plate|picture)$", lambda m: f", {dict(sheet='the whole figure', plate='the place', picture='the object')[m[1]]}", what)
+
+
+def along_words(fp, what: str) -> str:
+    """What a reference picture (fp.hand_references) is, as a page says it."""
+    return "the style's example" if what.startswith(fp.STYLE_ONLY) else re.sub(r"'s (sheet|plate|picture)$", "'s picture", what)
 
 
 def style_mark(fp, data, entry) -> dict:
@@ -352,7 +363,7 @@ def added(fp, L, kind: str, name: str, one: dict, rid: str, shows: str, route: s
     when none is by then."""
     entry = entry_for(fp, L.data, kind, name, rid, route, shows, gid)
     entry.pop("fills", None)
-    if fp.state_of(one) != "locked" and (not shows or not fp.picture_there(L, guises.file(L.data, one, gid)) and not wanted_for(L.data, kind, name, gid)):
+    if not held(fp, one, gid) and (not shows or not fp.picture_there(L, guises.file(L.data, one, gid)) and not wanted_for(L.data, kind, name, gid)):
         entry["fills"] = f"{kind}:{name}"
     return entry
 
@@ -419,20 +430,20 @@ def fill(fp, L, entry, before: str | None = None) -> str:
     if not isinstance(one, dict):
         return f"; {name} is not in the world any more, so it is in the library only"
     gid = guises.worn(L.data, entry, kind, name)
-    if fp.state_of(one) == "locked":
+    if held(fp, one, gid):
         return f"; {name} is locked, so the {key} is not changed"
     there, old = guises.file(L.data, one, gid), guises.pid(one, gid)
     if old != entry["id"] and fp.picture_there(L, there):
-        return f"; {name} has another {key}{_look(one, gid)}, which stays"
+        return f"; {name} has another {key}{in_words(one, gid)}, which stays"
     was = copy.deepcopy(one)
     if not before:  # it had none that is there, so nothing is replaced
         guises.put(was, None, gid)
     guises.put(one, entry["id"], gid)
     fp.check_real_kept(L.data, kind, name, was, one)
-    return f"; it is {name}'s {key}{_look(one, gid)}" + fp.casting.arrived(fp, L, kind, name, old, gid)
+    return f"; it is {name}'s {key}{in_words(one, gid)}" + fp.casting.arrived(fp, L, kind, name, old, gid)
 
 
-def _look(one: dict, gid: str) -> str:
+def in_words(one: dict, gid: str) -> str:
     return "" if gid == guises.FIRST else f" in the look {guises.called(guises.row(one, gid))}"
 
 
@@ -474,8 +485,6 @@ def keep(fp, L, entry, cid) -> str:
     candidate becomes one, so nothing is lost."""
     rid, c = entry["id"], _candidate(fp, entry, cid)
     fp.check_unlocked("library", rid, entry)
-    for kind, name, _ in guises.holders(L.data, rid):  # it is their picture, whatever file it has
-        fp.check_unlocked(kind, name, L.data["bible"][BOOKS[kind][0]][name], [BOOKS[kind][1]])
     before = None if entry.get("wanted") else entry.get("path")
     if before == c["path"]:
         raise fp.refusal(f"Library {rid} is {cid} already.")
@@ -498,6 +507,14 @@ def keep(fp, L, entry, cid) -> str:
     else:
         entry.pop("made_with", None)
     return f"library {rid} is {cid} now: {entry['path']}" + fill(fp, L, entry, before)
+
+
+def stays(fp, L, entry, cid) -> str | None:
+    """Why keep() changes nothing: the entry is the picture in use of somebody that is locked, whatever file it has. The candidate stays
+    among those to choose from."""
+    whose = [name for kind, name, gid in guises.holders(L.data, entry["id"]) if held(fp, guises.member(L.data, kind, name), gid)]
+    _candidate(fp, entry, cid)
+    return f"{fp.names_.listed(whose)} {'is' if len(whose) == 1 else 'are'} locked: {cid} is kept with the others, and the picture in use stays until you unlock {'it' if len(whose) == 1 else 'them'}" if whose else None
 
 
 def remove(fp, entry, cid, off: bool) -> str:
@@ -595,6 +612,7 @@ def view(fp, L, entry, file_of) -> dict:
             out.update(write=None, look_now={**{k: look[k] for k in ("id", "title", "source", "of")},
                                              "settings": fp.looks.facts(look["recipe"]), "negative": ""})
         out["mark"] = page_mark(fp, L, entry)
+        out["along"] = [{"what": along_words(fp, what), "file": file_of(fp.store_path(L, f))} for what, f in fp.hand_references(L, entry)]
         if stills.away(entry.get("route")):
             x = sending(fp, L, ready(fp, data, entry))
             out["sending"] = {"about": stills.of(entry["route"]).how == stills.PLAN,
@@ -647,7 +665,8 @@ def command(fp, a) -> int:
         if a.op == "want":
             if fp.picture_there(L, now_ := guises.file(L.data, one, gid)):
                 raise fp.refusal(f"The {key} of {name} is there already: {now_}.", f"fp picture {L.cli} add {kind}:{name} [--about T]")
-            fp.check_unlocked(kind, name, one, [key])
+            if held(fp, one, gid):
+                fp.check_unlocked(kind, name, one, [key])
             at = wanted_for(L.data, kind, name, gid)
             if at:
                 print(f"library {at['id']} is wanted for it already: {fp.ref_cell(at)}")
@@ -660,7 +679,7 @@ def command(fp, a) -> int:
         entry = added(fp, L, kind, name, one or {}, rid, shows, a.route, gid) if a.op == "add" else entry_for(fp, L.data, kind, name, rid, a.route, gid=gid)
         lib.append(entry)
         L.data["library_seq"] = n
-        L.save(f"library {rid} wanted: " + (f"{name}, \"{shows}\"" if shows else f"{name}'s {key}{_look(one or {}, gid)}") + f", route {entry['route']}")
+        L.save(f"library {rid} wanted: " + (f"{name}, \"{shows}\"" if shows else f"{name}'s {key}{in_words(one or {}, gid)}") + f", route {entry['route']}")
         print(f"library {rid} wanted: {fp.ref_cell(entry)}")
         return 0
     if a.op == "new":
@@ -690,6 +709,9 @@ def command(fp, a) -> int:
         return 0
     if not a.value:
         raise fp.refusal("Name the picture, cNN.", f"fp picture {L.cli} {a.op} {entry['id']} c01")
+    if a.op == "keep" and (why := stays(fp, L, entry, a.value)):
+        print(why)
+        return 0
     said = keep(fp, L, entry, a.value) if a.op == "keep" else remove(fp, entry, a.value, a.op == "remove")
     L.save(said)
     print(said)

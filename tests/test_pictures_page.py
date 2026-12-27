@@ -637,3 +637,22 @@ def test_a_verdict_takes_the_one_note_and_keeps_it_when_it_did_not_go(page):
       out({ sent, after, kept: note.value });
     """)
     assert got == {"sent": [["approve", "the walk"], ["reject", "wrong coat"]], "after": "", "kept": "wrong coat"}
+
+
+def test_a_picture_to_make_by_hand_lists_what_the_server_sends_along(pdesk, page):  # noqa: F811
+    d = pdesk
+    for name in ("ana", "gown"):
+        touch(d.projects / f"beta/refs/{name}.png", b"\x89PNG\r\n\x1a\n" + name.encode())
+    ok(d, {"op": "cast.set", "name": "Ana", "about": "a tall woman", "sheet": "refs/ana.png"})
+    ok(d, {"op": "ref.add", "file": "refs/gown.png", "cast": ["Ana"]})
+    ok(d, {"op": "guise.add", "of": "cast:Ana", "name": "Gown", "about": "a long green gown"})
+    ok(d, {"op": "ref.want", "kind": "image", "about": "Ana at the door", "cast": ["Ana"], "guise": "cast:Ana/g02", "route": "nano-banana-3", "prompt": "Ana at the door"})
+    shows = PAGE + """
+      await page.mount(el, ctx('library:r003'));
+      out({ said: text(el), links: el.all.filter((x) => x.tagName === 'A' && /refs/.test(x.getAttribute('href') || x.href || '')).map((x) => x.getAttribute('href') || x.href) });
+    """
+    bare = page(shows, answers(d))
+    assert "Ana's picture" not in bare["said"] and not any("ana.png" in x for x in bare["links"])
+    ok(d, {"op": "guise.set", "of": "cast:Ana/g02", "picture": "r002"})
+    got = page(shows, answers(d))
+    assert "Attach: Ana's picture" in got["said"] and any("gown.png" in x for x in got["links"]) and not any("ana.png" in x for x in got["links"])

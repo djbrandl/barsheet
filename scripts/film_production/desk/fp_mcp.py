@@ -68,7 +68,7 @@ GENERIC = "The tool could not do that. The desk's log has the reason."
 DIRECTOR = "That is the director's to do on the desk: {what}."
 PANEL_ENV = "FILM_DESK_PANEL"
 # fp values that name a file or folder (by dest); `target` of ref/audio add and take add's path are handled by command
-FP_PATH_DESTS = ("path", "shotlist", "boards_dir", "file", "of", "sheet", "voice", "plate", "video", "clip",
+FP_PATH_DESTS = ("path", "shotlist", "boards_dir", "file", "of", "sheet", "voice", "plate", "picture", "video", "clip",
                  "prompt_file", "background_file", "song")
 STATE_CMDS = ("cast", "location", "prop", "ref", "lock")  # their `state` op: locking, and leaving locked, are the director's
 LEARNINGS_PLATFORM = ("add", "list", "propose", "close")

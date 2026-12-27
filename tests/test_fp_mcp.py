@@ -466,8 +466,15 @@ def test_a_turn_reads_and_sets_background_even_when_it_looks_like_a_path(world):
     (alpha / "my_token.txt").write_text("sk-not-for-a-turn", encoding="utf-8")
     for args in (["film", "alpha", "set", "f01", "--background-file", "my_token.txt"],
                  ["project", "alpha", "set", "--background-file", "my_token.txt"],
-                 ["lock", "alpha", "add", "--kind", "other", "--title", "x", "--file", "my_token.txt"]):
+                 ["lock", "alpha", "add", "--kind", "other", "--title", "x", "--file", "my_token.txt"],
+                 ["cast", "alpha", "set", "Bronson", "--sheet", "my_token.txt"],
+                 ["location", "alpha", "set", "Hall", "--plate", "my_token.txt"],
+                 ["prop", "alpha", "add", "Cup", "--picture", "my_token.txt"],
+                 ["prop", "alpha", "add", "Cup", "--picture=my_token.txt"],
+                 ["prop", "alpha", "fill", "Cup", "my_token.txt"],
+                 ["guise", "alpha", "set", "cast:Bronson/g01", "--picture", "my_token.txt"]):
         assert "key or a secret" in refused(cfg, "fp", args), args
+    assert fp.name_refused(fp.Ledger(str(alpha)).load(), alpha / "my_token.txt", alpha / "my_token.txt")  # and no Read opens it
     # no picture, video, sound, Blender file or document is one by its name (a document is looked into: fp.holds_a_key)
     for name in ("color_key.png", "hall_key.png", "chroma key.blend", "color_key.json", "The Secret.md", "secret_door.png", "token_spin.mp4", "api_key.wav"):
         mcp.check_path(cfg, f"refs/{name}")
