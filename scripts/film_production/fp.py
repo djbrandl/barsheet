@@ -4958,8 +4958,12 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
     pos = len(refs) + 1 if a.pos is None else a.pos
     if not 1 <= pos <= len(refs) + 1:
         raise refusal(f"The position is 1 to {len(refs) + 1}.")
-    refs.insert(pos - 1, item)
-    casting.reseat(job, row)
+    if a.pos is None:
+        pos = casting.put_in(me, L, sc, job, item)
+        refs = job["refs"]
+    else:
+        refs.insert(pos - 1, item)
+        casting.reseat(job, row)
     casting.left_out(me, L, sc, job)
     done = (f"job {jid} ref {rid} ({entry.get('kind')}) added as {a.role}"
             + (f" at {num(at)} s" if at is not None else "") + f", position {pos} of {len(refs)}")
@@ -8390,7 +8394,8 @@ def _typed_files(key, x):
 
 
 EDITED = re.compile(r"(?:project|film:(\S+)) (story|script|song) (v\d+) (amended|removed) by \w+(?: \(was (\w+))?.*", re.S)
-UNDONE = re.compile(r"reverted change (\d+): (?:the revert of change (\d+)|(.*))", re.S)
+RESENT = "; now with the pictures in use: "
+UNDONE = re.compile(rf"reverted change (\d+): (?:the revert of change (\d+)|(.*?))({RESENT}jobs? [^;]+)?", re.S)
 TEXT_WORDS = {"story": "Idea", "script": "Script", "song": "Song brief"}
 
 
@@ -8398,7 +8403,7 @@ def plain_event(event: str) -> str:
     """A logged event as the desk says it: an edit in place, a removal and an undo without file marks and paths."""
     m = UNDONE.fullmatch(event)
     if m:
-        return f"Undid change {m[1]}: " + (f"the undo of change {m[2]}" if m[2] else plain_event(m[3]))
+        return f"Undid change {m[1]}: " + (f"the undo of change {m[2]}" if m[2] else plain_event(m[3])) + (m[4] or "")
     m = EDITED.fullmatch(event)
     if not m:
         return event
@@ -8435,9 +8440,9 @@ def _beside_current(L: Ledger, save: dict) -> tuple[list[dict], list[str]]:
     return found, said
 
 
-def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[str, bytes]], "sessions.Outside | None"]:
+def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[str, bytes]], "sessions.Outside | None", str]:
     """(the ledger's data with change n put back, the change, its notices, the files to write with it and the write of
-    the campaign file, as Ledger.save takes them), or a UserError saying why it cannot be. Nothing is written here. A version comes back only with the
+    the campaign file, as Ledger.save takes them, and what the change's line says of runs that send other pictures now), or a UserError saying why it cannot be. Nothing is written here. A version comes back only with the
     file it registered: still there, or kept when an edit in place or a removal took it."""
     save = next((s for s in history(L.data) if s["n"] == n), None)
     if save is None:
@@ -8469,6 +8474,9 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         guises.migrate(data)
         guises.fold(data, found, n)
         guises.strays(data)
+        after = copy.copy(L)
+        after.data = data
+        resent = casting.after_undo(here, after, L.data, n, found)
         if data.get("names") != L.data.get("names"):  # a name goes back: everything is told in it again
             if name := idents.twice(L.data, data["names"]):
                 raise refusal(f"There is another {name} in this world now, so this name cannot go back. Give that one another name first.")
@@ -8532,7 +8540,9 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         if not data.get(key):
             data.pop(key, None)
     check_shape(data, L.path)
-    return data, save, [*said, *revert_notices(L, save)], writes, outside
+    runs = f"job{'s' if len(resent) > 1 else ''} {', '.join(resent)}"
+    return (data, save, [*said, *revert_notices(L, save), *([f"The pictures in use now go with {runs}, not those of then."] if resent else [])],
+            writes, outside, RESENT + runs if resent else "")
 
 
 def cmd_history(a):
@@ -8556,13 +8566,13 @@ def cmd_revert(a):
         raise refusal("The world changed since this was shown. Look again.")
     here = sys.modules[__name__]
     sessions.mend(here, L)
-    data, save, notices, writes, outside = revert_plan(L, a.n)
+    data, save, notices, writes, outside, resent = revert_plan(L, a.n)
     for film in L.data.get("films") or []:  # undoing an Undo takes a film away as Remove does
         if all(f["id"] != film["id"] for f in data.get("films") or []):
             no_film_run(L, film)
     was, L.data = L.data, data
     away = sessions.files_gone(here, L, was)
-    said = f"reverted change {a.n}: " + (f"the revert of change {save['reverts']}" if save["reverts"] else save["events"][0])
+    said = f"reverted change {a.n}: " + (f"the revert of change {save['reverts']}" if save["reverts"] else save["events"][0]) + resent
     L.save(said, reverts=a.n, writes=writes, deletes=sessions.may_go(here, L, away), outside=outside)
     sessions.take_away(here, L, away)
     print(said)

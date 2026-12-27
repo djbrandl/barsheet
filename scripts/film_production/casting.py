@@ -2,6 +2,7 @@
 given them is read from the scene's plan. `fp` is the ledger module, handed in by the caller."""
 from __future__ import annotations
 
+import copy
 import functools
 import re
 
@@ -204,11 +205,22 @@ def reseat(job: dict, row: list[dict]) -> None:
     seat(job, out)
 
 
+def _seat_of(row: list[dict], keys: set[str], here: set[str]) -> dict | None:
+    """The seat in a row of one of these (keys): their own, else, for a place, that of a place which the job is not in any more (here:
+    those it is in)."""
+    return next((s for s in row if s.get("of") in keys), None) or next(
+        (s for s in row if any(k.startswith("location:") for k in keys) and str(s.get("of")).startswith("location:") and s["of"] not in here), None)
+
+
+def _here(fp, L, sc: dict, job: dict) -> set[str]:
+    return {key("location", p) for s, (_, p) in who_in(fp, L, sc).items() if p and s in (job.get("shots") or [])}
+
+
 def _change(fp, L, sc: dict, job: dict, old: dict, new: dict) -> bool:
     """Bring a job from the pictures its subjects had to those they have ({subject: library id}): the one of now stands where the one before
     stood. A take keeps its own record of what it was made with. One the job never sent joins at the end, but for a job whose takes are
     picked, whose prompt would not name one more. Returns whether the job sends something else now."""
-    before, row, limit = [dict(r) for r in job.get("refs") or []], seated(job), fp.picture_limit(sc, job.get("target"))
+    before, row = [dict(r) for r in job.get("refs") or []], seated(job)
     role = lambda x: fp.OWNED[x[0]][2]  # noqa: E731
     sent = {x for x, a in old.items() if any(r.get("ref") == a and r.get("role") == role(x) for r in row)}
     for x in sorted(sent, key=lambda x: x not in new):  # of two that shared one, the one with a picture now stands there
@@ -221,22 +233,43 @@ def _change(fp, L, sc: dict, job: dict, old: dict, new: dict) -> bool:
         else:
             i = next(n for n, r in enumerate(row) if r.get("ref") == old[x] and r.get("role") == role(x))
             row[i] = {"of": key(*x), "at": i}
-    here = {key("location", p) for s, (_, p) in who_in(fp, L, sc).items() if p and s in (job.get("shots") or [])}
-    for x, rid in new.items():
-        if any(r.get("ref") == rid for r in row):
-            row = [r for r in row if r.get("of") != key(*x)]
-            continue
-        mine = next((s for s in row if s.get("of") == key(*x)), None) or next(  # else that of a place which the job is not in any more
-            (s for s in row if x[0] == "location" and str(s.get("of")).startswith("location:") and s["of"] not in here), None)
-        if mine and key(*x) not in (job.get("without") or []) and (limit is None or sum(r.get("role") in PICTURES for r in row) < limit):
-            row[next(i for i, r in enumerate(row) if r is mine)] = {"ref": rid, "role": role(x), "at_s": None}
+    here = _here(fp, L, sc, job)
+    add(fp, L, sc, job.get("target"), row, [x for x in new if key(*x) not in (job.get("without") or []) and _seat_of(row, {key(*x)}, here)], here)
     if row or job.get("refs"):
         seat(job, row)
     if not cut.all_picked(job):
-        came = [x for x in unsent(fp, L, sc, job) if x in new and x not in old]
-        if came:
-            add(fp, L, sc, job.get("target"), job.setdefault("refs", []), came)
+        if came := [x for x in unsent(fp, L, sc, job) if x in new and x not in old]:
+            _join(fp, L, sc, job, came)
     return before != (job.get("refs") or [])
+
+
+def _join(fp, L, sc: dict, job: dict, wanted) -> list[str]:
+    """add() to a job."""
+    row = seated(job)
+    done = add(fp, L, sc, job.get("target"), row, wanted, _here(fp, L, sc, job))[0]
+    seat(job, row)
+    return done
+
+
+def put_in(fp, L, sc: dict, job: dict, item: dict) -> int:
+    """A reference that is added by hand without a position: in the seat of whom it shows, else at the end. Returns its position."""
+    row, e = seated(job), next((x for x in fp.library_of(L.data) if x["id"] == item["ref"]), {})
+    whose = {key(kind, n) for kind, (book, _, role) in guises.KINDS.items() if item["role"] == role for n in fp.links(e, book)}
+    whose |= {key(kind, n) for kind, n, _ in guises.holders(L.data, item["ref"]) if item["role"] == guises.KINDS[kind][2]}
+    _sit(row, item, _seat_of(row, whose, _here(fp, L, sc, job)))
+    seat(job, row)
+    return next(i for i, r in enumerate(job["refs"], 1) if r is item)
+
+
+def _sit(row: list[dict], ref: dict, mine: dict | None) -> None:
+    """Put a reference in a seat of the row; without one, or with one that says no place, at the end."""
+    i = next((i for i, r in enumerate(row) if r is mine), None) if mine else None
+    if i is not None and mine["at"] is not None:
+        row[i] = ref
+        return
+    if i is not None:
+        del row[i]
+    row.append(ref)
 
 
 def _told(jobs: list[str]) -> str:
@@ -248,6 +281,58 @@ def follow(fp, L, sc: dict, was: dict[str, dict]) -> str:
     change's line."""
     now_ = shown(fp, L, sc)
     return _told([jb["id"] for jb in sc["jobs"] if _change(fp, L, sc, jb, was.get(jb["id"]) or {}, now_[jb["id"]])])
+
+
+def after_undo(fp, L, was: dict, n: int, found: list[dict]) -> list[str]:
+    """After change n was put back in L.data (was: the ledger before that, found: what was put back): each run sends the pictures in use
+    now where it sent those of its people, places and props. One whose pictures or shots came back with the Undo sent those that were in use
+    before change n; any other those of until now. What was put on a run or left out by hand stays. The runs that changed."""
+    saves = [e for e in was.get("log") or [] if type(e.get("n")) is int and e["n"] >= n and e.get("changes")]
+    out, before_ = [], copy.copy(L)
+    before_.data = was
+    prior = {sc["id"]: sc for sc in was["scenes"]}
+    for sc in L.data["scenes"]:
+        now_ = shown(fp, L, sc)
+        until = shown(fp, before_, prior[sc["id"]]) if sc["id"] in prior else {}
+        for job in sc["jobs"]:
+            old, new = until.get(job["id"]) or {}, now_[job["id"]]
+            if any(_came_back(c["path"], sc["id"], job) for c in found):
+                sent = {r.get("ref") for r in job.get("refs") or []}
+                since = {r.get("ref") for e in saves if e["n"] > n for c in e["changes"] if c["path"] == ["scenes", sc["id"], "jobs", job["id"], "refs"]
+                         for r in c.get("after") or [] if r not in (c.get("before") or [])}  # put there after change n
+                for x, rid in _then(fp, L, was, saves, sc, job, {*old, *new}).items():
+                    if rid in sent and rid not in since or old.get(x) not in sent:
+                        old = {**old, x: rid if rid not in since else None}
+            if old != new and _change(fp, L, sc, job, old, new):
+                out.append(job["id"])
+    return out
+
+
+def _came_back(path: list, sid: str, job: dict) -> bool:
+    """Whether a change that was put back holds what a job sends: the job, its references, its shots, or one of those shots itself."""
+    if path[:1] != ["scenes"] or path[1:2] != [sid] or len(path) == 3 and path[2] not in ("jobs", "shots"):
+        return False
+    return len(path) == 2 or path[2:] in (["jobs"], ["shots"]) or path[2] == "jobs" and path[3:4] == [job["id"]] and (
+        len(path) == 4 or path[4] in ("refs", "seats", "shots")) or path[2] == "shots" and len(path) == 4 and path[3] in (job.get("shots") or [])
+
+
+def _then(fp, L, was: dict, saves: list[dict], sc: dict, job: dict, known: set) -> dict:
+    """{subject: the library id of its picture in use} for a job's shots as it was before the first of these saves."""
+    ask = lambda *path: fp.changes.then(was, saves, list(path))  # noqa: E731
+    shots = [sh for sh in sc["shots"] if sh["id"] in (job.get("shots") or [])]
+    who, scene = who_in(fp, L, sc), ask("scenes", sc["id"], "location")
+    names_ = {x for x in known if x[0] != "location"} | {("cast", n) for sh in shots for n in who[sh["id"]][0]} | {("prop", n) for sh in shots for n in guises.props_of(sh)}
+    names_ |= {("location", p) for sh in shots if (p := ask("scenes", sc["id"], "shots", sh["id"], "location") or scene or who[sh["id"]][1]) and isinstance(p, str)}
+    out = {}
+    for kind, name in names_:
+        gid = ask("scenes", sc["id"], "guises", guises.KINDS[kind][0], name) or guises.FIRST
+        rid = guises.picture_then(was, saves, kind, name, gid, ask)
+        entry = next((x for x in fp.library_of(L.data) if x["id"] == rid), None)
+        if rid and gid != guises.FIRST and not (entry and fp.picture_there(L, entry.get("path"))):  # as look_sent()
+            rid = guises.picture_then(was, saves, kind, name, guises.FIRST, ask)
+        if rid:
+            out[kind, name] = rid
+    return out
 
 
 # ----------------------------------------------------------------------------- the recordings of its lines
@@ -441,33 +526,34 @@ def gaps(fp, L, sc: dict, job: dict) -> dict:
     return {"unsent": [*([] if full else a), *free], "unnamed": b, "lines": lines}
 
 
-def add(fp, L, sc: dict, target: str, refs: list[dict], wanted) -> tuple[list[str], list[str]]:
-    """Put the pictures of the subjects, and the recordings of lines, at the end of refs, as many as the model takes: (their words,
-    the pictures left)."""
+def add(fp, L, sc: dict, target: str, refs: list[dict], wanted, here: set[str] = frozenset()) -> tuple[list[str], list[str]]:
+    """Put the pictures of the subjects, and the recordings of lines, in refs, as many as the model takes: (their words, the pictures
+    left). One that has a seat there goes in it (refs: seated(), here: the places the job is in), any other at the end."""
     limit, done, left = fp.picture_limit(sc, target), [], []
     for what, x in wanted:
         if what == "line":
-            if not no_room(fp, L, target, refs, x) and not any(r["ref"] == clip_of(fp, L, x)["id"] for r in refs):
+            if not no_room(fp, L, target, refs, x) and not any(r.get("ref") == clip_of(fp, L, x)["id"] for r in refs):
                 refs.append({"ref": clip_of(fp, L, x)["id"], "role": "voice", "at_s": None})
                 done.append(words(fp, L, what, x))
-            continue
-        if limit is not None and sum(r.get("role") in PICTURES for r in refs) >= limit:
-            left.append(x)
             continue
         if what == "style":
             ref = {"ref": x, "role": "look", "at_s": None}
         else:
             entry = pictured(fp, L, sc, what, x)
             ref = entry and {"ref": entry["id"], "role": fp.OWNED[what][2], "at_s": None}
-        if ref and not any(r["ref"] == ref["ref"] for r in refs):
-            refs.append(ref)
+        if ref and any(r.get("ref") == ref["ref"] for r in refs):
+            refs[:] = [r for r in refs if r.get("of") != key(what, x)]  # it is there, and needs no seat
+        elif limit is not None and sum(r.get("role") in PICTURES for r in refs) >= limit:
+            left.append(x)
+        elif ref:
+            _sit(refs, ref, _seat_of(refs, {key(what, x)}, here))
             done.append(words(fp, L, what, x))
     return done, left
 
 
 def attach(fp, L, sc: dict, job: dict) -> list[str]:
     """Give a job the pictures of its shots it does not send; those already there keep their place and so their number."""
-    return add(fp, L, sc, job.get("target"), job.setdefault("refs", []), unsent(fp, L, sc, job))[0]
+    return _join(fp, L, sc, job, unsent(fp, L, sc, job))
 
 
 def left_out(fp, L, sc: dict, job: dict, rids=()) -> None:

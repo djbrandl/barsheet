@@ -573,3 +573,127 @@ def test_what_a_lock_holds_is_the_picture_in_use(capsys, shot_world):
     code, _, err = run(capsys, "guise", w, "set", "cast:Vera/g02", "--picture", "r001")
     assert code == 1 and "Vera is locked" in err
     assert picture_of(ledger(w), "Vera") == "refs/vera.png"
+
+
+# ----------------------------------------------------------------------------- after an Undo a run sends the pictures in use now
+def test_undoing_the_adding_of_a_look_that_is_worn_brings_her_picture_back_to_its_seat(capsys, shot_world):
+    w = shot_world
+    before = sent(w)
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Gown")
+    added = last(w)
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
+    ok(capsys, "revert", w, added)
+    assert sent(w) == before and "seats" not in of(w)["jobs"][0] and "guises" not in of(w)
+    assert "sends every picture" in ok(capsys, "job", w, "s05", "ref", "j50", "fill") and sent(w) == before
+
+
+@pytest.mark.parametrize("how", [("fill",), ("add", "r001", "--role", "character")])
+def test_every_way_a_picture_comes_onto_a_run_puts_it_in_its_seat(capsys, shot_world, how):
+    w, f = shot_world, shot_world / fp.LEDGER
+    before = sent(w)
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Gown")
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
+    if how[0] == "fill":  # a world saved with the seat left behind
+        data = json.loads(f.read_text(encoding="utf-8"))
+        del next(x for x in data["scenes"] if x["id"] == "s05")["guises"]
+        f.write_text(json.dumps(data), encoding="utf-8")
+    ok(capsys, "job", w, "s05", "ref", "j50", *how)
+    assert sent(w) == before and "seats" not in of(w)["jobs"][0]
+
+
+@pytest.mark.parametrize("picked", [False, True])
+def test_undoing_a_place_sends_the_plate_it_has_now_and_says_so(capsys, shot_world, picked):
+    w = shot_world
+    ok(capsys, "location", w, "add", "Barn", "--about", "a barn", "--plate", touch(w / "refs/barn.png", "barn"))
+    ok(capsys, "scene", w, "set", "s05", "--location", "Shop")
+    if picked:
+        pick(w)
+    ok(capsys, "scene", w, "set", "s05", "--location", "Barn")
+    moved = last(w)
+    ok(capsys, "location", w, "set", "Shop", "--plate", touch(w / "refs/shop2.png", "shop2"))
+    out = ok(capsys, "revert", w, moved)
+    assert sent(w) == ["refs/vera.png", "refs/shop2.png"] and "now with the pictures in use: job j50" in out
+    assert fp.plain_event(ledger(w)["log"][-1]["event"]).startswith(f"Undid change {moved}: ")
+    ok(capsys, "revert", w, last(w))
+    assert sent(w) == ["refs/vera.png", "refs/barn.png"]
+
+
+def test_undoing_a_look_sends_the_sheet_she_has_now(capsys, shot_world):
+    w = shot_world
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Gown")
+    ok(capsys, "guise", w, "set", "cast:Vera/g02", "--picture", "r003")
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
+    wore = last(w)
+    ok(capsys, "cast", w, "set", "Vera", "--sheet", touch(w / "refs/vera2.png", "vera2"))
+    ok(capsys, "revert", w, wore)
+    assert sent(w) == ["refs/vera2.png", "refs/shop.png"]
+
+
+@pytest.mark.parametrize("what", ["job", "shot", "scene"])
+def test_what_was_removed_comes_back_with_the_pictures_in_use_now(capsys, shot_world, what):
+    w = shot_world
+    ok(capsys, "scene", w, "set", "s05", "--location", "Shop")
+    ok(capsys, "location", w, "add", "Barn", "--about", "a barn", "--plate", touch(w / "refs/barn.png", "barn"))
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Gown")
+    ok(capsys, "guise", w, "set", "cast:Vera/g02", "--picture", "r003")
+    if what == "shot":
+        ok(capsys, "shot", w, "s05", "remove", "s05_sh020")
+        ok(capsys, "shot", w, "s05", "remove", "s05_sh010")
+    elif what == "job":
+        ok(capsys, "job", w, "s05", "remove", "j50")
+    else:
+        ok(capsys, "scene", w, "remove", "s05")
+    gone = last(w)
+    if what == "scene":
+        ok(capsys, "cast", w, "set", "Vera", "--sheet", touch(w / "refs/vera2.png", "vera2"))
+        now_ = ["refs/vera2.png", "refs/shop.png"]
+    else:
+        ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
+        ok(capsys, "scene", w, "set", "s05", "--location", "Barn")
+        now_ = ["refs/gown.png", "refs/barn.png"]
+    ok(capsys, "revert", w, gone)
+    assert sent(w) == now_
+
+
+def test_what_the_director_put_on_a_run_or_left_out_stays_after_an_undo(capsys, shot_world):
+    w = shot_world
+    ok(capsys, "location", w, "add", "Barn", "--about", "a barn", "--plate", touch(w / "refs/barn.png", "barn"))
+    ok(capsys, "scene", w, "set", "s05", "--location", "Shop")
+    ok(capsys, "job", w, "s05", "ref", "j50", "remove", "r001")
+    ok(capsys, "job", w, "s05", "ref", "j50", "add", "r003", "--role", "character")
+    ok(capsys, "scene", w, "set", "s05", "--location", "Barn")
+    moved = last(w)
+    ok(capsys, "cast", w, "set", "Vera", "--sheet", touch(w / "refs/vera2.png", "vera2"))
+    ok(capsys, "revert", w, moved)
+    assert sent(w) == ["refs/shop.png", "refs/gown.png"]
+    ok(capsys, "job", w, "s05", "ref", "j50", "remove", "r003")
+    ok(capsys, "job", w, "s05", "remove", "j50")
+    gone = last(w)
+    ok(capsys, "cast", w, "set", "Vera", "--sheet", "r001")
+    ok(capsys, "revert", w, gone)
+    assert sent(w) == ["refs/shop.png"] and of(w)["jobs"][0]["without"] == ["cast:Vera"]
+
+
+def test_undoing_a_shot_does_not_take_a_picture_put_on_the_run_by_hand_since(capsys, shot_world):
+    w = shot_world
+    ok(capsys, "shot", w, "s05", "remove", "s05_sh020")
+    gone = last(w)
+    ok(capsys, "cast", w, "set", "Vera", "--sheet", touch(w / "refs/vera2.png", "vera2"))
+    ok(capsys, "job", w, "s05", "ref", "j50", "add", "r001", "--role", "character")
+    was = sent(w)
+    assert was == ["refs/vera2.png", "refs/shop.png", "refs/vera.png"]
+    ok(capsys, "revert", w, gone)
+    assert sent(w) == was
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_a_removed_run_comes_back_right_in_a_world_from_before_and_under_a_new_name(capsys, shot_world, old):
+    w = shot_world
+    ok(capsys, "job", w, "s05", "remove", "j50")
+    gone = last(w)
+    ok(capsys, "cast", w, "set", "Vera", "--sheet", touch(w / "refs/vera2.png", "vera2"))
+    if old:
+        old_shape(w)
+    ok(capsys, "cast", w, "rename", "Vera", "Nora")
+    ok(capsys, "revert", w, gone)
+    assert sent(w) == ["refs/vera2.png", "refs/shop.png"]

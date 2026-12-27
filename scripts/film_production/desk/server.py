@@ -4231,13 +4231,13 @@ class App:
         said = lambda s: {"at": s["date"], "by": s["by"], "events": [self.scrub(fp.plain_event(e), name) for e in s["events"]]}
         out = {"n": save["n"] if save else int(n), **(said(save) if save else {})}
         try:
-            data, _, notices, writes, outside = fp.revert_plan(L, out["n"])
+            data, _, notices, writes, outside, _ = fp.revert_plan(L, out["n"])
         except (fp.UserError, fp.LedgerError) as exc:
             why = [self.scrub(r, name) for r in str(exc).splitlines() if r.strip()]
             found = fp.next_undo(L, item, out["n"]) if n == "last" else None
             if found is None:
                 return {**out, "refused": why}
-            other, (data, _, notices, writes, outside) = found
+            other, (data, _, notices, writes, outside, _) = found
             out = {"n": other["n"], **said(other), "passed": {"n": out["n"], "events": out["events"], "why": why[0]}}
         over = [(p, fp.abs_path(L, p), raw) for p, raw in (*writes, *([(outside.path, outside.new)] if outside else []))]
         return {**out, "refused": None, "seen": len(L.data["log"]),
