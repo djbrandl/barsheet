@@ -31,8 +31,8 @@ def names_used(data) -> dict[str, dict[str, set]]:
         at["scenes"].add(sc["id"])
         for sh in sc.get("shots") or []:
             at["cast"].update(x for x in sh.get("cast") or [] if isinstance(x, str))
-            if isinstance(sh.get("location"), str):
-                at["locations"].add(sh["location"])
+            if where := guises.place_of(sc, sh):
+                at["locations"].add(where)
     return out
 
 
@@ -52,7 +52,7 @@ def elsewhere(used: dict, film: str | None, **named) -> bool:
 def label(fp, entry: dict) -> str:
     what = fp.pictures.fills(entry)
     if what:
-        return f"{what[1]}'s {fp.pictures.BOOKS[what[0]][1]}"
+        return f"{what[1]}'s {fp.pictures.BOOKS[what[0]][1]}" if guises.said(entry, fp.pictures.BOOKS[what[0]][0]).get(what[1]) is None else str(entry.get("about") or what[1])
     about = " ".join(str(entry.get("about") or "").split())
     about = about[:1].upper() + about[1:]
     return about if about and len(about) <= 90 else about[:87].rstrip() + "..." if about else f"library {entry.get('id')}"

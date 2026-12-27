@@ -18,6 +18,7 @@ import { reviewItem } from "../runs.js";
 import { askDraft, boardPress } from "../routines.js";
 import { stepHref } from "../nav.js";
 import { continuityBlock } from "../continuity.js";
+import { sceneLooks } from "../guises.js";
 import { setBar, afterSave, note } from "../bar.js";
 import { redraw, control, props, whoKey, nameHead, links, refList, columns } from "../thing.js";
 import { ref } from "../kinds.js";
@@ -160,7 +161,7 @@ const playedHead = (L, sc, shot) => h("div", { class: "row wrap st-played" }, h(
 function shotProps(L, sc, shot) {
   const item = `shot:${shot.id}`;
   const row = rowOf(sc, shot);
-  const places = [["", "None"], ...arr(L.model && L.model.locations).map((x) => [x.name, x.name])];
+  const places = [["", sc.location ? `As the scene: ${sc.location}` : "None"], ...arr(L.model && L.model.locations).map((x) => [x.name, x.name])];
   const { action, length, played } = actingRows(shot, row);
   const first = [
     row("cast", "checks", { options: arr(L.model && L.model.cast).map((c) => c.name), empty: "No characters in this world yet: add one on Assets" }),
@@ -200,14 +201,14 @@ function paintShot(L, sc, shot) {
   const i = row.indexOf(shot);
   const takes = arr(shot.job && shot.job.takes);
   L.ctx.setFocus({ view: "story", label: `shot ${shot.short} of ${sc.id}`, thread: key });
-  redraw(L.box, [shot, sc.beats, sc.name, arr(L.model && L.model.cast).map((c) => c.name), arr(L.model && L.model.locations).map((c) => c.name), known(key), arr(shot.beats).map((n) => known(`beat:${sc.id}/${n}`)), shot.job && known(`job:${shot.job.id}`), takes.map((t) => known(`take:${shot.job.id}/${t.n}`)), !!filmed(L, sc, shot)], () => {
+  redraw(L.box, [shot, sc.location, sc.beats, sc.name, arr(L.model && L.model.cast).map((c) => c.name), arr(L.model && L.model.locations).map((c) => c.name), known(key), arr(shot.beats).map((n) => known(`beat:${sc.id}/${n}`)), shot.job && known(`job:${shot.job.id}`), takes.map((t) => known(`take:${shot.job.id}/${t.n}`)), !!filmed(L, sc, shot)], () => {
     L.reports = reportsBlock(L.ctx, key);
     const left = h("div", {}, pictureOf(L, sc, shot), L.reports.el, notesOf(L, shot));
     dropsPicture(L, left, shot);
     return columns(left, h("div", {},
       nameHead(L.ctx, key, (name) => ({ op: "shot.set", scene: sc.id, id: shot.id, name })),
       links([LINKS.shot.beat, [arr(shot.beats).map((n) => ref(`beat:${sc.id}/${n}`, at(L, sc.id))),
-        arr(shot.cast).map((n) => ref(`cast:${n}`, go(L, "assets", `cast:${n}`))), shot.location ? ref(`location:${shot.location}`, go(L, "assets", `place:${shot.location}`)) : null], "nobody and no beat yet"],
+        arr(shot.cast).map((n) => ref(`cast:${n}`, go(L, "assets", `cast:${n}`))), shot.place ? ref(`location:${shot.place}`, go(L, "assets", `place:${shot.place}`)) : null], "nobody and no beat yet"],
       old ? null : [LINKS.shot.job, shot.job ? [ref(`job:${shot.job.id}`, go(L, "shoot", shot.job.id))] : [], "no run yet"],
       [LINKS.shot.take, refList(takes.map((t) => `take:${shot.job.id}/${t.n}`), (k) => `${go(L, "shoot", shot.job.id)}/${k.split("/").pop()}`)]),
       old ? h("p", { class: "muted" }, "An earlier shot: the plan in use does not have it any more.") : shotProps(L, sc, shot)));
@@ -349,7 +350,8 @@ function paintScene(L, sc) {
   const jobs = arr((arr(L.ctx.data && L.ctx.data.scenes).find((s) => s.id === sc.id) || {}).jobs).filter((j) => j.on_ladder !== false);
   const bare = sc.shots.filter((s) => !s.job);
   L.ctx.setFocus({ view: "story", label: `the scene ${sc.id}`, thread: key });
-  redraw(L.box, [sc, f.has_script, f.has_story, known(key), jobs.map((j) => known(`job:${j.id}`)), sc.shots.map((s) => known(`shot:${s.id}`)), sc.beats.map((b) => known(`beat:${sc.id}/${b.n}`))], () => columns(
+  const places = arr(L.model && L.model.locations).map((x) => x.name);
+  redraw(L.box, [sc, places, f.has_script, f.has_story, known(key), jobs.map((j) => known(`job:${j.id}`)), sc.shots.map((s) => known(`shot:${s.id}`)), sc.beats.map((b) => known(`beat:${sc.id}/${b.n}`))], () => columns(
     h("div", {}, beatsTable(L, sc),
       sc.beats_problem ? h("p", { class: "small muted" }, `The beats could not be read: ${sc.beats_problem}`) : null,
       sc.plan_problem ? h("p", { class: "small muted" }, `The plan could not be read: ${sc.plan_problem}`) : null,
@@ -361,7 +363,7 @@ function paintScene(L, sc) {
         [LINKS.scene.shot, [refList(sc.shots.map((s) => `shot:${s.id}`), (k) => at(L, sc.id, k.slice(5)))], "no shots yet"],
         [LINKS.scene.job, refList(jobs.map((j) => `job:${j.id}`), (k) => go(L, "shoot", k.slice(4))), sc.shots.length ? "no run yet" : ""],
         [LINKS.scene.cut, [sc.shots.length ? [sign("cut", "The cut"), go(L, "cut", sc.id)] : null]]),
-      props(L.ctx, key, sc.facts.map((x) => ({ key: x.key, label: x.label, kind: "area", value: x.value, by: x.by, body: (v) => ({ op: "scene.set", sid: sc.id, [x.key]: v }) }))),
+      props(L.ctx, key, [...sc.facts].sort((a, b) => (b.key === "location") - (a.key === "location")).flatMap((x) => [{ key: x.key, label: x.label, ...(x.key === "location" ? { kind: "select", options: [["", "None"], ...places.map((p) => [p, p])] } : { kind: "area" }), value: x.value, by: x.by, body: (v) => ({ op: "scene.set", sid: sc.id, [x.key]: v }) }, ...(x.key === "location" ? sceneLooks(sc) : [])])),
       whoKey(sc.facts.some((x) => x.value && x.by === "ai")),
       continuityBlock(L.ctx, sc, { open: L.open, film: L.film, hasText: !!f.has_script }),
       fold(L, "texts", "Its texts and guides", textsOf(L, sc)))));

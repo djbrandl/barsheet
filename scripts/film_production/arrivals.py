@@ -261,10 +261,28 @@ def job_ref_vouched(data, film: dict, world: Path, job: str, ref: str) -> bool:
                    lambda refs: isinstance(refs, list) and any(isinstance(r, dict) and r.get("ref") == ref for r in refs))
 
 
-def shown_vouched(data, film: dict, world: Path, shot: str, field: str, name: str) -> bool:
-    """Whether the director put this cast member ("cast") or place ("location") in the shot, or it was there when the switch
-    went on."""
-    return _linked(data, film, world, ["shots", shot], field, lambda x: x == name or isinstance(x, list) and name in x)
+def _scene_said(data, film: dict, world: Path, sid: str, spot: tuple, value) -> bool | None:
+    """Whether the director had the scene say this; None when it said so already as the switch went on, or was brought into this shape."""
+    n0, spot = since(data, film, world), ("scenes", sid, *spot)
+    for e, changes in reversed(list(_saves(data))):
+        if n0 is None or e["n"] <= n0:
+            break
+        for c in changes:
+            path = tuple(c["path"])
+            if spot[:len(path)] == path and [fp_changes.at(c.get(k), spot[len(path):]) == value for k in ("before", "after")] == [False, True]:
+                return _directors(e)
+    return None
+
+
+def shown_vouched(data, film: dict, world: Path, sc: dict, shot: dict, kind: str, name: str) -> bool:
+    """Whether the director put this cast member or place in the shot (or this place in its scene) with the look it has there, or it was
+    so when the switch went on."""
+    gid = guises.worn(data, sc, kind, name)
+    if gid != guises.FIRST and _scene_said(data, film, world, sc["id"], ("guises", guises.KINDS[kind][0], name), gid) is False:
+        return False
+    if kind == "location" and shot.get("location") != name and (said := _scene_said(data, film, world, sc["id"], ("location",), name)) is not None:
+        return said
+    return _linked(data, film, world, ["shots", shot["id"]], kind, lambda x: x == name or isinstance(x, list) and name in x)
 
 
 def covers(path: str, of) -> bool:

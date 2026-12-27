@@ -326,10 +326,23 @@ class Character(Thing):
     def pictures(self) -> dict:
         """Its pictures, each a library entry of its own: {pictures: their ids, the one in use first; in_use: that one's id; wanted: the
         one still to be made that becomes the one in use}."""
-        its, used = self.fp.pictures.of(self.fp, self.L, self.WHAT, self.id)
-        there = self.fp.picture_there(self.L, guises.file(self.world.data, self.row))
+        return self.pictures_of(guises.FIRST)
+
+    def pictures_of(self, gid: str) -> dict:
+        its, used = self.fp.pictures.of(self.fp, self.L, self.WHAT, self.id, gid)
+        there = self.fp.picture_there(self.L, guises.file(self.world.data, self.row, gid))
         return {"pictures": [x["id"] for x in its], "in_use": used and used["id"],
-                "wanted": None if there else (self.fp.pictures.wanted_for(self.world.data, self.WHAT, self.id) or {}).get("id")}
+                "wanted": None if there else (self.fp.pictures.wanted_for(self.world.data, self.WHAT, self.id, gid) or {}).get("id")}
+
+    def looks(self) -> list[dict]:
+        """Its looks, the first one in front: {id, name, about, scenes: those that have it, and its pictures}."""
+        data, kind = self.world.data, self.WHAT
+        in_ = {}
+        for sc in data["scenes"]:
+            if (gid := guises.worn(data, sc, kind, self.id)) != guises.FIRST:
+                in_.setdefault(gid, []).append(sc["id"])
+        return [{"id": g["id"], "name": guises.called(g), "named": bool(g.get("name")), "about": str(g.get("about") or ""), "scenes": in_.get(g["id"], []),
+                 **self.pictures_of(g["id"])} for g in guises.rows(self.row)]
 
 
 class Place(Character):
@@ -400,7 +413,8 @@ class Shot(Thing):
 
 
 class Scene(Thing):
-    PROPS = kinds.props("scene", ("name", False), ("purpose", True), ("value", False), ("driver", False), ("tone", True), ("blocking", False))
+    CALLED = ("location",)  # each of its shots says where it is
+    PROPS = kinds.props("scene", ("name", False), ("purpose", True), ("value", False), ("driver", False), ("tone", True), ("blocking", False), ("location", False))
 
     def __init__(self, world: World, row: dict, path: tuple):
         super().__init__(world, row, path)
@@ -467,20 +481,27 @@ class Scene(Thing):
         v = self.fp.continuity.view(self.row)
         return [Fact(k, label, v[k]) for k, label in (("time", "Time of day"), ("scene_props", "Props nobody carries")) if v[k]]
 
+    def look(self, kind: str, name: str) -> list[Fact]:
+        """The look one of them has in this scene, where it is not the first: its name, and what differs from their own words."""
+        gid = guises.worn(self.world.data, self.row, kind, name)
+        g = guises.row(guises.member(self.world.data, kind, name), gid) if gid != guises.FIRST else None
+        return [f for f in (Fact("look", "Look in this scene", guises.called(g), counts=False),
+                            Fact("look_about", "What differs in this look", " ".join(str(g.get("about") or "").split()))) if f.value] if g else []
+
     def around(self, shots: list[Shot]) -> list[Part]:
         """What the shots point to: the scene, each of its people as they are in this scene, the places, the style."""
         names = lambda key: list(dict.fromkeys(x for s in shots for x in ([s.value(key)] if key == "location" else s.value(key) or []) if x))
         now_ = self.fp.continuity.view(self.row)["cast"]
         out = [self.part(f"scene:{self.id}", self.here())]
         for n in names("cast"):
-            wears = [Fact(f, f"{f.capitalize()} in this scene", now_[n][f]) for f in self.fp.continuity.FIELDS if (now_.get(n) or {}).get(f)]
+            wears = self.look("cast", n) + [Fact(f, f"{f.capitalize()} in this scene", now_[n][f]) for f in self.fp.continuity.FIELDS if (now_.get(n) or {}).get(f)]
             if one := self.world.named(Character, n):
                 out.append(one.part(f"cast:{n}", wears))
             else:
                 out.append(Part(f"cast:{n}", n, tuple(wears), ("who they are",), f'fp cast {self.L.cli} add "{n}" --about "..."'))
         for n in names("location"):
             one = self.world.named(Place, n)
-            out.append(one.part(f"location:{n}") if one else
+            out.append(one.part(f"location:{n}", self.look("location", n)) if one else
                        Part(f"location:{n}", n, (), ("what it is",), f'fp location {self.L.cli} add "{n}" --about "..."'))
         style = self.style
         if style:

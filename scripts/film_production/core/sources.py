@@ -29,8 +29,8 @@ def _hash(data: dict, x) -> str:
     return hashlib.sha1(idents.in_first(data)(json.dumps(x, ensure_ascii=False, sort_keys=True)).encode("utf-8")).hexdigest()[:12]
 
 
-def of_shot(data: dict, shot: dict) -> str:
-    return _hash(data, [shot.get(k) or None for k in SHOWN])
+def of_shot(data: dict, sc: dict, shot: dict) -> str:
+    return _hash(data, [(guises.place_of(sc, shot) if k == "location" else shot.get(k)) or None for k in SHOWN])
 
 
 def of_words(data: dict, one: dict, look: dict | None = None) -> str:
@@ -65,7 +65,7 @@ def rows(data: dict) -> dict:
         for sh in sc.get("shots") or []:
             for kind in ("board", "paint"):
                 if sl := slot(sh, kind):
-                    out[sh["id"], kind] = sl, {"shot": of_shot(data, sh)}
+                    out[sh["id"], kind] = sl, {"shot": of_shot(data, sc, sh)}
     return out
 
 
@@ -135,13 +135,14 @@ def pictures_behind(data: dict) -> list[dict]:
         out.append({"item": item, "kind": "older-picture", "text": text, "cause": cause})
     for kind, name, one, g in guises.every(data):
         if guises.pid(one, g["id"]) and g.get("drawn_from") and g["drawn_from"] != of_words(data, one, g):
-            add(f"{kind}:{name}", f"{name}'s picture is from before the description changed", "about")
+            of = "" if g["id"] == guises.FIRST else f" of {guises.called(g)}"
+            add(f"{kind}:{name}", f"{name}'s picture{of} is from before the description changed", "about")
     for sc in data.get("scenes") or []:
         for sh in sc.get("shots") or []:
             for kind in ("board", "paint"):
                 c = base.current(slot(sh, kind)) or {}
                 then = (c.get("sources") or {}).get("shot")
-                if then and then != of_shot(data, sh):
+                if then and then != of_shot(data, sc, sh):
                     add(f"shot:{sh['id']}", f"{sh['id']}'s picture {c['v']} is from before the shot changed", "shot")
         if gone := changed(slot(sc, "stills"), "plan", slot(sc, "plan")):
             if gone[0]:

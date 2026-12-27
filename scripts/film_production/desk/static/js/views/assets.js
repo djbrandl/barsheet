@@ -29,6 +29,7 @@ import { redraw, props, whoKey, nameHead, plainHead, links, chip, refList, colum
 import { ref, isIn, stateWords, stateSays, flag, mark, lineHeard } from "../kinds.js";
 import { KINDS, LINKS } from "../schema.js";
 import { ofShot } from "../newshot.js";
+import { inLook, isFirst, lookKey, looksBlock } from "../guises.js";
 import { titleOf, nameOf, numberOf, known, setNames, say, placed } from "../names.js";
 import { ai } from "../models.js";
 
@@ -554,6 +555,8 @@ const ownFill = (e, file, out) => fillWanted(e, file, { value: live.typed.get(`s
  * the wanted entry that stands for it, else goes straight there. A later one joins the others. */
 function ownPicture(kind, x, file, out) {
   const what = kind === "cast" ? "sheet" : "plate";
+  if (x.look && !isFirst(x) && !pictureThere(x[what]) && !standsFor(live.data.assets, x)) // the first picture of a further look is the one in use
+    return void fillWith(file, (path) => ({ op: "ref.add", file: path, ...belongs(kind, x) }), "", out, (res) => { putPicture(kind, x, String(res.change.item).slice(8)); return true; });
   if (pictureThere(x[what])) return void fillWith(file, (path) => ({ op: "ref.add", file: path, ...belongs(kind, x) }), "", out, (res) => { pictureAdded(kind, x, res); return true; });
   const e = standsFor(live.data.assets, x);
   if (e) return void ownFill(e, file, out);
@@ -964,7 +967,7 @@ function usedBy(kind, x) {
   const shots = [];
   const jobs = [];
   for (const sc of arr(live.data.model && live.data.model.scenes)) {
-    const its = arr(sc.shots).filter((s) => (kind === "cast" ? arr(s.cast).includes(x.name) : s.location === x.name));
+    const its = arr(sc.shots).filter((s) => (kind === "cast" ? arr(s.cast).includes(x.name) : s.shows.location === x.name));
     shots.push(...its.map((s) => ({ id: s.id, sid: sc.sid })));
     jobs.push(...arr(sc.jobs).filter((j) => arr(j.shots).some((id) => its.some((s) => s.id === id))));
   }
@@ -980,7 +983,7 @@ const sceneOf = (key) => { const s = known(key); return s && s.scene ? numberOf(
 
 const namesOf = (kind) => (kind === "cast" ? "cast" : "locations"); // the library's field for whom a picture shows
 /** What a library picture says to be one of theirs. */
-const belongs = (kind, x) => ({ tags: [kind === "cast" ? "character" : "location"], [namesOf(kind)]: [x.name] });
+const belongs = (kind, x) => ({ tags: [kind === "cast" ? "character" : "location"], [namesOf(kind)]: [x.name], ...(x.look && !isFirst(x) ? { guise: lookKey(kind, x) } : {}) });
 const entryOf = (id) => arr(live.data.assets.library).find((e) => e.id === id) || null;
 /** The library entry of the picture in use, and all its pictures in the server's order (pictures.of): the one in use first, those still to be made last. */
 const entryInUse = (kind, x) => (x.in_use ? entryOf(x.in_use) : null);
@@ -1005,7 +1008,7 @@ function pictureCard(kind, x, e, out) {
   const shown = there ? file : (offered[0] || {}).file;
   const open = () => live.ctx.navigate(href("assets", key));
   const make = e.wanted && !offered.length ? makeWanted(formCtx(), e, { out, model: live.data.model }) : null;
-  const press = used ? null : there ? (x.state === "locked" ? null : button(act("use"), { small: true, onClick: () => putPicture(kind, x, e.path) }))
+  const press = used ? null : there ? (x.state === "locked" ? null : button(act("use"), { small: true, onClick: () => putPicture(kind, x, e.id) }))
     : offered.length ? button(act("open", `Choose from ${offered.length}`), { small: true, onClick: open })
       : make && make.can ? button(act("start", make.label), { small: true, title: make.title, onClick: make.press({}) }) : button(act("open"), { small: true, onClick: open });
   return h("figure", { class: `pic-card${used ? " used" : ""}`, dataset: { item: key } },
@@ -1017,6 +1020,9 @@ function pictureCard(kind, x, e, out) {
       there ? reviewItem(live.ctx, key, nameOf(key)) : null, there ? describeItem(live.ctx, "library", e.id) : null, removePicture(e, null)])));
 }
 
+const lookOpen = new Map(); // which look of somebody the page shows, while the desk is open
+const asOpen = (kind, x) => inLook(x, lookOpen.get(`${live.project}/${keyOf(kind, x)}`), kindWord(kind));
+
 function personView(kind, x) {
   const a = live.data.assets;
   const file = pictureOf(kind, x);
@@ -1024,7 +1030,12 @@ function personView(kind, x) {
   const its = picturesOf(kind, x);
   const out = h("div", { class: "fm-out" });
   live.out = out;
-  const left = h("div", {}, h("h2", {}, KINDS.library.plural), out,
+  const looks = looksBlock(live.ctx, kind, x, { to: (sid) => href("storyboard", sid), open: (gid) => {
+    const now = (kind === "cast" ? arr(live.data.assets.cast) : arr(live.data.assets.places)).find((y) => y.name === x.name);
+    lookOpen.set(`${live.project}/${keyOf(kind, x)}`, gid || (now && now.guises[now.guises.length - 1].id));
+    render(true);
+  } });
+  const left = h("div", {}, looks, h("h2", {}, KINDS.library.plural), out,
     file && !file.exists ? h("p", { class: "small" }, `Its file ${file.name} is not there any more. `) : null,
     h("div", { class: "pic-cards" },
       its.map((e) => pictureCard(kind, x, e, out)),
@@ -1097,13 +1108,13 @@ async function pictureAdded(kind, x, res) {
   if (live !== L) return;
   const e = arr(L.data.assets.library).find((y) => res.change && `library:${y.id}` === res.change.item);
   note([h("b", {}, `${x.name} has one more picture. `), "The one in use stays."],
-    [e && x.state !== "locked" ? button(act("use"), { small: true, onClick: () => putPicture(kind, x, e.path) }) : null, res.change ? undoButton(L.ctx, res.change.n, () => refresh(true)) : null]);
+    [e && x.state !== "locked" ? button(act("use"), { small: true, onClick: () => putPicture(kind, x, e.id) }) : null, res.change ? undoButton(L.ctx, res.change.n, () => refresh(true)) : null]);
   L.ctx.refreshProject().catch(() => {});
 }
 
 /** Another picture of the library in the place of the one in use. */
-async function putPicture(kind, x, path) {
-  const res = await attempt(() => api.set(live.project, { op: `${kind}.set`, name: x.name, [kindWord(kind)]: path }));
+async function putPicture(kind, x, id) {
+  const res = await attempt(() => api.set(live.project, { op: "guise.set", of: `${kind}:${x.name}/${(x.look || arr(x.guises)[0]).id}`, picture: id }));
   if (res) await pictureSaved(kind, x, res);
 }
 
@@ -1144,7 +1155,7 @@ function personBar(kind, x) {
     : { label: act("new", "New takes"), title: "Lists the runs. You start each one yourself.", onClick: () => openRedo(x, old) };
   const form = () => (kind === "cast" ? openCastForm : openLocationForm)(formCtx(), x.name);
   setBar({
-    state: locked ? "Locked. It cannot change until you unlock it." : redo ? `The newest take of ${old.length === 1 ? sceneOf(`job:${old[0].id}`) : `${old.length} runs`} was made with an earlier picture.` : there ? "" : x.about ? "No picture yet." : "Nothing is written about it yet.",
+    state: locked ? "Locked. It cannot change until you unlock it." : redo ? `The newest take of ${old.length === 1 ? sceneOf(`job:${old[0].id}`) : `${old.length} runs`} was made with an earlier picture.` : there ? "" : x.look && !isFirst(x) ? "This look has no picture yet. A scene that has it is told in words." : x.about ? "No picture yet." : "Nothing is written about it yet.",
     others: [redo ? main : { label: act("upload", "Use my own picture"), onClick: () => pickFile("image", (f) => ownPicture(kind, x, f, out)) }], main: redo || main, what: x.name,
     more: [planItem(kind, x), designItem(kind, x),
       [act("ask"), () => live.ctx.discuss(keyOf(kind, x), x.name, { mode: "do", text: `Change ${x.name}: ` })],
@@ -1239,7 +1250,7 @@ function libraryBar(e) {
   const there = !!file && file.exists;
   const next = e.made && there && e.kind === "image" ? { label: act("new", "Make a new version"), title: "Say what is different. This one stays.", onClick: () => openNewLook(formCtx(), `library:${e.id}`, nameOf(`library:${e.id}`), file, { href }) } : null;
   setBar({ state: arr(e.used_by).length ? "The runs above send it." : "No run sends it yet.", what: "this picture",
-    main: to ? { label: act("use", `Use as ${to.x.name}'s picture`), onClick: () => putPicture(to.kind, to.x, e.path) } : next, others: to ? [next] : [],
+    main: to ? { label: act("use", `Use as ${to.x.name}'s picture`), onClick: () => putPicture(to.kind, to.x, e.id) } : next, others: to ? [next] : [],
     more: [lookToSave(formCtx(), e, { href, model, out }),
       there && (e.kind === "image" || e.kind === "video") ? reviewItem(L.ctx, `library:${e.id}`, nameOf(`library:${e.id}`)) : null,
       there && e.kind === "image" ? describeItem(L.ctx, "library", e.id) : null,
@@ -1317,14 +1328,14 @@ function render(force) {
   redraw(L.main, [key, L.sig, L.seen], () => {
     L.parts = [];
     L.out = null;
-    const cols = now.x ? personView(now.kind, now.x) : now.kind === "library" ? libraryView(now.e) : now.kind === "voice" ? voiceView(now.name) : now.kind === "recording" ? [recordingPage(now.e)] : [WIDE[now.kind](d)];
+    const cols = now.x ? personView(now.kind, asOpen(now.kind, now.x)) : now.kind === "library" ? libraryView(now.e) : now.kind === "voice" ? voiceView(now.name) : now.kind === "recording" ? [recordingPage(now.e)] : [WIDE[now.kind](d)];
     const box = columns(listView(d, now), ...cols);
     if (cols.length === 1) box.className = "cols cl";
     return box;
   });
   for (const go of L.parts.splice(0)) go();
   if (moved) for (const c of [...L.main.querySelectorAll(".col-p")].slice(1)) c.scrollTop = 0;
-  if (now.x) personBar(now.kind, now.x);
+  if (now.x) personBar(now.kind, asOpen(now.kind, now.x));
   else if (now.kind === "library") libraryBar(now.e);
   else if (now.kind === "voice") voiceBar(now.name);
   else if (now.kind === "recording") recordingBar(now.e);

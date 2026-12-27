@@ -3,7 +3,8 @@ picture and which one is kept, and a new look made from a picture that is there.
 command's arguments (fp picture ...); every function that writes takes that module as `fp`.
 
 On a library entry:
-  fills       "cast:Ada" or "location:Hall": what fills the entry also becomes that sheet or plate, if it has none
+  fills       "cast:Ada" or "location:Hall": what fills the entry also becomes that sheet or plate, if it has none; of the look
+              that the entry's `guises` says it shows (core/guises.py), else of the first one
   candidates  [{id: c01, path, date, made_with, label?, removed?}]: pictures made to choose from; none is a library entry, and
               the one in use is the one whose file the entry has
   parent      {of: "library:r005", path, change, sheet_of?: "Ada"}: the picture this one is a change of, and whose sheet it was
@@ -73,18 +74,18 @@ def parent(entry) -> dict | None:
     return p if isinstance(p, dict) and isinstance(p.get("path"), str) and p["path"].strip() else None
 
 
-def wanted_for(data, kind: str, name: str) -> dict | None:
-    """The wanted entry that already stands for a sheet or plate."""
-    return next((x for x in data.get("library") or [] if x.get("wanted") and fills(x) == (kind, name)), None)
+def wanted_for(data, kind: str, name: str, gid: str = guises.FIRST) -> dict | None:
+    """The wanted entry that already stands for the picture of a look."""
+    return next((x for x in data.get("library") or [] if x.get("wanted") and fills(x) == (kind, name) and guises.worn(data, x, kind, name) == gid), None)
 
 
-def of(fp, L, kind: str, name: str) -> tuple[list[dict], dict | None]:
-    """(the pictures of a cast member or place, the one in use): the library's pictures that show them, the one in use first, then
+def of(fp, L, kind: str, name: str, gid: str = guises.FIRST) -> tuple[list[dict], dict | None]:
+    """(the pictures of a look, the one in use): the library's pictures that show it, the one in use first, then
     those that are there, then those still to be made. One made for a shot is the shot's, and is not among them."""
     book = BOOKS[kind][0]
     its = [x for x in fp.library_of(L.data) if x.get("kind") == "image" and name in fp.links(x, book)
-           and not any(str(t).startswith(SHOT_TAG) for t in x.get("tags") or [])]
-    used = guises.picture(L.data, (L.data["bible"].get(book) or {}).get(name))
+           and guises.worn(L.data, x, kind, name) == gid and not any(str(t).startswith(SHOT_TAG) for t in x.get("tags") or [])]
+    used = guises.picture(L.data, (L.data["bible"].get(book) or {}).get(name), gid)
     return [*([used] if used else []), *(x for x in its if x is not used and not x.get("wanted")), *(x for x in its if x.get("wanted"))], used
 
 
@@ -318,7 +319,7 @@ def spent(L, cost: dict | None) -> str:
 
 
 # ----------------------------------------------------------------------------- the entry for a missing sheet or plate
-def entry_for(fp, data, kind: str, name: str, rid: str = "r000", route: str | None = None, shows: str | None = None) -> dict:
+def entry_for(fp, data, kind: str, name: str, rid: str = "r000", route: str | None = None, shows: str | None = None, gid: str = guises.FIRST) -> dict:
     """The wanted entry for a picture of a cast member or place, its prompt written from their own words: the sheet or plate,
     or what `shows` says it shows of them. It is made by `route`, else the way the world's pictures are. Their words are enough:
     source pictures go along when there are any and the model takes them."""
@@ -331,6 +332,9 @@ def entry_for(fp, data, kind: str, name: str, rid: str = "r000", route: str | No
              "cast": [], "locations": [], "scenes": [], "state": "draft", "date": fp.now(),
              "route": route, "fills": f"{kind}:{name}"}
     entry[book] = [name]
+    guises.choose(entry, kind, name, gid)
+    if gid != guises.FIRST:
+        entry["about"] = f"{name}, {guises.called(guises.row(one, gid))}"
     if shows:
         entry.update(about=shows, name=shows[:80])
         del entry["fills"]  # its prompt opens with what it shows, not as a sheet or plate does
@@ -343,12 +347,12 @@ def entry_for(fp, data, kind: str, name: str, rid: str = "r000", route: str | No
     return entry
 
 
-def added(fp, L, kind: str, name: str, one: dict, rid: str, shows: str, route: str | None) -> dict:
+def added(fp, L, kind: str, name: str, one: dict, rid: str, shows: str, route: str | None, gid: str = guises.FIRST) -> dict:
     """One more picture of a cast member or place. A sheet or plate, or the first picture they have, becomes the one in use
     when none is by then."""
-    entry = entry_for(fp, L.data, kind, name, rid, route, shows)
+    entry = entry_for(fp, L.data, kind, name, rid, route, shows, gid)
     entry.pop("fills", None)
-    if fp.state_of(one) != "locked" and (not shows or not fp.picture_there(L, guises.file(L.data, one)) and not wanted_for(L.data, kind, name)):
+    if fp.state_of(one) != "locked" and (not shows or not fp.picture_there(L, guises.file(L.data, one, gid)) and not wanted_for(L.data, kind, name, gid)):
         entry["fills"] = f"{kind}:{name}"
     return entry
 
@@ -398,11 +402,9 @@ def ready(fp, data, entry) -> dict:
     return out
 
 
-def said_of(fp, data, kind: str, name: str) -> bool:
-    """Whether the world says anything of a cast member or place that a picture could be made from."""
-    one = (data["bible"].get(BOOKS[kind][0]) or {}).get(name)
-    about = one.get("about") if isinstance(one, dict) else None
-    return isinstance(about, str) and bool(about.strip())
+def said_of(fp, data, kind: str, name: str, gid: str = guises.FIRST) -> bool:
+    """Whether the world says anything of a cast member or place in this look that a picture could be made from."""
+    return bool(guises.words((data["bible"].get(BOOKS[kind][0]) or {}).get(name), gid))
 
 
 def fill(fp, L, entry, before: str | None = None) -> str:
@@ -416,17 +418,22 @@ def fill(fp, L, entry, before: str | None = None) -> str:
     one = (L.data["bible"].get(book) or {}).get(name)
     if not isinstance(one, dict):
         return f"; {name} is not in the world any more, so it is in the library only"
+    gid = guises.worn(L.data, entry, kind, name)
     if fp.state_of(one) == "locked":
         return f"; {name} is locked, so the {key} is not changed"
-    there, old = guises.file(L.data, one), guises.pid(one)
+    there, old = guises.file(L.data, one, gid), guises.pid(one, gid)
     if old != entry["id"] and fp.picture_there(L, there):
-        return f"; {name} has another {key}, which stays"
+        return f"; {name} has another {key}{_look(one, gid)}, which stays"
     was = copy.deepcopy(one)
     if not before:  # it had none that is there, so nothing is replaced
-        guises.put(was, None)
-    guises.put(one, entry["id"])
+        guises.put(was, None, gid)
+    guises.put(one, entry["id"], gid)
     fp.check_real_kept(L.data, kind, name, was, one)
-    return f"; it is {name}'s {key}" + fp.casting.arrived(fp, L, kind, name, old)
+    return f"; it is {name}'s {key}{_look(one, gid)}" + fp.casting.arrived(fp, L, kind, name, old, gid)
+
+
+def _look(one: dict, gid: str) -> str:
+    return "" if gid == guises.FIRST else f" in the look {guises.called(guises.row(one, gid))}"
 
 
 # ----------------------------------------------------------------------------- candidates
@@ -507,7 +514,7 @@ def remove(fp, entry, cid, off: bool) -> str:
 # ----------------------------------------------------------------------------- a new version of a picture that is there
 def new_look(fp, L, of: str, change: str, route: str, seen: str | None = None) -> dict:
     """A wanted picture that is a change of one of the library's. The parent stays as it is, locked or not. seen: the parent picture the page showed."""
-    kind, _, name = of.partition(":")
+    kind, name, gid = guises.split(of)
     change = fp.free_text(change or "", "the change", CHANGE_MAX)
     if not change:
         raise fp.refusal("Say what is different in the new picture.")
@@ -518,7 +525,7 @@ def new_look(fp, L, of: str, change: str, route: str, seen: str | None = None) -
         whose = name
         if name not in people:
             raise fp.refusal(f"There is no cast member {name} in this world.")
-        src = guises.picture(L.data, people[name])
+        src = guises.picture(L.data, people[name], gid)
         path = (src or {}).get("path")
     elif kind == "library":
         src = fp.find_ref(L.data, name)
@@ -546,6 +553,8 @@ def new_look(fp, L, of: str, change: str, route: str, seen: str | None = None) -
              "locations": fp.links(src, "locations"), "scenes": [], "state": "draft", "date": fp.now(), "route": route,
              "prompt": prompt, "parent": {"of": f"library:{src['id']}", "path": path, "change": change, **({"sheet_of": whose} if whose else {})},
              **{k: src.get(k) or one.get(k) for k in fp.real_designs.FIELDS if src.get(k) or one.get(k)}}
+    if src.get("guises"):
+        entry["guises"] = copy.deepcopy(src["guises"])
     L.data["library"].append(entry)
     L.data["library_seq"] = n
     return entry
@@ -558,7 +567,7 @@ def view(fp, L, entry, file_of) -> dict:
     if parent(entry):
         one = (data["bible"].get("cast") or {}).get(parent(entry).get("sheet_of"))
         out["parent"] = {**{k: parent(entry).get(k) for k in ("of", "change", "sheet_of")}, "file": file_of(parent(entry)["path"]),
-                         "in_use": bool(one) and guises.pid(one) == entry["id"],
+                         "in_use": bool(one) and guises.pid(one, guises.worn(data, entry, "cast", parent(entry).get("sheet_of"))) == entry["id"],
                          "locked": bool(one) and fp.state_of(one) == "locked", "gone": one is None}
     rows = []
     for c in listed(entry):
@@ -594,7 +603,7 @@ def view(fp, L, entry, file_of) -> dict:
             out["on_plan"] = on_plan(fp, L, entry)
         what = fills(entry)
         one = (data["bible"].get(BOOKS[what[0]][0]) or {}).get(what[1]) if what else None
-        out["taken"] = bool(what) and fp.picture_there(L, guises.file(data, one))
+        out["taken"] = bool(what) and fp.picture_there(L, guises.file(data, one, guises.worn(data, entry, *what)))
         if not fp.krea_prompt.words_of(entry).strip():
             own = fp.krea_prompt.join(words(fp, data, entry))
             out["own_words"] = sent_words(fp, L, {**entry, "prompt": own}) if own else None
@@ -624,30 +633,33 @@ def command(fp, a) -> int:
     if a.route is not None and a.route not in fp.LIB_ROUTES:
         raise fp.refusal(f"The route '{a.route}' is not one of: {', '.join(fp.LIB_ROUTES)}.")
     if a.op in ("want", "add"):
-        kind, _, name = a.target.partition(":")
+        kind, name, gid = guises.split(a.target)
         if kind not in BOOKS or not name:
             raise fp.refusal("Name the cast member or place whose picture is wanted.", "cast:NAME or location:NAME")
         book, key = BOOKS[kind]
         one = (L.data["bible"].get(book) or {}).get(name)
         if one is None:
             raise fp.refusal(f"There is no {'cast member' if kind == 'cast' else 'place'} {name} in this world.")
+        if gid and guises.row(one, gid) is None:
+            raise fp.refusal(f"{name} has no look {gid}.", f"fp guise {L.cli} list {kind}:{name}")
+        gid = gid or guises.FIRST
         if a.op == "want":
-            if fp.picture_there(L, now_ := guises.file(L.data, one)):
+            if fp.picture_there(L, now_ := guises.file(L.data, one, gid)):
                 raise fp.refusal(f"The {key} of {name} is there already: {now_}.", f"fp picture {L.cli} add {kind}:{name} [--about T]")
             fp.check_unlocked(kind, name, one, [key])
-            at = wanted_for(L.data, kind, name)
+            at = wanted_for(L.data, kind, name, gid)
             if at:
                 print(f"library {at['id']} is wanted for it already: {fp.ref_cell(at)}")
                 return 0
-        if not said_of(fp, L.data, kind, name):
+        if not said_of(fp, L.data, kind, name, gid):
             raise fp.refusal(f"Nothing is written about {name} yet. Say what a camera sees of "
                              f"{'them' if kind == 'cast' else 'it'}, then make the picture.")
         rid, n = fp.next_id(lib, "r", L.data, "library_seq")
         shows = fp.free_text(a.about or "", "the description", fp.ABOUT_MAX)
-        entry = added(fp, L, kind, name, one or {}, rid, shows, a.route) if a.op == "add" else entry_for(fp, L.data, kind, name, rid, a.route)
+        entry = added(fp, L, kind, name, one or {}, rid, shows, a.route, gid) if a.op == "add" else entry_for(fp, L.data, kind, name, rid, a.route, gid=gid)
         lib.append(entry)
         L.data["library_seq"] = n
-        L.save(f"library {rid} wanted: " + (f"{name}, \"{shows}\"" if shows else f"{name}'s {key}") + f", route {entry['route']}")
+        L.save(f"library {rid} wanted: " + (f"{name}, \"{shows}\"" if shows else f"{name}'s {key}{_look(one or {}, gid)}") + f", route {entry['route']}")
         print(f"library {rid} wanted: {fp.ref_cell(entry)}")
         return 0
     if a.op == "new":

@@ -130,6 +130,10 @@ def turn_problem(data, kind: str, name: str, was: dict | None, now: dict | None)
             return f"{real} Only the director takes a source picture off it ({', '.join(gone)})."
     if now is None:
         return None
+    for g in guises.rows(was)[1:] if src and kind in guises.KINDS else []:  # a look the source has; one more may be added
+        new = guises.row(now, g["id"]) or {}
+        if any(g.get(k) and g.get(k) != new.get(k) for k in ("about", "picture")):
+            return f"{real} Its look {guises.called(g)} is not changed from a conversation: an invented design would stand in for the real one."
     shows = source_of(data, name) if kind == "library" else []
     shown = f"{who} is a source picture of {', '.join(shows)}."
     if src or shows:

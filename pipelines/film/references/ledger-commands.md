@@ -35,6 +35,12 @@ fp location <p> add|set <name> [--plate P] [--about T]      # add needs one of t
     # cast, location and ref add|set (ref want too): [--real "<real game or world>"] [--real-refs r004,r007]; "" clears.
     #   A desk turn replaces no words, height, sheet, plate, LoRA or prompt of such a design, writes and removes no lock of it,
     #   does not remove it, and replaces no wardrobe a scene gives it; it fills what is empty; source pictures are optional (ledger.md)
+fp guise <p> list [KIND:NAME]                                 # the looks of a character or a place (KIND cast | location); the first, g01, is the thing as described
+fp guise <p> add KIND:NAME --name N [--about T]              # one more look; --about: what differs from their own description
+fp guise <p> set KIND:NAME/gNN [--name N] [--about T] [--picture rNNN|FILE] [--asked]   # --picture: its picture in use ("" none)
+fp guise <p> remove KIND:NAME/gNN                            # a scene that had it has the first one; g01 is never removed
+fp guise <p> wear <sid> KIND:NAME[/gNN]                      # the look they have in a scene; without /gNN the first. The scene's runs send its picture
+fp scene <p> set <sid> --location NAME                       # the place a scene happens in; a shot with no place of its own is there ("" clears)
 fp cast|location <p> rename <name> <new name>                # one change: every text, shot, line and picture says the new name; finished takes keep theirs
 fp cast|location <p> mentions <name>                         # where the word of an earlier name still stands as a plain word, each with its mark
 fp cast|location <p> settle <name> <mark>[,<mark>...]        # those are this one: they say the name from now on
@@ -53,7 +59,6 @@ fp scene <p> set <sid> [--name N] [--purpose T] [--order k] [--film F] [--track 
 fp continuity <p> set <sid> [--time dawn|morning|noon|afternoon|dusk|evening|night] [--time-why W] [--new-day on|off]
     # [--scene-props P [--scene-props-why W]]: props nobody carries, held against the last earlier scene in the same place
     # [--cast <Name> --wardrobe W --props P --injuries I, each with its -why]; a few words each, parts apart by commas; "" clears
-    # [--cast <Name> --picture rNNN]: another picture of them this scene's runs send in place of their sheet; "" the sheet again
     # --new-day: the scene starts another day (a dawn or morning after a night does by itself), so an earlier hour is no clash
     # a value is held against the last earlier scene of the film that says something of the same thing; another one is a
     #   clash until its -why says the change is meant (the director's; a new value drops it). A notice
@@ -134,7 +139,7 @@ fp ref <p> check <rNNN>            # the prompt against the Krea guide: `fails <
 fp ref <p> set <rNNN> [add's flags; "" clears] | state <rNNN> draft|tested|locked [--evidence E] [--note T]
 fp ref <p> another <rNNN> | same-look <rNNN> --about T [want's flags]   # a wanted picture like one that is there: its words
     #   and look, or its look alone; `python scripts/film_production/still_run.py <p> <rNNN>` shows what making it here would send, `picture_send.py` the same for a model it is sent to, with its price or on the Google plan
-fp picture <p> want cast:NAME | location:NAME [--route R]   # the wanted entry for a missing sheet or plate, its prompt from the world's words; filling it sets the sheet or plate
+fp picture <p> want cast:NAME[/gNN] | location:NAME[/gNN] [--route R]   # the wanted entry for a missing sheet or plate, its prompt from the world's words; filling it sets the sheet or plate
 fp picture <p> add cast:NAME | location:NAME [--about T] [--route R]   # one more picture of them, also when one is in use: --about says what it shows (none: the whole
     #   figure or the wide place). The first is the one in use when made; a later one joins their pictures, and the one in use goes along as its reference
 fp picture <p> make <rNNN> [--route R]   # gives a wanted picture the route (krea2) and the prompt it lacks; makes nothing by itself. krea2 sends words only, so no reference picture goes along

@@ -639,20 +639,21 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
     found, none, kept = {}, [], {}
     mine = [sh for _, sh, _ in in_file(L, item.ctx["sc"], job, item.ctx["take"]) if sh]
     names = list(dict.fromkeys(n for sh in mine for n in sh.get("cast") or []))
-    places = list(dict.fromkeys(sh["location"] for sh in mine if sh.get("location")))
+    places = list(dict.fromkeys(x for sh in mine if (x := guises.place_of(item.ctx["sc"], sh))))
     sent_by = lambda e: arrivals.vouched(L.data, film, L.dir, ["library", e["id"]], {k: e.get(k) for k in ("path", "sha1")}) \
         and arrivals.job_ref_vouched(L.data, film, L.dir, job["id"], e["id"])  # noqa: E731
     for kind, who in (("cast", names), ("location", places)):
         book, field, _ = guises.KINDS[kind]
         for n in who:
             if item.ctx.get("arrival") and not (film and any(
-                    arrivals.shown_vouched(L.data, film, L.dir, sh["id"], kind, n) for sh in mine
-                    if n in (sh.get("cast") or []) or n == sh.get("location"))):
+                    arrivals.shown_vouched(L.data, film, L.dir, item.ctx["sc"], sh, kind, n) for sh in mine
+                    if n in (sh.get("cast") or []) or n == guises.place_of(item.ctx["sc"], sh))):
                 none.append(f"the {field} of {n}: {NOT_YOURS}")
                 continue
-            entry = guises.picture(L.data, (L.data["bible"].get(book) or {}).get(n)) or {}
+            gid = guises.worn(L.data, item.ctx["sc"], kind, n)
+            entry = guises.picture(L.data, (L.data["bible"].get(book) or {}).get(n), gid) or {}
             stored = entry.get("path")
-            pics, what = pictures(entry, lambda: arrivals.look_vouched(L.data, film, L.dir, kind, n, guises.FIRST, entry)), f"the {field} of {n}"
+            pics, what = pictures(entry, lambda: arrivals.look_vouched(L.data, film, L.dir, kind, n, gid, entry)), f"the {field} of {n}"
             if not pics:
                 pics = [p for e in sent if n in (e.get(book) or []) for p in pictures(e, lambda: sent_by(e))]
                 what = f"a picture of {n} the job sends"
@@ -869,6 +870,7 @@ def unspoken(scenes: list[dict]) -> str:
 def brief_take(L, item: Item, sends) -> list[str]:
     sc, job, take = item.ctx["sc"], item.ctx["job"], item.ctx["take"]
     held = in_file(L, sc, job, take)
+    held = [(s, sh and {**sh, "location": guises.place_of(sc, sh)}, at) for s, sh, at in held]
     mine = [sh for _, sh, _ in held if sh]
     have = {sh["id"] for sh in sc["shots"]}
     d = job.get("duration_s")
@@ -937,11 +939,11 @@ def brief_guide(L, item: Item, sends) -> list[str]:
 def brief_pictures(L, item: Item, sends) -> list[str]:
     """Stills, a refs version, or a shot's board: each picture with the facts of the shot it belongs to."""
     sc = item.ctx["sc"]
-    shots = sc["shots"]
+    shots = [{**sh, "location": guises.place_of(sc, sh)} for sh in sc["shots"]]
 
     def shot_for(p: Path):
         if item.ctx.get("shot"):
-            return item.ctx["shot"]
+            return next(sh for sh in shots if sh["id"] == item.ctx["shot"]["id"])
         stem = p.stem.lower()
         for sh in sorted(shots, key=lambda s: -len(s["id"])):
             sid = sh["id"].lower()
@@ -1018,7 +1020,7 @@ def brief_bible(L, item: Item, sends) -> list[str]:
     else:
         lines = [f"Item: the plate of the location {name}.", files_line(sends),
                  "The ledger's description:", *described(L, [name], "locations")]
-        users = [sh["id"] for sc in L.data["scenes"] for sh in sc["shots"] if sh.get("location") == name]
+        users = [sh["id"] for sc in L.data["scenes"] for sh in sc["shots"] if guises.place_of(sc, sh) == name]
         tail = ["1. What the plate shows: the place, its layout, objects, materials, light and time of day.",
                 "2. Against the description: what matches the description above and what differs.",
                 "3. Visible defects: warped lines, objects that merge or break off, garbled text, repeated patterns."]
@@ -1583,7 +1585,7 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
         if fields:
             facts = review_flags.read(text, item.key, *fields, (sends[0]["probe"] or {}).get("duration"), verified)
             review_flags.lean(facts, unopened(text, sends, lost), {
-                sh["id"]: {"cast": sh.get("cast") or [], "locations": [sh["location"]] if sh.get("location") else []}
+                sh["id"]: {"cast": sh.get("cast") or [], "locations": [x for x in [guises.place_of(item.ctx["sc"], sh)] if x]}
                 for sh in item.ctx["sc"]["shots"] if sh["id"] in fields[0]})
             listed = report.with_suffix(".flags.json")
             files_.swap_in(listed, files_.as_json(facts))

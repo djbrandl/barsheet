@@ -197,6 +197,7 @@ FIELDS = {  # {kind: {field: (label, the one line under it or None)}}
         "driver": ("Conflict", "Who wants what, and what stands against it"),
         "tone": ("Tone", None),
         "blocking": ("Blocking", "Who stands and moves where"),
+        "location": ("Place", "Where it happens, for each shot that has no place of its own"),
         "order": ("Order", None),
         "film": ("Film", None),
         "track": ("Preparation", "Quick, or full with pre-vis and blockout"),
@@ -213,7 +214,6 @@ FIELDS = {  # {kind: {field: (label, the one line under it or None)}}
         "props_why": ("Reason", None),
         "injuries": ("Injuries", None),
         "injuries_why": ("Reason", None),
-        "picture": ("Picture", None),
     },
     "beat": {
         "text": ("Fact", "The one thing the audience learns"),

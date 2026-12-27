@@ -170,7 +170,7 @@ export function openSceneAdd(ctx, onAdded) {
 }
 
 /** A form of one or two fields: Enter in the first sends it; a refusal is said in it and keeps what was typed. */
-function smallForm({ title, body, first, needs, label, send }) {
+export function smallForm({ title, body, first, needs, label, send }) {
   const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
   let busy = false;
   const go = async (close) => {
@@ -830,7 +830,7 @@ export function openJobForm(ctx, jid) {
 /** The sheets, then the plates, of the cast and places of `shots`: [{what, name, file}], what a new job sends at first. */
 function picturesOf(data, sc, shots) {
   const of = arr(sc && sc.shots).filter((x) => shots.includes(x.id));
-  const row = (what, name, file) => (file && file.exists ? [{ what, name, file }] : []);
+  const row = (what, name, all) => { const own = (sc.wears || {})[`${what}:${name}`]; const file = own === undefined ? all : own; return file && file.exists ? [{ what, name, file }] : []; };
   return [
     ...[...new Set(of.flatMap((x) => arr(x.shows.cast)))].flatMap((n) => row("cast", n, (castEntry(data, n) || {}).sheet_file)),
     ...[...new Set(of.map((x) => x.shows.location).filter(Boolean))].flatMap((n) => row("location", n, (placeEntry(data, n) || {}).plate_file)),
@@ -871,7 +871,7 @@ export function openJobAdd(ctx, scene, onAdded, only) {
       };
       const limit = () => { const n = ((sc() || {}).pictures || {})[at.target]; return n === null || n === undefined ? Infinity : n; };
       const sent = () => picturesOf(data, sc(), at.shots).filter((p) => !at.out.has(key(p))).slice(0, limit());
-      const inShots = () => [...new Set(arr(sc() && sc().shots).filter((x) => at.shots.includes(x.id)).flatMap((x) => [...arr(x.cast), x.location].filter(Boolean)))];
+      const inShots = () => [...new Set(arr(sc() && sc().shots).filter((x) => at.shots.includes(x.id)).flatMap((x) => [...arr(x.cast), x.shows.location].filter(Boolean)))];
       const paintPictures = () => {
         const all = picturesOf(data, sc(), at.shots);
         const go = sent().map(key);

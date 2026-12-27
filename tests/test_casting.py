@@ -53,7 +53,7 @@ def scene(p, sid="s09"):
 
 
 def told(p):
-    return {s["id"][-5:]: (s["cast"], s["location"]) for s in scene(p)["shots"]}
+    return {s["id"][-5:]: (s["cast"], fp.guises.place_of(scene(p), s)) for s in scene(p)["shots"]}
 
 
 def sends(p, jid):
@@ -85,7 +85,10 @@ def test_what_the_director_set_or_cleared_stays(world):
     sid = scene(p)["shots"][0]["id"]
     run(p, "shot", "s09", "set", sid, "--cast", "", "--location", "")
     run(p, "shots", "s09", "import", str(p / "plan_in.md"))
-    assert told(p)["sh010"] == ([], None) or told(p)["sh010"] == ([], "")
+    assert told(p)["sh010"] == ([], "the shop")  # with no place of its own it is where its scene is
+    run(p, "scene", "set", "s09", "--location", "")
+    run(p, "shots", "s09", "import", str(p / "plan_in.md"))
+    assert told(p)["sh010"] == ([], None) and scene(p)["location"] is None
     assert told(p)["sh020"] == (["Client"], "the shop")
 
 
@@ -183,17 +186,20 @@ def test_a_run_puts_the_mending_press_before_start():
     assert "first: !!(unsent.length || unnamed.length)" in shots  # then it is the main press, and Start stands beside it
 
 
-def test_a_scene_sends_the_picture_of_a_person_chosen_for_it(made):
-    """The person's sheet stays what every other scene sends; a new sheet does not push the scene's own picture out."""
+def test_a_scene_sends_the_picture_of_the_look_chosen_for_it(made):
+    """The first look's picture stays what every other scene sends; a new one of it does not push the scene's own out."""
     run(made, "ref", "add", str(touch(made / "refs/wet.png", png(9, 9))), "--cast", "Tailor")
     lib = {e["path"]: e["id"] for e in load(made)["library"]}
     jid = scene(made)["jobs"][0]["id"]
     assert "refs/tailor.png" in sends(made, jid)
-    run(made, "continuity", "set", "s09", "--cast", "Tailor", "--picture", lib["refs/wet.png"])
+    run(made, "guise", "add", "cast:Tailor", "--name", "Soaked", "--about", "His coat is dripping wet")
+    run(made, "guise", "set", "cast:Tailor/g02", "--picture", lib["refs/wet.png"])
+    assert "refs/tailor.png" in sends(made, jid)  # no scene has it yet
+    run(made, "guise", "wear", "s09", "cast:Tailor/g02")
     assert "refs/wet.png" in sends(made, jid) and "refs/tailor.png" not in sends(made, jid)
     assert not gaps(made, jid)["unsent"]
     run(made, "cast", "set", "Tailor", "--sheet", str(touch(made / "refs/tailor2.png", png(10, 9))))
     assert "refs/wet.png" in sends(made, jid) and "refs/tailor2.png" not in sends(made, jid)
-    assert fp.main(["continuity", str(made), "set", "s09", "--cast", "Tailor", "--picture", lib["refs/shop.png"]]) == 1  # not of them
-    run(made, "continuity", "set", "s09", "--cast", "Tailor", "--picture", "")
-    assert "refs/tailor2.png" in sends(made, jid) and "refs/wet.png" not in sends(made, jid) and "continuity" not in scene(made)
+    assert fp.main(["guise", str(made), "wear", "s09", "cast:Tailor/g07"]) == 1  # no such look
+    run(made, "guise", "wear", "s09", "cast:Tailor")
+    assert "refs/tailor2.png" in sends(made, jid) and "refs/wet.png" not in sends(made, jid) and "guises" not in scene(made)

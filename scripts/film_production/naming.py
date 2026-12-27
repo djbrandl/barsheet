@@ -293,7 +293,7 @@ def _marks(fp, L) -> dict:
         for sh in sc["shots"]:
             for kind in ("board", "paint"):
                 if (cur := fp.current(sources.slot(sh, kind)) if sources.slot(sh, kind) else None) and cur.get("sources"):
-                    out[sh["id"], kind] = cur["sources"], "shot", sources.of_shot(data, sh)
+                    out[sh["id"], kind] = cur["sources"], "shot", sources.of_shot(data, sc, sh)
     out |= {(kind, n, g["id"]): (g, "drawn_from", sources.of_words(data, x, g)) for kind, n, x, g in guises.every(data) if g.get("drawn_from")}
     return out
 

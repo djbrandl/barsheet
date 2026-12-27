@@ -51,9 +51,9 @@ const begun = (library, shot) => arr(library).find((e) => e.wanted && arr(e.tags
 const looksLike = (shot) => [[sizeWords(shot.size), shot.lens ? `${shot.lens} mm` : "", shot.height ? `camera ${shot.height}` : ""].filter(Boolean).join(", "), shot.action, shot.staging].filter(Boolean).join(". ").replace(/\.\./g, ".");
 
 /** And who and where it is, as the world describes them: what the prompt starts from. */
-function firstWords(shot, model) {
-  const said = (book, names) => arr(names).map((n) => arr(book).find((x) => x.name === n)).filter((x) => x && x.about).map((x) => `${x.name}: ${x.about}`);
-  return [looksLike(shot), ...said(model.cast, shot.cast), ...said(model.locations, shot.location ? [shot.location] : [])].filter(Boolean).map((x) => x.trim().replace(/([^.!?])$/, "$1.")).join("\n");
+function firstWords(shot, scene) {
+  const said = (kind, names) => arr(names).map((n) => arr(scene.looks).find((x) => x.kind === kind && x.name === n)).filter((x) => x && x.words).map((x) => `${x.name}: ${x.words}`);
+  return [looksLike(shot), ...said("cast", shot.cast), ...said("location", shot.place ? [shot.place] : [])].filter(Boolean).map((x) => x.trim().replace(/([^.!?])$/, "$1.")).join("\n");
 }
 
 /** Make a shot's picture with the world's model, or on this PC when that one is used by hand: its prompt is shown and can be typed over, or Claude fills in what it leaves out.
@@ -68,7 +68,7 @@ export async function makePicture(ctx, scene, shot) {
   const maker = ((m) => (m && m.how !== "hand" ? m : firstMaker(model, "local")))(worldMaker(model));
   const about = looksLike(shot);
   let e = begun(model.library, shot);
-  const start = e && e.about === about && e.prompt ? e.prompt : firstWords(shot, model); // begun before the shot was changed: from the start
+  const start = e && e.about === about && e.prompt ? e.prompt : firstWords(shot, scene); // begun before the shot was changed: from the start
   const area = h("textarea", { class: "textarea", rows: 11, attrs: { "aria-label": "What the picture shows" } });
   area.value = start;
   const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
@@ -77,7 +77,7 @@ export async function makePicture(ctx, scene, shot) {
   async function kept() {
     const words = area.value.trim();
     if (!words) throw new Told("Say what the picture shows.");
-    const who = { cast: shot.cast, locations: shot.location ? [shot.location] : [] };
+    const who = { cast: shot.cast, locations: shot.place ? [shot.place] : [] };
     if (!e) {
       const res = await api.set(ctx.project, { op: "ref.want", kind: "image", about, prompt: words, tags: ["storyboard", tagOf(shot)], ...who, scenes: [scene.id], route: maker.route });
       setNames(res.names);

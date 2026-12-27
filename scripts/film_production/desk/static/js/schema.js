@@ -956,6 +956,10 @@ export const FIELDS = {
    "label": "Blocking",
    "help": "Who stands and moves where"
   },
+  "location": {
+   "label": "Place",
+   "help": "Where it happens, for each shot that has no place of its own"
+  },
   "order": {
    "label": "Order"
   },
@@ -1006,9 +1010,6 @@ export const FIELDS = {
   },
   "injuries_why": {
    "label": "Reason"
-  },
-  "picture": {
-   "label": "Picture"
   }
  },
  "beat": {

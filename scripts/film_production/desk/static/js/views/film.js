@@ -376,7 +376,7 @@ function madeOf(L) {
   const m = L.film.model || {};
   const f = filmOf(L);
   const at = (step, item) => stepHref(L.project, L.fid, step, item);
-  const used = new Set(arr(m.scenes).flatMap((s) => arr(s.shots)).flatMap((s) => [...arr(s.cast), s.location]));
+  const used = new Set(arr(m.scenes).flatMap((s) => arr(s.shots)).flatMap((s) => [...arr(s.cast), s.shows.location]));
   const some = arr(m.scenes).some((s) => arr(s.shots).length);
   const mine = (list) => arr(list).filter((x) => !some || used.has(x.name));
   const voices = [...new Set(arr(m.scenes).flatMap((s) => [...arr(s.lines), ...arr(s.script_lines)]).map((ln) => ln.who).filter(Boolean))];

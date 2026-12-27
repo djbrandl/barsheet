@@ -1,6 +1,9 @@
-"""The looks of a character or a place. Stored as `guises`; `look` is the stored word of a recipe (looks.py).
+"""The looks of a character or a place, and where a scene is. A look is stored as `guise`; `look` is the stored word of a recipe (looks.py).
 
   bible.cast.Vera.guises  [{id: g01, name?, about?, picture: r005, drawn_from?}], and `guises_seq`
+  scenes[].guises         {cast: {Vera: g02}, locations: {...}}: the look each one in the scene has, where it is not the first
+  library[].guises        the same: which look of each one it names a picture shows, where it is not the first
+  scenes[].location       the place it happens in; a shot's own `location` stands only where it is another
 
 The first look, g01, is the thing as it is described. It is there without being stored, and it cannot be removed. `picture` is
 the id of the library entry whose file is the picture in use: the one pointer there is, and no path stands beside it. What the
@@ -30,6 +33,81 @@ def rows(one) -> list[dict]:
 
 def row(one, gid: str | None = None) -> dict | None:
     return next((x for x in rows(one) if x["id"] == (gid or FIRST)), None)
+
+
+def split(key: str) -> tuple[str, str, str | None]:
+    """cast:Vera/g02 -> (cast, Vera, g02); without a look, (cast, Vera, None)."""
+    kind, _, name = str(key or "").partition(":")
+    m = re.fullmatch(r"(.+)/(g\d{2,})", name, re.S)
+    return (kind, m[1], m[2]) if m else (kind, name, None)
+
+
+def called(g: dict) -> str:
+    """What a look is called: the first one until it has a name, by what it is."""
+    return g.get("name") or ("As described" if g["id"] == FIRST else g["id"])
+
+
+def member(data: dict, kind: str, name: str) -> dict | None:
+    return ((data.get("bible") or {}).get(KINDS[kind][0]) or {}).get(name)
+
+
+def said(holder: dict | None, book: str) -> dict:
+    """{name: look} as a scene or a library entry has it for a book of the bible."""
+    x = holder.get("guises") if isinstance(holder, dict) else None
+    x = x.get(book) if isinstance(x, dict) else None
+    return x if isinstance(x, dict) else {}
+
+
+def worn(data: dict, holder: dict | None, kind: str, name: str) -> str:
+    """The look somebody or something has in a scene, or that a library entry shows: the first one where nothing is said, and where the
+    one that is said is not there any more."""
+    gid = said(holder, KINDS[kind][0]).get(name)
+    return gid if gid and row(member(data, kind, name), gid) else FIRST
+
+
+def choose(holder: dict, kind: str, name: str, gid: str | None) -> None:
+    """Say which look it is, in a scene or of a library entry. The first one is not stored."""
+    book = KINDS[kind][0]
+    mine = {k: v for k, v in said(holder, book).items() if k != name}
+    if gid and gid != FIRST:
+        mine[name] = gid
+    all_ = {**(holder["guises"] if isinstance(holder.get("guises"), dict) else {}), book: mine}
+    holder["guises"] = {k: v for k, v in all_.items() if v}
+    if not holder["guises"]:
+        del holder["guises"]
+
+
+def forget(data: dict, kind: str, name: str, gid: str | None = None) -> list[str]:
+    """A look (or, without one, a thing with all of its looks) is gone: no scene and no library entry says it any more. The scenes that did."""
+    out = []
+    for rows_ in (data.get("scenes") or [], data.get("library") or []):
+        for x in rows_:
+            if (now_ := said(x, KINDS[kind][0]).get(name)) and gid in (None, now_):
+                choose(x, kind, name, None)
+                out += [x["id"]] if rows_ is data.get("scenes") else []
+    return out
+
+
+def new(one: dict, name: str, about: str = "") -> dict:
+    """One more look of somebody or something. An id is never given again."""
+    held = [x for x in one["guises"] if isinstance(x, dict)] if isinstance(one.get("guises"), list) else []
+    seq = one.get("guises_seq")
+    n = max([1, seq if type(seq) is int else 0, *(int(m[1]) for x in held if (m := re.fullmatch(r"g(\d+)", str(x.get("id")))))]) + 1
+    held.append(g := {"id": f"g{n:02d}", "name": name, **({"about": about} if about else {})})
+    one["guises"], one["guises_seq"] = held, n
+    return g
+
+
+def words(one: dict | None, gid: str | None = None) -> str:
+    """What describes a look: the thing's own words and, for a further look, what differs in it."""
+    own = str((one or {}).get("about") or "").strip()
+    more = str((row(one, gid) or {}).get("about") or "").strip() if gid not in (None, FIRST) else ""
+    return f"{own}{'' if not own or own[-1] in '.!?' else '.'} {more}".strip() if more else own
+
+
+def place_of(sc: dict, sh: dict) -> str | None:
+    """Where a shot is: a place of its own, else the scene's."""
+    return next((x for x in (sh.get("location"), sc.get("location")) if isinstance(x, str) and x), None)
 
 
 def pid(one, gid: str | None = None) -> str | None:
@@ -165,7 +243,69 @@ def entry_of(data: dict, path: str) -> dict:
     return row_
 
 
+def _last(data: dict) -> int:
+    return max((e["n"] for e in data.get("log") or [] if isinstance(e, dict) and type(e.get("n")) is int), default=0)
+
+
 def migrate(data: dict) -> list[str]:
+    """A ledger from before 2026-12-27 in today's shape; `guises_from`: the last change that was made in the old one."""
+    if type(data.get("guises_from")) is not int:
+        data["guises_from"] = _last(data)
+    done = _pictures(data)
+    looks, placed = [_wear(data, sc) for sc in data.get("scenes") or []], [_place(sc) for sc in data.get("scenes") or []]
+    if n := sum(looks):
+        done.append(f"{n} {'picture' if n == 1 else 'pictures'} chosen for one scene {'is a look' if n == 1 else 'are looks'} of who they show")
+    if n := sum(placed):
+        done.append(f"{n} {'scene has' if n == 1 else 'scenes have'} the place that all of its shots named")
+    return done
+
+
+def _wear(data: dict, sc: dict) -> int:
+    """A picture that a scene's continuity named for somebody becomes a look of theirs, which that scene names."""
+    cont = sc.get("continuity")
+    cast, n = cont.get("cast") if isinstance(cont, dict) else None, 0
+    for name, e in list(cast.items()) if isinstance(cast, dict) else []:
+        if not isinstance(e, dict) or "picture" not in e:
+            continue
+        rid, one = e.pop("picture"), member(data, "cast", name)
+        pic = next((x for x in data.get("library") or [] if x.get("id") == rid and x.get("kind") == "image" and not x.get("wanted")
+                    and name in (x.get("cast") if isinstance(x.get("cast"), list) else [])), None)
+        if pic and isinstance(one, dict):
+            g = next((x for x in rows(one) if x.get("picture") == rid), None)
+            if g is None:
+                g = new(one, str(pic.get("name") or f"As in {sc.get('name') or sc.get('id')}")[:80])
+                g["picture"] = rid
+                choose(pic, "cast", name, g["id"])
+            choose(sc, "cast", name, g["id"])
+            n += 1
+        if not e:
+            del cast[name]
+    if isinstance(cast, dict) and not cast:
+        del cont["cast"]
+    if isinstance(cont, dict) and not cont:
+        del sc["continuity"]
+    return n
+
+
+def _place(sc: dict) -> int:
+    """The place that every shot of a scene names is the scene's, and its shots say nothing of it any more. A scene that was asked once
+    has the key, with or without a place."""
+    if "location" in sc:
+        return 0
+    shots = [x for x in sc.get("shots") or [] if isinstance(x, dict)]
+    there = {x.get("location") if isinstance(x.get("location"), str) else None for x in shots}
+    sc["location"] = there.pop() or None if len(there) == 1 else None
+    if not sc["location"]:
+        return 0
+    if any((x.get("made_by") if isinstance(x.get("made_by"), dict) else x.get("who_by") or {}).get("location") in ("hand", "director") for x in shots):
+        made = sc["made_by"] = sc["made_by"] if isinstance(sc.get("made_by"), dict) else {}
+        made["location"] = "hand"
+    for x in shots:
+        x["location"] = None
+    return 1
+
+
+def _pictures(data: dict) -> list[str]:
     """A picture that stood as a path on a character or a place becomes its first look's picture, by its library id; a file the library
     does not have yet gets its entry. Asks nothing of the ledger's schema word: what is there says whether there is anything to do."""
     moved, made = 0, []
@@ -199,9 +339,27 @@ def migrate(data: dict) -> list[str]:
     return [f"the pictures of {moved} characters and places are held by their library id" + (f"; library {', '.join(made)} added" if made else "")]
 
 
-def unfold(data: dict, changes: list[dict]) -> None:
-    """Before changes from before `migrate` are undone: what they changed stands again where it stood then, so that the undo finds it
-    and tells whether it was changed since. migrate() after it brings the outcome back into today's shape."""
+def unfold(data: dict, changes: list[dict], n: int) -> None:
+    """Before change n is undone: when it is from before `migrate`, what it changed stands again where it stood then, so that the undo finds
+    it and tells whether it was changed since. migrate() after it brings the outcome back into today's shape."""
+    if n > data.get("guises_from", 0):
+        return
+    for sid in {c["path"][1] for c in changes if c["path"][0] == "scenes" and len(c["path"]) > 1}:
+        sc, mine = next((x for x in data["scenes"] if x["id"] == sid), None), [c for c in changes if c["path"][:2] == ["scenes", sid]]
+        if sc is None:
+            continue
+        if any(len(c["path"]) == 2 or c["path"][2] == "shots" and (len(c["path"]) < 5 or c["path"][4] in ("location", "made_by")) for c in mine):
+            where = sc.pop("location", None)
+            for sh in sc["shots"]:
+                sh["location"] = sh.get("location") or where
+            if isinstance(sc.get("made_by"), dict) and sc["made_by"].pop("location", None) and not sc["made_by"]:
+                del sc["made_by"]
+        if any(len(c["path"]) == 2 or c["path"][2] == "continuity" for c in mine):
+            for name in list(said(sc, "cast")):
+                if rid := pid(member(data, "cast", name), worn(data, sc, "cast", name)):
+                    cont = sc["continuity"] = sc["continuity"] if isinstance(sc.get("continuity"), dict) else {}
+                    cont.setdefault("cast", {}).setdefault(name, {})["picture"] = rid
+                    choose(sc, "cast", name, None)
     then: dict[tuple, set] = {}  # what each of them had of the old shape after those changes
     for c in changes:
         p, after = c["path"], c.get("after")

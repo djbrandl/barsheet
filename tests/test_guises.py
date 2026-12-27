@@ -20,6 +20,9 @@ def old_shape(world, sha1=True):
     f = world / fp.LEDGER
     data = json.loads(f.read_text(encoding="utf-8"))
     lib = {x["id"]: x for x in data.get("library") or []}
+    data.pop("guises_from", None)
+    for sc in data["scenes"]:
+        sc.pop("location", None)
 
     def back(book, one):
         word = guises.WORD[book]
@@ -98,7 +101,7 @@ def test_a_file_the_library_does_not_have_gets_its_entry_once(world):
     data["bible"]["cast"]["Di"] = {"sheet": None, "plate": 3}
     data["bible"]["cast"]["Ed"] = {"sheet": "memory:somewhere"}
     data["bible"]["cast"]["Flo"] = None  # by hand
-    assert len(guises.migrate(data)) == 1
+    assert len(guises.migrate(data)) == 2  # the pictures, and the place of the scene
     cast = data["bible"]["cast"]
     assert guises.pid(cast["Vera"]) == "r012" and guises.pid(cast["Bo"]) == "r007" and cast["Cy"] == {} and guises.pid(cast["Ed"]) == "r013"
     assert guises.pid(data["bible"]["locations"]["Shop"]) == "r014" and data["library_seq"] == 14
@@ -172,3 +175,155 @@ def test_every_file_a_look_shows_goes_into_the_worlds_archive_with_or_without_it
     data["library"] = []
     (world / fp.LEDGER).write_text(json.dumps(data), encoding="utf-8")
     assert {"refs/vera.png", "refs/shop.png"} <= set(fp._registered(fp.Ledger(str(world)).load()))
+
+
+# ----------------------------------------------------------------------------- a scene's place and looks
+@pytest.fixture
+def shot_world(capsys, world):
+    """Vera in the shop, over two shots of one run, and a second picture of her."""
+    ok(capsys, "scene", world, "add", "s05", "--name", "Fitting")
+    ok(capsys, "shot", world, "s05", "add", "s05_sh010", "--range", "0", "2", "--cast", "Vera", "--location", "Shop")
+    ok(capsys, "shot", world, "s05", "add", "s05_sh020", "--range", "2", "4", "--cast", "Vera", "--location", "Shop")
+    ok(capsys, "job", world, "s05", "add", "j50", "--shots", "s05_sh010,s05_sh020", "--duration", "5")
+    ok(capsys, "ref", world, "add", touch(world / "refs/gown.png", "gown"), "--cast", "Vera")
+    return world
+
+
+def of(world, sid="s05"):
+    return next(x for x in ledger(world)["scenes"] if x["id"] == sid)
+
+
+def sent(world):
+    by = {x["id"]: x.get("path") for x in ledger(world)["library"]}
+    return [by[r["ref"]] for r in of(world)["jobs"][0]["refs"]]
+
+
+def brief(world):
+    L = fp.Ledger(str(world)).load()
+    return json.dumps(fp.model.World(fp, L).job("j50").to_brief().as_json())
+
+
+def test_a_scene_with_another_look_sends_its_picture_and_says_its_words(capsys, shot_world):
+    w = shot_world
+    gown = next(x["id"] for x in ledger(w)["library"] if x["path"] == "refs/gown.png")
+    before = sent(w)
+    assert before == ["refs/vera.png", "refs/shop.png"]
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Evening gown", "--about", "A long green gown")
+    ok(capsys, "guise", w, "set", "cast:Vera/g02", "--picture", gown)
+    assert sent(w) == before and "Evening gown" not in brief(w)
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
+    assert sent(w) == ["refs/gown.png", "refs/shop.png"] and of(w)["guises"] == {"cast": {"Vera": "g02"}}
+    assert "Evening gown" in brief(w) and "A long green gown" in brief(w)
+    assert next(x for x in ledger(w)["library"] if x["id"] == gown)["guises"] == {"cast": {"Vera": "g02"}}
+    ok(capsys, "revert", w, ledger(w)["log"][-1]["n"])
+    assert sent(w) == before and "guises" not in of(w)
+
+
+def test_a_look_without_a_picture_sends_none_and_stops_nothing(capsys, shot_world):
+    w = shot_world
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Disguise", "--about", "A false beard")
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
+    assert sent(w) == ["refs/shop.png"] and "A false beard" in brief(w)
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera")
+    assert set(sent(w)) == {"refs/vera.png", "refs/shop.png"}
+
+
+def test_a_removed_look_leaves_its_scenes_the_first_one_and_its_id_is_not_given_again(capsys, shot_world):
+    w = shot_world
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Gown")
+    ok(capsys, "guise", w, "set", "cast:Vera/g02", "--picture", "refs/gown.png")
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
+    ok(capsys, "guise", w, "remove", "cast:Vera/g02")
+    assert sent(w) == ["refs/vera.png", "refs/shop.png"] and "guises" not in of(w)
+    ok(capsys, "revert", w, ledger(w)["log"][-1]["n"])
+    assert sent(w) == ["refs/gown.png", "refs/shop.png"]
+    ok(capsys, "guise", w, "remove", "cast:Vera/g02")
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Coat")
+    assert [g["id"] for g in ledger(w)["bible"]["cast"]["Vera"]["guises"]] == ["g01", "g03"]
+
+
+def test_what_a_look_refuses(capsys, shot_world):
+    w = shot_world
+    for args, said in ((("remove", "cast:Vera/g01"), "always has this look"), (("add", "cast:Vera"), "what the look is called"), (("add", "cast:Zoe", "--name", "x"), "no Zoe"),
+                       (("set", "cast:Vera/g01", "--about", "tall"), "as described"), (("set", "cast:Vera/g09", "--name", "x"), "no look g09"),
+                       (("wear", "s05", "cast:Vera/g09"), "no look g09"), (("add", "film:f01", "--name", "x"), "Name who")):
+        code, _, err = run(capsys, "guise", w, *args)
+        assert code == 1 and said in err, (args, err)
+
+
+def test_a_model_does_not_change_a_look_the_director_wrote(capsys, shot_world, monkeypatch):
+    w = shot_world
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Gown", "--about", "Green")
+    monkeypatch.setenv(fp.PANEL_MARK, "1")
+    code, _, err = run(capsys, "guise", w, "set", "cast:Vera/g02", "--about", "Red")
+    assert code == 1 and "set by the director" in err
+    ok(capsys, "guise", w, "set", "cast:Vera/g02", "--about", "Red", "--asked")
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Coat")
+
+
+def test_a_look_goes_with_its_name_when_somebody_is_renamed(capsys, shot_world):
+    w = shot_world
+    ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Gown")
+    ok(capsys, "guise", w, "set", "cast:Vera/g02", "--picture", "refs/gown.png")
+    ok(capsys, "guise", w, "wear", "s05", "cast:Vera/g02")
+    ok(capsys, "names", w, "--convert")
+    ok(capsys, "cast", w, "rename", "Vera", "Vera Lane")
+    L = fp.Ledger(str(w)).load()
+    sc = next(x for x in L.data["scenes"] if x["id"] == "s05")
+    assert guises.worn(L.data, sc, "cast", "Vera Lane") == "g02" and sent_by_name(L, sc) == ["refs/gown.png", "refs/shop.png"]
+
+
+def sent_by_name(L, sc):
+    by = {x["id"]: x.get("path") for x in L.data["library"]}
+    return [by[r["ref"]] for r in sc["jobs"][0]["refs"]]
+
+
+def test_a_place_is_the_scenes_and_a_shot_says_only_another_one(capsys, shot_world):
+    w = shot_world
+    ok(capsys, "location", w, "add", "Yard", "--about", "a muddy yard", "--plate", touch(w / "refs/yard.png", "yard"))
+    ok(capsys, "scene", w, "set", "s05", "--location", "Shop")
+    assert of(w)["location"] == "Shop" and [x["location"] for x in of(w)["shots"]] == [None, None]
+    assert sent(w) == ["refs/vera.png", "refs/shop.png"]
+    ok(capsys, "scene", w, "set", "s05", "--location", "Yard")
+    assert sent(w) == ["refs/vera.png", "refs/yard.png"] and "muddy yard" in brief(w)
+    ok(capsys, "shot", w, "s05", "set", "s05_sh020", "--location", "Shop")
+    assert [x["location"] for x in of(w)["shots"]] == [None, "Shop"] and "muddy yard" in brief(w)
+    code, _, err = run(capsys, "location", w, "remove", "Yard")
+    assert code == 1 and "scene s05" in err
+    code, _, err = run(capsys, "scene", w, "set", "s05", "--location", "Nowhere")
+    assert code == 1
+
+
+def test_an_old_scene_gets_the_place_its_shots_share_and_the_look_of_its_own_picture(capsys, shot_world):
+    w, f = shot_world, shot_world / fp.LEDGER
+    before = sent(w)
+    data = old_shape(w)
+    gown = next(x["id"] for x in data["library"] if x.get("path") == "refs/gown.png")
+    sc = next(x for x in data["scenes"] if x["id"] == "s05")
+    sc["continuity"] = {"cast": {"Vera": {"picture": gown, "wardrobe": "green"}}}
+    f.write_text(json.dumps(data), encoding="utf-8")
+    raw = f.read_bytes()
+    L = fp.Ledger(str(w)).load()
+    sc = next(x for x in L.data["scenes"] if x["id"] == "s05")
+    assert sc["location"] == "Shop" and all(not x["location"] for x in sc["shots"]) and sc["continuity"] == {"cast": {"Vera": {"wardrobe": "green"}}}
+    assert fp.casting.pictured(fp, L, sc, "cast", "Vera")["path"] == "refs/gown.png" and before[1:] == ["refs/shop.png"]
+    assert guises.migrate(L.data) == [] and f.read_bytes() == raw
+
+
+def test_a_change_from_before_is_undone_where_the_place_was_on_the_shot(capsys, shot_world):
+    w = shot_world
+    ok(capsys, "location", w, "add", "Yard", "--about", "a muddy yard")
+    data = old_shape(w)
+    sc = next(x for x in data["scenes"] if x["id"] == "s05")
+    n = max(e.get("n") or 0 for e in data["log"]) + 1
+    for sh in sc["shots"]:
+        sh["location"] = "Shop"
+    sc["shots"][1]["location"] = "Yard"
+    data["log"].append({"n": n, "date": fp.now(), "by": "director", "event": "shot s05_sh020 set: location",
+                        "changes": [{"path": ["scenes", "s05", "shots", "s05_sh020", "location"], "before": "Shop", "after": "Yard"}]})
+    data["log"].append({"n": n + 1, "date": fp.now(), "by": "director", "event": "shot s05_sh010 set: location",
+                        "changes": [{"path": ["scenes", "s05", "shots", "s05_sh010", "location"], "before": "Shop", "after": "Yard"}]})
+    sc["shots"][0]["location"] = "Yard"
+    (w / fp.LEDGER).write_text(json.dumps(data), encoding="utf-8")
+    ok(capsys, "revert", w, n + 1)
+    assert [guises.place_of(of(w), x) for x in of(w)["shots"]] == ["Shop", "Yard"]
