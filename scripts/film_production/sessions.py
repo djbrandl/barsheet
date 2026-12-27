@@ -627,7 +627,7 @@ def _settle(fp, L, s, a) -> int:
                 raise fp.refusal(f"The scene {c['title']} belongs to a film that is left out.")
             strike.append(c["id"])
     accept += [f for f in dict.fromkeys(by[x].get("of") for x in accept) if f in open_ and f not in accept]
-    made = []
+    made, writes = [], []
     for c in sorted((by[x] for x in accept), key=lambda c: c["is"] != "film"):  # films first: a scene goes into one
         if c["is"] == "film":
             film = fp.new_film(L.data, c["title"], c["about"])
@@ -642,6 +642,7 @@ def _settle(fp, L, s, a) -> int:
             sc = fp.new_scene(L.data, _free_scene(fp, L), c["title"], c["about"], film["id"])
             if c.get("said"):
                 fp.add_note(sc, c["said"], by=fp.writer())
+            writes += fp.script_has(L, sc)
             c["made"], into = sc["id"], sc
         if c.get("added") and c["id"] in added:
             fp.add_note(into, "Added by the assistant, not in the session notes: " + c["added"], by=fp.writer())
@@ -651,7 +652,7 @@ def _settle(fp, L, s, a) -> int:
         by[x]["state"] = "struck"
     named = lambda rows: ", ".join(f"the {c['is']} \"{c['title']}\"" for c in rows)
     said = "; ".join(x for x in (f"made {named(made)}" if made else "", f"left out {named(by[x] for x in strike)}" if strike else "") if x)
-    L.save(f"From {_name(s)}: {said}")
+    L.save(f"From {_name(s)}: {said}", writes=writes)
     print(f"session notes {s['id']}: " + "; ".join([*(f"{c['is']} {c['made']} made" for c in made), said]))
     return 0
 

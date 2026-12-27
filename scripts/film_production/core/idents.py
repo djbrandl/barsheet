@@ -6,6 +6,8 @@ Everything that reads a world reads it here (ledger, words of a file) and gets t
 through here (stored, hold) and becomes marks. Nothing between the two knows of an id. `first` is the name the id was made with: what is
 compared over time (marks of a brief, a drawing's words, a conversation's file) is told in first names, so a new name changes none of it.
 
+What somebody says is held the same way: a script and a prompt have the mark of the line (SAID), whose words stand once, on its row.
+
 A mark can say how the name stands in the text: {{c01|upper}} in capitals, {{c01|bare}} without its "the". A word that may
 be the name or may not ("a tailor") is left as it was typed (unsure); the director says which it is (settle)."""
 from __future__ import annotations
@@ -15,13 +17,15 @@ import json
 import re
 from pathlib import Path
 
-from . import base
+from . import base, spoken
 
 SCHEMA = "film_production/v6"  # the first in which names are held by id
 BOOKS = {"cast": "c", "locations": "p", "props": "o"}  # the ledger's book -> the first letter of its ids
 KINDS = {"cast": "cast", "location": "locations", "prop": "props"}  # a thread key's kind -> its book
 WAYS = ("bare", "upper", "title", "first")
 MARK = re.compile(r"\{\{([cpo]\d{2,})((?:\|(?:%s))*)\}\}" % "|".join(WAYS))
+# a spoken line in a script, {{f01/v3/s01/l02}} (|who: its speaker, with how the name stands), or in a prompt, {{s01/l02}} (core/said.py)
+SAID = re.compile(r"\{\{((?:([\w.-]+)/(v\d+)/)?([\w.-]+)/(l\d{2,}))((?:\|[^|{}\n]+)*)\}\}")
 KEYED = re.compile(r"(cast|location|prop):(.+)", re.S)
 NAME_MAX = 80
 # the keys of the ledger under which stands a name, or a list of them
@@ -355,13 +359,64 @@ def world_names(world) -> dict:
         return {}
 
 
+def lines_in(data) -> dict[str, dict]:
+    """{what a mark names: the line {who, text}} of a ledger: its rows, those that left their scene, and those that the versions of a script
+    that are out of use keep as they were."""
+    out = {}
+    for sc in data.get("scenes") or [] if isinstance(data, dict) else ():
+        for ln in (*(sc.get("lines_gone") or []), *(sc.get("lines") or [])):
+            out[f"{sc['id']}/{ln['id']}"] = ln
+    for f in data.get("films") or [] if isinstance(data, dict) else ():
+        for v in ((f.get("artifacts") or {}).get("script") or {}).get("versions") or []:
+            if isinstance(v, dict):
+                out.update({f"{f['id']}/{v.get('v')}/{k}": ln for k, ln in (v.get("lines") or {}).items()})
+    return out
+
+
+@functools.lru_cache(maxsize=16)
+def _lines_at(file: str, mtime: int, size: int) -> dict:
+    return lines_in(ledger(base.retry(lambda: Path(file).read_text(encoding="utf-8"), 3.0)))
+
+
+def world_lines(world) -> dict[str, dict]:
+    """lines_in of a world's ledger as it is on disk."""
+    file = Path(world) / base.LEDGER
+    try:
+        st = file.stat()
+        return _lines_at(str(file), st.st_mtime_ns, st.st_size)
+    except (OSError, ValueError):
+        return {}
+
+
+def says(lines: dict, m, words: dict | None = None) -> str:
+    """What a line's mark (a match of SAID) stands for; an unknown one stays. words: {scene/line: its words} to tell some in instead."""
+    ln, ways = lines.get(m[1]) or lines.get(f"{m[4]}/{m[5]}"), m[6].split("|")[1:]
+    if not ways and (told := (words or {}).get(m[1])) is not None:
+        return told
+    if ln is None:
+        return m[0]
+    if not ways:
+        return " ".join(str(ln.get("text") or "").split())
+    who = str(ln.get("who") or "")
+    typed = next((w[3:] for w in ways if w.startswith("as:")), None)
+    if typed is not None:
+        return typed if spoken.same_speaker(typed, who) else who.upper()
+    return said(who, [w for w in ways[1:] if w in WAY])
+
+
 def spelled(raw: bytes, world: Path | dict | None, names: dict | None = None) -> bytes:
-    """A file's words with the names in them. world: its folder, or its ledger as it is held now. names: {id: name} to tell some in
-    instead (as a take was made)."""
-    if b"{{" not in raw or not MARK.search(raw.decode("utf-8", "ignore")):
+    """A file's words with the names and the spoken lines in them. world: its folder, or its ledger as it is held now. names: {id: name} to tell
+    some in instead (as a take was made), and {scene/line: its words}."""
+    if b"{{" not in raw:
         return raw
-    known = world_names(world) if isinstance(world, Path) else names_of(world)
-    return Book({**known, **{i: {"name": n} for i, n in (names or {}).items()}}).show(raw.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
+    text, names = raw.decode("utf-8", "surrogateescape"), names or {}
+    if SAID.search(text):
+        lines = world_lines(world) if isinstance(world, Path) else lines_in(world)
+        text = SAID.sub(lambda m: says(lines, m, names), text)
+    if MARK.search(text):
+        known = world_names(world) if isinstance(world, Path) else names_of(world)
+        text = Book({**known, **{i: {"name": n} for i, n in names.items() if "/" not in i}}).show(text)
+    return text.encode("utf-8", "surrogateescape")
 
 
 def as_sent(note: dict | None, raw: bytes, world: Path | dict | None) -> bytes:
@@ -383,6 +438,11 @@ def read(path, errors: str = "strict") -> str:
     return spelled(path.read_bytes(), base.world_of(path.resolve().parent)).decode("utf-8-sig", errors).replace("\r\n", "\n").replace("\r", "\n")
 
 
+def said_in(raw: bytes) -> list[str]:
+    """The lines a text names by their marks: scene/line, in their order."""
+    return list(dict.fromkeys(f"{m[4]}/{m[5]}" for m in SAID.finditer(raw.decode("utf-8", "ignore")) if not m[6]))
+
+
 def ids_in(raw: bytes) -> list[str]:
     return list(dict.fromkeys(m[1] for m in MARK.finditer(raw.decode("utf-8", "ignore"))))
 
@@ -390,7 +450,7 @@ def ids_in(raw: bytes) -> list[str]:
 def in_parts(text: str) -> list[str]:
     """A text with its marks taken out of their braces, as [words, what a mark holds, words, ...]: a mark in a ledger is read as the name."""
     out, end = [], 0
-    for m in MARK.finditer(text):
+    for m in re.finditer(f"{MARK.pattern}|{SAID.pattern}", text):
         out += [text[end:m.start()], m[0][2:-2]]
         end = m.end()
     return [*out, text[end:]]
@@ -402,7 +462,7 @@ def from_parts(parts: list[str]) -> str:
 
 def left_open(text: str) -> str | None:
     """A mark that no name stands for: such a text is never sent."""
-    m = MARK.search(text)
+    m = MARK.search(text) or SAID.search(text)
     return m[0] if m else None
 
 

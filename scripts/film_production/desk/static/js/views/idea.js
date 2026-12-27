@@ -221,6 +221,7 @@ async function after(L) {
   try {
     await L.ctx.refreshProject();
     if (live === L) await refresh(L);
+    if (live === L && L.extra) L.extra.load(); // the lines beside a script are its words too
   } catch (e) {
     toast(errorText(e), "error");
   }

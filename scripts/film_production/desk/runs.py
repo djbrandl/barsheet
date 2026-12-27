@@ -2420,7 +2420,7 @@ class RunManager:
         s = g["sends"] or {"prompt": None, "files": []}
         pr = s["prompt"] or {}
         called = fp.named_in(pdir, fp.files_.named(pdir, pr["path"]).file) if pr.get("path") and pr.get("exists") else {}
-        sent = {"the prompt": str(pr.get("sha1_now")), **({"the names in the prompt": digest(called)} if called else {}), "the render's settings": self._package_settings(jdir),
+        sent = {"the prompt": str(pr.get("sha1_now")), **({"the names and lines in the prompt": digest(called)} if called else {}), "the render's settings": self._package_settings(jdir),
                 "what ComfyUI holds": digest([canvas["id"], canvas["holds"], canvas["lines"]]),
                 NOTICES_MARK: digest(g["notices"]),
                 **{f"{x['role']} {i}, {x['path']}": str(x["sha1_now"]) for i, x in enumerate(s["files"], 1)}}

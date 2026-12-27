@@ -50,6 +50,7 @@ def remove(fp, L, what: str, ident: str, sc: dict, at: list, jobs: list[dict], i
 
 def remove_scene(fp, L, sc: dict) -> int:
     def out(data, scene):
+        fp.said_.scene_goes(data, scene, lambda film, x: fp.script_raw(L, film, x))
         data["scenes"] = [x for x in data["scenes"] if x["id"] != sc["id"]]
         for x in fp.library_of(data):
             if sc["id"] in fp.links(x, "scenes"):
@@ -92,14 +93,14 @@ def again(name: str | None) -> str | None:
     return f"{name[:70]} (copy)" if name else None
 
 
-def _saved(fp, L, texts, jobs: list[tuple[str, str]], put, said: str) -> int:
+def _saved(fp, L, texts, jobs: list[tuple[str, str]], put, said: str, marks: tuple | None = None) -> int:
     """The files first, then one save; a copy that cannot be saved leaves no file behind."""
     made, copied = [], {}
     try:
         for entry, folder in texts:
-            fp._copy_text(L, entry, folder, copied.setdefault(folder, {}), made)
+            fp._copy_text(L, entry, folder, copied.setdefault(folder, {}), made, marks)
         for old, new in jobs:
-            fp._copy_job_json(L, old, new, copied.setdefault(f"jobs/{new}", {}), made)
+            fp._copy_job_json(L, old, new, copied.setdefault(f"jobs/{new}", {}), made, marks)
         put()
         L.save(said)
     except BaseException as e:
@@ -194,4 +195,4 @@ def copy_scene(fp, L, sc: dict) -> int:
                 x["scenes"] = [*x["scenes"], sid]
     texts = [(v, f"scenes/{sid}") for sl in (new.get("plan") or {}, *((new.get("artifacts") or {}).get(k) or {} for k in fp.forks.TEXT_KINDS))
              for v in sl.get("versions") or []]
-    return _saved(fp, L, [*texts, *_job_texts(new["jobs"])], list(names.items()), put, f"scene {sid} added as a copy of {sc['id']}")
+    return _saved(fp, L, [*texts, *_job_texts(new["jobs"])], list(names.items()), put, f"scene {sid} added as a copy of {sc['id']}", (None, {sc["id"]: sid}))

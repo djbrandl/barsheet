@@ -422,6 +422,8 @@ PLANNED = {  # what a shot plan says of its scene and of each of its shots: the 
              "keyframe_candidate", "cast", "location"),
 }
 
+SAID = ("who", "text")  # what a script says of a spoken line; all else of the line is said on its own page
+
 
 def label(kind: str, field: str) -> str:
     return FIELDS[kind][field][0]

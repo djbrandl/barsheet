@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import film_format, guises, idents, kinds, pace, rows
 from .paid import PAID
@@ -186,10 +186,17 @@ class Brief:
     title: str
     parts: tuple
     data: dict = field(default_factory=dict)
+    lines: dict = field(default_factory=dict)  # {scene/line: its words} of those that the text written from it names by their marks
 
     def marks(self) -> dict:
-        """Told in first names (idents): who is called otherwise now is not who has changed."""
-        first = idents.in_first(self.data)
+        """Told in first names (idents): who is called otherwise now is not who has changed. A line that the text names by its mark is told by that: the
+        text says its words as they are now."""
+        called = idents.in_first(self.data)
+
+        def first(text: str) -> str:
+            for key, words in self.lines.items():
+                text = text.replace(f'"{words}"', key)
+            return called(text)
         return {first(p.key): p.sha(first) for p in self.parts if p.counts}
 
     def changed(self, was: dict) -> list[str]:
@@ -577,6 +584,17 @@ class Job(Thing):
         if ln is None:
             return " | ".join(x for x in (", ".join(self.fp.links(e, "cast")), f"{r.get('role')}{long}", str(e.get("about") or "")) if x)
         return f"{ln['who']} | the recording of the line \"{ln['text']}\"{long}: this very voice, these words, this timing, once"
+
+    def to_brief(self, named: list | None = None) -> Brief:
+        """named: the lines its prompt names by their marks (idents.said_in), when that is not written yet."""
+        if named is None:
+            cur = self.fp.current(self.fp.slot("job", self.row, "prompt"))
+            try:
+                named = idents.said_in(self.fp.files_.stored(self.fp.files_.named(self.L.dir, cur["path"]))) if cur else []
+            except (OSError, self.fp.files_.Outside, self.fp.files_.NotAPath):
+                named = []
+        lines = idents.lines_in(self.world.data) if named else {}
+        return replace(super().to_brief(), lines={k: lines[k]["text"] for k in named if k in lines})
 
     def parts(self) -> list[Part]:
         form, times, shots = film_format.of_scene(self.L.data, self.scene.row), self.times(), self.shots

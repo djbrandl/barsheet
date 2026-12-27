@@ -1,8 +1,9 @@
-"""A scene's beats as rows with ids, and its shots as the rows of its shot plan (core/rows.py, core/plan.py): every press on them and its Undo, a text
-read into rows and printed from them, a ledger from before."""
+"""A scene's beats as rows with ids, its shots as the rows of its shot plan (core/rows.py, core/plan.py), and what is said in it as rows that the
+script names (core/said.py): every press on them and its Undo, a text read into rows and shown from them, a ledger from before."""
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import random
 import re
@@ -17,6 +18,8 @@ from test_film_desk import server  # noqa: E402
 
 fp = server.fp
 rows, assumed = fp.rows_, server.assumed
+said = fp.said_
+SCRIPT = ("script", "edit")
 SID, SHOTS = "s01", ("s01_a", "s01_b", "s01_c")
 
 
@@ -65,11 +68,14 @@ class World:
         sc = self.scene()
         return {sh["id"]: rows.numbers(sc, sh.get("beats")) for sh in sc["shots"]}
 
+    def texts(self) -> list[Path]:
+        return [*(self.p / "scenes").rglob("*.md"), *(self.p / "story").rglob("*.md")]
+
     def snap(self) -> dict:
-        return {f: f.read_bytes() for f in [self.p / "production.json", *(self.p / "scenes").rglob("*.md")]}
+        return {f: f.read_bytes() for f in [self.p / "production.json", *self.texts()]}
 
     def back(self, snap: dict) -> None:
-        for f in (self.p / "scenes").rglob("*.md"):
+        for f in self.texts():
             if f not in snap:
                 f.unlink()
         for f, raw in snap.items():
@@ -133,8 +139,55 @@ class World:
                 self.fp("shot", self.p, SID, "remove", a[0])
             elif what == "tone":
                 self.fp("scene", self.p, "set", SID, "--tone", a[0])
+            elif what in SCRIPT:
+                self.script(what, *a)
+            elif what == "line":
+                self.fp("line", self.p, a[0], "set", a[1], f"--{a[2]}={a[3]}")
+            elif what == "new line":
+                self.fp("line", self.p, a[0], "add", "--who", a[1], "--text", a[2])
+            elif what == "no line":
+                self.fp("line", self.p, a[0], "remove", a[1])
+            elif what == "use script":
+                self.fp("review", self.p, "film:f01", "script", a[0], "use")
+            elif what == "scene":
+                self.fp("scene", self.p, "add", a[0], "--name", "Two")
+            elif what == "no scene":
+                self.fp("scene", self.p, "remove", a[0])
         except (server.HttpError, ValueError, KeyError, StopIteration) as exc:
             raise Refused(str(exc))
+
+
+    def script_text(self) -> str:
+        L = fp.Ledger(str(self.p)).load()
+        cur = fp.current(fp.slot("film", L.data["films"][0], "script"))
+        return fp.files_.text(fp.files_.named(L.dir, cur["path"]), data=L.data) if cur else ""
+
+    def script(self, what: str, how: str, *a) -> None:
+        """What is typed on the script's page: the text there is with one thing in it another, over the version in use; or a whole text as a new one."""
+        L = fp.Ledger(str(self.p)).load()
+        film = L.data["films"][0]
+        cur = said.in_use(film)
+        text = a[0] if how == "whole" else self.typed(how, *a)
+        v = {"scope": "film:f01", "kind": "script", "text": text}
+        if what == "script":
+            self.app.text_new("w", self.p, L, v)
+        else:
+            self.app.text_amend("w", self.p, L, {**v, "v": cur["v"], "base": fp.words_mark(self.p, cur)})
+
+    def typed(self, how: str, *a) -> str:
+        """The script in use with one thing in it another."""
+        L = fp.Ledger(str(self.p)).load()
+        film = L.data["films"][0]
+        text, lines = said.told(fp.script_raw(L, film, said.in_use(film)), L.data)
+        if how == "action":
+            text = text.replace("They wait", a[0], 1)
+        elif how == "say":
+            text = text.replace(f"## {a[0]} One\n", f"## {a[0]} One\n{a[1]}: {a[2]}\n", 1)
+        else:
+            x = next(x for x in lines if x["key"] == a[0])
+            b, e = x["words"] if how == "words" else (x["cue"][0], x["words"][1])
+            text = text[:b] + (a[1] if how == "words" else "") + text[e:]
+        return text
 
 
 @pytest.fixture
@@ -177,7 +230,9 @@ def redo(w: World, start: dict, made: list[dict]) -> dict:
     w.back(start)
     for m in made:
         raw = json.loads((w.p / "production.json").read_text(encoding="utf-8"))
-        raw["scenes"][0].update(m["seq"])
+        for sc in raw["scenes"]:
+            sc.update(m["seq"].get(sc["id"], {}))
+        fp.slot("film", raw["films"][0], "script")["removed_max"] = m["scripts"]
         raw["scenes"][0]["artifacts"]["beats"]["removed_max"] = m["max"]
         raw["scenes"][0].setdefault("plan", {"current": None, "versions": []})["removed_max"] = m["plans"]
         (w.p / "production.json").write_text(json.dumps(raw), encoding="utf-8")
@@ -230,7 +285,8 @@ def hold(w: World, rnd, some, presses: int) -> None:
         assert plain(w.ledger()) == before, press  # (a)
         w.back(after)
         sl = sc["artifacts"]["beats"]
-        made.append({"n": n, "press": press, "seq": {"beats_seq": sc.get("beats_seq") or 0}, "max": fp.next_vnum(sl) - 1,
+        made.append({"n": n, "press": press, "seq": {x["id"]: {k: x[k] for k in ("beats_seq", "lines_seq") if x.get(k)} for x in data["scenes"]},
+                     "scripts": fp.next_vnum(fp.slot("film", data["films"][0], "script")) - 1, "max": fp.next_vnum(sl) - 1,
                      "plans": fp.next_vnum(fp.slot("scene", sc, "plan")) - 1})
     end = w.snap()
     for m in made:  # (c), (d)
@@ -238,14 +294,25 @@ def hold(w: World, rnd, some, presses: int) -> None:
         try:
             w.undo(m["n"])
         except Refused as exc:
-            by = re.search(r"by change (\d+) .*Undo that one first\.", str(exc))
+            by = re.search(r"\bchange (\d+) .*Undo that one first\.", str(exc))
             assert by and int(by[1]) in [x["n"] for x in made if x["n"] > m["n"]], (m, str(exc))
             continue
         got = plain(w.ledger())
         assert got == redo(w, start, [x for x in made if x is not m]), m
     w.back(end)
-    for m in reversed(made):  # (b)
-        w.undo(m["n"])
+    standing = {m["n"] for m in made}
+    while standing:  # (b); an Undo made in between is a change that stands too: where it is named it goes first, and what it had undone goes in its turn
+        n = max(standing)
+        while True:
+            try:
+                w.undo(n)
+                break
+            except Refused as exc:
+                by = re.search(r"\bchange (\d+) \(Undid change (\d+)\b.*Undo that one first\.", str(exc))
+                assert by and int(by[1]) > n, (n, str(exc))
+                n = int(by[1])
+        gone = next(s for s in fp.history(w.ledger()) if s["n"] == n)["reverts"]
+        standing = standing - {n} if gone is None else standing | {gone}
     assert plain(w.ledger()) == first
 
 
@@ -564,3 +631,212 @@ def test_a_rename_reaches_the_beats_and_its_undo_puts_the_words_back(world):
     assert rows.of(w.scene())[1] == {"id": "b02", "text": "Mina knocks.", "added": True, "why": "Mina would"}
     w.undo(w.last())
     assert plain(w.ledger())["scenes"] == was["scenes"]
+
+
+# ----------------------------------------------------------------------------- what is said, and the script that says it
+TALK = """# W: script
+
+## s01 One
+Cast: Vera
+
+They wait by the counter.
+
+VERA: Is it open?
+
+She knocks.
+
+VERA (quietly): "It is raining." [added]
+
+GUARD: Go home.
+
+## s02 One
+
+Dialogue:
+- VERA: I will wait.
+- VO: She waited all night.
+"""
+
+
+def said_in(w: World, sid: str = SID) -> list[tuple]:
+    sc = next(x for x in w.ledger()["scenes"] if x["id"] == sid)
+    return [(x["id"], x["who"], x["text"]) for x in sc.get("lines") or []]
+
+
+def some_script(rnd, w: World, k: int) -> tuple:
+    data = w.ledger()
+    film, scenes = data["films"][0], {sc["id"]: sc for sc in data["scenes"]}
+    raw = fp.script_raw(L := fp.Ledger(str(w.p)).load(), film, said.in_use(film))
+    keys, versions = [x["key"] for x in said.told(raw, L.data)[1] if x["key"]], [x["v"] for x in said.slot(film)["versions"] if x["v"] != said.slot(film)["current"]]
+    rows_ = [(sid, x["id"]) for sid, sc in scenes.items() for x in sc.get("lines") or []]
+    what = rnd.choice(("edit", "edit", "edit", "script", "script", "use script", "use script", "line", "line", "line", "new line", "no line", "scene"))
+    words = rnd.choice(("Is it open", "It is raining", "Nobody hears me")) + f", {k}?"
+    if what in SCRIPT:
+        how = rnd.choice(("words", "words", "action", "say", "cut"))
+        press = (how, *({"action": (f"They wait, {k}",), "say": (rnd.choice(("s01", "s02")), "VERA", words)}.get(how) or (
+            rnd.choice(keys or ["-"]), *((words,) if how == "words" else ()))))
+        try:  # a new version is a text of its own, whatever it was written from
+            return (what, *press) if what == "edit" else (what, "whole", w.typed(*press))
+        except StopIteration:
+            return "edit", "action", "They wait"
+    if what == "use script" and versions:
+        return what, rnd.choice(versions)
+    if what == "line" and rows_:
+        return (what, *rnd.choice(rows_), *rnd.choice((("text", words), ("text", words), ("who", rnd.choice(("narrator", "Vera"))), ("at", str(k)), ("pos", "1"))))
+    if what == "no line" and rows_:
+        return (what, *rnd.choice(rows_))
+    if what == "scene":
+        return ("no scene", "s02") if "s02" in scenes else ("scene", "s02")
+    return "new line", SID, "Vera", words
+
+
+@pytest.mark.parametrize("seed", (319, 360, 541, 722))  # each found something once
+def test_undo_of_any_press_on_the_script_and_its_lines_is_exact_or_names_a_later_change(world, seed):
+    w, rnd = world, random.Random(seed)
+    if seed % 2:
+        w.press("scene", "s02")
+    w.press("script", "whole", TALK)
+    hold(w, rnd, some_script, 9)
+    L = fp.Ledger(str(w.p)).load()
+    assert "{{" not in w.script_text()
+    for x in said.told(fp.script_raw(L, L.data["films"][0], said.in_use(L.data["films"][0])), L.data)[1]:
+        assert not x["key"] or x["text"] == next(ln["text"] for k, ln in fp.idents.lines_in(L.data).items() if k == x["key"])
+
+
+def shown(w: World, v: str) -> str:
+    return w.fp("art", w.p, "film:f01", "script", "show", v)[0]
+
+
+def test_a_line_is_changed_in_either_place_and_stands_once(world):
+    w = world
+    w.press("scene", "s02")
+    w.press("script", "whole", TALK)
+    f = w.p / "story/f01/script_v001.md"
+    assert said_in(w) == [("l01", "Vera", "Is it open?"), ("l02", "Vera", "It is raining.")]  # a guard who is nobody of the cast stays typed
+    assert said_in(w, "s02") == [("l01", "Vera", "I will wait."), ("l02", "narrator", "She waited all night.")]
+    held = f.read_text(encoding="utf-8")
+    assert w.script_text() == TALK and "raining" not in held and "VERA" not in held and "GUARD: Go home." in held
+    w.press("shot", SHOTS[0], ("1",))
+    w.press("line", SID, "l01", "at", "0.5")
+    w.fp("job", w.p, SID, "add", "j1", "--duration", "2", "--shots", SHOTS[0])
+    before = plain(w.ledger())
+    w.press("edit", "words", "s01/l01", "Are you open?")  # on the script's page
+    assert said_in(w)[0] == ("l01", "Vera", "Are you open?") and f.read_text(encoding="utf-8") == held
+    assert '"Are you open?"' in w.fp("brief", w.p, "job:j1")[0]
+    w.press("line", SID, "l01", "text", "Anybody there?")  # on its own
+    w.press("line", SID, "l01", "who", "narrator")
+    assert w.script_text() == TALK.replace("VERA: Is it open?", "NARRATOR: Anybody there?")
+    for _ in range(3):
+        w.undo(max(s["n"] for s in fp.history(w.ledger()) if s["n"] and not s["reverted_by"] and s["reverts"] is None))
+    assert plain(w.ledger()) == before and w.script_text() == TALK
+
+
+def test_a_line_the_script_drops_goes_whole_and_comes_back_the_same(world):
+    w = world
+    w.press("script", "whole", TALK)
+    sound = w.p / "line.wav"
+    sound.write_bytes(b"RIFF")
+    w.fp("ref", w.p, "add", sound, "--tags", "audio")
+    raw = json.loads((w.p / "production.json").read_text(encoding="utf-8"))
+    raw["scenes"][0]["lines"][1].update(clip=raw["library"][0]["id"], at_s=1.5)
+    (w.p / "production.json").write_text(json.dumps(raw), encoding="utf-8")
+    was = next(x for x in w.scene()["lines"] if x["id"] == "l02")
+    shorter = TALK.replace('VERA (quietly): "It is raining." [added]\n\n', "").replace("Is it open?", "Is it open now?")
+    w.press("script", "whole", shorter)
+    sc = w.scene()
+    assert said_in(w) == [("l01", "Vera", "Is it open now?")] and sc["lines_gone"] == [was]
+    assert TALK.strip() in shown(w, "v1") and shorter.strip() in shown(w, "v2")  # each version as it was
+    w.press("line", SID, "l01", "text", "Closed?")
+    assert TALK.strip() in shown(w, "v1") and "VERA: Closed?" in shown(w, "v2")
+    w.press("use script", "v1")
+    sc = w.scene()
+    assert said_in(w)[0][2] == "Is it open?" and sc["lines"][1] == was and "lines_gone" not in sc and "VERA: Closed?" in shown(w, "v2")
+    w.press("no line", SID, "l02")  # by hand: the script says it still, and it is taken in again as the same line
+    w.press("edit", "action", "They wait still")
+    assert [x[0] for x in said_in(w)] == ["l01"] and "It is raining." in w.script_text()
+    w.press("new line", SID, "Vera", "It is raining.")
+    assert [x[0] for x in said_in(w)] == ["l01", "l02"]
+
+
+def test_a_scene_takes_its_lines_from_the_script_and_leaves_them_there(world):
+    w = world
+    w.press("script", "whole", TALK)
+    held = (w.p / "story/f01/script_v001.md").read_text(encoding="utf-8")
+    assert ": I will wait." in held  # no scene yet: the text is its only home
+    w.press("scene", "s02")
+    assert said_in(w, "s02") == [("l01", "Vera", "I will wait."), ("l02", "narrator", "She waited all night.")]
+    w.press("line", "s02", "l01", "text", "I will go.")
+    w.press("no scene", "s02")
+    assert "- VERA: I will go." in w.script_text()
+    w.press("edit", "words", "s02/l01", "I will run.")  # it stands on the script now
+    assert "- VERA: I will run." in w.script_text()
+    w.undo(w.last())
+    w.undo(next(s["n"] for s in fp.history(w.ledger()) if "scene s02 removed" in s["events"][0]))
+    assert said_in(w, "s02")[0] == ("l01", "Vera", "I will go.") and w.script_text() == TALK.replace("I will wait.", "I will go.")
+    w.fp("film", w.p, "fork", "f01", "--title", "Again")
+    data = w.ledger()
+    one, two = data["films"]
+    sid = next(sc["id"] for sc in data["scenes"] if sc["film"] == two["id"] and sc["order"] == max(x["order"] for x in data["scenes"]))
+    w.press("line", sid, "l01", "text", "Another film.")
+    of = lambda film: fp.files_.text(fp.files_.named(w.p, fp.current(fp.slot("film", film, "script"))["path"]), data=w.ledger())  # noqa: E731
+    assert "Another film." in of(two) and "Another film." not in of(one) and "I will go." in of(one)
+
+
+def test_a_prompt_names_the_line_and_a_take_keeps_what_was_sent(world):
+    w = world
+    w.press("script", "whole", TALK)
+    w.press("line", SID, "l01", "at", "0.5")
+    w.fp("job", w.p, SID, "add", "j1", "--duration", "2", "--shots", SHOTS[0])
+    f = w.p / "ask.txt"
+    words = 'Shot 1: Vera asks: "Is it open?" It is raining. <d>[English] It is raining.</d>\n'
+    f.write_bytes(words.encode())
+    w.fp("art", w.p, "j1", "prompt", "add", f)
+    held = w.p / w.scene()["jobs"][0]["prompt"]["versions"][0]["path"]
+    assert held.read_text(encoding="utf-8").count("{{s01/l0") == 2 and fp.idents.read(held) == words
+    sent = fp.named_in(w.p, held)
+    assert sent["s01/l01"] == "Is it open?"
+    w.press("line", SID, "l01", "text", "Are you open?")
+    assert fp.idents.read(held) == words.replace("Is it open?", "Are you open?")
+    L = fp.Ledger(str(w.p)).load()
+    job = fp.model.World(fp, L).job("j1")
+    assert job.behind() == [] and not any("Are you open" in x for x in job.gaps()["unsaid"])
+    assert fp.named_in(w.p, held) != sent  # what a press showed is not what it would send now
+    assert fp.idents.as_sent({"names": sent}, held.read_bytes(), w.p).decode() == words
+    w.press("no line", SID, "l01")
+    assert "Are you open?" in fp.idents.read(held)
+
+
+def test_a_ledger_from_before_the_script_s_lines_gets_their_marks_once_and_chooses_nothing(world):
+    w = world
+    w.press("script", "whole", TALK)
+    w.press("edit", "action", "They stand")
+    f, p = w.p / "story/f01/script_v001.md", w.p / "production.json"
+    old, typed = TALK.replace("They wait", "They stand"), TALK.replace("They wait", "They stand").encode()
+    raw = json.loads(p.read_text(encoding="utf-8"))  # as it was written then: the words in the file, and one of them set otherwise on the line
+    entry = raw["films"][0]["artifacts"]["script"]["versions"][0]
+    sha = lambda b: hashlib.sha1(b).hexdigest()  # noqa: E731
+    for e in raw["log"]:
+        for c in e.get("changes") or []:
+            if c["path"][-1] == "sha1" and c["path"][0] == "films":
+                c["before"], c["after"] = sha(TALK.encode()), sha(typed)
+            elif c["path"][-1] == "bytes" and c["path"][0] == "films":
+                c["before"], c["after"] = len(TALK), len(typed)
+    entry.update(sha1=sha(typed), bytes=len(typed))
+    entry.pop("said")
+    raw.pop("said_from")
+    raw["scenes"][0]["lines"][1]["text"] = "It pours."
+    p.write_text(json.dumps(raw), encoding="utf-8")
+    f.write_bytes(typed)
+    for kept in fp.backups.home(w.p).rglob("*script_v001*"):
+        kept.write_bytes(TALK.encode())
+    was = p.read_bytes()
+    for cmd in ("status", "next", "ready"):
+        w.fp(cmd, w.p)
+    assert (p.read_bytes(), f.read_bytes()) == (was, typed)
+    w.fp("scene", w.p, "set", SID, "--tone", "dry")
+    held = f.read_text(encoding="utf-8")
+    assert "{{f01/v1/s01/l01}}" in held and "It is raining." in held and w.script_text() == old and said_in(w)[1][2] == "It pours."
+    marked = f.read_bytes()
+    w.fp("scene", w.p, "set", SID, "--tone", "warm")
+    assert f.read_bytes() == marked and not fp.Ledger(str(w.p)).load().unmarked  # twice is once
+    w.undo(next(e["n"] for e in w.ledger()["log"] if "amended" in e["event"]))
+    assert w.script_text() == TALK and said_in(w)[1][2] == "It pours."

@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 from film_production.core import assistants, base, clock, cut, cuts, files as files_, film_format, guises, idents, kinds, model, names as names_, paid, rehearsals, requests_store, settings, sources, spoken, standing, stills  # noqa: E402
-from film_production.core import money as money_, plan as plan_, rows as rows_  # noqa: E402  (`money` is a figure in words here, `rows` any list)
+from film_production.core import money as money_, plan as plan_, rows as rows_, said as said_  # noqa: E402  (`money` is a figure in words here, `rows` and `said` any list)
 from film_production.desk import assumed  # noqa: E402  (pure: how a text's beats are told apart)
 
 
@@ -311,6 +311,7 @@ class Ledger:
         self.copies: dict | None = None  # what kept_copy read of the backups, once per load
         self.makers: dict | None = None  # what the history tells of who made a property (model.told_by), once per load
         self.marks: dict[str, str] = {}  # {a beat's words: how its file stores them}, for the rows read in this command
+        self.unmarked: list[dict] = []  # the scripts from before their lines were rows (said.migrate); the first save writes them
         self.made: set = set()  # (id(entry), key) of the properties this command itself says the maker of
 
     @property
@@ -331,6 +332,7 @@ class Ledger:
         self.migrated = migrate(data, self)  # read-only commands never write; the first save writes v3 and logs this
         derive_status(data)  # in memory: an older ledger's stored status followed an older ladder
         self.data = data
+        self.unmarked = said_.migrate(data, lambda x: _script_bytes(self, x), lambda raw, was: as_held(self, raw, was))
         self.outside = self.copies = self.makers = None
         return self
 
@@ -366,6 +368,7 @@ class Ledger:
         derive_status(self.data)
         entries = [{"date": stamp, "event": e, "n": len(log) + 1, "by": actor()} for e in events]
         was = self._as_read() if self.text is not None else None
+        writes = [*writes, *self._marks_put(was, {p for p, _ in writes})]
         keep_numbers(self.data, was)
         cuts.keep(self.data, was)
         cut.keep_filmed(self.data, was, lambda sc, jb: _to_film(self, sc, jb))
@@ -386,7 +389,9 @@ class Ledger:
         gone = changes.removed(was, self.data) if entries and was is not None else []
         written = [(p, abs_path(self, p).resolve(), raw) for p, raw in writes]
         was_there = {f: f.read_bytes() if f.is_file() else None for _, f, _ in written}
-        over = [p for p, f, _ in written if was_there[f] is not None] + ([outside.path] if outside else [])
+        same = {m["path"] for m in self.unmarked}  # it only gets its marks: it reads as it did
+        self.unmarked = []
+        over = [p for p, f, raw in written if was_there[f] is not None and not (p in same and idents.spelled(raw, self.data) == idents.spelled(was_there[f], self.data))] + ([outside.path] if outside else [])
         kept = self._keep_removed(gone, deletes, over, entries) if (gone or deletes or over) and recorded else None
         days, emptied, done, marked = bin_days(self.data), [], [], False
         try:
@@ -486,6 +491,17 @@ class Ledger:
                               "may be full, or a file may be open in another program.")
             raise refusal("The copy that is made before a removal could not be written, so nothing was removed. The disk "
                           "may be full, or a file may be open in another program.")
+
+    def _marks_put(self, was: dict | None, taken: set) -> list[tuple[str, bytes]]:
+        """The scripts from before their lines were rows get their marks with this save, which is none of its changes: [(path, bytes)] to write.
+        taken: the files the save itself writes; such a one is read at the next load, unless it was read in just now."""
+        todo = [m for m in self.unmarked if m["path"] not in taken]
+        done = said_.put_marks(self.data, todo)
+        if was is not None:
+            said_.put_marks(was, done)
+        if n := sum(m["now"] != m["was"] for m in done):
+            self.data["log"].append({"date": self.data["updated"], "event": f"{said_.MIGRATED}{n} {'film' if n == 1 else 'films'} by their marks"})
+        return [(m["path"], m["now"]) for m in done if m["now"] != m["was"]]
 
     def _as_read(self) -> dict:
         """The ledger as this command read it, in today's shape: a migration is not one of the save's changes."""
@@ -596,6 +612,7 @@ def migrate(data, L: Ledger) -> list[str]:
     slots and a world finish gate; its target length is the format's; an empty lock list. Every version, verdict,
     note, take and cost is kept as it was. Then what each part of the platform brings to its own shape. L: whose files the beats are
     read from. Returns the log events."""
+    said_.begin(data)
     return [*_to_plain(data), *film_format.migrate(data), *cuts.migrate(data), *guises.migrate(data),
             *rows_.migrate(data, lambda entry: _beats_file(L, data, entry)),
             *_plans_in(L, data)]  # each by the shape it finds, in this order
@@ -2243,7 +2260,7 @@ def cmd_init(a):
     film = {"id": "f01", "title": pf["title"], "about": "", "order": 1, **film_format.started(pf),
             "artifacts": {k: empty_slot() for k in FILM_KINDS}, "created": stamp}
     cuts.start(film)
-    L.data = {"schema": SCHEMA, "names": {}, "guises_from": 0, "project": L.dir.name, "title": pf["title"], "created": stamp, "updated": stamp,
+    L.data = {"schema": SCHEMA, "names": {}, "guises_from": 0, "said_from": 0, "project": L.dir.name, "title": pf["title"], "created": stamp, "updated": stamp,
               "format": pf["format"], "route": pf["route"],
               "bible": {"story": None, "canon": None, "style_recipe": None, "lessons": [], "cast": {}, "locations": {}, "props": {}},
               "artifacts": {"song": empty_slot()}, "films": [film], "films_seq": 1, "locks": [], "locks_seq": 0,
@@ -2827,8 +2844,9 @@ def cmd_scene(a):
         if not a.name:
             raise refusal(f"A new scene needs a name.", f"fp scene {L.cli} add {a.sid} --name N")
         film = pick_film(data, a.film)["id"]
-        order = new_scene(data, a.sid, a.name, a.purpose or "", film, a.order)["order"]
-        L.save(f"scene {a.sid} added to film {film}: {a.name}")
+        added = new_scene(data, a.sid, a.name, a.purpose or "", film, a.order)
+        order, writes = added["order"], script_has(L, added)
+        L.save(f"scene {a.sid} added to film {film}: {a.name}", writes=writes)
         print(f"scene {a.sid} added (order {order}, film {film})")
         return 0
     for key in ("name", "purpose", "order"):
@@ -3105,6 +3123,110 @@ def as_held(L: Ledger, raw: bytes, was: bytes | None = None) -> bytes:
         return raw
 
 
+def _prompt_held(L: Ledger, job: dict, raw: bytes, was: bytes | None) -> bytes:
+    """A prompt as this world stores it: a line of its scene that it has somebody say is the line's mark (said.in_prompt)."""
+    try:
+        text = said_.in_prompt(raw.decode("utf-8"), cut.job_of(L.data, job["id"])[0])
+    except UnicodeDecodeError:
+        return raw
+    return as_held(L, text.encode("utf-8"), was)
+
+
+# ----------------------------------------------------------------------------- the script and its lines (core/said.py)
+def _script_bytes(L: Ledger, entry: dict) -> bytes | None:
+    """What the file of a version of the script holds; None when it is not there, not this world's or no text."""
+    try:
+        at = files_.named(L.dir, entry.get("path"))
+        raw = at.file.read_bytes() if isinstance(at, files_.WorldPath) and at.file.suffix.lower() == ".md" else None
+        return raw if raw is None or raw.decode("utf-8") is not None else None
+    except (OSError, UnicodeDecodeError, files_.NotAPath):
+        return None
+
+
+def script_raw(L: Ledger, film: dict, entry: dict | None) -> bytes | None:
+    """The same, with the marks it gets at the next save."""
+    if entry is None:
+        return None
+    found = next((m["now"] for m in L.unmarked if (m["film"], m["v"], m["path"]) == (film["id"], entry["v"], entry.get("path"))), None)
+    return found if found is not None and not entry.get("said") else _script_bytes(L, entry)
+
+
+def _speaks(L: Ledger):
+    return lambda who: who == NARRATOR or who in (L.data["bible"].get("cast") or {})
+
+
+def _left(L: Ledger, left: list[tuple]) -> None:
+    for sid, lid in left:
+        ln = find_line(find_scene(L.data, sid), lid, gone=True)
+        print(f"notice: {ln['who']}: \"{names_.short(ln['text'])}\" is not in the script any more, so it is out of scene {sid}. It is kept with "
+              "its recording and time, and is back with a script that has it")
+
+
+def _script_read(L: Ledger, film: dict, entry: dict, raw: bytes, was: bytes | None) -> bytes:
+    """A script's words are read into rows. Returns what its file is to hold."""
+    new, left = said_.read_in(L.data, film, entry, raw, was, _speaks(L))
+    _left(L, left)
+    if was is not None:  # the lines of the text that stay keep what was settled in them
+        was = idents.SAID.sub(lambda m: m[0].replace(f"/{m[3]}/", f"/{entry['v']}/", 1) if m[3] else m[0], was.decode("utf-8", "replace")).encode("utf-8")
+    return as_held(L, new, was)
+
+
+def _script_new(L: Ledger, film: dict, entry: dict, raw: bytes) -> bytes:
+    """The words of a new version of the script, before it is registered: as its file is to hold them. entry: its number; what is noted on it is added."""
+    cur = said_.in_use(film)
+    was = script_raw(L, film, cur)
+    if was is not None:
+        said_.keep(L.data, film, cur, was)
+    return _script_read(L, film, entry, raw, was)
+
+
+def _script_wrote(entry: dict, raw: bytes, new: bytes) -> list[tuple[str, bytes]]:
+    """Its file holds the same words in another way now."""
+    if new == raw:
+        return []
+    said_.took(entry, new)
+    entry["said"] = True
+    return [(entry["path"], new)]
+
+
+def _script_use(L: Ledger, film: dict, entry: dict | None, before: str | None) -> list[tuple[str, bytes]]:
+    """Another version of the script is in use (before: the one until now): that one keeps what its lines said, and this one's lines are the rows. Returns
+    the files to write."""
+    old = next((x for x in said_.slot(film)["versions"] if x.get("v") == before), None)
+    was = script_raw(L, film, old)
+    if was is not None:
+        said_.keep(L.data, film, old, was)
+    raw = script_raw(L, film, entry)
+    if raw is None:
+        return []
+    if entry.get("said"):
+        _left(L, said_.put_in(L.data, film, entry, raw, was))
+        return []
+    new = _script_read(L, film, entry, raw, was)
+    return _script_wrote(entry, raw, new)
+
+
+def _script_binds(L: Ledger, sc: dict) -> list[tuple[str, bytes]]:
+    """A line of the scene says what the script in use has typed there: it is that line. Returns the files to write."""
+    film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
+    cur = film and said_.in_use(film)
+    raw = script_raw(L, film, cur) if cur else None
+    if raw is None or (new := said_.bind(L.data, film, raw)) == raw:
+        return []
+    return _script_wrote(cur, raw, as_held(L, new, raw))
+
+
+def script_has(L: Ledger, sc: dict) -> list[tuple[str, bytes]]:
+    """A scene came into the ledger: what the script in use has said in it are its rows. Returns the files to write."""
+    film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
+    cur = film and said_.in_use(film)
+    raw = script_raw(L, film, cur) if cur else None
+    if raw is None:
+        return []
+    new = said_.scene_comes(L.data, film, sc, raw, _speaks(L))
+    return _script_wrote(cur, raw, as_held(L, new, raw)) if new != raw else []
+
+
 def _before(L: Ledger, obj: dict, kind: str, entry: dict | None = None) -> bytes | None:
     """The stored words of the version that a new one (entry) follows; None when there is none to read."""
     sl = slot("scene" if kind in ("beats", "plan") else "job" if kind == "prompt" else PROJECT if obj is L.data else "film", obj, kind)
@@ -3120,7 +3242,7 @@ def prompt_brought_in(L: Ledger, obj: dict, kind: str, entry: dict) -> Path | No
     over a file that is there). None: nothing to copy. The file it came from stays as it is."""
     if kind != "prompt" or in_world(L, entry["path"]):
         return None
-    words = as_held(L, abs_path(L, entry["path"]).read_bytes(), _before(L, obj, kind, entry))
+    words = _prompt_held(L, obj, abs_path(L, entry["path"]).read_bytes(), _before(L, obj, kind, entry))
     n = vnum(entry["v"])
     copy = files_.new_named(L.dir / "jobs" / obj["id"], "prompt" if n == 1 else f"prompt_v{n}", ".txt", words, nth=2)
     entry.update(path=store_path(L, copy), sha1=hashlib.sha1(words).hexdigest(), bytes=len(words))
@@ -3138,24 +3260,33 @@ def save_or_drop(L: Ledger, copy: Path | None, *events: str, writes=()) -> None:
 
 
 def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
-    sl, raw = slot(kind_type, obj, kind), None
+    sl, raw, script = slot(kind_type, obj, kind), None, kind == "script" and kind_type == "film"
+    noted = {"v": f"v{next_vnum(sl)}"}
+
+    def held_(words: bytes) -> bytes:
+        if script:
+            return _script_new(L, obj, noted, words)
+        return (_prompt_held(L, obj, words, _before(L, obj, kind)) if kind == "prompt" else as_held(L, words, _before(L, obj, kind)))
     if a.path == WORDS_FROM_CALL:
         if kind not in TEXT_KINDS:
             raise refusal(f"Only the words of a text are given with the call ({', '.join(TEXT_KINDS)}); any other version is a file.")
-        raw, n = as_held(L, called_words().encode("utf-8"), _before(L, obj, kind)), next_vnum(sl)
+        raw, n = held_(called_words().encode("utf-8")), next_vnum(sl)
         while (f := L.dir.resolve() / words_path(kind, n, obj["id"] if kind_type != PROJECT else None)).exists():
             n += 1  # a file that is there is never written over, registered or not
     else:
         f = need_version(L, kind, a.path)
         check_turn_file(L, kind, f)
         not_over_kept(L, f)
-        if kind in TEXT_KINDS and f.is_file() and files_.inside(L.dir, f) and (held := as_held(L, was := f.read_bytes(), _before(L, obj, kind))) != was:
+        script = script and f.suffix.lower() == ".md" and f.is_file() and files_.inside(L.dir, f)
+        if kind in TEXT_KINDS and f.is_file() and files_.inside(L.dir, f) and (held := held_(was := f.read_bytes())) != was:
             raw = held
     if kind_type in (PROJECT, "film") and kind in FILM_KINDS + ("song",) and f.suffix.lower() != ".md":
         raise UserError(f"a {kind} version is one markdown file (.md): {f.name}")
     inputs, was, before = previs_inputs(L, kind, f), rows_.of(obj) if kind == "beats" else [], sl.get("current")
     entry = new_version(L, sl, f, note=a.note, parent=getattr(a, "parent", None), raw=raw)
     copy = prompt_brought_in(L, obj, kind, entry) if raw is None else None
+    if script:
+        entry.update(noted)
     if a.note and PANEL_MARK in os.environ:  # a desk turn wrote this note: never shown as the director's
         entry["note_by"] = actor()
     looked_up(a, entry)
@@ -3171,7 +3302,7 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     if kind == "beats":
         _beats_come(L, obj, entry, raw or f.read_bytes(), was, getattr(a, "rows", None))
     if kind == "prompt":  # what it was written from, so that a later change of any of it is known by name
-        entry["brief"] = model.World(sys.modules[__name__], L).job(obj["id"]).to_brief().marks()
+        entry["brief"] = model.World(sys.modules[__name__], L).job(obj["id"]).to_brief(idents.said_in(raw or _before(L, obj, kind) or b"")).marks()
         entry["for"] = obj.get("target")
     save_or_drop(L, copy, *events, writes=[(entry["path"], raw)] if raw is not None else [])
     print(f"{oid(obj)} {kind} {entry['v']} registered, now in use: {entry['path']}" + (f"; track {tr}" if tr else "")
@@ -3276,7 +3407,7 @@ def _retire(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     entry = get_version(sl, norm_v(a.path))
     if entry.get("verdict") == "retired":
         raise UserError(f"{oid(obj)} {kind} {entry['v']} is already retired")
-    entry["retired_from"] = entry.get("verdict")
+    entry["retired_from"], writes = entry.get("verdict"), []
     entry["verdict"] = "retired"
     events = [f"{oid(obj)} {kind} {entry['v']} retired (was {entry['retired_from']})" + (f": {a.note}" if a.note else "")]
     if a.note:
@@ -3290,7 +3421,9 @@ def _retire(L: Ledger, a, kind_type: str, obj: dict, kind: str):
             rows_.leave(obj, entry["v"])
         if kind == "beats":
             rows_.take_numbers(obj)
-    L.save(*events)
+        if kind == "script" and kind_type == "film":
+            writes = _script_use(L, obj, current(sl), entry["v"])
+    L.save(*events, writes=writes)
     print(f"{oid(obj)} {kind} {entry['v']} retired; in use: {sl['current'] or 'none'}")
 
 
@@ -3506,24 +3639,30 @@ def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         if not files_.inside(L.dir, source):
             raise UserError("the file with the new text must be inside the project")
         new = source.read_bytes()
-    new = as_held(L, new, old)
-    old_sha, new_sha = (hashlib.sha1(x).hexdigest() for x in (old, new))
+    script, read = kind == "script" and kind_type == "film", False
     if a.base is not None and a.base.strip().lower() != hashlib.sha1(idents.spelled(old, L.data)).hexdigest():  # the file's own words, not
         raise refusal(CHANGED_SINCE)  # what is registered: a file can be written over without the ledger knowing
+    if not script:
+        new = as_held(L, new, old)
+    elif idents.spelled(new, L.data) != idents.spelled(old, L.data) and new.strip():
+        new, read = _script_read(L, obj, entry, new, script_raw(L, obj, entry)), True
+    old_sha, new_sha = (hashlib.sha1(x).hexdigest() for x in (old, new))
     words = _utf8(new, "the new text")
     if not words.strip():
         raise UserError("the new text is empty")
-    if words == _utf8(old, f"the file of {kind} {v}"):
+    if words == _utf8(old, f"the file of {kind} {v}") and not read:  # the words of a line stand on its row
         raise UserError("nothing changed")
     entry["sha1"], entry["bytes"] = new_sha, len(new)
-    entry["edited"], entry["edited_by"] = now(), who
+    if new != old:  # else only a line's words, which stand on its row
+        entry.pop("typed", None)
+        entry["edited"], entry["edited_by"] = now(), who
     looked_up(a, entry)
     if was == "rejected":
         entry["verdict"] = "pending"
     if a.note:
         add_note(entry, a.note, None, who)
     L.save(f"{oid(obj)} {kind} {v} amended by {who} (sha1 {old_sha[:8]} -> {new_sha[:8]}, "
-           f"{len(old)} -> {len(new)} bytes): {entry['path']}", writes=[(entry["path"], new)])
+           f"{len(old)} -> {len(new)} bytes): {entry['path']}", writes=[(entry["path"], new)] if new != old else [])
     print(f"{oid(obj)} {kind} {v} amended: {entry['path']}")
 
 
@@ -3934,6 +4073,7 @@ def cmd_review(a):
     if a.t is not None and not a.note:
         raise UserError("--t anchors a --note; give the note too")
     v, was, said, events = entry["v"], sl.get("current"), {"keep": "kept", "unkeep": "no longer kept", "use": "in use", "unuse": "out of use"}[a.act], []
+    writes: list = []
     if a.act == "unuse":
         if kind_type != "job":
             raise refusal("Only a run's prompt is taken out of use with nothing in its place; go back to another version instead.")
@@ -3957,6 +4097,8 @@ def cmd_review(a):
             events = use_plan(L, obj, entry, was, beats=of[-1] if of else None)  # its numbers are those of the list it was written from
         elif a.kind == "beats":
             rows_.take_numbers(obj)
+        elif a.kind == "script" and kind_type == "film":
+            writes = _script_use(L, obj, entry, was)
     else:
         if a.act == "keep" and entry.get("verdict") == "approved":
             raise UserError(f"{oid(obj)} {a.kind} {v} is kept already")
@@ -3966,7 +4108,7 @@ def cmd_review(a):
     entry.pop("retired_from", None)
     if a.note:
         add_note(entry, a.note, a.t, "director")
-    L.save(f"{oid(obj)} {a.kind} {v} {said}" + (f": {a.note}" if a.note else ""), *events)
+    L.save(f"{oid(obj)} {a.kind} {v} {said}" + (f": {a.note}" if a.note else ""), *events, writes=writes)
     print(f"{oid(obj)} {a.kind} {v} {said}")
 
 
@@ -4155,8 +4297,9 @@ def voice_id(value: str) -> str:
     return v
 
 
-def find_line(sc: dict, lid: str) -> dict:
-    line = next((x for x in sc.get("lines") or [] if x["id"] == lid), None)
+def find_line(sc: dict, lid: str, gone: bool = False) -> dict:
+    """gone: also one that left the scene (said.py)."""
+    line = next((x for x in (*(sc.get("lines") or []), *(sc.get("lines_gone") or [] if gone else [])) if x["id"] == lid), None)
     if line is None:
         have = ", ".join(x["id"] for x in sc.get("lines") or []) or "none"
         raise UserError(f"scene {sc['id']} has no line {lid} (have: {have})")
@@ -4202,8 +4345,16 @@ def line_counts(data, sc: dict) -> tuple[int, int]:
 
 def next_line(sc: dict) -> int:
     """The number of the scene's next spoken line: a removed one's is never given again."""
-    issued = [int(m.group(1)) for x in sc.get("lines") or [] if (m := re.fullmatch(r"l(\d+)", x["id"]))]
+    issued = [int(m.group(1)) for x in (*(sc.get("lines") or []), *(sc.get("lines_gone") or [])) if (m := re.fullmatch(r"l(\d+)", x["id"]))]
     return max([sc.get("lines_seq") or 0, *issued]) + 1
+
+
+def _said_already(L: Ledger, sc: dict, new: dict) -> dict | None:
+    """The line with these words that the script in use says and that was removed from the scene: back in it, for the words are taken in again."""
+    film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
+    says = idents.said_in((script_raw(L, film, said_.in_use(film)) if film and said_.in_use(film) else None) or b"")
+    ln = next((x for x in sc.get("lines_gone") or [] if f"{sc['id']}/{x['id']}" in says and (x["who"], x["text"]) == (new["who"], new["text"])), None)
+    return said_.back(sc, ln["id"]) if ln else None
 
 
 def cmd_line(a):
@@ -4237,7 +4388,7 @@ def cmd_line(a):
                       f"fp line {L.cli} {sc['id']} cut [lNN] --from rNNN --in SEC --out SEC")
     if a.clip is not None and a.op != "set":
         raise refusal("A line gets its own sound file once it is there.", f"fp line {L.cli} {sc['id']} set lNN --clip FILE")
-    me = sys.modules[__name__]
+    me, writes = sys.modules[__name__], []
     if a.op != "remove" and (a.keep_audio or a.with_audio):
         raise refusal("Keeping the placed sound applies when a line is removed.")
 
@@ -4274,6 +4425,9 @@ def cmd_line(a):
         n = next_line(sc)
         ln = {"id": f"l{n:02d}", "who": "", "text": "", "voice_id": None, "at_s": None, "note": ""}
         apply(ln)
+        if was := _said_already(L, sc, ln):  # it is the line the script has there, taken in again
+            ln, n = was, n - 1
+            apply(ln)
         pos = len(lines) + 1 if a.pos is None else a.pos
         if not 1 <= pos <= len(lines) + 1:
             raise refusal(f"The position is 1 to {len(lines) + 1}.")
@@ -4282,7 +4436,8 @@ def cmd_line(a):
         done = f"line {ln['id']} added to {sc['id']} at {pos} of {len(lines)}: {ln['who']}: {ln['text'][:60]}"
         if a.op == "cut":
             done += recordings.cut_line(me, L, sc, ln, a.source, a.in_s, a.out_s)
-        elif not line_voice(data, ln):
+        writes = _script_binds(L, sc)
+        if a.op != "cut" and not line_voice(data, ln):
             print(f"warning: {ln['who']} has no voice yet (fp cast {L.cli} set {ln['who']} --voice-id ID, or "
                   f"--voice-id on the line)", file=sys.stderr)
     else:
@@ -4303,7 +4458,7 @@ def cmd_line(a):
                 raise refusal(f"Line {ln['id']} has placed sound made from it ({', '.join(x['id'] for x in made)}); remove "
                                   f"that sound first, or keep it.", f"fp audio {L.cli} {sc['id']} remove aNN | "
                                   f"fp line {L.cli} {sc['id']} remove {ln['id']} --keep-audio")
-            sc["lines"] = [x for x in lines if x is not ln]
+            said_.let_go(sc, ln)
             recordings.take_off(me, L, sc, ln)
             done = f"line {ln['id']} removed from {sc['id']}" + (
                 f" (sound {', '.join(x['id'] for x in made)} {'with it, the files stay' if a.with_audio else 'kept'})" if made else "")
@@ -4327,7 +4482,9 @@ def cmd_line(a):
                 lines.insert(a.pos - 1, ln)
                 sc["lines"] = lines
             done = f"line {ln['id']} set on {sc['id']}: {ln['who']}: {ln['text'][:60]}{also}"
-    L.save(done)
+            if a.who is not None or a.text is not None:
+                writes = _script_binds(L, sc)
+    L.save(done, writes=writes)
     print(done)
     return 0
 
@@ -5374,13 +5531,15 @@ def run_gate(job_dir, strict: bool = False) -> tuple[bool, str]:
 
 
 def named_in(world: Path, f: Path) -> dict[str, str]:
-    """{id: name} of who and what a prompt's file speaks of, as they are called now; {} when its words are as they stand."""
+    """{id: name} of who and what a prompt's file speaks of, as they are called now, and {scene/line: its words} of the lines it has said; {} when its words
+    are as they stand."""
     try:
-        ids = idents.ids_in(f.read_bytes())
+        raw = f.read_bytes()
     except OSError:
         return {}
-    names = idents.world_names(world) if ids else {}
-    return {i: names[i]["name"] for i in ids if i in names}
+    ids, said = idents.ids_in(raw), idents.said_in(raw)
+    names, lines = idents.world_names(world) if ids else {}, idents.world_lines(world) if said else {}
+    return {**{i: names[i]["name"] for i in ids if i in names}, **{k: lines[k]["text"] for k in said if k in lines}}
 
 
 def digest(x) -> str:
@@ -5398,7 +5557,7 @@ def run_mark(job_dir: Path, route: str, spec: dict, files: dict[str, tuple[Path,
     rel = lambda f: x.stored if isinstance(x := files_.named(proj, f), files_.WorldPath) else f.name  # noqa: E731
     called = named_in(proj, files["prompt"][0])
     return {"the prompt": str(files["prompt"][1]), "the run's settings": digest(settings),
-            **({"the names in the prompt": digest(called)} if called else {}),
+            **({"the names and lines in the prompt": digest(called)} if called else {}),
             **{f"{name}, {rel(f)}": str(sha) for name, (f, sha) in files.items() if name != "prompt"}}
 
 
@@ -5737,7 +5896,8 @@ def cmd_adopt(a):
         events = use_plan(L, obj, entry, before)
     elif a.kind == "plan":  # beside the one in use: its rows are its file's
         _plans_in(L, L.data)
-    save_or_drop(L, copy, f"adopt {oid(obj)} {a.kind} {entry['v']} ({a.verdict}): {entry['path']}", *events)
+    writes = _script_use(L, obj, entry, before) if a.kind == "script" and kind_type == "film" and sl["current"] == entry["v"] else []
+    save_or_drop(L, copy, f"adopt {oid(obj)} {a.kind} {entry['v']} ({a.verdict}): {entry['path']}", *events, writes=writes)
     print(f"{oid(obj)} {a.kind} {entry['v']} adopted ({a.verdict}); current {sl['current']}: {entry['path']}")
 
 
@@ -7631,7 +7791,7 @@ def _fresh_job_id(L: Ledger, fid: str, jid: str, taken: set[str]) -> str:
     return new
 
 
-def _copy_job_json(L: Ledger, old: str, new: str, copied: dict[Path, Path], made: list[Path]) -> None:
+def _copy_job_json(L: Ledger, old: str, new: str, copied: dict[Path, Path], made: list[Path], marks: tuple | None = None) -> None:
     """A job.json written by hand goes along, its files named from the new folder and its prompt copied; one written from
     the ledger is written again (fp package --write)."""
     was, now_ = L.dir / "jobs" / old, L.dir / "jobs" / new
@@ -7664,7 +7824,7 @@ def _copy_job_json(L: Ledger, old: str, new: str, copied: dict[Path, Path], made
     if isinstance(inputs, dict):
         words = inputs.get("prompt_file") or "prompt.txt"
         if isinstance(words, str):
-            _copy_text(L, {"path": posix(was / words)}, f"jobs/{new}", copied, made)
+            _copy_text(L, {"path": posix(was / words)}, f"jobs/{new}", copied, made, marks)
         inputs["prompt_file"] = moved(words)
         for key in ("reference_images", "reference_videos", "reference_audios"):
             if isinstance(inputs.get(key), list):
@@ -7674,10 +7834,10 @@ def _copy_job_json(L: Ledger, old: str, new: str, copied: dict[Path, Path], made
     files_.new(made[-1], files_.as_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n"))
 
 
-def _copy_text(L: Ledger, entry: dict, folder: str, copied: dict[Path, Path], made: list[Path]) -> None:
+def _copy_text(L: Ledger, entry: dict, folder: str, copied: dict[Path, Path], made: list[Path], marks: tuple | None = None) -> None:
     """The variant's own copy of a text version's file; the entry then names it. A file that is gone, one that holds a key, or a
     prompt outside the world (outside_prompt), is not copied and the entry keeps naming the parent's. copied: what this folder
-    has already; made: every file written."""
+    has already; made: every file written; marks: whose lines it has said now (said.renamed)."""
     f = abs_path(L, entry.get("path") or "").resolve()
     if not entry.get("path") or not f.is_file() or holds_a_key(f) or (
             folder.startswith("jobs/") and not in_world(L, entry["path"])):
@@ -7690,8 +7850,15 @@ def _copy_text(L: Ledger, entry: dict, folder: str, copied: dict[Path, Path], ma
             target = L.dir / folder / f"{f.stem}_{n}{f.suffix}"
         target.parent.mkdir(parents=True, exist_ok=True)
         made.append(target)
-        files_.copy_new(f, target)
+        raw = f.read_bytes() if marks else b""
+        new = said_.renamed(raw, *marks) if marks else raw
+        if new != raw:
+            files_.new(target, new)
+        else:
+            files_.copy_new(f, target)
         copied[f] = target.resolve()
+    if marks and entry.get("sha1") == file_sha1(f):
+        entry["sha1"], entry["bytes"] = facts(copied[f])[:2]
     entry["path"] = store_path(L, copied[f])
 
 
@@ -7731,12 +7898,14 @@ def _fork_film(L: Ledger, a, film: dict) -> int:
     cuts.fork(film, new, [(sc["id"], sids[sc["id"]], forks.shot_names(sc, sids[sc["id"]])) for sc in film_scenes(data, film)])
     forks.carry_on([jb for sc in scenes for jb in sc["jobs"]], jids)
     made: list[Path] = []
+    marks = ((film["id"], fid), sids)
+    said_.copied(new, sids)
     try:
         copied: dict[str, dict[Path, Path]] = {}  # by folder: a file two owners name is copied for each
         for entry, folder in forks.texts(new, fid, scenes):
-            _copy_text(L, entry, folder, copied.setdefault(folder, {}), made)
+            _copy_text(L, entry, folder, copied.setdefault(folder, {}), made, marks)
         for old, jid in jids.items():
-            _copy_job_json(L, old, jid, copied.setdefault(f"jobs/{jid}", {}), made)
+            _copy_job_json(L, old, jid, copied.setdefault(f"jobs/{jid}", {}), made, marks)
         for x in library_of(data):  # a picture kept for a scene is kept for its copy too
             named = [sids[s] for s in links(x, "scenes") if s in sids]
             if named:
@@ -8294,7 +8463,7 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
                 rule(("clip", sid, ln["id"], ln["clip"]), f"line {sid}/{ln['id']}", find_ref, data, ln["clip"])
         for au in cuts.named(data, sc):
             if (au.get("made_from") or {}).get("line"):
-                rule(("line", sid, au["id"]), f"sound {sid}/{au['id']}", find_line, sc, au["made_from"]["line"])
+                rule(("line", sid, au["id"]), f"sound {sid}/{au['id']}", find_line, sc, au["made_from"]["line"], True)
         for jb in sc["jobs"]:
             _job_problems(then, sc, jb, jobs.get(jb["id"]), rule)
     for c, _ in cuts.every(data):
@@ -8495,6 +8664,11 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
     except rows_.NoList:
         raise refusal("This was made over a beats list that is not there any more, so it cannot be put back. Set which beats the shot shows on Storyboard instead.")
     old = n <= cuts.born(L.data["log"], L.migrated)
+    found = said_.told_now(L.data, found)
+    way = way or said_.in_the_way(L.data, save["changes"], [(s["n"], s["changes"], _stands(s, n), s["reverts"] is not None) for s in history(L.data) if s["n"] and s["n"] > n])
+    for sc in data["scenes"]:  # a list it is noted in went with its undo
+        if any(c["path"][:3] == ["scenes", sc["id"], "lines_gone"] for c in found):
+            sc.setdefault("lines_gone", [])
     try:
         if way:
             raise changes.ChangedSince(way["path"], lambda c: c is way)
@@ -8509,6 +8683,8 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
             raise changes.ChangedSince(path)
         cuts.migrate(data)  # what comes back from before a film held its cut
         guises.migrate(data)
+        for sc in data["scenes"]:
+            said_.tidy(sc)
         rows_.migrate(data, beats)
         _plans_in(L, data)
         guises.fold(data, found, n)

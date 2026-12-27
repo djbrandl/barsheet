@@ -170,7 +170,7 @@ def take_off(fp, L, sc: dict, ln: dict) -> None:
 
 
 def _held(sc: dict, rid: str) -> bool:
-    return any(x.get("clip") == rid for x in sc.get("lines") or [])
+    return any(x.get("clip") == rid for x in (*(sc.get("lines") or []), *(sc.get("lines_gone") or [])))
 
 
 def _let_go(fp, L, rid: str) -> None:

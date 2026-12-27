@@ -23,6 +23,24 @@ A scene may hold `lines`, in speaking order, and `lines_seq` (the highest id iss
   the line), `list [--json]` (`--json` prints the `lines` array as stored).
 - A cast member named by a line is not removed (`fp cast remove` names the lines).
 
+## A line is a row, and the script holds its mark
+Added 2026-12-27, no schema bump. Pure functions: `core/said.py`. The row in `lines` is the only home of who says a line and of its words.
+- **The script's file has a mark where the line is said:** `{{f01/v3/s01/l01}}` for the words, `{{f01/v3/s01/l01|who|upper}}` for the speaker as typed. A
+  prompt has `{{s01/l01}}`. `idents.read` and `fp art ... show` give the words; never read these files raw. An edit of the words in the script
+  (`fp art ... amend`, the desk) or on the line (`fp line ... set`) changes the one row.
+- **A script text is read into rows once,** when it is registered, adopted, edited in place or gone back to, or when a scene is added that it has
+  already. A line keeps its id by its place and the likeness of its words. `said: true` on the version: this was done.
+- **`lines_gone`** on a scene: the whole rows (voice, time, note, recording) that left it, by hand or because the script has them no more. Nothing
+  speaks them. A version or a text that has the line brings the same row back, with its id.
+- A line removed by hand stays in the script as typed and is offered there as before; adding it again brings the same row back.
+- A speaker who is not in the cast, and a scene that is not in the ledger: the line stays typed in the text until it can be a row.
+- **A script version that is not in use keeps its words:** `versions[].lines {"s01/l01": {"who", "text", "out"}}` (`out`: it was not among the scene's
+  lines). The one in use has these only for a scene that is not in the ledger.
+- A world from before gets its marks with its first save, in the script in use only, and only where the typed line is exactly the row; any other
+  stays typed. The text reads the same. `typed {"sha1", "bytes"}` is that file as it was; `said_from` the last change made before.
+- **Undo** is refused, naming the later change, when what it puts back was changed since, or a script came into use or a scene or line came or went that
+  stands on it.
+
 ## A line's own recording
 Added 2026-12-25, no schema bump (`recordings.py`). A line may hold `clip`: a sound of the library, the line as somebody said it. It is a
 reference for the video model and on no cut.

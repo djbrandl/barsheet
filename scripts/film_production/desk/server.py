@@ -1320,7 +1320,7 @@ def change_value(x) -> str:
     if not isinstance(x, dict):
         return short_value(x)
     said = ((CHANGE_WORDS.get(k, k.replace("_", " ")), change_value(v)) for k, v in x.items() if k not in SNAP_NOISE
-            and k not in ("id", "v", "n", "text_sha1", "status", "created", "rows") and v is not False)
+            and k not in ("id", "v", "n", "text_sha1", "status", "created", "rows", "said", "typed") and not (k == "lines" and isinstance(v, dict)) and v is not False)
     return cap_value(", ".join(f"{word} {value}".strip() for word, value in said if value))
 
 
@@ -4153,7 +4153,8 @@ class App:
                 continue  # it goes with the property's own row
             if depth is None or (c["path"][-3:-2] == ["versions"] and c["path"][-1] in ("sha1", "bytes", "edited", "edited_by"))\
                     or c["path"][-1] in ("sheet_sha1", "plate_sha1", "drawn_from", "guises_seq", "seats") or "sources" in c["path"][-2:]\
-                    or c["path"][2:5] == beat_rows.VERSIONS and "rows" in c["path"]:
+                    or c["path"][2:5] == beat_rows.VERSIONS and "rows" in c["path"]\
+                    or c["path"][2:3] == ["lines_gone"] or c["path"][2:5] == fp.said_.VERSIONS and c["path"][6:7] in (["said"], ["lines"], ["typed"]):
                 continue  # of an edit in place the logged words say it: who and when
             if c["path"][0] == "sessions" and len(c["path"]) > 1:
                 row = session_row(c, titles)
