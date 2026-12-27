@@ -102,7 +102,7 @@ export function openAddPicture(ctx, kind, x, { model, inUse, href, upload }) {
   const look = h("textarea", { class: "textarea", rows: 6 }, was); // no maxlength: the browser would cut a pasted text without a word
   look.value = was;
   look.disabled = x.state === "locked" && !other;
-  const shows = h("textarea", { class: "textarea", rows: 2, placeholder: kind === "cast" ? "A close-up of the face, from the front" : "From the doorway, at night" });
+  const shows = h("textarea", { class: "textarea", rows: 2, placeholder: { cast: "A close-up of the face, from the front", location: "From the doorway, at night", prop: "From the back, open" }[kind] });
   const says = h("p", { class: "small muted", attrs: { role: "status" } });
   const problem = h("div", { class: "fm-out" });
   const rows = known.map((m) => {
@@ -144,7 +144,7 @@ export function openAddPicture(ctx, kind, x, { model, inUse, href, upload }) {
   };
   dialog = modal({ title: `Add a picture of ${x.name}${other ? `, ${other.name}` : ""}`, wide: true, body: [
     other ? field(fieldOf("guise", "about").label, look, fieldOf("guise", "about").help) : field(`What ${x.name} looks like`, look, x.state === "locked" ? "Locked." : fieldOf(kind, "about").help),
-    field("What this picture shows", shows, kind === "cast" ? "Leave it empty for the whole figure on a white ground." : "Leave it empty for a wide view with nobody in it."),
+    field("What this picture shows", shows, { cast: "Leave it empty for the whole figure on a white ground.", location: "Leave it empty for a wide view with nobody in it.", prop: "Leave it empty for the whole object on a white ground." }[kind]),
     h("fieldset", { class: "made-withs" }, h("legend", {}, fieldOf("library", "route").label), rows), says, problem],
   actions: [{ label: act("upload", "Use my own picture"), onClick: (close) => { close(); upload(); } },
     { label: act("start", `Make ${MANY} to choose from`), onClick: go({ n: MANY }) },

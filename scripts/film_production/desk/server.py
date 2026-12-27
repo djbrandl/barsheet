@@ -529,7 +529,7 @@ ACTION_RE = re.compile(r"[-*\s]*ACTION `?((?:story|script|song|project)|[a-z]+:[
 MAX_ACTIONS = 8
 EDIT_RE = re.compile(r"^[-*\s]*SUGGEST: ?(\S[^\n]{0,600})\n+OLD[ \t]*\n(.*?)\n[ \t]*NEW[ \t]*\n(.*?)\n?[ \t]*END[ \t]*$", re.M | re.S)  # a prompt review's suggestion
 MAX_READY = 8
-REVIEW_KINDS = ("take", "rung", "shot", "library", "cast", "location")  # the items review_run.py takes
+REVIEW_KINDS = ("take", "rung", "shot", "library", "cast", "location", "prop")  # the items review_run.py takes
 ROUTINES_DIR = ROOT / "pipelines" / "film" / "routines"
 ROUTINE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 ROUTINE_ASK = re.compile(r"Run the routine ([A-Za-z0-9][A-Za-z0-9_-]{0,63})\.")
@@ -542,7 +542,7 @@ REDRAFT_TOO_LONG = ("The house rules, the background and the last run's report l
 REDRAFTS_A_LIMIT = 6  # a turn that redrafts many texts gets the time limit once for every so many (turn_limits)
 NOTES_ASK = re.compile(r'Draft (?P<what>the films and scenes|the change to the campaign file) from the session notes '  # sessions.js, notesAsk
                        r'"(?P<title>.{1,200})"(?: \((?P<id>n\d{1,6})\))?(?P<both>, then the change to the campaign file)?\.')
-ROUTINE_DRAFT = re.compile(r"Draft the routine ([A-Za-z0-9][A-Za-z0-9_-]{0,63}) for ((?:cast|location):[^\r\n]{1,100}|\S{1,120})\.")
+ROUTINE_DRAFT = re.compile(r"Draft the routine ([A-Za-z0-9][A-Za-z0-9_-]{0,63}) for ((?:cast|location|prop):[^\r\n]{1,100}|\S{1,120})\.")
 CLIP_DRAFT = re.compile(r"Write a new idea for .{0,200} \((f\d+)\) from the clip (r\d+), the way Gemini read it\.")  # clipidea.js
 CLIP_ROUTINE = "story-from-reference"
 MAX_ROUTINES = 200
@@ -617,6 +617,7 @@ THREAD_KINDS = {
     "audio": ("item_audio", lambda i: [DESK_REF]),
     "cast": ("item_cast", lambda i: stage("04-character-sheets")),
     "location": ("item_location", lambda i: stage("05-location-sheets")),
+    "prop": ("item_prop", lambda i: stage("04-character-sheets")),
     "ref": ("item_ref", lambda i: stage("02-inspiration-images")),
     "library": ("item_library", lambda i: stage("02-inspiration-images")),
     "look": ("item_look", lambda i: stage("02-inspiration-images")),
@@ -1368,7 +1369,7 @@ def change_label(path: list, depth: int = 0) -> str:
     words = []
     for i, k in enumerate(path):
         named = i > 0 and (path[i - 1] in ("scenes", "shots", "jobs", "takes", "films", "lines", "audio", "locks", "looks", "styles", "library",
-                                           "learnings", "flags", "reports", "versions", "cast", "locations", "sessions"))
+                                           "learnings", "flags", "reports", "versions", "cast", "locations", "props", "sessions"))
         words.append(k if named and k != "(order)" else CHANGE_WORDS.get(k, k.replace("_", " ")))
     return " ".join(w for w in words[depth:] if w) or "the whole entry"
 
@@ -1563,7 +1564,7 @@ NAME_FIELD = _text("name", "--name", 80)
 SHOT_FIELDS = (NAME_FIELD, Arg("range", "range", "--range"), _text("beats", "--beats"), _text("beat", "--beat"),
                _text("size", "--size"), Arg("lens", "num", "--lens", hi=2000, above=True), _text("height", "--height"),
                _text("angle", "--angle"), _text("move", "--move"), _text("intent", "--intent"),
-               _text("location", "--location"), Arg("cast", "names", "--cast"), _text("action", "--action"),
+               _text("location", "--location"), Arg("cast", "names", "--cast"), Arg("props", "names", "--props"), _text("action", "--action"),
                _text("why", "--why"), _text("staging", "--staging"), _text("cut_out", "--cut-out"),
                *(_text(k, f"--{k}") for k in fp.model.ACTING), Arg("keyframe", "bool", "--keyframe"))
 CAST_FIELDS = (Arg("sheet", "file", "--sheet", exts=tuple(IMAGE_EXT), clear=True),
@@ -1577,7 +1578,7 @@ LINE_FIELDS = (Arg("who", "name", "--who"), _text("text", "--text", fp.LINE_TEXT
 LINE_CLIP = Arg("clip", "file", "--clip", exts=tuple(AUDIO_EXT), to="audio", clear=True)
 CUT_FROM = (Arg("from", "id", "--from", required=True), Arg("in", "num", "--in", required=True), Arg("out", "num", "--out", required=True))
 REF_FIELDS = (_text("name", "--name", 80), Arg("tags", "tags", "--tags"), _text("about", "--about"), Arg("cast", "names", "--cast"),
-              Arg("locations", "names", "--location"), Arg("scenes", "ids", "--scene"), Arg("guise", "name", "--guise", limit=200),
+              Arg("locations", "names", "--location"), Arg("props", "names", "--prop"), Arg("scenes", "ids", "--scene"), Arg("guise", "name", "--guise", limit=200),
               Arg("route", "choice", "--route", choices=fp.LIB_ROUTES, clear=True),
               _text("prompt", "--prompt", fp.PROMPT_MAX), Arg("fields", "words_by_name", "--fields", limit=20000),
               *(Arg(k, "choice", f"--{k}", choices=tuple(dict.fromkeys(v for m in stills.STILLS.values() for v in getattr(m, f"{k}s", ()))), clear=True)
@@ -1748,10 +1749,10 @@ FIELD_OPS = {
                    lambda v, b, a: f"cast:{v['name']}",
                    pick=lambda v, L: {"verb": "set" if v["name"] in (L.data["bible"].get("cast") or {}) else "add"}),
     **{f"{kind}.rename": Op((kind, P, "rename", "{name}", "{to}"), (Arg("name", "name", required=True), Arg("to", "name", required=True)),
-                            lambda v, b, a, kind=kind: f"{kind}:{v['to' if a is not None else 'name']}") for kind in ("cast", "location")},
+                            lambda v, b, a, kind=kind: f"{kind}:{v['to' if a is not None else 'name']}") for kind in guises.KINDS},
     # one word of an earlier name that is this one (naming.settle); at: its mark in the assets' `mentions`
     **{f"{kind}.settle": Op((kind, P, "settle", "{name}", "{at}"), (Arg("name", "name", required=True), Arg("at", "id", required=True)),
-                            lambda v, b, a, kind=kind: f"{kind}:{v['name']}") for kind in ("cast", "location")},
+                            lambda v, b, a, kind=kind: f"{kind}:{v['name']}") for kind in guises.KINDS},
     "cast.copy": Op(("cast", P, "copy", "{name}"), (Arg("name", "name", required=True),), _added_named("cast", "cast")),
     "cast.remove": Op(("cast", P, "remove", "{name}"), (Arg("name", "name", required=True),),
                       lambda v, b, a: f"cast:{v['name']}"),
@@ -1765,7 +1766,15 @@ FIELD_OPS = {
     # the picture a wanted sheet or plate is filled with; unlike set it never replaces one or makes the entry
     **{f"{kind}.fill": Op((kind, P, "fill", "{name}", "{file}"),
                           (Arg("name", "name", required=True), Arg("file", "file", required=True, exts=tuple(IMAGE_EXT))),
-                          lambda v, b, a, kind=kind: f"{kind}:{v['name']}") for kind in ("cast", "location")},
+                          lambda v, b, a, kind=kind: f"{kind}:{v['name']}") for kind in guises.KINDS},
+    "prop.set": Op(("prop", P, "{verb}", "{name}"),
+                   (Arg("name", "name", required=True), Arg("picture", "file", "--picture", exts=tuple(IMAGE_EXT), clear=True), _text("about", "--about", fp.LOOK_MAX),
+                    *REAL_FIELDS),
+                   lambda v, b, a: f"prop:{v['name']}",
+                   pick=lambda v, L: {"verb": "set" if v["name"] in (L.data["bible"].get("props") or {}) else "add"}),
+    "prop.copy": Op(("prop", P, "copy", "{name}"), (Arg("name", "name", required=True),), _added_named("props", "prop")),
+    "prop.remove": Op(("prop", P, "remove", "{name}"), (Arg("name", "name", required=True),), lambda v, b, a: f"prop:{v['name']}"),
+    "prop.state": Op(("prop", P, "state", "{name}", "{state}"), (Arg("name", "name", required=True), *STATE_ARGS), lambda v, b, a: f"prop:{v['name']}"),
     "location.copy": Op(("location", P, "copy", "{name}"), (Arg("name", "name", required=True),), _added_named("locations", "location")),
     "location.remove": Op(("location", P, "remove", "{name}"), (Arg("name", "name", required=True),),
                           lambda v, b, a: f"location:{v['name']}"),
@@ -2425,7 +2434,7 @@ class App:
         shots = [sh for sc in scenes for sh in sc["shots"]]
         bible = L.data["bible"]
         shown = [guises.file(L.data, guises.member(L.data, kind, n), guises.worn(L.data, sc, kind, n)) for sc in scenes for sh in sc["shots"] for kind, names in (
-            ("cast", sh.get("cast") or []), ("location", [guises.place_of(sc, sh)])) for n in names if n]
+            ("cast", sh.get("cast") or []), ("location", [guises.place_of(sc, sh)]), ("prop", guises.props_of(sh))) for n in names if n]
         boards = [(fp.current(fp.slot("shot", sh, "board")) or {}).get("path") for sh in shots]
         for path in (take and take.get("path"), *boards, *shown):
             obj = self.file_obj(name, base, path) if path else None
@@ -2621,6 +2630,7 @@ class App:
                 "cast": [self.cast_view(name, base, data, k, e) for k, e in (bible.get("cast") or {}).items()],
                 "locations": [{"name": k, "plate": self.file_obj(name, base, guises.file(data, e))}
                               for k, e in (bible.get("locations") or {}).items()],
+                "props": [{"name": k, "picture": self.file_obj(name, base, guises.file(data, e))} for k, e in (bible.get("props") or {}).items()],
                 "log": [{"date": e.get("date"), "event": e.get("event")} for e in reversed(data["log"][-20:])]}
 
     def cast_view(self, name: str, base: Path, data: dict, who: str, entry: dict) -> dict:
@@ -2732,6 +2742,9 @@ class App:
             locations.append({"name": where, "plate": self.file_obj(name, base, guises.file(data, e)),
                               "test": self.test_state(merged, where, route)})
             note(guises.file(data, e))
+        props = [{"name": n, "picture": self.file_obj(name, base, guises.file(data, e))} for n, e in (bible.get("props") or {}).items()]
+        for e in (bible.get("props") or {}).values():
+            note(guises.file(data, e))
         scenes = []
         for sc in fp.scenes_in_order(data):
             for kind in ("refs", "stills"):
@@ -2758,7 +2771,7 @@ class App:
                             loose.append(self.file_obj(name, base, str(f)))
                     except (OSError, ValueError):
                         pass
-        return {"cast": cast, "locations": locations, "scenes": scenes, "inbox": inbox, "loose": loose,
+        return {"cast": cast, "locations": locations, "props": props, "scenes": scenes, "inbox": inbox, "loose": loose,
                 "film": film["id"] if film else None}
 
     # ---- storyboard and timeline
@@ -2888,7 +2901,7 @@ class App:
         return {"id": shot_id, "short": short, "range_s": rng, "dur_s": fp.num(rng[1] - rng[0]) if rng else None,
                 "beats": list(beats) if isinstance(beats, list) else [],
                 **{k: pick(k) for k in ("size", "lens", "height", "move", "intent", "cut_out")},
-                "location": (led or {}).get("location"), "place": guises.place_of(sc, led or {}), "cast": list((led or {}).get("cast") or []),
+                "location": (led or {}).get("location"), "place": guises.place_of(sc, led or {}), "cast": list((led or {}).get("cast") or []), "props": guises.props_of(led or {}),
                 "action": (led or {}).get("action"), **{k: (led or {}).get(k) for k in ("why", "staging", *fp.model.ACTING)}}
 
     def scene_shots(self, base: Path, sc: dict) -> tuple[list[dict], list[dict], str | None]:
@@ -3032,10 +3045,10 @@ class App:
 
     @staticmethod
     def in_scene(L: fp.Ledger, sc: dict) -> list[tuple[str, str]]:
-        """(kind, name) of the characters and places of a scene that the world holds."""
+        """(kind, name) of the characters, places and props of a scene that the world holds."""
         who = fp.casting.who_in(fp, L, sc).values()
         its = [("cast", n) for cast, _ in who for n in cast] + [("cast", ln.get("who")) for ln in sc.get("lines") or []] + \
-            [("location", x) for x in (sc.get("location"), *(p for _, p in who)) if x]
+            [("location", x) for x in (sc.get("location"), *(p for _, p in who)) if x] + [("prop", n) for sh in sc["shots"] for n in guises.props_of(sh)]
         return [x for x in dict.fromkeys(its) if guises.member(L.data, *x) is not None]
 
     @staticmethod
@@ -4280,8 +4293,8 @@ class App:
             sh = next((x for sc in data["scenes"] for x in sc["shots"] if x["id"] == ident), None)
             if sh is not None:
                 flatten(sh, "", out, ("id", "artifacts", "status"))
-        elif kind in ("cast", "location"):
-            entry = (data["bible"].get("cast" if kind == "cast" else "locations") or {}).get(ident)
+        elif kind in guises.KINDS:
+            entry = guises.member(data, kind, ident)
             if entry is not None:
                 flatten(guises.plain(data, kind, entry), "", out)
         elif kind == "library":
@@ -4442,7 +4455,8 @@ class App:
                                                                 "angle", "move", "intent", "location", "action",
                                                                 "cut_out", "why", "staging", *fp.model.ACTING)},
                       "made": who_made[sh["id"]].makers(), "told": {k: who_made[sh["id"]].words(k) for k in ("action", "why", "staging", *fp.model.ACTING)},
-                      "cast": sh.get("cast") or [], "shows": {"cast": who[sh["id"]][0], "location": who[sh["id"]][1]},
+                      "cast": sh.get("cast") or [], "props": guises.props_of(sh),
+                      "shows": {"cast": who[sh["id"]][0], "location": who[sh["id"]][1], "props": guises.props_of(sh)},
                       "keyframe": bool(sh.get("keyframe_candidate"))} for sh in sc["shots"]]
             wears = {f"{k}:{n}": self.file_obj(name, base, guises.file(data, guises.member(data, k, n), g)) for k, n in self.in_scene(L, sc)
                      if (g := guises.worn(data, sc, k, n)) != guises.FIRST}
@@ -4464,6 +4478,8 @@ class App:
                 for who, e in (bible.get("cast") or {}).items()]
         places = [{"name": where, **(e or {}), **fp.real_designs.view(e), "plate": guises.file(data, e), "plate_file": self.file_obj(name, base, guises.file(data, e))}
                   for where, e in (bible.get("locations") or {}).items()]
+        props = [{"name": n, **(e or {}), **fp.real_designs.view(e), "picture": guises.file(data, e), "picture_file": self.file_obj(name, base, guises.file(data, e))}
+                 for n, e in (bible.get("props") or {}).items()]
         library = [self.library_row(name, base, L, x, used) for x in fp.library_of(data)]
         labels = {**{k: t.get("label") for k, t in reg.TARGETS.items()}, fp.OWN: "My own video"}
         roles = {k: list(t.get("roles") or []) for k, t in reg.TARGETS.items()}
@@ -4475,7 +4491,7 @@ class App:
                  **ASSET_VOCAB}
         return {"film": film["id"] if film else None, "films": self.films_view(L, name, base, self.waiting_view(L, name, base), self.things(name, L, base)),
                 "scenes": scenes, "cast": cast,
-                "locations": places, "library": library, "locks": data.get("locks") or [],
+                "locations": places, "props": props, "library": library, "locks": data.get("locks") or [],
                 "looks": [self.look_row(data, k) for k in data.get("looks") or []], "styles": data.get("styles") or [],
                 "route": data.get("route") or {}, "learnings": data.get("learnings") or [], "flags": data.get("flags") or [],
                 "reports": data.get("reports") or [], "vocab": vocab, "next": self.next_ids(L, base)}
@@ -4503,7 +4519,7 @@ class App:
         f = self.file_obj(name, base, x.get("path"))
         return {"id": x.get("id"), "path": x.get("path"), "url": f["url"] if f else None, "file": f,
                 "kind": x.get("kind"), "seconds": x.get("seconds"), "cut_from": x.get("cut_from"), "name": x.get("name") or "", "tags": x.get("tags") or [], "about": x.get("about") or "",
-                "cast": x.get("cast") or [], "locations": x.get("locations") or [],
+                "cast": x.get("cast") or [], "locations": x.get("locations") or [], "props": x.get("props") or [],
                 "scenes": x.get("scenes") or [], "used_by": used.get(x.get("id"), []),
                 "wanted": bool(x.get("wanted")), "route": x.get("route"), "surface": x.get("surface"),
                 "prompt": x.get("prompt"), "uses": x.get("uses"), **fp.real_designs.view(x), "state": fp.state_of(x),
@@ -4583,6 +4599,10 @@ class App:
                    "plate": self.file_obj(name, base, guises.file(data, e)), **fp.real_designs.view(e), **state(e),
                    "locks": owned(where, ("light", "other")), **pictures(fp.model.Place, where)}
                   for where, e in (bible.get("locations") or {}).items()]
+        props = [{"name": n, **called("prop", n), "made": makers(fp.model.Prop, n), "about": (e or {}).get("about") or "",
+                  "picture": self.file_obj(name, base, guises.file(data, e)), **fp.real_designs.view(e), **state(e),
+                  "locks": owned(n, ("other",)), **pictures(fp.model.Prop, n)}
+                 for n, e in (bible.get("props") or {}).items()]
         voices = [{"name": who, **dict(zip(("id", "was"), ids.get(("c", who), (None, [])))), "voice_id": (e or {}).get("voice_id"), "voice_name": (e or {}).get("voice_name"),
                    "voice": self.file_obj(name, base, (e or {}).get("voice")), "state": fp.state_of(e or {}),
                    "locks": owned(who, ("voice",))}
@@ -4611,7 +4631,7 @@ class App:
         all_ = {"make": [{k: x[k] for k in ("item", "label", "maker")} for x in listed["make"]], "left": listed["left"], "mark": wanted_list.mark(listed),
                 "time": self.paid.list_time(listed["make"])[1]}
         return {"film": film["id"] if film else None, "counts": fp.asset_counts(data), "cast": cast, "make_all": all_,
-                "places": places, "locks": locks, "library": library, "voices": voices,
+                "places": places, "props": props, "locks": locks, "library": library, "voices": voices,
                 "looks": [self.look_row(data, k) for k in data.get("looks") or []],
                 "look_use": {"world": data.get("look"), "films": [
                     {"id": f["id"], "title": f.get("title"), "look": f.get("look")} for f in fp.films_in_order(data)]},
@@ -4772,7 +4792,7 @@ class App:
             try:
                 read = r["of"] if isinstance(r.get("of"), str) else ""
                 of = fp.abs_path(L, read)
-                gone = kind in ("cast", "location", "library") and not (entry.get("path") and arrivals.covers(entry["path"], read))
+                gone = kind in (*guises.KINDS, "library") and not (entry.get("path") and arrivals.covers(entry["path"], read))
                 with files_.for_show(base):
                     stale = gone or not read or not (of.is_file() or of.is_dir()) or fp.facts(of)[0] != r.get("of_sha1")
             except (OSError, ValueError, fp.UserError):
@@ -5089,7 +5109,7 @@ class App:
                          if any(x.get("id") == ident for x in rows or [])), None)
             kind, _, one = ident.partition(":")
             if what is None and kind in fp.pictures.BOOKS and one in ((data.get("bible") or {}).get(fp.pictures.BOOKS[kind][0]) or {}):
-                what = "the cast member" if kind == "cast" else "the place"
+                what = "the cast member" if kind == "cast" else "the prop" if kind == "prop" else "the place"
             if what is None:
                 raise HttpError(404, "no such film, scene, cast member, place, style or wanted picture")
             filled = draft_filled(data, routine, what, ident) if draft else None  # from a clip: over the idea there is, as asked
@@ -5897,6 +5917,15 @@ class App:
                  self.motion_test_line(base, L, ident)]
         return f"Place {ident}", lines
 
+    def item_prop(self, L, name, base, ident):
+        its = L.data["bible"].get("props") or {}
+        if ident not in its:
+            return None
+        pic = self.file_obj(name, base, guises.file(L.data, its[ident]))
+        lines = [f"prop {q(ident)}", f"picture {q(pic['path'])}" + ("" if pic["exists"] else " (missing)") if pic else "no picture",
+                 self.about_line(its[ident]), *self.real_lines(L, name, base, "prop", ident, its[ident])]
+        return f"Prop {ident}", lines
+
     def ref_path(self, base: Path, ident) -> Path | None:
         """A file of the project named exactly by its project-relative path (as the file system spells it)."""
         if not isinstance(ident, str) or len(ident) > 300:
@@ -6054,7 +6083,7 @@ class App:
 
     def visual(self, L: fp.Ledger, base: Path, item: Item) -> bool:
         """Whether the item is a picture or a video (its review is Gemini's)."""
-        if item.kind in ("take", "shot", "cast", "location"):
+        if item.kind in ("take", "shot", *guises.KINDS):
             return True
         if item.kind == "rung":
             return item.id.partition("/")[2] in ("stills", "previs", "blockout", "refs")
@@ -6095,7 +6124,7 @@ class App:
 
         lines = [f"library entry {q(ident)}: {q(e.get('kind'))}, file {self.path_of(name, base, e.get('path'))}",
                  listed("tags", e.get("tags")) or "no tags", f"about {q(e.get('about'))}" if e.get("about") else "",
-                 listed("cast", e.get("cast")), listed("locations", e.get("locations")),
+                 listed("cast", e.get("cast")), listed("locations", e.get("locations")), listed("props", e.get("props")),
                  listed("scenes", e.get("scenes")), listed("used by jobs", used) or "used by no job",
                  *self.real_lines(L, name, base, "library", ident, e),
                  listed("a source picture of", fp.real_designs.source_of(L.data, ident)),
@@ -6267,6 +6296,7 @@ class App:
             keys += [f"line:{sid}/{x.get('id')}" for x in sc.get("lines") or []]
         keys += [f"cast:{n}" for n in data["bible"].get("cast") or {}]
         keys += [f"location:{n}" for n in data["bible"].get("locations") or {}]
+        keys += [f"prop:{n}" for n in data["bible"].get("props") or {}]
         keys += [f"library:{x.get('id')}" for x in fp.library_of(data)]
         keys += [f"session:{x['id']}" for x in data.get("sessions") or []]
         keys += [f.get("item") for f in data.get("flags") or [] if isinstance(f.get("item"), str)]
@@ -6294,7 +6324,7 @@ class App:
         if kind == "film":
             fid, _, k = ident.partition("/")
             return (f"Film {fid}" + {"story": " idea", "script": " script"}.get(k, ""))[:MAX_LABEL]
-        words = {"scene": "Scene", "shot": "Shot", "job": "Job", "cast": "Cast", "location": "Place",
+        words = {"scene": "Scene", "shot": "Shot", "job": "Job", "cast": "Cast", "location": "Place", "prop": "Prop",
                  "library": "Library", "ref": "Reference", "timeline": "Timeline", "session": "Session notes"}
         return f"{words.get(kind, kind)} {ident}"[:MAX_LABEL]
 
@@ -6323,7 +6353,7 @@ class App:
             return self.hash_link(name, "takes", head, tail)
         if kind in ("audio", "line", "timeline"):
             return self.hash_link(name, "timeline", head)
-        if kind in ("cast", "location", "library", "ref"):
+        if kind in (*guises.KINDS, "library", "ref"):
             return self.hash_link(name, "refs")
         films = fp.films_in_order(L.data)
         if kind == "film" or (key in fp.FILM_KINDS and len(films) == 1):  # a film's idea or script page
@@ -6516,7 +6546,7 @@ class App:
                 if row is not None:
                     rows.append(dict(row))
         rows.sort(key=lambda r: r["_sort"], reverse=True)
-        data = self.load(name)[0].data if any(r["kind"] in ("cast", "location") for r in rows) else {}
+        data = self.load(name)[0].data if any(r["kind"] in guises.KINDS for r in rows) else {}
         for r in rows:
             del r["_sort"]
             if (now_ := fp.idents.key_now(data, r["key"])) != r["key"]:
@@ -6828,7 +6858,7 @@ class App:
 
         def link(key: str) -> str:
             kind, _, ident = key.partition(":")
-            if kind in ("cast", "location", "lock") and L.data.get("films"):  # marked on the first film's Assets page
+            if kind in (*guises.KINDS, "lock") and L.data.get("films"):  # marked on the first film's Assets page
                 mark = f"{'place' if kind == 'location' else kind}:{ident}"
                 return self.hash_link(name, "f", fp.films_in_order(L.data)[0]["id"], "assets", mark)
             return self.key_link(name, L, key)
@@ -6906,7 +6936,7 @@ def draft_filled(data: dict, routine: str, what: str, ident: str) -> str | None:
     if routine == "cast-designs":
         return "are designs" if any("design" in (x.get("tags") or []) and ident.partition(":")[2] in fp.links(x, "cast")
                                     for x in fp.library_of(data)) else None
-    if what in ("the cast member", "the place"):
+    if what in ("the cast member", "the place", "the prop"):
         return "is a set of pictures" if fp.pictures.has_set(fp, data, *ident.split(":", 1)) else None
     if what == "film":
         film = fp.find_film(data, ident)
@@ -6918,7 +6948,7 @@ def draft_filled(data: dict, routine: str, what: str, ident: str) -> str | None:
         if routine == "assets-from-script":
             bible = data["bible"]
             wanted = any(genesis.asked(x) for x in fp.library_of(data))
-            return "is a list of cast, places or pictures" if bible.get("cast") or bible.get("locations") or wanted else None
+            return "is a list of cast, places, props or pictures" if bible.get("cast") or bible.get("locations") or bible.get("props") or wanted else None
         return None
     sc = fp.find_scene(data, ident)
     if routine in ("beats-from-script", "plan-from-beats"):
@@ -6933,7 +6963,7 @@ def draft_filled(data: dict, routine: str, what: str, ident: str) -> str | None:
 THINKING = "Thinking"
 # by command: what one that only reads does, and one that writes (fp.is_read tells them apart); the rest is "Using the ledger"
 FP_THINGS = {"project": "the world's settings", "bible": "the world's notes", "cast": "the cast",
-             "location": "the places", "film": "the films", "lock": "the locks", "look": "the recipes", "style": "the styles", "scene": "the scenes",
+             "location": "the places", "prop": "the props", "film": "the films", "lock": "the locks", "look": "the recipes", "style": "the styles", "scene": "the scenes",
              "ref": "the reference library", "learn": "the learnings", "flag": "the flags", "report": "the reports",
              "art": "the versions", "plan": "the plan", "shots": "the shots", "shot": "the shots", "audio": "the sound",
              "session": "the session notes",

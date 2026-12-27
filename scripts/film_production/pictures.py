@@ -176,7 +176,7 @@ def told(fp, what: str) -> str:
     for start, said in ((fp.STYLE_ONLY, "an example of the art style only"), ("source picture", "how the real design looks")):
         if what.startswith(start):
             return said
-    return re.sub(r"'s (sheet|plate)$", lambda m: f", {'the whole figure' if m[1] == 'sheet' else 'the place'}", what)
+    return re.sub(r"'s (sheet|plate|picture)$", lambda m: f", {dict(sheet='the whole figure', plate='the place', picture='the object')[m[1]]}", what)
 
 
 def style_mark(fp, data, entry) -> dict:
@@ -284,7 +284,7 @@ def sending_blocked(fp, L, entry, x: dict) -> list[str]:
     if parent(entry) and [y["what"] for y in x["references"]][:1] != ["the picture to change"]:
         out.append(f"The picture it starts from, {parent(entry)['path']}, is not there any more, or is no picture.")
     if len(x["references"]) > m.most_pictures:
-        out.append(f"{len(x['references'])} reference pictures go along, and {m.name} takes at most {m.most_pictures}. Take a cast member or a place off it, or make it another way.")
+        out.append(f"{len(x['references'])} reference pictures go along, and {m.name} takes at most {m.most_pictures}. Take a cast member, a place or a prop off it, or make it another way.")
     out += [f"{m.name} does not take {y['path']}: it reads {', '.join(e[1:] for e in m.picture_exts)}." for y in x["references"]
             if not y["path"].lower().endswith(m.picture_exts)]
     return out
@@ -339,7 +339,7 @@ def entry_for(fp, data, kind: str, name: str, rid: str = "r000", route: str | No
         entry.update(about=shows, name=shows[:80])
         del entry["fills"]  # its prompt opens with what it shows, not as a sheet or plate does
         fields = words(fp, data, entry)
-        if kind == "cast":
+        if kind in ("cast", "prop"):
             fields = {**{k: v for k, v in fp.krea_prompt.OPENS[kind].items() if k != "camera"}, **fields}
         say(fp, entry, fields)
     else:
@@ -552,6 +552,7 @@ def new_look(fp, L, of: str, change: str, route: str, seen: str | None = None) -
              "about": f"{called}: {change}"[:fp.ABOUT_MAX], "cast": list(dict.fromkeys([*([whose] if whose else []), *fp.links(src, "cast")])),
              "locations": fp.links(src, "locations"), "scenes": [], "state": "draft", "date": fp.now(), "route": route,
              "prompt": prompt, "parent": {"of": f"library:{src['id']}", "path": path, "change": change, **({"sheet_of": whose} if whose else {})},
+             **({"props": fp.links(src, "props")} if src.get("props") else {}),
              **{k: src.get(k) or one.get(k) for k in fp.real_designs.FIELDS if src.get(k) or one.get(k)}}
     if src.get("guises"):
         entry["guises"] = copy.deepcopy(src["guises"])
@@ -635,11 +636,11 @@ def command(fp, a) -> int:
     if a.op in ("want", "add"):
         kind, name, gid = guises.split(a.target)
         if kind not in BOOKS or not name:
-            raise fp.refusal("Name the cast member or place whose picture is wanted.", "cast:NAME or location:NAME")
+            raise fp.refusal("Name the cast member, place or prop whose picture is wanted.", "cast:NAME, location:NAME or prop:NAME")
         book, key = BOOKS[kind]
         one = (L.data["bible"].get(book) or {}).get(name)
         if one is None:
-            raise fp.refusal(f"There is no {'cast member' if kind == 'cast' else 'place'} {name} in this world.")
+            raise fp.refusal(f"There is no {fp.WHO[kind]} {name} in this world.")
         if gid and guises.row(one, gid) is None:
             raise fp.refusal(f"{name} has no look {gid}.", f"fp guise {L.cli} list {kind}:{name}")
         gid = gid or guises.FIRST

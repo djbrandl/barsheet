@@ -30,7 +30,7 @@ def _hash(data: dict, x) -> str:
 
 
 def of_shot(data: dict, sc: dict, shot: dict) -> str:
-    return _hash(data, [(guises.place_of(sc, shot) if k == "location" else shot.get(k)) or None for k in SHOWN])
+    return _hash(data, [(guises.place_of(sc, shot) if k == "location" else shot.get(k)) or None for k in SHOWN] + ([its] if (its := guises.props_of(shot)) else []))  # one with no prop is marked as before there were any
 
 
 def of_words(data: dict, one: dict, look: dict | None = None) -> str:

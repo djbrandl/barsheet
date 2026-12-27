@@ -12,7 +12,7 @@ import { waitTitle, textRowHref } from "./views/film.js";
 import { pageOf } from "./views/waiting.js";
 
 const SHOWN = 50;
-const KINDS = { film: "Film", scene: "Scene", cast: "Character", place: "Place", shot: "Shot", job: "Run", take: "Take", version: "Version" };
+const KINDS = { film: "Film", scene: "Scene", cast: "Character", place: "Place", prop: "Prop", shot: "Shot", job: "Run", take: "Take", version: "Version" };
 const ORDER = Object.keys(KINDS);
 const arr = (x) => (Array.isArray(x) ? x : []);
 const enc = encodeURIComponent;
@@ -31,6 +31,7 @@ function hrefOf(world, x, film) {
       return at("shoot", x.id);
     case "cast":
     case "place":
+    case "prop":
       return stepHref(world.name, film, "assets", `${x.kind}:${x.name}`);
     case "take":
       return pageOf(world, x);
@@ -59,7 +60,7 @@ export function entriesOf(worlds, here = {}) {
     const scenes = new Map(arr(world.items).filter((x) => x.kind === "scene").map((x) => [x.id, titleOf(`scene:${x.id}`)]));
     for (const x of arr(world.items)) {
       const ruled = x.kind === "take" || x.kind === "version";
-      const key = x.kind === "take" ? `take:${x.take.job}/${x.take.n}` : x.kind === "cast" ? `cast:${x.name}` : x.kind === "place" ? `location:${x.name}` : `${x.kind}:${x.id}`;
+      const key = x.kind === "take" ? `take:${x.take.job}/${x.take.n}` : x.kind === "cast" ? `cast:${x.name}` : x.kind === "place" ? `location:${x.name}` : x.kind === "prop" ? `prop:${x.name}` : `${x.kind}:${x.id}`;
       const name = String(["scene", "shot", "job", "take"].includes(x.kind) && known(key) ? titleOf(key) : x.kind === "take" ? `Take ${x.take.n}` : ruled ? waitTitle(x) : x.name || x.id);
       const sub = [
         x.kind !== "scene" && x.scene ? scenes.get(x.scene) : "",

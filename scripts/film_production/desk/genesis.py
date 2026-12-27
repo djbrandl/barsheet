@@ -42,7 +42,7 @@ def steps(all_: standing.Things, film: dict) -> list[dict]:
                 add(routine, fid, what, rung, NO_IDEA if rung == "story" and not told else None)
     scenes = [n for n in asks if n.scene]
     if (any(n.rung == "prompt" for n in scenes) or not fp.film_scenes(data, film)) and not (
-            data["bible"].get("cast") or data["bible"].get("locations") or any(asked(x) for x in fp.library_of(data))):
+            data["bible"].get("cast") or data["bible"].get("locations") or data["bible"].get("props") or any(asked(x) for x in fp.library_of(data))):
         add("assets-from-script", fid, "the cast, places and pictures it needs", "refs")
     for rung in ("beats", "plan", "prompt"):
         for n in scenes:

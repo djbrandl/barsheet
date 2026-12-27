@@ -14,11 +14,11 @@ from film_production.core import guises
 NAME_MAX = 120
 REFS_MAX = 40
 FIELDS = ("real", "real_refs")
-BOOKS = (("cast", "cast"), ("location", "locations"))  # kind of entry, its book in the bible
+BOOKS = (("cast", "cast"), ("location", "locations"), ("prop", "props"))  # kind of entry, its book in the bible
 # what a design looks like, by kind: a conversation turn replaces none of it once the design is marked real
-LOOKS = {"cast": ("about", "height", "sheet", "lora"), "location": ("about", "plate"), "library": ("about", "prompt")}
+LOOKS = {"cast": ("about", "height", "sheet", "lora"), "location": ("about", "plate"), "prop": ("about", "picture"), "library": ("about", "prompt")}
 PICTURED = {word for _, word, _ in guises.KINDS.values()}
-WORDS = {"about": "description", "height": "height", "sheet": "sheet", "plate": "plate", "lora": "LoRA",
+WORDS = {"about": "description", "height": "height", "sheet": "sheet", "plate": "plate", "picture": "picture", "lora": "LoRA",
          "prompt": "prompt"}
 
 
@@ -65,9 +65,9 @@ def pictured(data, entry) -> bool:
     return any(x.get("id") in ids and x.get("path") for x in data.get("library") or [])
 
 
-def missing(data, cast=(), places=(), library=()) -> list[str]:
+def missing(data, cast=(), places=(), library=(), props=()) -> list[str]:
     """A notice for each design of these names and library ids that is from a real source and has no picture of any kind."""
-    named, own = {"cast": cast, "location": places, "library": library}, {"cast": "sheet", "location": "plate", "library": "path"}
+    named, own = {"cast": cast, "location": places, "prop": props, "library": library}, {"cast": "sheet", "location": "plate", "prop": "picture", "library": "path"}
     return [f"{called(kind, name)} is from {source(e)} and has no picture yet: its words alone say what it looks like."
             for kind, name, e in entries(data) if name in named[kind] and source(e) and not has(e, own[kind]) and not pictured(data, e)]
 

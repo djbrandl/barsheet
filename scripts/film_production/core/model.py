@@ -50,7 +50,7 @@ def _row(data: dict, path: list) -> tuple[type | None, dict | None, list]:
     """(the object's class, its entry, the rest of the path) that a change's path names; (None, None, []) for another."""
     def of(rows, ident):
         return next((x for x in rows or [] if x.get("id") == ident), None)
-    kinds = {"cast": Character, "locations": Place}
+    kinds = {"cast": Character, "locations": Place, "props": Prop}
     if path[:1] == ["bible"] and len(path) > 2 and path[1] in kinds:
         return kinds[path[1]], (data["bible"].get(path[1]) or {}).get(path[2]), path[3:]
     if path[:1] != ["scenes"] or len(path) < 2:
@@ -246,7 +246,7 @@ class World:
             return self.scene(ident) if any(x["id"] == ident for x in self.data["scenes"]) else None
         if kind in ("shot", "job"):
             return getattr(self, kind)(ident)
-        return self.named({"cast": Character, "location": Place}[kind], ident) if kind in ("cast", "location") else None
+        return self.named({"cast": Character, "location": Place, "prop": Prop}[kind], ident) if kind in ("cast", "location", "prop") else None
 
 
 def every(fp, L):
@@ -257,7 +257,7 @@ def every(fp, L):
         yield one
         yield from one.shots
         yield from (Job(w, jb, ("scenes", sc["id"], "jobs", jb["id"]), one) for jb in sc["jobs"])
-    for kind in (Character, Place):
+    for kind in (Character, Place, Prop):
         yield from (kind(w, x, ("bible", kind.BOOK, n)) for n, x in (L.data["bible"].get(kind.BOOK) or {}).items() if isinstance(x, dict))
 
 
@@ -350,6 +350,12 @@ class Place(Character):
     PROPS = kinds.props("location", ("about", True))
 
 
+class Prop(Character):
+    """A thing, a vehicle too: named by the shots that show it."""
+    BOOK, WHAT = "props", "prop"
+    PROPS = kinds.props("prop", ("about", True))
+
+
 ACTING = ("want", "turn", "reaction", "pause")  # how a shot is played, beside its action
 
 
@@ -358,7 +364,7 @@ class Shot(Thing):
     # in the order the briefs' marks were made with: another order would leave every prompt behind
     PROPS = kinds.props("shot", ("name", True), ("size", True), ("lens", False), ("height", False), ("angle", False), ("move", True), ("staging", False),
                         ("location", True), ("cast", True), ("action", True), ("intent", False), ("why", False), ("cut_out", False), ("range_s", False),
-                        ("beats", False), *((k, False) for k in ACTING))
+                        ("beats", False), *((k, False) for k in ACTING), ("props", False))
 
     def __init__(self, world: World, row: dict, path: tuple, scene: "Scene"):
         super().__init__(world, row, path)
@@ -503,6 +509,10 @@ class Scene(Thing):
             one = self.world.named(Place, n)
             out.append(one.part(f"location:{n}", self.look("location", n)) if one else
                        Part(f"location:{n}", n, (), ("what it is",), f'fp location {self.L.cli} add "{n}" --about "..."'))
+        for n in names("props"):
+            one = self.world.named(Prop, n)
+            out.append(one.part(f"prop:{n}", self.look("prop", n)) if one else
+                       Part(f"prop:{n}", n, (), ("what it is",), f'fp prop {self.L.cli} add "{n}" --about "..."'))
         style = self.style
         if style:
             out.append(Part("style", f"the style {style.get('title') or style['id']}",
@@ -562,7 +572,7 @@ class Job(Thing):
                 heard += 1
                 out.append(Fact(str(r.get("ref")), self.fp.casting.HEARS[self.row["target"]].file_name("audio", heard), self.sound_words(r, e)))
                 continue
-            of = ", ".join([*self.fp.links(e, "cast"), *self.fp.links(e, "locations")])
+            of = ", ".join([*self.fp.links(e, "cast"), *self.fp.links(e, "locations"), *self.fp.links(e, "props")])
             if r.get("role") in self.fp.casting.PICTURES:
                 n += 1
             name = self.picture(n) if r.get("role") in self.fp.casting.PICTURES else str(r.get("role"))

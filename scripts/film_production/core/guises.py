@@ -1,4 +1,4 @@
-"""The looks of a character or a place, and where a scene is. A look is stored as `guise`; `look` is the stored word of a recipe (looks.py).
+"""The looks of a character, a place or a prop, and where a scene is. A look is stored as `guise`; `look` is the stored word of a recipe (looks.py).
 
   bible.cast.Vera.guises  [{id: g01, name?, about?, picture: r005, drawn_from?}], and `guises_seq`
   scenes[].guises         {cast: {Vera: g02}, locations: {...}}: the look each one in the scene has, where it is not the first
@@ -16,7 +16,8 @@ import re
 
 FIRST = "g01"
 # a kind of thing that has looks -> its book in the bible, the word for its picture in the commands, what that picture is for a run
-KINDS = {"cast": ("cast", "sheet", "character"), "location": ("locations", "plate", "location")}
+KINDS = {"cast": ("cast", "sheet", "character"), "location": ("locations", "plate", "location"),
+         "prop": ("props", "picture", "prop")}
 FILES = {"video": (".mp4", ".mov", ".webm", ".mkv"), "audio": (".wav", ".mp3", ".flac", ".ogg", ".m4a"), "text": (".md", ".txt", ".json")}  # else a picture
 
 
@@ -103,6 +104,12 @@ def words(one: dict | None, gid: str | None = None) -> str:
     own = str((one or {}).get("about") or "").strip()
     more = str((row(one, gid) or {}).get("about") or "").strip() if gid not in (None, FIRST) else ""
     return f"{own}{'' if not own or own[-1] in '.!?' else '.'} {more}".strip() if more else own
+
+
+def props_of(sh: dict) -> list[str]:
+    """The props a shot shows."""
+    x = sh.get("props")
+    return [n for n in x if isinstance(n, str) and n] if isinstance(x, list) else []
 
 
 def place_of(sc: dict, sh: dict) -> str | None:

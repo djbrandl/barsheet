@@ -96,7 +96,7 @@ SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}")
 ANIMATIC = re.compile(r"animatic_v\d+\.mp4", re.I)
 RUNG_KINDS = {"blockout": "guide", "previs": "animatic", "stills": "stills", "refs": "refs"}
 KEY_USAGE = ("take:<jid>/<n>, rung:<sid>/blockout|previs|stills|refs, shot:<id>, library:<rNNN>, cast:<name>, "
-             "location:<name> or film:<fid>")
+             "location:<name>, prop:<name> or film:<fid>")
 READERS = ("view_file", "read_file")  # the tool's own names for opening one file
 PATH_KEY = re.compile(r"(?:absolute|file)?_?path|(?:file|target)_?(?:uri|file)?", re.I)  # and for which one
 # a run's folder with the way to it: from a drive's letter (its names may hold spaces), else one word
@@ -501,7 +501,7 @@ def resolve(L, key: str) -> Item:
         f = need_media(fp.abs_path(L, entry.get("path") or ""), f"library {ident}")
         files = [f] if f.is_file() else folder_media(f)
         return Item(key, "library", f"library entry {ident}", f, files, entry=entry)
-    if kind in ("cast", "location"):
+    if kind in guises.KINDS:
         book, field, _ = guises.KINDS[kind]
         entry = (L.data["bible"].get(book) or {}).get(ident)
         if entry is None:
@@ -609,8 +609,8 @@ def part_name(x: dict) -> str:
 
 
 def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]]:
-    """What a take is compared with: each picture with what it shows, [("cast" or "locations", name, words)], and one
-    sentence for each cast member or place that has none. The sheet or plate of everyone and every place in the take's
+    """What a take is compared with: each picture with what it shows, [("cast", "locations" or "props", name, words)], and one
+    sentence for each cast member or place that has none. The picture of everyone, every place and every prop in the take's
     shots, else what the job sends of them."""
     if item.kind != "take":
         return [], []
@@ -642,12 +642,12 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
     places = list(dict.fromkeys(x for sh in mine if (x := guises.place_of(item.ctx["sc"], sh))))
     sent_by = lambda e: arrivals.vouched(L.data, film, L.dir, ["library", e["id"]], {k: e.get(k) for k in ("path", "sha1")}) \
         and arrivals.job_ref_vouched(L.data, film, L.dir, job["id"], e["id"])  # noqa: E731
-    for kind, who in (("cast", names), ("location", places)):
+    for kind, who in (("cast", names), ("location", places), ("prop", list(dict.fromkeys(n for sh in mine for n in guises.props_of(sh))))):
         book, field, _ = guises.KINDS[kind]
         for n in who:
             if item.ctx.get("arrival") and not (film and any(
                     arrivals.shown_vouched(L.data, film, L.dir, item.ctx["sc"], sh, kind, n) for sh in mine
-                    if n in (sh.get("cast") or []) or n == guises.place_of(item.ctx["sc"], sh))):
+                    if n in (sh.get("cast") or []) or n == guises.place_of(item.ctx["sc"], sh) or n in guises.props_of(sh))):
                 none.append(f"the {field} of {n}: {NOT_YOURS}")
                 continue
             gid = guises.worn(L.data, item.ctx["sc"], kind, n)
@@ -761,6 +761,8 @@ def shot_line(sh: dict, here: tuple[float, float] | None = None) -> str:
             parts.append(f"{label} {sh[k]}")
     if sh.get("cast"):
         parts.append("cast " + ", ".join(sh["cast"]))
+    if its := guises.props_of(sh):
+        parts.append("props " + ", ".join(its))
     for k in ("action", *fp.model.ACTING, "intent"):
         if sh.get(k):
             parts.append(f"{fp.kinds.label('shot', k).lower() if k in fp.model.ACTING else k} {q(sh[k])}")
@@ -817,7 +819,7 @@ def prompt_text(L, job: dict, take: dict | None, as_kept: bool = False) -> tuple
 
 
 KINDS = {"scenes": "scene", "shots": "shot", "jobs": "job", "takes": "take", "library": "library entry", "films": "film",
-         "cast": "cast member", "locations": "place", "lines": "line", "audio": "sound", "locks": "lock"}
+         "cast": "cast member", "locations": "place", "props": "prop", "lines": "line", "audio": "sound", "locks": "lock"}
 
 
 def keys_in(L, request: str) -> list[str]:
@@ -837,7 +839,7 @@ def keys_in(L, request: str) -> list[str]:
                 look(v, field, f" of {KINDS[field]} {ident}" if ident and field in KINDS and not goes(ident) else of)
         elif isinstance(x, dict):
             for k, v in x.items():
-                named = field in ("cast", "locations") and isinstance(v, dict)
+                named = field in ("cast", "locations", "props") and isinstance(v, dict)
                 if goes(str(k)):
                     found[f"the name of a {KINDS[field]}" if named else f"a name{of}"] = None
                     look(v, str(k) if not named else field, f" of a {KINDS[field]}" if named else of)
@@ -899,6 +901,8 @@ def brief_take(L, item: Item, sends) -> list[str]:
         lines += ["Cast descriptions:", *described(L, names, "cast")]
     if places:
         lines += ["Place descriptions:", *described(L, places, "locations")]
+    if things := sorted({n for sh in mine for n in guises.props_of(sh)}):
+        lines += ["Prop descriptions:", *described(L, things, "props")]
     lines += ["", "Write a timed report of facts in these sections:",
               "1. On screen, shot by shot: for each shot's range above, what is on screen (people, framing, camera "
               "movement, setting, light), with timestamps.",
@@ -995,6 +999,8 @@ def brief_library(L, item: Item, sends) -> list[str]:
         lines += ["It is used for these cast members:", *described(L, e["cast"], "cast")]
     if e.get("locations"):
         lines += ["It is used for these places:", *described(L, e["locations"], "locations")]
+    if e.get("props"):
+        lines += ["It is used for these props:", *described(L, e["props"], "props")]
     lines += ["", "Write a report of facts in these sections" + (", with timestamps:" if timed else ":"),
               "1. What the file shows" + (" and sounds like" if timed else "") + ": people, objects, setting, light"
               + (", speech and sound" if timed else "") + ".",
@@ -1017,6 +1023,13 @@ def brief_bible(L, item: Item, sends) -> list[str]:
                 "3. Across the views: where face, hair, costume, proportions or colours differ from one view to "
                 "another.",
                 "4. Visible defects: hands, faces, anatomy, garbled text, objects that merge or break off."]
+    elif item.kind == "prop":
+        lines = [f"Item: the picture of the prop {name}.", files_line(sends),
+                 "The ledger's description:", *described(L, [name], "props")]
+        users = [sh["id"] for sc in L.data["scenes"] for sh in sc["shots"] if name in guises.props_of(sh)]
+        tail = ["1. What the picture shows: the object, its shape, parts, materials, colours and marks.",
+                "2. Against the description: what matches the description above and what differs.",
+                "3. Visible defects: warped lines, parts that merge or break off, garbled text."]
     else:
         lines = [f"Item: the plate of the location {name}.", files_line(sends),
                  "The ledger's description:", *described(L, [name], "locations")]
@@ -1046,7 +1059,7 @@ def brief_arc(L, item: Item, sends) -> list[str]:
 
 
 def describable(item: Item) -> bool:
-    return item.kind in ("cast", "location", "library") and len(item.files) == 1 and media_kind(item.files[0]) == "image"
+    return item.kind in (*guises.KINDS, "library") and len(item.files) == 1 and media_kind(item.files[0]) == "image"
 
 
 def brief_describe(L, item: Item, sends) -> list[str]:
@@ -1058,6 +1071,8 @@ def brief_describe(L, item: Item, sends) -> list[str]:
                  "expression, the background and the layout of the sheet."),
         "location": ("a picture of a place", "Describe the place: its layout, what stands where, materials and colours, the light, "
                      "where it comes from, and the time of day it shows. Leave out any people."),
+        "prop": ("a picture of an object", "Describe the one object: what it is, its shape, size, parts, materials, colours and marks. Leave out "
+                 "the background and any people."),
         "library": ("a reference picture", "Describe what it shows: people, objects, setting, materials and colours, light, and "
                     "how it is framed."),
     }[item.kind]
@@ -1130,7 +1145,7 @@ def compile_brief(L, item: Item, sends: list[dict], brief: str = "review") -> st
     build = {"arc": brief_arc, "describe": brief_describe, "style": brief_style}.get(brief) or {
         "take": brief_take, "guide": brief_guide, "animatic": brief_guide, "stills": brief_pictures,
         "refs": brief_pictures, "board": brief_pictures, "library": brief_library, "cast": brief_bible,
-        "location": brief_bible, "cut": brief_cut}[item.kind]
+        "location": brief_bible, "prop": brief_bible, "cut": brief_cut}[item.kind]
     head = ["This is a review request from a film production ledger. Report facts only, in the sections asked for.", ""]
     fields = fields_of(L, item, brief)
     body = [*head, *build(L, item, sends), "", RULES, "", check_request(sends),

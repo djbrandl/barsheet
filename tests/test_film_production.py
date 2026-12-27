@@ -2889,7 +2889,7 @@ def test_locks_are_text_assets_with_history(capsys, proj, monkeypatch):
     for args, said in ((["--kind", "light", "--text", "x"], "belongs to a place"),
                        (["--kind", "voice", "--owner", "Tavern", "--text", "x"], "belongs to a cast member"),
                        (["--kind", "lens", "--owner", "Fury", "--text", "x"], "it has no owner"),
-                       (["--kind", "other", "--owner", "Nobody", "--text", "x"], "neither a cast member nor a place"),
+                       (["--kind", "other", "--owner", "Nobody", "--text", "x"], "no cast member, place or prop"),
                        (["--kind", "behaviour", "--owner", "Fury"], "exact words")):
         code, _, err = run(capsys, "lock", proj, "add", *args)
         assert code == 1 and said in err, (args, err)

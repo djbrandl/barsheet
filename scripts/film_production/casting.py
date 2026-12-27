@@ -134,18 +134,20 @@ def in_scene(sc: dict) -> None:
 
 # ----------------------------------------------------------------------------- the pictures of a job
 def subjects(fp, L, sc: dict, shots: list[str], job: dict | None = None) -> list[tuple[str, str]]:
-    """What the shots show that has a picture: ("cast" | "location", name), the cast first, then ("style", rNNN) for the
-    example pictures of the style in use. With nobody and no place in any of them, those the job's prompt names."""
+    """What the shots show that has a picture: ("cast" | "location" | "prop", name), in that order, then ("style", rNNN) for the
+    example pictures of the style in use. With nobody, no place and no prop in any of them, those the job's prompt names."""
     who = who_in(fp, L, sc)
     mine = [who[s] for s in shots if s in who]
     cast, places = [n for c, _ in mine for n in c], [p for _, p in mine if p]
+    things = [n for sh in sc["shots"] if sh["id"] in shots for n in guises.props_of(sh)]
     book = L.data["bible"]
-    if not cast and not places and job is not None:
+    if not cast and not places and not things and job is not None:
         text = fp.prompt_text(L, job)[0] or ""
-        known = [*(book.get("cast") or {}), *(book.get("locations") or {})]
+        known = [*(book.get("cast") or {}), *(book.get("locations") or {}), *(book.get("props") or {})]
         said = finder(known, text)(text)
         cast, places = [x for x in said if x in (book.get("cast") or {})], [x for x in said if x in (book.get("locations") or {})]
-    there = [(what, x) for what, x in dict.fromkeys([("cast", x) for x in cast] + [("location", x) for x in places])
+        things = [x for x in said if x in (book.get("props") or {})]
+    there = [(what, x) for what, x in dict.fromkeys([("cast", x) for x in cast] + [("location", x) for x in places] + [("prop", x) for x in things])
              if fp.picture_there(L, guises.file(L.data, guises.member(L.data, what, x), guises.worn(L.data, sc, what, x)))]
     film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
     style = fp.styles.chosen(L.data, film)[0]
@@ -288,7 +290,7 @@ def shows(fp, data, rid: str) -> set[str]:
         return {key("line", f"{sc['id']}/{ln['id']}") for sc in data["scenes"] for ln in sc.get("lines") or [] if ln.get("clip") == rid}
     if e.get("kind") != "image":
         return set()
-    return {key("style", rid), *(key("cast", n) for n in fp.links(e, "cast")), *(key("location", n) for n in fp.links(e, "locations"))}
+    return {key("style", rid), *(key("cast", n) for n in fp.links(e, "cast")), *(key("location", n) for n in fp.links(e, "locations")), *(key("prop", n) for n in fp.links(e, "props"))}
 
 
 def takes_pictures(sc: dict, job: dict) -> bool:
@@ -313,7 +315,7 @@ def words(fp, L, what: str, name: str) -> str:
     if what == "line":
         sid, _, lid = name.partition("/")
         return f"the recording of \"{names.short(fp.find_line(fp.find_scene(L.data, sid), lid)['text'])}\""
-    return f"the style's example {name}" if what == "style" else f"{name}'s {'sheet' if what == 'cast' else 'plate'}"
+    return f"the style's example {name}" if what == "style" else f"{name}'s {guises.KINDS[what][1]}"
 
 
 def unnamed(fp, L, sc: dict, job: dict) -> list[str]:
@@ -328,7 +330,7 @@ def unnamed(fp, L, sc: dict, job: dict) -> list[str]:
         for i, r in enumerate([r for r in job.get("refs") or [] if r.get("role") in roles and r.get("ref") not in held], 1):
             if not re.search(rf"\b{word}\s*{i}\b", text, re.I):
                 e = lib.get(r.get("ref")) or {}
-                of = ", ".join([*fp.links(e, "cast"), *fp.links(e, "locations")]) or r.get("ref")
+                of = ", ".join([*fp.links(e, "cast"), *fp.links(e, "locations"), *fp.links(e, "props")]) or r.get("ref")
                 out.append(f"<{word} {i}> ({of})")
     return out
 

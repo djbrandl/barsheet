@@ -166,6 +166,7 @@ function shotProps(L, sc, shot) {
   const first = [
     row("cast", "checks", { options: arr(L.model && L.model.cast).map((c) => c.name), empty: "No characters in this world yet: add one on Assets" }),
     row("location", "select", { options: places }),
+    row("props", "checks", { options: arr(L.model && L.model.props).map((p) => p.name), empty: "No props in this world yet: add one on Assets" }),
     row("size", "pick", { options: SIZES }),
     row("lens", "pick", { options: LENSES, show: (v) => `${v} mm`, parse: number("The lens") }),
     row("height", "pick", { options: HEIGHTS }),
@@ -201,14 +202,14 @@ function paintShot(L, sc, shot) {
   const i = row.indexOf(shot);
   const takes = arr(shot.job && shot.job.takes);
   L.ctx.setFocus({ view: "story", label: `shot ${shot.short} of ${sc.id}`, thread: key });
-  redraw(L.box, [shot, sc.location, sc.beats, sc.name, arr(L.model && L.model.cast).map((c) => c.name), arr(L.model && L.model.locations).map((c) => c.name), known(key), arr(shot.beats).map((n) => known(`beat:${sc.id}/${n}`)), shot.job && known(`job:${shot.job.id}`), takes.map((t) => known(`take:${shot.job.id}/${t.n}`)), !!filmed(L, sc, shot)], () => {
+  redraw(L.box, [shot, sc.location, sc.beats, sc.name, arr(L.model && L.model.cast).map((c) => c.name), arr(L.model && L.model.locations).map((c) => c.name), arr(L.model && L.model.props).map((c) => c.name), known(key), arr(shot.beats).map((n) => known(`beat:${sc.id}/${n}`)), shot.job && known(`job:${shot.job.id}`), takes.map((t) => known(`take:${shot.job.id}/${t.n}`)), !!filmed(L, sc, shot)], () => {
     L.reports = reportsBlock(L.ctx, key);
     const left = h("div", {}, pictureOf(L, sc, shot), L.reports.el, notesOf(L, shot));
     dropsPicture(L, left, shot);
     return columns(left, h("div", {},
       nameHead(L.ctx, key, (name) => ({ op: "shot.set", scene: sc.id, id: shot.id, name })),
       links([LINKS.shot.beat, [arr(shot.beats).map((n) => ref(`beat:${sc.id}/${n}`, at(L, sc.id))),
-        arr(shot.cast).map((n) => ref(`cast:${n}`, go(L, "assets", `cast:${n}`))), shot.place ? ref(`location:${shot.place}`, go(L, "assets", `place:${shot.place}`)) : null], "nobody and no beat yet"],
+        arr(shot.cast).map((n) => ref(`cast:${n}`, go(L, "assets", `cast:${n}`))), shot.place ? ref(`location:${shot.place}`, go(L, "assets", `place:${shot.place}`)) : null, arr(shot.props).map((n) => ref(`prop:${n}`, go(L, "assets", `prop:${n}`)))], "nobody and no beat yet"],
       old ? null : [LINKS.shot.job, shot.job ? [ref(`job:${shot.job.id}`, go(L, "shoot", shot.job.id))] : [], "no run yet"],
       [LINKS.shot.take, refList(takes.map((t) => `take:${shot.job.id}/${t.n}`), (k) => `${go(L, "shoot", shot.job.id)}/${k.split("/").pop()}`)]),
       old ? h("p", { class: "muted" }, "An earlier shot: the plan in use does not have it any more.") : shotProps(L, sc, shot)));

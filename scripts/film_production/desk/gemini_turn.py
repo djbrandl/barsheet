@@ -340,6 +340,8 @@ def world_text(app, p: Packet, name: str, item, focus: dict) -> None:
             fact("item_job", x["id"])
     for who in data["bible"].get("cast") or {}:
         fact("item_cast", who)
+    for prop in data["bible"].get("props") or {}:
+        fact("item_prop", prop)
     for place in data["bible"].get("locations") or {}:
         fact("item_location", place)
     facts += [f"Lock {k.get('id')} ({k.get('kind')}, {k.get('state') or 'draft'}) of {k.get('owner') or 'the world'}: {k.get('text')}"

@@ -422,7 +422,7 @@ def test_same_look_asks_for_the_subject_first_and_goes_to_the_new_picture(pdesk,
     """, answers(d))
     assert got["label"] == "What the new picture shows" and got["rows"][0]["words"].startswith("What the new picture shows")
     assert [x["folded"] for x in got["rows"]][:2] == [False, False] and all(x["folded"] for x in got["rows"][2:])
-    assert got["fold"].startswith("More: name, tags, characters, places, scenes")
+    assert got["fold"].startswith("More: name, tags, characters, places, props, scenes")
     assert got["sent"] == [{"op": "ref.samelook", "id": "r001", "about": "the cellar"}]
     assert got["went"] == ["library:r002"] and got["left"] == 0
 

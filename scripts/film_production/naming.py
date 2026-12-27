@@ -1,4 +1,4 @@
-"""Another name for a character or a place, and what goes with it (fp cast|location rename, mentions, settle; fp names).
+"""Another name for a character, a place or a prop, and what goes with it (fp cast|location|prop rename, mentions, settle; fp names).
 
 A world holds a name once and says an id everywhere else (core/idents.py), so a new name is one change of the ledger. What is left
 is where the word of the earlier name stands as a plain word ("a tailor"): only the director can say whether it is this one
@@ -14,7 +14,7 @@ from pathlib import Path
 from film_production import changes as fp_changes
 from film_production.core import cut, files as files_, guises, idents, model, names as names_, sources
 
-LETTER = {"cast": "c", "location": "p"}
+LETTER = {kind: idents.BOOKS[book] for kind, book in idents.KINDS.items()}
 KEPT = "before_names"  # in the world's backups: the ledger and the texts as they were before the conversion; never emptied
 OPEN = "being_written.json"  # in it, while the files are written
 NOT_ASKED = {"log", "names", "notes", "note", "state_note", "learnings", "lessons", "flags", "reports", "candidates", "versions", "sessions",

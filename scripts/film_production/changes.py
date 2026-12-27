@@ -11,10 +11,13 @@ from __future__ import annotations
 
 import copy
 
+from film_production.core import idents
+
+BOOK_KIND = {book: kind for kind, book in idents.KINDS.items()}
 MISSING = object()  # no value at all, which is not the value None
 ORDER = "(order)"
 NOT_RECORDED = ("updated", "log", "bar_s", "removed_max", "bin_since", "campaign_open")  # follow from the rest, or only ever go up (as *_seq does)
-NAMED = (("bible", "cast"), ("bible", "locations"), ("gates",))  # held by name: their keys are names, never fields
+NAMED = (("bible", "cast"), ("bible", "locations"), ("bible", "props"), ("gates",))  # held by name: their keys are names, never fields
 # what later work stands on: put back only while it is still as the change left it
 STANDING = ("current", "verdict", "state", "grade")
 
@@ -106,7 +109,7 @@ def _plain(x) -> bool:
     return not isinstance(x, dict) and not (isinstance(x, list) and any(isinstance(e, dict) for e in x))
 
 
-LINKS = ("cast", "scenes", "locations")  # what a library entry is of: lists of names
+LINKS = ("cast", "scenes", "locations", "props")  # what a library entry is of: lists of names
 
 
 def put_back(data, changes: list[dict]) -> None:
@@ -220,10 +223,10 @@ def items_of(path, film=None, names=None) -> list[tuple[str, int]]:
             out.append((f"film:{p[1]}/{p[3]}", 4))
     elif p[0] == "artifacts" and len(p) > 1:
         out.append((p[1], 2))
-    elif p[0] == "bible" and len(p) > 2 and p[1] in ("cast", "locations"):
-        out.append((f"{'cast' if p[1] == 'cast' else 'location'}:{p[2]}", 3))
+    elif p[0] == "bible" and len(p) > 2 and p[1] in BOOK_KIND:
+        out.append((f"{BOOK_KIND[p[1]]}:{p[2]}", 3))
     elif p[0] == "names" and len(p) > 1 and p[1] in (names or {}):
-        out.append((f"{'cast' if p[1][0] == 'c' else 'location'}:{names[p[1]]['name']}", 2))
+        out.append((f"{next(BOOK_KIND[b] for b, c in idents.BOOKS.items() if c == p[1][0])}:{names[p[1]]['name']}", 2))
     elif p[0] in ("library", "locks", "looks", "styles", "sessions") and len(p) > 1 and p[1] != ORDER:
         out.append((f"{p[0] if p[0] == 'library' else p[0][:-1]}:{p[1]}", 2))
     return out

@@ -99,6 +99,7 @@ export function itemHref(project, key, model, film = null) {
       return to(filmOf(sceneById(sid)), "cut", sid);
     }
     case "cast":
+    case "prop":
     case "library":
     case "lock":
     case "look":

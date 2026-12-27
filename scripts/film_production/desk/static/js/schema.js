@@ -66,6 +66,12 @@ export const KINDS = {
   "icon": "place",
   "of": "world"
  },
+ "prop": {
+  "word": "Prop",
+  "plural": "Props",
+  "icon": "prop",
+  "of": "world"
+ },
  "guise": {
   "word": "Look",
   "plural": "Looks",
@@ -384,6 +390,16 @@ export const STATES = {
    "mark": "none"
   }
  },
+ "prop": {
+  "has_picture": {
+   "words": "has a picture",
+   "mark": "done"
+  },
+  "no_picture": {
+   "words": "no picture yet",
+   "mark": "none"
+  }
+ },
  "library": {
   "to_choose": {
    "words": "waits for your choice",
@@ -550,6 +566,7 @@ export const KIND_STEP = {
  "shot": "storyboard",
  "cast": "assets",
  "location": "assets",
+ "prop": "assets",
  "guise": "assets",
  "voice": "assets",
  "recording": "assets",
@@ -1050,6 +1067,9 @@ export const FIELDS = {
   "cast": {
    "label": "Characters"
   },
+  "props": {
+   "label": "Props"
+  },
   "action": {
    "label": "Action",
    "help": "What happens, and how it is played"
@@ -1357,6 +1377,29 @@ export const FIELDS = {
    "label": "Source pictures"
   }
  },
+ "prop": {
+  "name": {
+   "label": "Name"
+  },
+  "about": {
+   "label": "About",
+   "help": "Shape, size, material, colour: what an eye sees"
+  },
+  "picture": {
+   "label": "Picture"
+  },
+  "locks": {
+   "label": "Fixed words",
+   "help": "Go into every prompt exactly as written"
+  },
+  "real": {
+   "label": "Real source",
+   "help": "The real game or world it belongs to"
+  },
+  "real_refs": {
+   "label": "Source pictures"
+  }
+ },
  "voice": {
   "voice_name": {
    "label": "ElevenLabs voice"
@@ -1392,6 +1435,9 @@ export const FIELDS = {
   },
   "locations": {
    "label": "Places"
+  },
+  "props": {
+   "label": "Props"
   },
   "scenes": {
    "label": "Scenes"

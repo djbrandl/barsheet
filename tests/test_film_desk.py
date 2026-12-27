@@ -968,12 +968,12 @@ def test_a_ledger_command_is_said_to_read_only_when_it_writes_nothing(tmp_path, 
     for rid, route in ((krea, "krea2"), (sent, "nano-banana-3")):  # one to check, one to lay out
         assert fp.main(["ref", str(p), "want", "--kind", "image", "--about", rid, "--route", route, "--prompt", "a hall"]) == 0
     capsys.readouterr()
-    lists = [[c, "list"] for c in ("cast", "location", "film", "lock", "look", "style", "scene", "ref", "learn", "flag", "report", "session", "continuity", "guise")]
+    lists = [[c, "list"] for c in ("cast", "location", "film", "lock", "look", "style", "scene", "ref", "learn", "flag", "report", "session", "continuity", "guise", "prop")]
     lists += [["audio", "s01", "list"], ["line", "s01", "list"]]
     reads = [["status"], ["next"], ["ready"], ["affected"], ["background"], ["history"], ["symptoms"], ["sends", "j_a"],
              ["verify"], ["brief", "s01"], ["made", "scene:s01"], ["package", "j_a"], ["ref", "check", krea], *lists]
     writes = [["project", "set", "--title", "New"], ["bible", "set", "style", "dry"], ["cast", "add", "list", "--colour", "red"],
-              ["location", "add", "Yard", "--plate", "refs/hall.png"], ["guise", "add", "cast:Zed", "--name", "Wet"], ["film", "add", "--title", "Two"],
+              ["location", "add", "Yard", "--plate", "refs/hall.png"], ["prop", "add", "Lantern", "--about", "brass"], ["guise", "add", "cast:Zed", "--name", "Wet"], ["film", "add", "--title", "Two"],
               ["lock", "add", "--kind", "lens", "--title", "lens", "--text", "35mm"], ["look", "add", "--title", "dusk"], ["style", "add", "--title", "ink"],
               ["scene", "add", "s02", "--name", "Two", "--film", "f02"], ["made", "scene:s01", "purpose", "ai"],
               ["ref", "want", "--kind", "image", "--about", "a hall", "--route", "nano-banana-3", "--prompt", "a hall"],

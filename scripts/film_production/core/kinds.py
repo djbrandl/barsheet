@@ -19,6 +19,7 @@ KINDS = {  # key: (word, plural, icon, the kind it belongs to)
     "audio": ("Sound", "Sounds", "speaker", "scene"),
     "cast": ("Character", "Characters", "cast", "world"),
     "location": ("Place", "Places", "place", "world"),
+    "prop": ("Prop", "Props", "prop", "world"),
     "guise": ("Look", "Looks", "look", "cast"),
     "library": ("Picture", "Pictures", "picture", "world"),
     "style": ("Style", "Styles", "style", "world"),
@@ -53,6 +54,7 @@ STATES = {  # {kind: {state: (words, mark)}}
     "line": {"recorded": ("recorded", "done"), "changed": ("changed since it was recorded", "ready"), "in_take": ("said in the take", "done"), "not_recorded": ("not recorded yet", "none")},
     "cast": {"has_picture": ("has a picture", "done"), "no_picture": ("no picture yet", "none")},
     "location": {"has_picture": ("has a picture", "done"), "no_picture": ("no picture yet", "none")},
+    "prop": {"has_picture": ("has a picture", "done"), "no_picture": ("no picture yet", "none")},
     "library": {"to_choose": ("waits for your choice", "you"), "not_made": ("not made yet", "none"), "missing": ("file missing", "failed"), "in_use": ("in use", "done"), "not_in_use": ("not in use", "off")},
     "style": {"in_use": ("in use", "done"), "not_in_use": ("not in use", "off")},
     "look": {"in_use": ("in use", "done"), "not_in_use": ("not in use", "off")},
@@ -158,7 +160,7 @@ RUNG_STEP = {  # what is made on the way (a rung, or a part of a film), and the 
     "previs": "assets", "blockout": "assets", "refs": "assets", "paint": "assets", "prompt": "shoot", "draft": "shoot", "final": "shoot", "take": "shoot", "finish": "cut"}
 KIND_STEP = {  # the step whose page shows a kind of thing
     "story": "idea", "song": "idea", "script": "script", "line": "script", "scene": "storyboard", "beat": "storyboard", "shot": "storyboard",
-    "cast": "assets", "location": "assets", "guise": "assets", "voice": "assets", "recording": "assets", "library": "assets", "ref": "assets", "look": "assets", "style": "assets", "lock": "assets",
+    "cast": "assets", "location": "assets", "prop": "assets", "guise": "assets", "voice": "assets", "recording": "assets", "library": "assets", "ref": "assets", "look": "assets", "style": "assets", "lock": "assets",
     "job": "shoot", "take": "shoot", "timeline": "cut", "audio": "cut"}
 
 # ----------------------------------------------------------------------------- fields
@@ -229,6 +231,7 @@ FIELDS = {  # {kind: {field: (label, the one line under it or None)}}
         "staging": ("Camera position", None),
         "location": ("Place", None),
         "cast": ("Characters", None),
+        "props": ("Props", None),
         "action": ("Action", "What happens, and how it is played"),
         "want": ("Want", "What they are after in this moment"),
         "turn": ("What changes", "The instant it shifts, and what shows it"),
@@ -326,6 +329,14 @@ FIELDS = {  # {kind: {field: (label, the one line under it or None)}}
         "real": ("Real source", "The real game or world it belongs to"),
         "real_refs": ("Source pictures", None),
     },
+    "prop": {
+        "name": ("Name", None),
+        "about": ("About", "Shape, size, material, colour: what an eye sees"),
+        "picture": ("Picture", None),
+        "locks": ("Fixed words", "Go into every prompt exactly as written"),
+        "real": ("Real source", "The real game or world it belongs to"),
+        "real_refs": ("Source pictures", None),
+    },
     "voice": {
         "voice_name": ("ElevenLabs voice", None),
         "voice_id": ("ElevenLabs id", None),
@@ -339,6 +350,7 @@ FIELDS = {  # {kind: {field: (label, the one line under it or None)}}
         "kind": ("Type", None),
         "cast": ("Characters", None),
         "locations": ("Places", None),
+        "props": ("Props", None),
         "scenes": ("Scenes", None),
         "route": ("Model", None),
         "prompt": ("Prompt", None),

@@ -136,7 +136,9 @@ def fields_of(entry: dict) -> tuple[dict, bool]:
 # how a sheet and a plate open, by the house rule for each (pipelines/film/04-character-sheets, craft/design-method.md)
 OPENS = {"cast": {"camera": "A full-body shot at eye level, one figure, whole and alone", "background": "A plain white background",
                   "light": "Soft, even light from the front, with a soft shadow on the floor"},
-         "location": {"camera": "A wide shot at eye level of the place, with nobody in it"}}
+         "location": {"camera": "A wide shot at eye level of the place, with nobody in it"},
+         "prop": {"camera": "A shot at eye level of the one object, whole and alone", "background": "A plain white background",
+                  "light": "Soft, even light from the front, with a soft shadow on the floor"}}
 
 
 def _place_words(about: str) -> tuple[list[str], list[str]]:
@@ -150,7 +152,7 @@ def _place_words(about: str) -> tuple[list[str], list[str]]:
     return ([", ".join(back)], [", ".join(light)] if light else []) if glue == ", " else (back, light)
 
 
-def prefill(entry: dict, cast: dict, places: dict, locks: list, scenes: list = ()) -> dict:
+def prefill(entry: dict, cast: dict, places: dict, locks: list, scenes: list = (), things: dict | None = None) -> dict:
     """The nine fields for an entry with no prompt, from what the world has written and nothing else: what the picture shows;
     (a sheet or plate opens as OPENS says); its cast and places in their own words, those it is tagged with and those its description names (with no place, the one
     its scenes are all in); what its scenes say of the time of day, the props and what each cast member wears and carries,
@@ -186,6 +188,8 @@ def prefill(entry: dict, cast: dict, places: dict, locks: list, scenes: list = (
         for k, x in words.items():
             more = {"arms": own["props"] and f"With {own['props'][0].lower()}{own['props'][1:]}", "skin": own["injuries"]}.get(k)
             out[k] += [f"{name}: {y}" if k == "camera" and not opens or len(who) > 1 else y for y in (x, more) if y]
+    for name in ([whose] if kind == "prop" else []) if opens else meant("props", things or {}):
+        out["camera" if opens else "background"] += [x for x in [about((things or {}).get(name))] if x]  # the object is what the shot is of
     for name in where:
         back, light = _place_words(about(places.get(name)))
         out["background"] += back

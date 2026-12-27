@@ -132,7 +132,7 @@ def test_what_stops_the_wish(env, capsys):
     assert fp_run(env.p, "cast", "add", "Bo") == 0
     assert "Nothing is written about Bo yet" in no(capsys, env.p, "picture", "want", "cast:Bo")
     assert "no cast member Cy" in no(capsys, env.p, "picture", "want", "cast:Cy")
-    assert "Name the cast member or place" in no(capsys, env.p, "picture", "want", "Ada")
+    assert "Name the cast member, place or prop" in no(capsys, env.p, "picture", "want", "Ada")
     png(env.p / "refs" / "a.png")
     assert fp_run(env.p, "cast", "set", "Ada", "--sheet", "refs/a.png") == 0
     assert "is there already" in no(capsys, env.p, "picture", "want", "cast:Ada")

@@ -24,15 +24,16 @@ ELSEWHERE = {"blender": "it is made in Blender", "elevenlabs": "it is made with 
 
 
 def names_used(data) -> dict[str, dict[str, set]]:
-    """{film id: {cast, locations, scenes: the names its shots use, and its scenes}}."""
+    """{film id: {cast, locations, props, scenes: the names its shots use, and its scenes}}."""
     out: dict[str, dict[str, set]] = {}
     for sc in data["scenes"]:
-        at = out.setdefault(sc.get("film"), {"cast": set(), "locations": set(), "scenes": set()})
+        at = out.setdefault(sc.get("film"), {"cast": set(), "locations": set(), "props": set(), "scenes": set()})
         at["scenes"].add(sc["id"])
         for sh in sc.get("shots") or []:
             at["cast"].update(x for x in sh.get("cast") or [] if isinstance(x, str))
             if where := guises.place_of(sc, sh):
                 at["locations"].add(where)
+            at["props"].update(guises.props_of(sh))
     return out
 
 
@@ -45,7 +46,7 @@ def elsewhere(used: dict, film: str | None, **named) -> bool:
     scenes = [x for x in named.get("scenes") or [] if isinstance(x, str)]
     if scenes:
         return not any(x in here.get("scenes", ()) for x in scenes) and any(x in o["scenes"] for x in scenes for o in others)
-    all_ = [(k, x) for k in ("cast", "locations") for x in named.get(k) or [] if isinstance(x, str)]
+    all_ = [(k, x) for k in ("cast", "locations", "props") for x in named.get(k) or [] if isinstance(x, str)]
     return bool(all_) and not any(x in here.get(k, ()) for k, x in all_) and any(x in o[k] for k, x in all_ for o in others)
 
 
@@ -144,7 +145,7 @@ def rows(fp, L, film: str | None = None, tool: str | None = None) -> dict:
 
     def for_entry(x):
         taken.add(x["id"])
-        away = elsewhere(used, film, **{k: x.get(k) if isinstance(x.get(k), list) else [] for k in ("cast", "locations", "scenes")})
+        away = elsewhere(used, film, **{k: x.get(k) if isinstance(x.get(k), list) else [] for k in ("cast", "locations", "props", "scenes")})
         put(f"library:{x['id']}", x, (FILM, "it is for another film") if away else why_not(fp, L, x, tool))
 
     for kind, (book, key) in pictures.BOOKS.items():

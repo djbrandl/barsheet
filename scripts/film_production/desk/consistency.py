@@ -252,12 +252,12 @@ CAUSE = re.compile(r"World consistency read of (\S+ \S+) UTC, contradiction (\d+
 def flag_on(row: dict, data: dict) -> str:
     """The item a row's flag goes on: the first cast member or place it names that is still there (a lock's is its owner), else
     the world. The ledger takes no flag on a film's script or on a lock; the flag's words name both places."""
-    names = {f"{kind}:{x}" for kind, many in (("cast", "cast"), ("location", "locations")) for x in data["bible"].get(many) or {}}
+    names = {f"{kind}:{x}" for kind, many in (("cast", "cast"), ("location", "locations"), ("prop", "props")) for x in data["bible"].get(many) or {}}
     for p in (row["a"], row["b"]):
         item = p["item"]
         if item.startswith("lock:"):
             owner = next((k.get("owner") for k in data.get("locks") or [] if k.get("id") == item[5:]), None)
-            item = next((x for x in (f"cast:{owner}", f"location:{owner}") if owner and x in names), "")
+            item = next((x for x in (f"cast:{owner}", f"location:{owner}", f"prop:{owner}") if owner and x in names), "")
         if item in names:
             return item
     return "project"

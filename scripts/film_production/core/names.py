@@ -109,7 +109,7 @@ def book(data: dict) -> dict:
     heard = {ln["clip"]: short(ln.get("text")) for sc in data.get("scenes") or [] for ln in sc.get("lines") or [] if ln.get("clip")}
     shots = {shot_mark(k[5:]): x["name"] for k, x in out.items() if k.startswith("shot:")}
     for e in data.get("library") or []:
-        who = [x for k in ("cast", "locations") for x in (e.get(k) if isinstance(e.get(k), list) else []) if isinstance(x, str)]
+        who = [x for k in ("cast", "locations", "props") for x in (e.get(k) if isinstance(e.get(k), list) else []) if isinstance(x, str)]
         change = (e.get("parent") or {}).get("change") if isinstance(e.get("parent"), dict) else None
         of = next((shots[t] for t in e.get("tags") or [] if t in shots), None)  # made for one shot: called after it
         own = str(e.get("name") or "").strip()

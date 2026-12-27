@@ -53,7 +53,7 @@ const looksLike = (shot) => [[sizeWords(shot.size), shot.lens ? `${shot.lens} mm
 /** And who and where it is, as the world describes them: what the prompt starts from. */
 function firstWords(shot, scene) {
   const said = (kind, names) => arr(names).map((n) => arr(scene.looks).find((x) => x.kind === kind && x.name === n)).filter((x) => x && x.words).map((x) => `${x.name}: ${x.words}`);
-  return [looksLike(shot), ...said("cast", shot.cast), ...said("location", shot.place ? [shot.place] : [])].filter(Boolean).map((x) => x.trim().replace(/([^.!?])$/, "$1.")).join("\n");
+  return [looksLike(shot), ...said("cast", shot.cast), ...said("location", shot.place ? [shot.place] : []), ...said("prop", shot.props)].filter(Boolean).map((x) => x.trim().replace(/([^.!?])$/, "$1.")).join("\n");
 }
 
 /** Make a shot's picture with the world's model, or on this PC when that one is used by hand: its prompt is shown and can be typed over, or Claude fills in what it leaves out.
@@ -77,7 +77,7 @@ export async function makePicture(ctx, scene, shot) {
   async function kept() {
     const words = area.value.trim();
     if (!words) throw new Told("Say what the picture shows.");
-    const who = { cast: shot.cast, locations: shot.place ? [shot.place] : [] };
+    const who = { cast: shot.cast, locations: shot.place ? [shot.place] : [], ...(arr(shot.props).length ? { props: shot.props } : {}) };
     if (!e) {
       const res = await api.set(ctx.project, { op: "ref.want", kind: "image", about, prompt: words, tags: ["storyboard", tagOf(shot)], ...who, scenes: [scene.id], route: maker.route });
       setNames(res.names);

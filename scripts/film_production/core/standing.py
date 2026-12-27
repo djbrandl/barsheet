@@ -80,7 +80,8 @@ class Things:
     def seen_in(self, sc: dict, shot_id: str) -> list[str]:
         """The keys of who and where a shot shows."""
         cast, place = self.who(sc).get(shot_id) or ([], None)
-        return [*(f"cast:{n}" for n in cast), *([f"location:{place}"] if place else [])]
+        return [*(f"cast:{n}" for n in cast), *([f"location:{place}"] if place else []),
+                *(f"prop:{n}" for sh in sc["shots"] if sh["id"] == shot_id for n in guises.props_of(sh))]
 
     def open_shots(self, sc: dict) -> list[str]:
         """The shots the cut still lacks: with no picked take that shows them, and not left out by hand. All the work is for these."""
@@ -128,11 +129,11 @@ class Things:
     def owns(self, rid: str) -> list[tuple[str, str]]:
         """Who and where a picture of the library is of."""
         e = next((x for x in self.data.get("library") or [] if x.get("id") == rid and x.get("kind") != "audio"), {})
-        return [*(("cast", n) for n in self.fp.links(e, "cast")), *(("location", n) for n in self.fp.links(e, "locations"))]
+        return [*(("cast", n) for n in self.fp.links(e, "cast")), *(("location", n) for n in self.fp.links(e, "locations")), *(("prop", n) for n in self.fp.links(e, "props"))]
 
     def dated(self, sc: dict, jb: dict) -> list[str]:
         """Whom a run sends an earlier picture of, by name: another one is in use now."""
-        sent = [r.get("ref") for r in jb.get("refs") or [] if r.get("role") in ("character", "location")]
+        sent = [r.get("ref") for r in jb.get("refs") or [] if r.get("role") in ("character", "location", "prop")]
         now = {x: (e or {}).get("id") for rid in sent for x in self.owns(rid) for e in [self.fp.casting.pictured(self.fp, self.L, sc, *x)]}
         return [x[1] for x, rid in now.items() if rid and rid not in sent]
 
@@ -373,7 +374,7 @@ class Things:
                 put(f"line:{sid}/{ln['id']}", self.line(sc, ln))
             for x in sc.get("audio") or []:
                 put(f"audio:{sid}/{x['id']}", "muted" if x.get("mute") else "in_cut")
-        for kind in ("cast", "location"):
+        for kind in self.fp.OWNED:
             for name in bible.get(self.fp.OWNED[kind][0]) or {}:
                 key = f"{kind}:{name}"
                 out[key] = {"n": None, "name": name, "own": True, "scene": None, "state": "has_picture" if self.pictured(key) else "no_picture"}
@@ -390,7 +391,7 @@ class Things:
             for x in self.data.get(f"{kind}s") or []:
                 out[f"{kind}:{x['id']}"] = {"n": None, "name": x.get("title") or kinds.KINDS[kind][0], "own": True, "scene": None,
                                             "state": "in_use" if uses(self.data, x["id"]) else "not_in_use"}
-        for kind, rows in (*((k, (bible.get(self.fp.OWNED[k][0]) or {}).items()) for k in ("cast", "location")),
+        for kind, rows in (*((k, (bible.get(self.fp.OWNED[k][0]) or {}).items()) for k in self.fp.OWNED),
                            *((k, [(x["id"], x) for x in self.data.get(at) or []]) for k, at in (("library", "library"), ("lock", "locks")))):
             for ident, x in rows:
                 if (x or {}).get("state") == "locked" and f"{kind}:{ident}" in out:

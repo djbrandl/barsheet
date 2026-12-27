@@ -51,6 +51,7 @@ export function sourcesBody(model, project, film) {
   const all = [
     ...arr(model.cast).map((e) => ({ e, name: e.name, what: "cast member", href: item("cast", e.name) })),
     ...arr(model.locations).map((e) => ({ e, name: e.name, what: "place", href: item("place", e.name) })),
+    ...arr(model.props).map((e) => ({ e, name: e.name, what: "prop", href: item("prop", e.name) })),
     ...arr(model.library).map((e) => ({ e, name: e.about ? `${e.id} ${e.about}` : e.id, what: "library entry", href: item("library", e.id) })),
   ].filter((x) => x.e.real);
   const bySource = new Map();

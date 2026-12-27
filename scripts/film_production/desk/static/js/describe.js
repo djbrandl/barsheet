@@ -16,6 +16,7 @@ const WORDS_MAX = 600; // fp.py ABOUT_MAX
 const KINDS = {
   cast: { what: "sheet", list: "cast", id: "name", op: "cast.set", file: "sheet_file", max: 3000 }, // fp.py LOOK_MAX
   location: { what: "plate", list: "locations", id: "name", op: "location.set", file: "plate_file", max: 3000 },
+  prop: { what: "picture", list: "props", id: "name", op: "prop.set", file: "picture_file", max: 3000 },
   library: { what: "picture", list: "library", id: "id", op: "ref.set", file: "file" },
   style: { what: "example picture", list: "styles", id: "id", op: "style.set", field: "words", brief: "style", max: 900 }, // styles.py WORDS_MAX
 };

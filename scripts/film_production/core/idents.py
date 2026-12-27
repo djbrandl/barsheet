@@ -1,4 +1,4 @@
-"""Who and where: a character and a place have an id that never changes (c01, p01) and a name that does. What a world stores
+"""Who, where and what: a character, a place and a prop have an id that never changes (c01, p01, o01) and a name that does. What a world stores
 says the id, as a mark: {{c01}} in the ledger and in the texts of its films. The names stand once, in the ledger's `names`:
 {"c01": {"name": "Vera", "first": "Tailor"}}. A new name is a change of that one line.
 
@@ -18,14 +18,14 @@ from pathlib import Path
 from . import base
 
 SCHEMA = "film_production/v6"  # the first in which names are held by id
-BOOKS = {"cast": "c", "locations": "p"}  # the ledger's book -> the first letter of its ids
-KINDS = {"cast": "cast", "location": "locations"}  # a thread key's kind -> its book
+BOOKS = {"cast": "c", "locations": "p", "props": "o"}  # the ledger's book -> the first letter of its ids
+KINDS = {"cast": "cast", "location": "locations", "prop": "props"}  # a thread key's kind -> its book
 WAYS = ("bare", "upper", "title", "first")
-MARK = re.compile(r"\{\{([cp]\d{2,})((?:\|(?:%s))*)\}\}" % "|".join(WAYS))
-KEYED = re.compile(r"(cast|location):(.+)", re.S)
+MARK = re.compile(r"\{\{([cpo]\d{2,})((?:\|(?:%s))*)\}\}" % "|".join(WAYS))
+KEYED = re.compile(r"(cast|location|prop):(.+)", re.S)
 NAME_MAX = 80
 # the keys of the ledger under which stands a name, or a list of them
-NAMED = {"cast": "c", "locations": "p", "location": "p", "who": "c", "owner": "cp"}
+NAMED = {"cast": "c", "locations": "p", "location": "p", "props": "o", "who": "c", "owner": "cpo"}
 # the keys under which stand words of a world, in which a name is told by a mark
 WORDS = frozenset("""about action angle background beat blocking change cut_out driver injuries injuries_why intent label lessons move name note
     pause prompt props props_why purpose reaction said scene_props scene_props_why staging state_note story_note surface text time_why title tone turn value want wardrobe
@@ -271,7 +271,7 @@ class _Out:
             return self.name(x, NAMED[key])
         if key in WORDS:
             return self.words(x)
-        return self.b.key(x) if x.startswith(("cast:", "location:")) else x
+        return self.b.key(x) if x.startswith(("cast:", "location:", "prop:")) else x
 
     def change(self, c: dict) -> dict:
         path = [str(x) for x in c["path"]]
