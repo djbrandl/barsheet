@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import assistants, base, clock, cut, cuts, files as files_, film_format, guises, idents, kinds, model, names as names_, paid, rehearsals, requests_store, settings, sources, spoken, standing, stills  # noqa: E402
+from film_production.core import assistants, base, clock, cut, cuts, files as files_, film_format, guises, idents, kinds, model, names as names_, paid, rehearsals, requests_store, settings, shelf, shelf_undo, sources, spoken, standing, stills  # noqa: E402
 from film_production.core import money as money_, plan as plan_, rows as rows_, said as said_  # noqa: E402  (`money` is a figure in words here, `rows` and `said` any list)
 from film_production.desk import assumed  # noqa: E402  (pure: how a text's beats are told apart)
 
@@ -613,7 +613,7 @@ def migrate(data, L: Ledger) -> list[str]:
     note, take and cost is kept as it was. Then what each part of the platform brings to its own shape. L: whose files the beats are
     read from. Returns the log events."""
     said_.begin(data)
-    return [*_to_plain(data), *film_format.migrate(data), *cuts.migrate(data), *guises.migrate(data),
+    return [*_to_plain(data), *film_format.migrate(data), *cuts.migrate(data), *shelf.migrate(data), *guises.migrate(data),
             *rows_.migrate(data, lambda entry: _beats_file(L, data, entry)),
             *_plans_in(L, data)]  # each by the shape it finds, in this order
 
@@ -2026,7 +2026,7 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                         needs.append(_need(f"motion:{jb['id']}", "motion", "the chain's panels", segs, None, None,
                                            f"{len(segs)} panel(s)"))
                 for x in library_of(data):
-                    if x.get("wanted") and (sid in links(x, "scenes")
+                    if shelf.to_make(x) and (sid in links(x, "scenes")
                                             or set(links(x, "cast")) & set(shown)
                                             or (loc and loc in links(x, "locations"))
                                             or set(links(x, "props")) & set(guises.props_of(sh))):
@@ -2471,7 +2471,7 @@ def entry_fields(data: dict, what: str, e: dict) -> str:
 
 
 # what being locked holds: these fields of the entry and its removal (None: every field)
-LOCK_HOLDS = {"cast": ("sheet", "guises", "voice"), "location": ("plate", "guises"), "prop": ("picture", "guises"), "library": ("path", "sha1", "bytes", "wanted"),
+LOCK_HOLDS = {"cast": ("sheet", "guises", "voice"), "location": ("plate", "guises"), "prop": ("picture", "guises"), "library": shelf.USED,
               "lock": None}
 
 
@@ -2698,7 +2698,7 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
     if a.op == "remove":
         field = OWNED[what][3]
         # its pictures stay in the library and stop naming it; a wanted or locked one still stands in the way
-        own = [x for x in library_of(L.data) if a.name in links(x, field) and not x.get("wanted") and state_of(x) != "locked"]
+        own = [x for x in library_of(L.data) if a.name in links(x, field) and not shelf.to_make(x) and state_of(x) != "locked"]
         for x in own:
             x[field] = [y for y in x[field] if y != a.name]
         check_unnamed(L.data, what, a.name)
@@ -4982,7 +4982,7 @@ def check_sent_once(jid: str, refs: list[dict], rid: str, role: str) -> None:
 def filled_ref(data, rid: str, how: str | None = None) -> dict:
     """The library entry a job sends: it exists and has its file."""
     entry = find_ref(data, rid)
-    if entry.get("wanted"):
+    if shelf.to_make(entry):
         raise refusal(f"Library {rid} is wanted: it has no file yet. Fill it first.", how)
     return entry
 
@@ -5362,7 +5362,7 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
         return by_hand is not None and abs_path(L, path or "").resolve() not in by_hand
 
     files = []
-    lib = {x["id"]: x for x in library_of(data)}
+    lib = {x["id"]: shelf.flat(x) for x in library_of(data)}
     clip = job.get("clip") or {}
     guide = clip.get("path") or (job.get("inputs") or {}).get("video")
     if guide and leaves_out(guide):
@@ -5409,7 +5409,7 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
     by_path = {}
     for x in lib.values():
         try:
-            by_path[abs_path(L, x.get("path") or "").resolve()] = x
+            by_path[abs_path(L, shelf.path(x) or "").resolve()] = shelf.flat(x)
         except OSError:
             pass
     sent = {abs_path(L, x["path"]).resolve() for x in files if x.get("path")}
@@ -5589,7 +5589,7 @@ def sent_facts(L: Ledger, job: dict, spec: dict, files: dict[str, tuple[Path, st
                 for r in pkg.get("refs") or []]
         guide = abs_path(L, pkg["guide"]["path"]).resolve() if pkg.get("guide") else None
     else:
-        library = {abs_path(L, e["path"]).resolve(): e["id"] for e in library_of(L.data) if e.get("path")}
+        library = {abs_path(L, shelf.path(e)).resolve(): e["id"] for e in library_of(L.data) if shelf.path(e)}
         roles = {r.get("ref"): r.get("role") for r in job.get("refs") or []}
         clip = (job.get("clip") or {}).get("path") or (job.get("inputs") or {}).get("video")
         clip = abs_path(L, clip).resolve() if clip else None
@@ -6104,7 +6104,7 @@ def _entries(data):
         for x in cuts.named(data, sc):
             yield f"audio:{sid}/{x.get('id')}", f"{sid} audio {x.get('id')}", x
     for x in library_of(data):
-        yield f"library:{x.get('id')}", f"library {x.get('id')}", x
+        yield f"library:{x.get('id')}", f"library {x.get('id')}", shelf.flat(x)
 
 
 def file_problems(L: Ledger) -> list[tuple[str, str, dict, str]]:
@@ -6781,16 +6781,16 @@ def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
             one, at = (bible.get(kind) or {}).get(name) or {}, words.find(str(name).lower())
             at = at if at >= 0 else len(words)
             for x in pictures.faces(L.data, name) if kind == "cast" else ():
-                put(f"{name}'s face", x.get("path"), at)
+                put(f"{name}'s face", shelf.path(x), at)
             own_ = pictures.fills(entry) == (word, name)
             if not own_ or guises.worn(L.data, entry, word, name) != guises.FIRST:  # a new sheet is made from the words, not from the old one; one of a further look, from the first
                 put(f"{name}'s {what}", guises.file(L.data, one, guises.FIRST if own_ else casting.look_sent(me, L, entry, word, name)), at)
             for rid in real_designs.refs(one):
-                put(f"source picture {rid}", (lib.get(rid) or {}).get("path"), at)
+                put(f"source picture {rid}", shelf.path(lib.get(rid)), at)
     for rid in real_designs.refs(entry):
-        put(f"source picture {rid}", (lib.get(rid) or {}).get("path"), len(words) + 1)
+        put(f"source picture {rid}", shelf.path(lib.get(rid)), len(words) + 1)
     for rid in styles.refs(pictures.style_of(sys.modules[__name__], L.data, entry)[0]):  # last: the prompt says so
-        put(f"{STYLE_ONLY} {rid}", (lib.get(rid) or {}).get("path"), len(words) + 2)
+        put(f"{STYLE_ONLY} {rid}", shelf.path(lib.get(rid)), len(words) + 2)
     return [(what, f) for what, f, at in sorted(out, key=lambda x: x[2])]
 
 
@@ -6798,7 +6798,7 @@ def prepare_by_hand(L: Ledger, entry: dict) -> tuple[Path, dict]:
     """The folder the director works from: prompt.txt and numbered copies of the references, with a list of both. What an
     earlier press put there goes first; any other file in it stays."""
     rid = entry["id"]
-    if not entry.get("wanted"):
+    if not shelf.to_make(entry):
         raise refusal(f"Library {rid} already has its file. Ask for another like it.")
     if entry.get("route") not in HAND_ROUTES:
         raise refusal(f"Library {rid} is not made by hand. Set its route first.")
@@ -6890,7 +6890,7 @@ def prompt_fields(data, entry: dict, text: str) -> dict:
 
 
 def ref_cell(x: dict) -> str:
-    bits = [f"{x['id']} {x.get('kind')} " + ("(wanted)" if x.get("wanted") else str(x.get("path")))]
+    bits = [f"{x['id']} {x.get('kind')} " + (str(shelf.path(x)) if not shelf.to_make(x) else "(wanted)")]
     if x.get("state"):  # absent reads as draft and is not shown
         bits.append(f"[{x['state']}]")
     if x.get("tags"):
@@ -6911,7 +6911,7 @@ def ref_cell(x: dict) -> str:
 
 def check_one_entry(lib: list[dict], stored: str, entry: dict, how: str | None = None) -> None:
     """One file is one library entry."""
-    dup = next((x for x in lib if x.get("path") == stored and x is not entry), None)
+    dup = next((x for x in lib if shelf.path(x) == stored and x is not entry), None)
     if dup:
         raise refusal(f"{stored} is already library entry {dup['id']}; change that entry instead.",
                       how and how.replace("rNNN", dup["id"]))
@@ -6919,16 +6919,16 @@ def check_one_entry(lib: list[dict], stored: str, entry: dict, how: str | None =
 
 def check_filled(entry: dict, state: str, how: str | None = None) -> None:
     """A wanted entry stays draft until it is filled."""
-    if entry.get("wanted") and state in ("tested", "locked"):
+    if shelf.to_make(entry) and state in ("tested", "locked"):
         raise refusal(f"{entry['id']} has no file yet. Fill it first.", how)
 
 
-def library_file(L: Ledger, lib: list[dict], entry: dict, f: Path) -> str:
-    """Put a file into a library entry; one file is one entry."""
+def library_file(L: Ledger, lib: list[dict], entry: dict, f: Path, take: dict | None = None) -> str:
+    """Put a file into a library entry, as the director's own or as one of its takes; one file is one entry."""
     stored = store_path(L, f)
     check_one_entry(lib, stored, entry, f"fp ref {L.cli} set rNNN ...")
     sha, size, _ = facts(f)
-    entry.update({"path": stored, "sha1": sha, "bytes": size})
+    (entry if take is None else take).update({"path": stored, "sha1": sha, "bytes": size})
     return stored
 
 
@@ -6947,7 +6947,7 @@ def library_add(L: Ledger, f: Path) -> dict:
 def owned_entry(L: Ledger, what: str, name: str, gid: str = guises.FIRST) -> dict | None:
     """The library entry of the picture in use of a look; None when there is no picture file."""
     entry = guises.picture(L.data, L.data["bible"][OWNED[what][0]][name], gid)
-    there = entry and picture_there(L, entry.get("path")) and abs_path(L, entry["path"]).suffix.lower() in REF_KINDS["image"]
+    there = entry and picture_there(L, shelf.path(entry)) and abs_path(L, shelf.path(entry)).suffix.lower() in REF_KINDS["image"]
     return entry if there else None
 
 
@@ -6956,9 +6956,9 @@ def picture_id(L: Ledger, what: str, name: str, entry: dict, stored: str, gid: s
     that has none gets it, also a file that is not there yet. stored: the file as the ledger names it, or a library id."""
     lib = L.data.setdefault("library", [])
     by_id = next((x for x in lib if x["id"] == stored), None)
-    if by_id and (by_id.get("wanted") or by_id.get("kind") != "image"):
+    if by_id and (shelf.to_make(by_id) or by_id.get("kind") != "image"):
         raise refusal(f"Library {stored} is not a picture that is there.", f"fp ref {L.cli} list")
-    if hit := by_id or next((x for x in lib if x.get("path") == stored and not x.get("wanted")), None):
+    if hit := by_id or next((x for x in lib if shelf.path(x) == stored), None):
         if by_id and name not in links(hit, OWNED[what][3]):
             hit[OWNED[what][3]] = [*links(hit, OWNED[what][3]), name]
         if not any((k, n) == (what, name) and g != gid for k, n, g in guises.holders(L.data, hit["id"])):  # it shows the look it is the picture of
@@ -6985,15 +6985,15 @@ WHO = {"cast": "cast member", "location": "place", "prop": "prop"}  # what a ref
 def want_after(L: Ledger, a, src: dict) -> dict:
     """A wanted picture asked for after one that is there. `another`: the same words, look and references, for a new seed;
     `same-look`: its look only, for a subject the director names. The look goes along as it was made with."""
-    if src.get("kind") != "image" or src.get("wanted"):
+    if src.get("kind") != "image" or shelf.to_make(src):
         raise refusal(f"Library {src['id']} is not a picture that is there, so nothing can be made like it.")
     lib, made = L.data["library"], looks.made_with(src)
     rid, n = next_id(lib, "r", L.data, "library_seq")
-    entry = {"id": rid, "kind": "image", "wanted": True, "tags": list(src.get("tags") or []), "about": "", "cast": [],
+    entry = {"id": rid, "kind": "image", "tags": list(src.get("tags") or []), "about": "", "cast": [],
              "locations": [], "scenes": [], "state": "draft", "date": now(),
              "route": looks.ROUTE if made else src.get("route"), "like": looks.like_of(src)}
     if a.op == "another":
-        hand = looks.as_dict(src.get("made_with"))  # what was laid out for one made by hand
+        hand = looks.as_dict(shelf.file(src).get("made_with"))  # what was laid out for one made by hand
         entry.update({"about": src.get("about") or f"another like {src['id']}",
                       "prompt": pictures.plain_of(made) or (hand.get("by") in ("hand", "sent") and pictures.plain_of(hand)) or src.get("prompt"),
                       **{k: list(src.get(k) or []) for k in ("cast", "locations", "props", "scenes") if k != "props" or src.get(k)},
@@ -7026,19 +7026,20 @@ def record_still(proj: Path, rid: str, file: Path, made: dict, cost: dict | None
         with ledger_lock(proj):
             L = Ledger(str(proj)).load()
             entry = find_ref(L.data, rid)
-            if not entry.get("wanted"):
+            if not shelf.to_make(entry):
                 return f"ledger: library {rid} already has its file; the new picture is not registered"
             check_unlocked("library", rid, entry)
-            stored = library_file(L, L.data["library"], entry, Path(file))
-            entry.pop("wanted")
+            take = {}
+            stored = library_file(L, L.data["library"], entry, Path(file), take)
             entry.pop("look", None)  # chosen for the making; made_with says which it was
             entry.pop("style", None)
-            entry["made_with"] = {**made, **changed_since(entry, made)}
+            take.update({"date": now(), "made_with": {**made, **changed_since(entry, made)}})
+            shelf.use(entry, shelf.add(entry, take), now())
             also = pictures.fill(sys.modules[__name__], L, entry)
             L.save(f"library {rid} filled by {pictures.maker_said(made)}: {stored}{pictures.spent(L, cost)}{also}")
             return f"ledger: library {rid} registered (draft): {stored}{also}" + (
                 "; its prompt was changed while it was made, and what made it names the one that was sent"
-                if entry["made_with"].get("changed") else "")
+                if take["made_with"].get("changed") else "")
     except (UserError, LedgerError, OSError) as e:
         return f"ledger: {str(e).splitlines()[0]}; the picture is not registered"
 
@@ -7078,7 +7079,7 @@ def cmd_ref(a):
             raise refusal("Where it was made and how many generations it took are given when the file comes back.",
                           f"fp ref {L.cli} fill rNNN FILE --surface T --uses N")
         rid, n = next_id(lib, "r", L.data, "library_seq")
-        entry = {"id": rid, "kind": a.kind, "wanted": True, "tags": [], "about": "", "cast": [], "locations": [],
+        entry = {"id": rid, "kind": a.kind, "tags": [], "about": "", "cast": [], "locations": [],
                  "scenes": [], "state": "draft", "date": now()}
         ref_fields(L, a, entry)
         if a.guise is None and len(links(entry, "scenes")) == 1:  # a picture of one scene shows them as they are in it
@@ -7123,27 +7124,33 @@ def cmd_ref(a):
     if a.op == "fill":
         if not a.value:
             raise refusal("Name the file that fills the wanted entry.", f"fp ref {L.cli} fill {entry['id']} FILE")
-        if not entry.get("wanted"):
+        if not shelf.to_make(entry):
             raise refusal(f"Library {entry['id']} already has its file; add the new file as its own entry.",
                           f"fp ref {L.cli} add FILE")
         check_unlocked("library", entry["id"], entry)
         f = need_file(L, a.value)
         if ref_kind(f) != entry.get("kind"):
             raise refusal(f"Library {entry['id']} wants a {entry.get('kind')} file; {f.name} is {ref_kind(f)}.")
-        stored = library_file(L, lib, entry, f)
-        entry.pop("wanted", None)
         entry.pop("look", None)
         entry.pop("style", None)
         used = hand_list(L, entry["id"]) if entry.get("route") in HAND_ROUTES else {}
-        if used:  # the desk knows what it laid out, not what was sent
-            entry["made_with"] = {"by": "hand", "date": now(), "route": used.get("route"), "prompt": used["prompt"],
+        came, made = next((t for t in shelf.takes(entry) if t["path"] == store_path(L, f)), None), {}
+        if came or used:  # one of its takes, or what came back from what was laid out; else a file of the director's
+            take = came or {"date": now()}
+            stored = library_file(L, lib, entry, f, take)
+        else:
+            stored = library_file(L, lib, entry, f)
+        if used and not came:  # the desk knows what it laid out, not what was sent
+            made = take["made_with"] = {"by": "hand", "date": now(), "route": used.get("route"), "prompt": used["prompt"],
                                   "references": [x["path"] for x in used["references"]], "prepared": used.get("date"),
                                   **{k: used[k] for k in ("style",) if used.get(k)}, **changed_since(entry, used)}
+        if came or used:
+            shelf.use(entry, came["n"] if came else shelf.add(entry, take), now())
         changed = ref_fields(L, a, entry)
         also = pictures.fill(sys.modules[__name__], L, entry)
         L.save(f"library {entry['id']} filled: {entry['kind']} {stored}" + (f"; {', '.join(changed)}" if changed else "") + also)
         print(f"library {entry['id']} filled: {ref_cell(entry)}{also}")
-        if used and entry["made_with"].get("changed"):
+        if made.get("changed"):
             print("The prompt was changed after it was laid out; what made it names the one that was laid out.")
         return 0
     if a.op in ("check", "prepare") and any(getattr(a, k) is not None for k in REF_FIELD_FLAGS):
@@ -7174,8 +7181,8 @@ def cmd_ref(a):
         check_real_kept(L.data, "library", entry["id"], entry, None)
         also = pictures.let_go(sys.modules[__name__], L, entry)
         L.data["library"] = [x for x in lib if x is not entry]
-        L.save(f"library {entry['id']} removed: {entry.get('path') or 'wanted'} (the file stays){also}")
-        print(f"library {entry['id']} removed (the file stays): {entry.get('path') or 'wanted'}")
+        L.save(f"library {entry['id']} removed: {shelf.path(entry) or 'wanted'} (the file stays){also}")
+        print(f"library {entry['id']} removed (the file stays): {shelf.path(entry) or 'wanted'}")
         return 0
     changed = ref_fields(L, a, entry)
     if not changed:
@@ -7445,7 +7452,7 @@ def cmd_style(a):
         shown = None if a.refs is None else list(dict.fromkeys(x.strip() for x in a.refs.split(",") if x.strip()))
         for rid in shown or []:
             x = find_ref(data, rid)
-            if x.get("kind") != "image" or x.get("wanted"):
+            if x.get("kind") != "image" or shelf.to_make(x):
                 raise refusal(f"Library {rid} is not a picture that is there, so it cannot be an example of a style.")
         new = {"title": None if a.title is None else free_text(a.title, "the title", 120),
                "note": None if a.note is None else free_text(a.note, "the note", ABOUT_MAX), "words": words, "refs": shown}
@@ -7482,7 +7489,7 @@ def cmd_style(a):
         elif a.picture:
             holder = find_ref(data, a.picture)
             who = f"library {holder['id']}"
-            if not holder.get("wanted") or holder.get("kind") != "image":
+            if not shelf.to_make(holder) or holder.get("kind") != "image":
                 raise refusal(f"Library {holder['id']} is not a picture still to be made, so no style can be chosen for it.")
         to = None if sid == "same" or (sid == styles.OFF and not own) else sid
         if to == holder.get("style"):
@@ -7707,7 +7714,7 @@ def cmd_look(a):
         elif a.picture:
             holder = find_ref(data, a.picture)
             who = f"library {holder['id']}"
-            if not holder.get("wanted") or holder.get("kind") != "image":
+            if not shelf.to_make(holder) or holder.get("kind") != "image":
                 raise refusal(f"Library {holder['id']} is not a picture still to be made, so no recipe can be chosen for it.")
         if (k and k["id"]) == holder.get("look"):
             raise refusal("Nothing to change: that recipe is the one chosen now.")
@@ -8320,7 +8327,7 @@ def on_record(L: Ledger, save: dict, used: dict | None = None) -> str | None:
                 return f"Job {ran} was run or is running, so it stays."
             continue  # its files are the parent's: what the parent's runs used stays on record there
         what, keys = "", []
-        if p[0] == "library" and len(p) > 1 and ("before" not in c if len(p) == 2 else p[2] in ("path", "sha1", "wanted")):
+        if p[0] == "library" and len(p) > 1 and ("before" not in c if len(p) == 2 else p[2] in shelf.USED):
             what, keys = f"Library {p[1]}", [("library", p[1])]
         elif "before" not in c and p[4:6] == ["prompt", "versions"]:
             what, keys = f"Prompt {p[-1]}", [("prompt", p[3], p[-1])]
@@ -8475,8 +8482,8 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
         for what, field in (("cast", "cast"), ("location", "locations"), ("prop", "props"), ("scene", "scenes")):
             for name in links(x, field):
                 rule((who, what, name), who, check_named, data, what, [name])
-        if x.get("path"):
-            rule((who, "path", x["path"]), who, check_one_entry, lib, x["path"], x)
+        if at := shelf.path(x):
+            rule((who, "path", at), who, check_one_entry, lib, at, x)
         rule((who, "state"), "", check_filled, x, state_of(x))
     for step, model in (data["models"].items() if isinstance(data.get("models"), dict) else ()):
         rule(("model", step, str(model)), "", check_step_model, step, model)
@@ -8666,6 +8673,7 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
     old = n <= cuts.born(L.data["log"], L.migrated)
     found = said_.told_now(L.data, found)
     way = way or said_.in_the_way(L.data, save["changes"], [(s["n"], s["changes"], _stands(s, n), s["reverts"] is not None) for s in history(L.data) if s["n"] and s["n"] > n])
+    pictured = shelf_undo.in_the_way(L.data, save["changes"], [(s["changes"], _stands(s, n), s["reverts"] is not None) for s in history(L.data) if s["n"] and s["n"] > n])
     for sc in data["scenes"]:  # a list it is noted in went with its undo
         if any(c["path"][:3] == ["scenes", sc["id"], "lines_gone"] for c in found):
             sc.setdefault("lines_gone", [])
@@ -8673,15 +8681,19 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         if way:
             raise changes.ChangedSince(way["path"], lambda c: c is way)
         guises.unfold(data, found, n)
+        shelf.unfold(data, found, n)
         if old:  # told as the cuts hold it now; its looks stay as they were then, where unfold has put the world's
             found = cuts.added_before(L.data, found, since, lambda d: [*_to_plain(d), *film_format.migrate(d), *cuts.migrate(d)])
         todo = found if any("changed" in c for c in found) else cuts.to_undo(L.data, found, saves)
         if no := next((c for c in todo if "changed" in c), None):
             raise changes.ChangedSince(no["changed"], no.get("by"))
         changes.put_back(data, todo)
+        if pictured:
+            raise changes.ChangedSince(pictured["path"], lambda c: c is pictured)
         if path := cuts.half(data, found):
             raise changes.ChangedSince(path)
         cuts.migrate(data)  # what comes back from before a film held its cut
+        shelf.migrate(data)
         guises.migrate(data)
         for sc in data["scenes"]:
             said_.tidy(sc)
@@ -8709,6 +8721,8 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
             places = lambda x: [sh.get("location") or None for sh in (x if isinstance(x, list) else [x]) if isinstance(sh, dict)]  # noqa: E731
             if places(changes.at(data, e.path)) != places(next((c.get("after") for c in found if c["path"] == e.path), None)):
                 later = standing(lambda c: c["path"] == [*e.path[:2], "location"])
+        if pictured:  # the newest of what stands on it goes first
+            later = max(filter(None, (later, standing(lambda c: c is pictured))), key=lambda s: s["n"])
         raise refusal("What this changed was changed again since" + (
             f", by change {later['n']} ({plain_event(later['events'][0])}). {on_record(L, later) or 'Undo that one first.'}"
             if later else f", and no Undo leads back to it. {cuts.instead(e.path)}"))
@@ -8729,6 +8743,8 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         if p[-2:-1] == ["versions"] and "before" not in c:  # its number is not given again: its file is still there
             number_gone(changes.at(data, p[:-2]), vnum(p[-1]))
         back = changes.at(data, p if p[-1] not in ("path", "sha1") else p[:-1])
+        if p[0] == "library" and p[2:] == ["take"]:
+            back = shelf.in_use(changes.at(data, p[:2]))
         for x in _files_of(back if back is not changes.MISSING else None):
             f, kept = abs_path(L, x["path"]), L.kept_copy(save, x["path"])
             if edit and (not f.is_file() or file_sha1(f) != c.get("after")):
@@ -8992,7 +9008,7 @@ def registered_entries(data):
         yield f"{scope} {kind} {x.get('v')}", x
     yield from _scene_entries(data)
     for x in library_of(data):
-        yield f"library {x.get('id')}", x
+        yield f"library {x.get('id')}", shelf.flat(x)
 
 
 def _scene_entries(data):
@@ -9122,7 +9138,7 @@ def cmd_board(a):
                          "target", "refs"], rows) if rows else ["(no jobs)"]
     out += ["", "## Library", ""]
     out += md_table(["id", "kind", "path", "tags", "about", "cast", "locations", "props", "scenes"],
-                    [[x["id"], x.get("kind"), x.get("path"), ", ".join(x.get("tags") or []), x.get("about"),
+                    [[x["id"], x.get("kind"), shelf.path(x), ", ".join(x.get("tags") or []), x.get("about"),
                       ", ".join(links(x, "cast")), ", ".join(links(x, "locations")), ", ".join(links(x, "props")),
                       ", ".join(links(x, "scenes"))] for x in library_of(data)]) \
         if library_of(data) else ["(no library entries)"]
@@ -9466,7 +9482,7 @@ def build_parser() -> Parser:
     s.add_argument("op", choices=pictures.OPS)
     s.add_argument("target", help="want, add: cast:NAME | location:NAME; make: the wanted entry rNNN; new: cast:NAME | library:rNNN; "
                                   "keep, remove, restore: the library entry rNNN")
-    s.add_argument("value", nargs="?", help="keep, remove, restore: the picture made to choose from, cNN")
+    s.add_argument("value", nargs="?", help="keep, remove, restore: the number of the take")
     s.add_argument("--about", help="add: what the picture shows of them; without it their sheet or plate")
     s.add_argument("--change", help="new: what is different in the new picture")
     s.add_argument("--seen", help="new: the picture it starts from, as it was shown; refused when it is another one now")

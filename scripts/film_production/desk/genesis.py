@@ -5,14 +5,14 @@ steps(all_, film) -> [{"routine", "id", "what", "step", "cannot"}]; message(step
 from __future__ import annotations
 
 import fp
-from film_production.core import kinds, standing
+from film_production.core import kinds, shelf, standing
 
 NO_IDEA = "Write in a line what the film is about first: everything else is built from that."
 
 
 def asked(x: dict) -> bool:
     """Whether a library entry is a picture the film was said to need; one begun for a single shot (its storyboard) is not."""
-    return bool(x.get("wanted")) and "storyboard" not in (x.get("tags") or [])
+    return shelf.to_make(x) and "storyboard" not in (x.get("tags") or [])
 
 
 ROUTINES = {  # (the rung of a need, the kind of thing it is about): (the routine that writes it, what it writes)

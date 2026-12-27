@@ -168,7 +168,7 @@ export async function openClipIdea(ctx, id = null) {
 
   async function videos() {
     const m = await api.model(project);
-    S.videos = arr(m && m.library).filter((e) => e.kind === "video" && !e.wanted);
+    S.videos = arr(m && m.library).filter((e) => e.kind === "video" && !e.to_make);
     if (S.id && !S.videos.some((e) => e.id === S.id)) S.id = null;
     clear(pick);
     add(pick, h("option", { value: "" }, S.videos.length ? "Choose a video of the library" : "No video in the library yet"),

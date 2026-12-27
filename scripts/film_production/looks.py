@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 from film_production import local_comfy
-from film_production.core import files as files_
+from film_production.core import files as files_, shelf
 
 SCHEMA = "comfyui_recipe/v1"
 ROUTE = "krea2"  # the library route these recipes render on: this PC's ComfyUI
@@ -387,7 +387,7 @@ def with_triggers(recipe: dict, home: Path) -> list[str]:
 
 def made_with(entry) -> dict:
     """What a run recorded about a picture; {} when nothing was."""
-    made = as_dict(as_dict(entry).get("made_with"))
+    made = as_dict(shelf.file(entry).get("made_with"))
     return made if isinstance(made.get("recipe"), dict) else {}
 
 
@@ -496,7 +496,7 @@ def negative_of(recipe: dict) -> str:
 def made_view(entry: dict) -> dict:
     """What made a picture, for its page; a fact that was never recorded is None ("not recorded"). references: a list,
     empty when it is on record that none were sent."""
-    made, hand = made_with(entry), as_dict(entry.get("made_with"))
+    made, hand = made_with(entry), as_dict(shelf.file(entry).get("made_with"))
     if not made and hand.get("by") == "hand":  # as the desk laid it out; what was sent is the director's
         refs = hand.get("references")
         return {"by_run": False, "by_hand": True, "prompt": hand.get("prompt") or None, "look": None, "seed": None,

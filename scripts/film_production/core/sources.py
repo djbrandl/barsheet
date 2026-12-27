@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from . import base, guises, idents, model
+from . import base, guises, idents, model, shelf
 
 ABOVE = {"script": "story", "beats": "script", "plan": "beats", "previs": "plan", "blockout": "plan", "stills": "plan"}
 GUIDES = ("previs", "blockout")
@@ -84,7 +84,7 @@ def keep(data: dict, was: dict | None) -> None:
             fresh = "sources" not in x and str(x.get("date") or "") >= since if o is None else o.get("sha1") != x.get("sha1")
             if fresh and now_:
                 x["sources"] = {**now_}
-    seen = lambda d, one, g: (e.get("path"), e.get("sha1")) if (e := guises.picture(d, one, g["id"])) else None
+    seen = lambda d, one, g: (e.get("path"), e.get("sha1")) if (e := shelf.file(guises.picture(d, one, g["id"]))) else None
     old = {(kind, name, g["id"]): seen(was, one, g) for kind, name, one, g in guises.every(was)}
     for kind, name, one, g in guises.every(data):
         if (now_ := seen(data, one, g)) and old.get((kind, name, g["id"])) != now_:

@@ -21,7 +21,7 @@ export const lookKey = (kind, x) => `${kind}:${x.name}/${x.look.id}`;
 /** A character or a place as it is in one of its looks: with that look's pictures, and the look itself. */
 export function inLook(x, gid, picture) {
   const look = arr(x.guises).find((g) => g.id === gid) || first(x);
-  return !look || look === first(x) ? { ...x, look } : { ...x, look, pictures: look.pictures, in_use: look.in_use, wanted: look.wanted, [picture]: look.file };
+  return !look || look === first(x) ? { ...x, look } : { ...x, look, pictures: look.pictures, in_use: look.in_use, to_make: look.to_make, [picture]: look.file };
 }
 
 function openLookAdd(ctx, kind, x, onAdded) {

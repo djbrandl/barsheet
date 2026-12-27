@@ -546,7 +546,7 @@ function openOwn(file) {
     .map(([kind, x]) => ({ words: there ? `Another picture of ${x.name}` : `${x.name}'s picture`, run: (out) => ownPicture(kind, x, file, out) }));
   const jobs = of(false); // what is missing first
   const standing = new Set(missing(a).map(([, x]) => (standsFor(a, x) || {}).id));
-  for (const e of arr(a.library)) if (e.wanted && e.kind === "image" && !standing.has(e.id)) jobs.push({ words: `The picture to make: ${e.about || "not described"}`, run: (out) => ownFill(e, file, out) });
+  for (const e of arr(a.library)) if (e.to_make && e.kind === "image" && !standing.has(e.id)) jobs.push({ words: `The picture to make: ${e.about || "not described"}`, run: (out) => ownFill(e, file, out) });
   jobs.push({ words: "Something else, for the library", run: async () => {
     try {
       const up = await api.uploadBeside(L.project, file);
@@ -588,7 +588,7 @@ export function dropBox(kind, take) {
 /** A picture of one cast member's face alone: what every other picture of them is matched to (pictures.faces). */
 const isFace = (e, name) => e.kind === "image" && arr(e.tags).includes("face") && arr(e.cast).length === 1 && e.cast[0] === name;
 /** The faces still to be made that this picture is matched to. */
-const faceFirst = (e) => (arr(e.tags).includes("face") ? [] : arr(live.data.assets.library).filter((f) => f.wanted && f.id !== e.id && arr(e.cast).some((n) => isFace(f, n))));
+const faceFirst = (e) => (arr(e.tags).includes("face") ? [] : arr(live.data.assets.library).filter((f) => f.to_make && f.id !== e.id && arr(e.cast).some((n) => isFace(f, n))));
 
 /** Whether a press here makes it, on this PC, on a plan or with a paid model: its row then keeps the drop box folded under "Made elsewhere". */
 const makesHere = (e) => e.kind === "image" && ["local", "sent", "plan"].includes(e.how);
@@ -637,7 +637,7 @@ function elsewhere(e, copy, made) {
 }
 
 /** The wanted entry that stands for a missing sheet or plate: the two are one thing, and one row. */
-const standsFor = (a, x) => (x.wanted && arr(a.library).find((e) => e.wanted && e.id === x.wanted)) || null;
+const standsFor = (a, x) => (x.to_make && arr(a.library).find((e) => e.to_make && e.id === x.to_make)) || null;
 const missing = (a) => [...arr(a.cast).filter((c) => !pictureThere(c.sheet)).map((x) => ["cast", x]), ...arr(a.places).filter((l) => !pictureThere(l.plate)).map((x) => ["place", x]), ...arr(a.props).filter((p) => !pictureThere(p.picture)).map((x) => ["prop", x])];
 // ----------------------------------------------------------------------------- inbox
 function entryNode(e) {
@@ -863,7 +863,7 @@ function choiceOf(L) {
     case "library": {
       const e = arr(a.library).find((y) => y.id === id);
       if (!e) return { kind: "pictures", item };
-      if (e.kind === "audio" && !e.wanted) {
+      if (e.kind === "audio" && !e.to_make) {
         const from = e.cut_from && arr(a.library).find((y) => y.id === e.cut_from.ref);
         if (from && L.pieced !== item) choosePiece(e);
         L.pieced = item;
@@ -949,7 +949,7 @@ function usedBy(kind, x) {
     shots.push(...its.map((s) => ({ id: s.id, sid: sc.sid })));
     jobs.push(...arr(sc.jobs).filter((j) => arr(j.shots).some((id) => its.some((s) => s.id === id))));
   }
-  const e = arr(live.data.assets.library).find((y) => y.path === (pictureOf(kind, x) || {}).path && !y.wanted);
+  const e = arr(live.data.assets.library).find((y) => y.path === (pictureOf(kind, x) || {}).path && !y.to_make);
   const old = jobs.filter((j) => { // it sends the picture in use, and its newest take was made with another
     const t = arr(j.takes)[arr(j.takes).length - 1];
     return e && t && arr(t.refs).length && !t.refs.includes(e.id) && arr(j.refs).some((r) => r.ref === e.id);
@@ -973,19 +973,19 @@ function ownerHref(e) {
   return e.kind !== "image" || its.length !== 1 ? null : its[0];
 }
 
-const removePicture = (e, to) => removeItem(live.ctx, "picture", `library:${e.id}`, { op: "ref.remove", id: e.id }, to, e.wanted ? "" : " Its file stays on disk.");
+const removePicture = (e, to) => removeItem(live.ctx, "picture", `library:${e.id}`, { op: "ref.remove", id: e.id }, to, e.to_make ? "" : " Its file stays on disk.");
 const newVersion = (e) => [act("new", "Make a new version"), () => openNewLook(formCtx(), `library:${e.id}`, nameOf(`library:${e.id}`), e.file, { href })];
 
 /** One picture among those of a character or a place: what it is, the one press that comes next for it, and the rest under More. */
 function pictureCard(kind, x, e, out) {
   const key = `library:${e.id}`;
-  const file = e.wanted ? null : e.file;
+  const file = e.to_make ? null : e.file;
   const there = pictureThere(file);
   const used = there && e === entryInUse(kind, x);
-  const offered = e.wanted ? arr(e.candidates).filter((c) => !c.removed && c.file && c.file.exists) : [];
+  const offered = e.to_make ? arr(e.takes).filter((c) => !c.removed && c.file && c.file.exists) : [];
   const shown = there ? file : (offered[0] || {}).file;
   const open = () => live.ctx.navigate(href("assets", key));
-  const make = e.wanted && !offered.length ? makeWanted(formCtx(), e, { out, model: live.data.model }) : null;
+  const make = e.to_make && !offered.length ? makeWanted(formCtx(), e, { out, model: live.data.model }) : null;
   const press = used ? null : there ? (x.state === "locked" ? null : button(act("use"), { small: true, onClick: () => putPicture(kind, x, e.id) }))
     : offered.length ? button(act("open", `Choose from ${offered.length}`), { small: true, onClick: open })
       : make && make.can ? button(act("start", make.label), { small: true, title: make.title, onClick: make.press({}) }) : button(act("open"), { small: true, onClick: open });
@@ -1183,15 +1183,15 @@ function libraryView(e) {
   const file = e.file || { exists: false, kind: e.kind, name: e.path || "", path: e.path };
   const out = h("div", { class: "fm-out" });
   L.out = out;
-  const there = !e.wanted && file.exists;
+  const there = !e.to_make && file.exists;
   const left = h("div", {},
     there && file.kind === "image" ? h("img", { class: "pic-big", src: file.url, alt: nameOf(`library:${e.id}`), on: { click: () => openFile(file, L.project) } })
       : there && file.kind === "video" ? h("video", { class: "pic-big", src: file.url, controls: true, preload: "metadata" })
         : there && file.kind === "audio" ? h("audio", { src: file.url, controls: true })
           : there ? button(act("open", "Open the file"), { onClick: () => openFile(file, L.project) })
-            : h("div", { class: "pic-none" }, h("p", {}, e.wanted ? "Not made yet." : "Its file is not there any more."), e.wanted ? h("p", { class: "small" }, "Make it here, or drop your own file.") : null),
+            : h("div", { class: "pic-none" }, h("p", {}, e.to_make ? "Not made yet." : "Its file is not there any more."), e.to_make ? h("p", { class: "small" }, "Make it here, or drop your own file.") : null),
     out, choices(formCtx(), e, { model }));
-  if (e.wanted) takesDrop(left, (f) => ownFill(e, f, out));
+  if (e.to_make) takesDrop(left, (f) => ownFill(e, f, out));
   const chips = [...arr(e.cast).map((n) => ref(`cast:${n}`, href("assets", `cast:${n}`))), ...arr(e.locations).map((n) => ref(`location:${n}`, href("assets", `place:${n}`))), ...arr(e.props).map((n) => ref(`prop:${n}`, href("assets", `prop:${n}`)))];
   const reports = reportsBlock(L.ctx, `library:${e.id}`);
   L.parts.push(() => reports.reload());
@@ -1203,7 +1203,7 @@ function libraryView(e) {
       { key: "tags", kind: "text", value: arr(e.tags).filter((t) => !ofShot(t)).join(", "), body: (v) => ({ op: "ref.set", id: e.id, tags: [...v.split(",").map((s) => s.trim()).filter(Boolean), ...arr(e.tags).filter(ofShot)] }) }]),
     sourceLine(e, L.data.assets.library, L.project),
     madeFor(formCtx(), e, { href, model }), newLooks(L.data.assets.library, (p) => p.of === `library:${e.id}`, { href }),
-    e.wanted ? h("div", { class: "as-made as-gap" }, wantedBody(e, model)) : e.made ? h("details", { class: "fold-p" }, h("summary", {}, "How it was made"), madeBlock(formCtx(), e, { href, model })) : null,
+    e.to_make ? h("div", { class: "as-made as-gap" }, wantedBody(e, model)) : e.made ? h("details", { class: "fold-p" }, h("summary", {}, "How it was made"), madeBlock(formCtx(), e, { href, model })) : null,
     reports.el)];
 }
 
@@ -1212,12 +1212,12 @@ function libraryBar(e) {
   const out = L.out;
   const { model } = L.data;
   const file = e.file;
-  const more = [[act("settings", "All its details"), () => openLibraryForm(formCtx(), e.id)], e.wanted ? null : lockItem(L.ctx, e, `library:${e.id}`, { op: "ref.state", id: e.id }), activityItem(L.ctx, `library:${e.id}`, nameOf(`library:${e.id}`)),
-    e.kind === "image" ? removePicture(e, ownerHref(e) || href("assets", "pictures")) : removeItem(L.ctx, "file", `library:${e.id}`, { op: "ref.remove", id: e.id }, href("assets", "pictures"), e.wanted ? "" : " Its file stays on disk.")];
-  if (e.wanted) {
+  const more = [[act("settings", "All its details"), () => openLibraryForm(formCtx(), e.id)], e.to_make ? null : lockItem(L.ctx, e, `library:${e.id}`, { op: "ref.state", id: e.id }), activityItem(L.ctx, `library:${e.id}`, nameOf(`library:${e.id}`)),
+    e.kind === "image" ? removePicture(e, ownerHref(e) || href("assets", "pictures")) : removeItem(L.ctx, "file", `library:${e.id}`, { op: "ref.remove", id: e.id }, href("assets", "pictures"), e.to_make ? "" : " Its file stays on disk.")];
+  if (e.to_make) {
     const own = { label: act("upload", e.kind === "audio" ? "Use my own sound" : e.kind === "video" ? "Use my own video" : "Use my own picture"), onClick: () => pickFile(e.kind, (f) => ownFill(e, f, out)) };
     const make = e.kind === "image" ? makeWanted(formCtx(), e, { out, model }) : null;
-    setBar({ state: arr(e.candidates).some((c) => !c.removed) ? h("span", { class: "you" }, "Choose the one to use.") : make && !make.can ? "Write what it shows first." : "", what: "this picture",
+    setBar({ state: arr(e.takes).some((c) => !c.removed) ? h("span", { class: "you" }, "Choose the one to use.") : make && !make.can ? "Write what it shows first." : "", what: "this picture",
       main: make ? { label: act("start", make.label), disabled: !make.can, title: make.title, onClick: make.press({}) } : own, others: make ? [own] : [],
       more: [make && make.can ? [act("start", "Make 4 to choose from"), make.press({ n: 4 })] : null, ...more] });
     return;
@@ -1239,13 +1239,13 @@ function libraryBar(e) {
 /** Every picture and clip of the world: what is still to be made, then what is there. */
 function picturesView(d) {
   const a = d.assets;
-  const lib = arr(a.library).filter((e) => e.kind !== "audio" || e.wanted);
+  const lib = arr(a.library).filter((e) => e.kind !== "audio" || e.to_make);
   const cell = (e) => h("a", { class: "as-cell", href: href("assets", `library:${e.id}`), title: e.about || "" },
-    !e.wanted && e.file && e.file.exists && e.file.kind === "image" ? h("img", { src: e.file.url, alt: "", loading: "lazy" }) : h("span", { class: "as-cell-none" }, e.wanted ? (isIn(`library:${e.id}`, "to_choose") ? mark(`library:${e.id}`, true) : flag("none", "Not made yet", { drawn: "picture" })) : e.kind),
+    !e.to_make && e.file && e.file.exists && e.file.kind === "image" ? h("img", { src: e.file.url, alt: "", loading: "lazy" }) : h("span", { class: "as-cell-none" }, e.to_make ? (isIn(`library:${e.id}`, "to_choose") ? mark(`library:${e.id}`, true) : flag("none", "Not made yet", { drawn: "picture" })) : e.kind),
     h("span", {}, nameOf(`library:${e.id}`)));
   const grid = (list) => h("div", { class: "as-cells" }, list.map(cell));
-  const wanted = lib.filter((e) => e.wanted);
-  const there = lib.filter((e) => !e.wanted);
+  const wanted = lib.filter((e) => e.to_make);
+  const there = lib.filter((e) => !e.to_make);
   return h("div", {}, plainHead("All pictures", "library:"), wanted.length || arr((a.make_all || {}).make).length > 1 ? [h("h2", {}, "Not made yet"), wanted.length ? grid(wanted) : null, allFacts(a.make_all, href)] : null,
     there.length ? [wanted.length ? h("h2", {}, "In the library") : null, grid(there)] : wanted.length ? null : h("p", { class: "muted" }, "None yet."),
     h("details", { class: "fold-p", open: L_open("looks") || String(live.ctx.item).startsWith("look:") || live.ctx.item === "section:looks", on: { toggle: (e) => { if (e.target === e.currentTarget && live) live.folds[e.currentTarget.open ? "add" : "delete"]("looks"); } } },

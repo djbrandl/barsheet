@@ -524,7 +524,7 @@ def test_one_file_is_never_two_library_entries(capsys, world):
     ok(capsys, "ref", world, "remove", "r001")
     n = last(world)["n"]
     ok(capsys, "ref", world, "add", world / "refs/lamp.png")
-    assert "refs/lamp.png is already library entry r00" in refused(capsys, world, n)
+    assert f"by change {last(world)['n']} (library r" in refused(capsys, world, n)  # the entry that has the file now goes first
 
 
 @pytest.mark.parametrize("make, later, said", [

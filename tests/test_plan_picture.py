@@ -107,8 +107,8 @@ def test_a_dry_run_sends_nothing_and_names_no_price(env):
 def test_the_picture_is_made_with_the_one_tool_and_costs_nothing(env):
     code, out = env.run("r001", "--go")
     assert code == 0, out
-    e, m, (a,) = entry(env.p), entry(env.p)["made_with"], env.asked()
-    assert e["path"] == f"refs/r001_{ROUTE}_1.jpg" and "wanted" not in e and picture_of(ledger(env.p), "Ada") == e["path"]
+    e, m, (a,) = entry(env.p), fp.shelf.in_use(entry(env.p))["made_with"], env.asked()
+    assert fp.shelf.path(e) == f"refs/r001_{ROUTE}_1.jpg" and picture_of(ledger(env.p), "Ada") == fp.shelf.path(e)
     assert (m["by"], m["plan"], m["route"], m["model"], m["width"], m["prompt"]) == ("sent", True, ROUTE, plan_picture.MODEL, 96, a["ask"]["Prompt"])
     assert ledger(env.p)["costs"] == [] and "usd" not in m and a["ask"]["AspectRatio"] == "16:9" and "ImagePaths" not in a["ask"]
     assert "tools: [generate_image]" in a["agent"] and a["argv"][-2:] == ["--agent", "painter"] and not Path(a["cwd"]).exists()
@@ -124,7 +124,7 @@ def test_the_reference_pictures_go_along_under_numbers(env):
     code, out = env.run("r002", "--go")
     a = env.asked()[-1]["ask"]
     assert code == 0 and [Path(x).name for x in a["ImagePaths"]] == ["01.jpg"] and a["Prompt"] == "Ada rings a bell\n\nImage 1 is Ada, the whole figure."
-    assert entry(env.p, "r002")["made_with"]["plain"] == "Ada rings a bell"
+    assert fp.shelf.in_use(entry(env.p, "r002"))["made_with"]["plain"] == "Ada rings a bell"
 
 
 def test_more_pictures_than_it_takes_are_never_dropped(env):
@@ -152,19 +152,19 @@ def test_what_was_not_asked_for_so_is_not_kept(env, says, word):
     env.run("r001", "--go")
     ring(env)
     code, out = env.run("r002", "--go", STUB_SAYS=says)
-    assert code == 4 and word in end(out) and entry(env.p, "r002")["wanted"] and len(list((env.p / "refs").iterdir())) == 1, out
+    assert code == 4 and word in end(out) and fp.shelf.to_make(entry(env.p, "r002")) and len(list((env.p / "refs").iterdir())) == 1, out
     assert env.run("r002", "--go")[0] == 0  # the next press asks again
 
 
 def test_words_changed_on_the_way_are_on_record(env):
     code, out = env.run("r001", "--go", STUB_SAYS="reworded")
-    m = entry(env.p)["made_with"]
+    m = fp.shelf.in_use(entry(env.p))["made_with"]
     assert code == 0 and m["prompt"].endswith("In oils.") and "changed words of the prompt" in end(out)
 
 
 def test_paid_credits_end_the_run_with_the_picture_kept(env):
     code, out = env.run("r001", "--n", "3", "--go", STUB_SAYS="credits")
-    assert len(env.asked()) == 1 and len(entry(env.p)["candidates"]) == 1 and "paid AI credits" in end(out)
+    assert len(env.asked()) == 1 and len(entry(env.p)["takes"]) == 1 and "paid AI credits" in end(out)
 
 
 def test_it_is_not_started_while_its_settings_have_paid_credits_on(env):
@@ -178,7 +178,7 @@ def test_it_is_not_started_while_its_settings_have_paid_credits_on(env):
 def test_several_to_choose_from_until_stop(env, tmp_path):
     assert env.run("r001", "--n", "2", "--go")[0] == 0
     e = entry(env.p)
-    assert e["wanted"] and [c["id"] for c in e["candidates"]] == ["c01", "c02"] and len({c["path"] for c in e["candidates"]}) == 2
+    assert fp.shelf.to_make(e) and [c["n"] for c in e["takes"]] == [1, 2] and len({c["path"] for c in e["takes"]}) == 2
 
 
 def test_without_the_tool_it_says_how_to_get_it(env, monkeypatch):
@@ -198,7 +198,7 @@ def test_one_press_makes_it_when_it_is_what_the_page_showed(env):
     q = mgr.still_prepare("alpha", "r001", mark)
     mgr.still_start("alpha", q["quote"], "r001")
     r = tool_done(mgr, "alpha", "still")
-    assert (r["state"], r["outcome"], r["away"], r.get("paid", False)) == ("done", "Ada's sheet is made.", True, False) and entry(env.p)["path"]
+    assert (r["state"], r["outcome"], r["away"], r.get("paid", False)) == ("done", "Ada's sheet is made.", True, False) and fp.shelf.path(entry(env.p))
 
 
 def test_a_picture_made_by_hand_can_be_made_on_the_plan(env):
@@ -221,7 +221,7 @@ def test_a_desk_whose_google_tool_is_not_there_says_so(env, monkeypatch):
 
 def test_a_full_google_is_asked_again_after_a_pause(env):
     code, out = env.run("r001", "--go", STUB_SAYS="full,ok")
-    assert code == 0 and len(env.asked()) == 2 and "the next try is in 5 s" in out and entry(env.p)["path"]
+    assert code == 0 and len(env.asked()) == 2 and "the next try is in 5 s" in out and fp.shelf.path(entry(env.p))
 
 
 def test_a_google_that_stays_full_is_said_so(monkeypatch):
@@ -245,4 +245,4 @@ def test_an_unread_record_is_no_reason_to_ask_again(env):
 
 def test_the_wait_for_google_is_no_part_of_a_pictures_time(env):
     out = env.run("r001", "--go", STUB_SAYS="full,ok")[1]
-    assert entry(env.p)["made_with"]["seconds"] < 5, out
+    assert fp.shelf.in_use(entry(env.p))["made_with"]["seconds"] < 5, out

@@ -234,8 +234,8 @@ def test_the_sheet_is_made_and_its_cost_stands_with_the_worlds(env):
     code, out = env.run("r001", "--go")
     assert code == 0, out
     e, led = entry(env.p), ledger(env.p)
-    assert e["path"] == f"refs/r001_{ROUTE}_1.png" and "wanted" not in e and e["state"] == "draft" and picture_of(led, "Ada") == e["path"]
-    m = e["made_with"]
+    assert fp.shelf.path(e) == f"refs/r001_{ROUTE}_1.png" and e["state"] == "draft" and picture_of(led, "Ada") == fp.shelf.path(e)
+    m = fp.shelf.in_use(e)["made_with"]
     assert (m["by"], m["route"], m["usd"], m["request_id"], m["width"]) == ("sent", ROUTE, 0.0525, "req1", 64)
     assert [(c["usd"], c["picture"], c["request_id"]) for c in led["costs"]] == [(0.0525, "r001", "req1")]
     L = fp.Ledger(str(env.p)).load()
@@ -249,12 +249,12 @@ def test_pictures_go_along_named_in_their_order(env):
     env.run("r001", "--go")
     assert fp_run(env.p, "ref", "want", "--kind", "image", "--about", "Ada at the bell", "--cast", "Ada", "--route", ROUTE, "--prompt", "Ada rings a bell") == 0
     f = facts(env.run("r002")[1])
-    assert f["usd"] == 0.0645 and [x["path"] for x in f["references"]] == [entry(env.p)["path"]]
+    assert f["usd"] == 0.0645 and [x["path"] for x in f["references"]] == [fp.shelf.path(entry(env.p))]
     assert env.run("r002", "--go")[0] == 0
     asked = env.asked("submit")[-1]
     assert asked["path"].endswith("/edit") and asked["body"]["image_urls"] == ["https://files/1"]
     assert asked["body"]["prompt"] == "Ada rings a bell\n\nImage 1 is Ada, the whole figure." and env.asked("upload")[0]["name"] == "01.png"
-    made = entry(env.p, "r002")["made_with"]
+    made = fp.shelf.in_use(entry(env.p, "r002"))["made_with"]
     assert (made["prompt"], made["plain"]) == (asked["body"]["prompt"], "Ada rings a bell")
     # another take of it asks for the same words, not for the names a second time
     assert fp_run(env.p, "ref", "another", "r002") == 0
@@ -264,7 +264,7 @@ def test_pictures_go_along_named_in_their_order(env):
 
 def test_a_new_version_sends_its_picture_first_and_keeps_its_shape(env):
     env.run("r001", "--go")
-    png(env.p / entry(env.p)["path"], (600, 900))
+    png(env.p / fp.shelf.path(entry(env.p)), (600, 900))
     assert fp_run(env.p, "picture", "new", "cast:Ada", "--change", "a red raincoat", "--route", ROUTE) == 0
     f = facts(env.run("r002")[1])
     assert f["references"][0]["what"] == "the picture to change" and f["width"] / f["height"] == pytest.approx(2 / 3, abs=0.02)
@@ -283,13 +283,13 @@ def test_a_real_design_goes_from_its_words_and_with_its_source_pictures_when_it_
 
 def test_one_that_was_paid_for_and_did_not_arrive_comes_in_for_nothing(env):
     code, out = env.run("r001", "--go", FAKE_SAYS="lost")
-    assert code == 4 and "the next press brings it in for nothing" in end(out) and entry(env.p)["wanted"]
+    assert code == 4 and "the next press brings it in for nothing" in end(out) and fp.shelf.to_make(entry(env.p))
     L = fp.Ledger(str(env.p)).load()
     assert fp.world_spend(L)["total"] == 0.05 and [r["job"] for r in fp.off_ledger(L)] == ["library:r001"]  # counted, though the ledger has no picture
     f = facts(env.run("r001")[1])
     assert (f["bring"], f["usd"]) == (1, 0.0)
     code, out = env.run("r001", "--go", FAKE_SAYS="lost", FAKE_BACK="1")
-    assert code == 0 and len(env.asked("submit")) == 1 and entry(env.p)["made_with"]["request_id"] == "req1"
+    assert code == 0 and len(env.asked("submit")) == 1 and fp.shelf.in_use(entry(env.p))["made_with"]["request_id"] == "req1"
     L = fp.Ledger(str(env.p)).load()
     assert fp.world_spend(L)["total"] == 0.05 and fp.off_ledger(L) == []
 
@@ -312,7 +312,7 @@ def test_no_answer_holds_the_next_request_until_the_director_has_looked(env, say
 @pytest.mark.parametrize("says, word", [("no", "nothing was charged"), ("failed", "made no picture of it")])
 def test_a_no_of_the_provider_costs_nothing_and_the_next_press_asks_again(env, says, word):
     code, out = env.run("r001", "--go", FAKE_SAYS=says)
-    assert code == 4 and word in end(out) and entry(env.p)["wanted"] and ledger(env.p)["costs"] == []
+    assert code == 4 and word in end(out) and fp.shelf.to_make(entry(env.p)) and ledger(env.p)["costs"] == []
     assert env.run("r001", "--go")[0] == 0
 
 
@@ -320,9 +320,9 @@ def test_several_are_asked_for_one_by_one_until_stop(env, tmp_path):
     stop = tmp_path / "stop"
     code, out = env.run("r001", "--n", "3", "--go", f"--stop-file={stop}", FAKE_THEN=f"len(rows('download')) == 2 and Path(r'{stop}').touch()")
     e = entry(env.p)
-    assert code == 6 and e["wanted"] and [c["id"] for c in e["candidates"]] == ["c01", "c02"] and "2 of 3 pictures" in end(out)
+    assert code == 6 and fp.shelf.to_make(e) and [c["n"] for c in e["takes"]] == [1, 2] and "2 of 3 pictures" in end(out)
     assert len(env.asked("submit")) == 2 and len(ledger(env.p)["costs"]) == 2 and not stop.exists()
-    assert fp_run(env.p, "picture", "keep", "r001", "c02") == 0 and entry(env.p)["path"] == e["candidates"][1]["path"]
+    assert fp_run(env.p, "picture", "keep", "r001", "2") == 0 and fp.shelf.path(entry(env.p)) == e["takes"][1]["path"]
 
 
 def test_an_entry_that_was_filled_meanwhile_keeps_its_picture_and_the_paid_one(env):
@@ -331,7 +331,7 @@ def test_an_entry_that_was_filled_meanwhile_keeps_its_picture_and_the_paid_one(e
     code, out = env.run("r001", "--go", FAKE_THEN=then)
     e = entry(env.p)
     assert code == 0, out
-    assert e["path"].endswith("own.png") and [c["made_with"]["request_id"] for c in e["candidates"]] == ["req1"] and len(ledger(env.p)["costs"]) == 1
+    assert fp.shelf.path(e).endswith("own.png") and [c["made_with"]["request_id"] for c in e["takes"]] == ["req1"] and len(ledger(env.p)["costs"]) == 1
 
 
 def test_what_changed_since_it_was_shown_is_not_sent(env):
@@ -350,13 +350,13 @@ def test_the_desk_shows_the_price_first_and_start_sends_it(env):
     mgr.still_start("alpha", q["quote"], "r001")
     r = tool_done(mgr, "alpha", "still")
     assert (r["state"], r["paid"], r["outcome"]) == ("done", True, "Ada's sheet is made.") and len(env.asked("submit")) == 1
-    assert entry(env.p)["path"] and "sent/" not in json.dumps(r)
+    assert fp.shelf.path(entry(env.p)) and "sent/" not in json.dumps(r)
 
 
 def test_a_desk_that_makes_nothing_paid_sends_no_picture_either(env):
     mgr = runs.RunManager(env.projects, [sys.executable, str(FAKE)], TOOLS)
     assert "nothing that costs money" in refused(409, mgr.still_prepare, "alpha", "r001").message
-    assert "on this PC only" in refused(409, mgr.still_prepare, "alpha", "r001", None, 2, "c01").message
+    assert "on this PC only" in refused(409, mgr.still_prepare, "alpha", "r001", None, 2, 1).message
 
 
 def test_the_page_knows_the_models_and_what_a_picture_would_cost(env):

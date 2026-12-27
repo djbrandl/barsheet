@@ -335,7 +335,7 @@ class Character(Thing):
         return f'fp {self.WHAT} {self.L.cli} set "{self.id}" --about "..."'
 
     def pictures(self) -> dict:
-        """Its pictures, each a library entry of its own: {pictures: their ids, the one in use first; in_use: that one's id; wanted: the
+        """Its pictures, each a library entry of its own: {pictures: their ids, the one in use first; in_use: that one's id; to_make: the
         one still to be made that becomes the one in use}."""
         return self.pictures_of(guises.FIRST)
 
@@ -343,7 +343,7 @@ class Character(Thing):
         its, used = self.fp.pictures.of(self.fp, self.L, self.WHAT, self.id, gid)
         there = self.fp.picture_there(self.L, guises.file(self.world.data, self.row, gid))
         return {"pictures": [x["id"] for x in its], "in_use": used and used["id"],
-                "wanted": None if there else (self.fp.pictures.wanted_for(self.world.data, self.WHAT, self.id, gid) or {}).get("id")}
+                "to_make": None if there else (self.fp.pictures.wanted_for(self.world.data, self.WHAT, self.id, gid) or {}).get("id")}
 
     def looks(self) -> list[dict]:
         """Its looks, the first one in front: {id, name, about, scenes: those that have it, and its pictures}."""

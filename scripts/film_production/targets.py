@@ -28,7 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, guide_lint, h3_render, prompt_lint  # noqa: E402
-from film_production.core import cut, files as files_, film_format, h3 as h3_, pace, paid  # noqa: E402
+from film_production.core import cut, files as files_, film_format, h3 as h3_, pace, paid, shelf  # noqa: E402
 from film_production.core.paid import PAID  # noqa: E402
 from film_production.core.paid_model import KINDS, ROLES  # noqa: E402
 from film_production.core.sends import PROVIDERS  # noqa: E402
@@ -253,7 +253,7 @@ def prompt_part(L, sc: dict, job: dict, problems: list[str]) -> dict | None:
 
 def ref_entries(L, job: dict, problems: list[str]) -> list[dict]:
     """The job's refs joined with the library, in the job's order; each with its kind, file and current sha1."""
-    library = {e.get("id"): e for e in (L.data.get("library") or []) if isinstance(e, dict)}
+    library = {e.get("id"): shelf.flat(e) for e in (L.data.get("library") or []) if isinstance(e, dict)}
     out = []
     for r in job.get("refs") or []:
         rid, role = r.get("ref"), r.get("role")
@@ -459,7 +459,7 @@ def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems:
     if not (isinstance(steps, int) and not isinstance(steps, bool) and steps >= 1):
         problems.append(f"the steps are a whole number of 1 or more: this job has {steps} ({setp} --steps 20)")
 
-    library = {e.get("id"): e for e in (L.data.get("library") or []) if isinstance(e, dict)}
+    library = {e.get("id"): shelf.flat(e) for e in (L.data.get("library") or []) if isinstance(e, dict)}
     seg_out, panels = [], []
     for k, s in enumerate(segs, 1):
         s = s if isinstance(s, dict) else {}
@@ -765,7 +765,7 @@ def h3_leaves(L, job: dict, hand: dict | None) -> list[str]:
     out = [f"the guide video {guide}"] if guide else []
     if hand is None:
         return out
-    library = {e.get("id"): e for e in L.data.get("library") or []}
+    library = {e.get("id"): shelf.flat(e) for e in L.data.get("library") or []}
     own = [guide, *((library.get(r.get("ref")) or {}).get("path") for r in job.get("refs") or [])]
     said = {fp.abs_path(L, x).resolve() for x in own if x}
     return out + [f"what the job.json written by hand asks for ({hand_asks(hand)}): H3 works from the job's own length "

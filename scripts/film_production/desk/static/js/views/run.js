@@ -340,7 +340,7 @@ const KIND_WORDS = { image: "Image", video: "Video", audio: "Audio" };
 function openSent(job, r, called) {
   const e = entryOf(r.ref);
   const lib = arr(S.model && S.model.library);
-  const same = (x) => x.id !== e.id && x.kind === "image" && !x.wanted && x.file && x.file.exists && (arr(x.cast).some((n) => arr(e.cast).includes(n)) || arr(x.locations).some((n) => arr(e.locations).includes(n)) || arr(x.props).some((n) => arr(e.props).includes(n)));
+  const same = (x) => x.id !== e.id && x.kind === "image" && !x.to_make && x.file && x.file.exists && (arr(x.cast).some((n) => arr(e.cast).includes(n)) || arr(x.locations).some((n) => arr(e.locations).includes(n)) || arr(x.props).some((n) => arr(e.props).includes(n)));
   const inUse = new Set([...arr(S.model.cast).map((c) => c.sheet), ...arr(S.model.locations).map((l) => l.plate), ...arr(S.model.props).map((p) => p.picture)].map((f) => (f && f.path) || f).filter(Boolean));
   const others = lib.filter(same).sort((a, b) => inUse.has(b.path) - inUse.has(a.path));
   const out = h("div", { class: "hint red", attrs: { role: "alert" } });

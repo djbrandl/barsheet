@@ -85,7 +85,7 @@ def test_a_picture_of_a_prop_is_written_from_its_words(capsys, world):
     ok(capsys, "prop", world, "add", "Cart", "--about", "a low two-wheeled cart of grey oak")
     ok(capsys, "picture", world, "want", "prop:Cart")
     e = ledger(world)["library"][-1]
-    assert e["wanted"] and e["fills"] == "prop:Cart" and "a low two-wheeled cart of grey oak" in e["prompt"] and "one object" in e["prompt"]
+    assert fp.shelf.to_make(e) and e["fills"] == "prop:Cart" and "a low two-wheeled cart of grey oak" in e["prompt"] and "one object" in e["prompt"]
     ok(capsys, "ref", world, "fill", e["id"], touch(world / "refs/cart.png", "cart"))
     led = ledger(world)
     assert guises.pid(led["bible"]["props"]["Cart"]) == e["id"]

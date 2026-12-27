@@ -64,7 +64,7 @@ from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import arrivals, cut_reel, fp, gemini_tool, review_flags, targets  # noqa: E402
-from film_production.core import cut as cut_, files as files_, film_format, guises, idents  # noqa: E402
+from film_production.core import cut as cut_, files as files_, film_format, guises, idents, shelf  # noqa: E402
 
 EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_SIGNIN, EXIT_QUOTA, EXIT_UNREGISTERED, EXIT_CREDITS, EXIT_TURNED = range(10)
 DEFAULT_MAX_MB = 20.0
@@ -493,12 +493,12 @@ def resolve(L, key: str) -> Item:
         raise fp.UserError(f"shot {ident} has no board or paint version")
     if kind == "library":
         entry = fp.find_ref(L.data, ident)
-        if not entry.get("path") and (some := choices(L, entry)):  # none is kept yet: one of those to choose from is named
+        if shelf.to_make(entry) and (some := choices(L, entry)):  # none is kept yet: one of those to choose from is named
             return Item(key, "library", f"a picture made for library entry {ident}", L.dir / fp.pictures.FOLDER,
                         some if len(some) == 1 else [], entry=entry)
-        if not entry.get("path"):
+        if shelf.to_make(entry):
             raise fp.UserError(f"library {ident} has no file yet, so there is nothing to look at")
-        f = need_media(fp.abs_path(L, entry.get("path") or ""), f"library {ident}")
+        f = need_media(fp.abs_path(L, shelf.path(entry)), f"library {ident}")
         files = [f] if f.is_file() else folder_media(f)
         return Item(key, "library", f"library entry {ident}", f, files, entry=entry)
     if kind in guises.KINDS:
@@ -519,7 +519,7 @@ def resolve(L, key: str) -> Item:
 
 def choices(L, entry: dict) -> list[Path]:
     """The pictures made for a library entry to choose from, but for those that were removed."""
-    files = [fp.abs_path(L, c["path"]) for c in fp.pictures.listed(entry) if c.get("removed") is not True]
+    files = [fp.abs_path(L, t["path"]) for t in shelf.takes(entry) if t.get("verdict") != shelf.ASIDE]
     return [f for f in files if f.is_file()]
 
 
@@ -621,7 +621,7 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
     def pictures(e: dict, theirs) -> list[Path]:
         """The pictures of a library entry; none when they may not go with a review no press started. theirs(): whether the director put
         it where it stands."""
-        stored, sha1 = e.get("path"), e.get("sha1")
+        stored, sha1 = shelf.path(e), shelf.file(e).get("sha1")
         p = fp.abs_path(L, stored) if stored else None
         if p is None or not p.exists() or (p.is_file() and media_kind(p) != "image"):
             return []
@@ -640,7 +640,7 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
     mine = [sh for _, sh, _ in in_file(L, item.ctx["sc"], job, item.ctx["take"]) if sh]
     names = list(dict.fromkeys(n for sh in mine for n in sh.get("cast") or []))
     places = list(dict.fromkeys(x for sh in mine if (x := guises.place_of(item.ctx["sc"], sh))))
-    sent_by = lambda e: arrivals.vouched(L.data, film, L.dir, ["library", e["id"]], {k: e.get(k) for k in ("path", "sha1")}) \
+    sent_by = lambda e: arrivals.vouched(L.data, film, L.dir, ["library", e["id"]], {k: shelf.file(e).get(k) for k in ("path", "sha1")}) \
         and arrivals.job_ref_vouched(L.data, film, L.dir, job["id"], e["id"])  # noqa: E731
     for kind, who in (("cast", names), ("location", places), ("prop", list(dict.fromkeys(n for sh in mine for n in guises.props_of(sh))))):
         book, field, _ = guises.KINDS[kind]
@@ -652,7 +652,7 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
                 continue
             gid = guises.worn(L.data, item.ctx["sc"], kind, n)
             entry = guises.picture(L.data, (L.data["bible"].get(book) or {}).get(n), gid) or {}
-            stored = entry.get("path")
+            stored = shelf.path(entry)
             pics, what = pictures(entry, lambda: arrivals.look_vouched(L.data, film, L.dir, kind, n, gid, entry)), f"the {field} of {n}"
             if not pics:
                 pics = [p for e in sent if n in (e.get(book) or []) for p in pictures(e, lambda: sent_by(e))]
@@ -679,7 +679,7 @@ def not_registered(L, item: Item) -> str | None:
     """For a review no press started: why the item's own file may not go. Only what is still what the director added goes."""
     if not all(inside(L, x) for x in (item.root, *item.files)):
         return f"{item.label}: {OUTSIDE}"
-    held = item.ctx.get("take") or item.ctx.get("version") or item.ctx.get("entry") or {}
+    held = shelf.file(item.ctx.get("take") or item.ctx.get("version") or item.ctx.get("entry"))
     if held.get("sha1") and fp.facts(item.root)[0] == held["sha1"]:
         return None
     return f"{item.label}: {NOT_AS_KEPT}"
@@ -1459,7 +1459,7 @@ def refused_now(L, a, item: Item, brief: str) -> str | None:
     if why := withheld(L, item, a.brief, brief):
         return why[0]
     if a.arrival:
-        held = item.ctx.get("take") or item.ctx.get("version") or item.ctx.get("entry") or {}
+        held = shelf.file(item.ctx.get("take") or item.ctx.get("version") or item.ctx.get("entry"))
         if not arrivals.stands(fp.Ledger(str(L.dir)).load().data, a.arrival, L.dir, item.key, held.get("path")):
             return OVER
     return None

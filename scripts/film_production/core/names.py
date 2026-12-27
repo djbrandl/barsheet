@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 
-from . import cuts
+from . import cuts, shelf
 from .kinds import KINDS
 
 WORDS = 7
@@ -117,7 +117,7 @@ def book(data: dict) -> dict:
         of = next((shots[t] for t in e.get("tags") or [] if t in shots), None)  # made for one shot: called after it
         own = str(e.get("name") or "").strip()
         if e.get("kind") == "audio" and not own:  # a line's recording after the line, another after its file
-            own = f"Recording: {heard[e['id']]}" if e["id"] in heard else re.sub(r"\.\w+$", "", str(e.get("path") or "").replace("\\", "/").rpartition("/")[2])
+            own = f"Recording: {heard[e['id']]}" if e["id"] in heard else re.sub(r"\.\w+$", "", str(shelf.path(e) or "").replace("\\", "/").rpartition("/")[2])
         name = own or short(change) or (f"Picture of {of}" if of else "") or (", ".join(who) + "'s picture" if who and isinstance(e.get("cast"), list) and e["cast"] else ", ".join(who)) or short(e.get("about")) or "Picture"
         if not own:
             used.setdefault(name, []).append(f"library:{e['id']}")

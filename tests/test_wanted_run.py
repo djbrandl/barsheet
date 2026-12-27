@@ -83,9 +83,9 @@ def test_the_list_has_what_costs_nothing_this_pc_first_and_says_why_the_rest_is_
 def test_one_run_makes_them_all_and_the_new_picture_goes_along_with_the_next(env):
     code, out = env.run("--go")
     assert code == 0 and end(out) == "all 4 pictures are made", out
-    assert len(env.comfy.graphs) == 3 and [e["id"] for e in ledger(env.p)["library"] if e.get("wanted")] == ["r004", "r005"]
+    assert len(env.comfy.graphs) == 3 and [e["id"] for e in ledger(env.p)["library"] if fp.shelf.to_make(e)] == ["r004", "r005"]
     sheet = picture_of(ledger(env.p), "Ada")
-    assert entry(env.p, "r006")["path"] == sheet and entry(env.p)["made_with"]["references"] == [sheet]
+    assert fp.shelf.path(entry(env.p, "r006")) == sheet and fp.shelf.in_use(entry(env.p))["made_with"]["references"] == [sheet]
     assert "Image 1 is Ada" in env.asked()[0]["ask"]["Prompt"] and ledger(env.p)["costs"] == []
     code, out = env.run("--go")
     assert code == 3 and "Nothing that is wanted" in out
@@ -105,10 +105,10 @@ def test_the_face_comes_before_the_pictures_that_are_matched_to_it(env):
 
 def test_comfyui_closed_leaves_its_pictures_out_and_the_others_go_on(env):
     assert fp_run(env.p, "ref", "add", str(png(env.p / "ada.png")), "--about", "Ada", "--cast", "Ada") == 0
-    assert fp_run(env.p, "cast", "set", "Ada", "--sheet", entry(env.p, "r006")["path"]) == 0
+    assert fp_run(env.p, "cast", "set", "Ada", "--sheet", fp.shelf.path(entry(env.p, "r006"))) == 0
     code, out = env.run("--go", "--comfy=http://127.0.0.1:9")
     assert code == 0 and end(out).startswith("1 of 3 pictures are made; ComfyUI is not reachable")
-    assert set(left(out)) == {"library:r002", "library:r003"} and entry(env.p)["path"]
+    assert set(left(out)) == {"library:r002", "library:r003"} and fp.shelf.path(entry(env.p))
 
 
 def test_two_failures_in_a_row_end_that_part_and_paid_credits_end_it_at_once(env):

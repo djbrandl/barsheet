@@ -12,7 +12,7 @@ export const sourcesHref = (world) => `${stepHref(world)}/sources`;
     (cast, locations; null for a library entry); `id`: the entry itself (null while it is being added). */
 export function sourceFields(data, names, id) {
   const pictures = () => {
-    const lib = arr(data.model && data.model.library).filter((e) => e.kind === "image" && !e.wanted && (names || e.id !== id));
+    const lib = arr(data.model && data.model.library).filter((e) => e.kind === "image" && !e.to_make && (names || e.id !== id));
     const its = (e) => !!(names && id && arr(e[names]).includes(id));
     return [...lib.filter(its), ...lib.filter((e) => !its(e))].map((e) => [e.id, `${e.id} ${e.about || (e.path || "").split("/").pop()}`.slice(0, 80)]);
   };

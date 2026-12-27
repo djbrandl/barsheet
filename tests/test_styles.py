@@ -75,7 +75,7 @@ def test_an_example_picture_goes_along_last_and_what_was_laid_out_is_kept(hand):
     refused(d, {"op": "ref.remove", "id": pic})
     touch(p / "refs/_inbox/laid.png", b"\x89PNG\r\n\x1a\nmade")
     ok(d, {"op": "ref.fill", "id": d.rid, "file": "refs/_inbox/laid.png"})
-    made = next(x for x in d.ledger("beta")["library"] if x["id"] == d.rid)["made_with"]
+    made = fp.shelf.in_use(next(x for x in d.ledger("beta")["library"] if x["id"] == d.rid))["made_with"]
     assert made["prompt"] == laid and made["style"] == {"id": sid, "title": "Ink", "plain": text} and "changed" not in made
     again = ok(d, {"op": "ref.another", "id": d.rid})["change"]["item"].split(":")[1]
     e = row(d, again)

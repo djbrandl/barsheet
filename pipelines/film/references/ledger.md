@@ -131,14 +131,17 @@ lock's words (whitespace collapsed, case kept); a locked lock whose words are ab
 `fp ready` and the desk's run section, never a gate.
 
 ## Wanted assets, readiness, symptoms
-- A library entry may be **wanted** before its file (`fp ref want`): `wanted: true`, no path, with `route` (`krea2`,
+- A library entry may be **wanted** before its file (`fp ref want`): neither a take in use nor a file, with `route` (`krea2`,
   `nano-banana-3-plan`, `nano-banana-3`, `seedream-5.5`, `blender`, `elevenlabs`, `by-hand`, `other`), `prompt`, later `surface` and `uses`. `fp ref fill`
-  registers the file and clears `wanted`. `fp verify` skips it; no job sends it (adding it to a job or a chain is refused
+  registers the file: the director's own, or, when `fp ref prepare` laid it out, a take. `fp verify` skips it; no job sends it (adding it to a job or a chain is refused
   until filled) and it stays draft: tested or locked is refused ("rNNN has no file yet. Fill it first.") until filled.
   `route.stills` is a picture model (`core/stills.py`); a paid one and one on the director's Google plan (`nano-banana-3-plan`) are sent by `picture_send.py`. `nano-banana-3` is made by hand in
   Google's own app: barsheet keeps the prompt and the references to attach and takes the file back with `fill`.
+- **A picture that is ordered is a run**, and what comes back are its takes, numbered, one in use (`take`). One made alone is used at once; of several
+  the director chooses. Choosing another moves that number and copies nothing; an own file that another takes the place of stays as a take. Undo of
+  an older change that later ones stand on names the newest of them, which goes first (`core/shelf_undo.py`).
 - **A Krea 2 prompt has nine fields** (`krea_prompt.py`): `prompt_fields` beside the `prompt` they join to, which is what is sent.
-- **What made a picture** is `made_with` on its library entry, written by the run that made it (`still_run.py`, started by
+- **What made a picture** is `made_with` on the take, written by the run that made it (`still_run.py`, started by
   the director), or by `fill` from what `fp ref prepare` laid out for a picture made by hand; one registered as a file has none. `fp ref another` and `fp ref same-look` read it. A wanted
   picture's recipe comes from `looks.resolve`: its own `look`, else the recipe of the picture it is `like` when that was
   recorded, else its film's `look`, else the world's, else the Krea guide's settings.

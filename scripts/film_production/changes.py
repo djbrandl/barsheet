@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import copy
 
-from film_production.core import idents
+from film_production.core import idents, shelf
 
 BOOK_KIND = {book: kind for kind, book in idents.KINDS.items()}
 MISSING = object()  # no value at all, which is not the value None
@@ -142,6 +142,8 @@ def _put_back(data, c: dict) -> None:
         box = owner["made_by"] = {}
     if box is MISSING and path[-2:-1] == ["guises"] and isinstance(owner := at(data, path[:-2]), dict):  # the last look with a picture went
         box = owner["guises"] = []
+    if box is MISSING and path[0] == "library" and path[2:-1] == ["takes"] and isinstance(owner := at(data, path[:-2]), dict):
+        box = shelf.made_room(owner)
     if not isinstance(box, (dict, list)):
         raise ChangedSince(path)
     now, after = at(data, path), c.get("after", MISSING)
@@ -166,7 +168,7 @@ def _put_back(data, c: dict) -> None:
         else:
             box.pop(k, None)
         return
-    standing = k in STANDING or (k == "sha1" and path[-3:-2] == ["versions"]) or (  # a version's words, edited in place
+    standing = k in STANDING or path[0] == "library" and k == "take" or (k == "sha1" and path[-3:-2] == ["versions"]) or (  # a version's words, edited in place
         k == "cut" and path[0] == "films" and len(path) == 3)  # which cut is in use
     if diff(now, after, tuple(path)) and (standing or not all(_plain(x) for x in (now, before, after))):
         raise ChangedSince(path)
@@ -182,11 +184,17 @@ def _put_back(data, c: dict) -> None:
             i = rank[str(e[key])] = place.get(str(e[key]), i if path[-2] == "pieces" else len(place))
         box.sort(key=lambda e: rank[str(e[key])])
     elif now is MISSING:
-        box.insert(min(c.get("at", len(box)), len(box)), before)
+        box.insert(_by_number(box, k) if path[0] == "library" and len(path) == 2 else min(c.get("at", len(box)), len(box)), before)
     elif before is MISSING:
         box.remove(now)
     else:
         box[box.index(now)] = before
+
+
+def _by_number(box: list, rid: str) -> int:
+    """Where an entry of the library stands: they are in the order of their numbers, whatever came and went since."""
+    number = lambda x: (len(x), x)  # noqa: E731  (r999 before r1000)
+    return next((i for i, x in enumerate(box) if number(str(x["id"])) > number(rid)), len(box))
 
 
 def removed(a, b, path: tuple = ()) -> list[tuple]:

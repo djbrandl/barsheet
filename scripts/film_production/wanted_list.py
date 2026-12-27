@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from film_production.core import guises, stills
+from film_production.core import guises, shelf, stills
 from film_production.pictures import FACE
 
 OWN, NEEDS, FILM = "own", "needs", "film"  # it keeps its own press | something is missing first | it is wanted for another film
@@ -80,12 +80,12 @@ def first(fp, L, entry: dict) -> list[str]:
         return []
     if gives(fp, L.data, entry)[:1] == [face_of(entry)]:
         return []
-    own, wanted = fp.pictures.fills(entry), {face_of(x) for x in fp.library_of(L.data) if x.get("wanted")} - {None}
+    own, wanted = fp.pictures.fills(entry), {face_of(x) for x in fp.library_of(L.data) if shelf.to_make(x)} - {None}
     faces = [f"{name}'s face" for name in fp.links(entry, "cast") if f"{name}'s face" in wanted]
     return faces + [whose(L.data, kind, name, gid) for kind, (book, key) in fp.pictures.BOOKS.items() for name in fp.links(entry, book)
                     if own != (kind, name) and f"{name}'s face" not in faces and isinstance(one := (L.data["bible"].get(book) or {}).get(name), dict)
                     and not fp.picture_there(L, guises.file(L.data, one, gid := fp.casting.look_sent(fp, L, entry, kind, name)))
-                    and not (kind == "cast" and any(fp.picture_there(L, x.get("path")) for x in fp.pictures.faces(L.data, name)))]
+                    and not (kind == "cast" and any(fp.picture_there(L, shelf.path(x)) for x in fp.pictures.faces(L.data, name)))]
 
 
 def face_of(entry: dict) -> str | None:
@@ -117,7 +117,7 @@ def why_not(fp, L, entry: dict, tool: str | None = None) -> tuple[str, str] | No
         return OWN, f"it is paid, and its own press shows what {m.name} costs"
     if fp.state_of(entry) == "locked":
         return NEEDS, "it is locked"
-    there = sum(1 for c in pictures.listed(entry) if not c.get("removed"))
+    there = len(shelf.to_choose(entry))
     if there:
         return NEEDS, f"it has {there} {'picture' if there == 1 else 'pictures'} to choose from"
     made = pictures.ready(fp, L.data, entry)
@@ -181,7 +181,7 @@ def rows(fp, L, film: str | None = None, tool: str | None = None) -> dict:
                     (NEEDS, "it is locked") if pictures.held(fp, one, gid) else
                     (NEEDS, "nothing is written about it yet") if not pictures.said_of(fp, data, kind, name, gid) else why_not(fp, L, entry, tool))
     for x in fp.library_of(data):
-        if x.get("wanted") and x["id"] not in taken:
+        if shelf.to_make(x) and x["id"] not in taken:
             for_entry(x)
     return {"make": order(make, left), "left": left}
 
@@ -220,7 +220,7 @@ def take_up(fp, proj, row: dict, tool: str | None = None) -> tuple[str | None, s
             entry = next((x for x in fp.library_of(L.data) if x.get("id") == name), None)
             if entry is None:
                 return None, "it was taken out of the library"
-            if not entry.get("wanted"):
+            if not shelf.to_make(entry):
                 return None, FILLED
         else:
             book, key = pictures.BOOKS[kind]

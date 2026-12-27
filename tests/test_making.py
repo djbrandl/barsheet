@@ -100,17 +100,17 @@ def desk(env):
 def test_a_missing_sheet_is_wanted_with_its_own_words_and_becomes_the_sheet(env):
     assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
     e = entry(env.p)
-    assert (e["fills"], e["cast"], e["route"], e["wanted"]) == ("cast:Ada", ["Ada"], "krea2", True)
+    assert (e["fills"], e["cast"], e["route"], fp.shelf.to_make(e)) == ("cast:Ada", ["Ada"], "krea2", True)
     assert e["prompt"].startswith("A full-body shot at eye level") and "green wool coat" in e["prompt"]
     assert "Ada" not in e["prompt"]  # a name is nothing a camera sees
     assert "white background" in e["prompt_fields"]["background"]
     code, out = env.run("r001", "--go")
     led = ledger(env.p)
-    assert code == 0 and picture_of(led, "Ada") == led["library"][0]["path"]
+    assert code == 0 and picture_of(led, "Ada") == fp.shelf.path(led["library"][0])
     assert "it is Ada's sheet" in led["log"][-1]["event"]
     assert fp_run(env.p, "revert", str(led["log"][-1]["n"])) == 0
     led = ledger(env.p)
-    assert not picture_of(led, "Ada") and led["library"][0]["wanted"]
+    assert not picture_of(led, "Ada") and fp.shelf.to_make(led["library"][0])
 
 
 def test_a_missing_plate_takes_its_light(env):
@@ -136,7 +136,7 @@ def test_what_stops_the_wish(env, capsys):
     png(env.p / "refs" / "a.png")
     assert fp_run(env.p, "cast", "set", "Ada", "--sheet", "refs/a.png") == 0
     assert "is there already" in no(capsys, env.p, "picture", "want", "cast:Ada")
-    assert [(x["path"], x.get("wanted")) for x in ledger(env.p)["library"]] == [("refs/a.png", None)]  # the sheet's own entry, no wish
+    assert [x["path"] for x in ledger(env.p)["library"]] == ["refs/a.png"]  # the sheet's own entry, no wish
 
 
 def test_a_sheet_that_came_meanwhile_and_a_locked_member_are_not_touched(env):
@@ -151,7 +151,7 @@ def test_a_sheet_that_came_meanwhile_and_a_locked_member_are_not_touched(env):
     assert "stays" in ends[0] and "Hall is locked, so the plate is not changed" in ends[1] and not any("'s sheet is made" in x or "'s plate is made" in x for x in ends)
     led = ledger(env.p)
     assert picture_of(led, "Ada") == "refs/a.png" and not picture_of(led, "Hall", "locations")
-    assert not any(x.get("wanted") for x in led["library"])
+    assert not any(fp.shelf.to_make(x) for x in led["library"])
     assert "another sheet, which stays" in led["log"][-2]["event"] and "is locked" in led["log"][-1]["event"]
 
 
@@ -161,7 +161,7 @@ def test_a_description_is_enough_for_a_real_design(env):
     assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
     assert entry(env.p)["route"] == "krea2"
     code, out = env.run("r001", "--go")
-    assert code == 0 and picture_of(ledger(env.p), "Ada") == entry(env.p)["path"], out
+    assert code == 0 and picture_of(ledger(env.p), "Ada") == fp.shelf.path(entry(env.p)), out
 
 
 def test_a_world_whose_stills_are_made_by_hand_asks_for_its_sheets_that_way(env):
@@ -198,15 +198,15 @@ def test_a_wanted_picture_gets_its_route_and_its_words_on_the_press(env, capsys)
     assert e["route"] == "krea2" and "Ada in the hall" in e["prompt"] and "pale stone" in e["prompt"] and e["prompt_fields"]
     was = ledger(env.p)
     assert fp_run(env.p, "picture", "make", "r001") == 0 and ledger(env.p) == was  # nothing left to set: nothing written
-    edit(env.p, lambda d: d["library"].append({"id": "r002", "kind": "image", "wanted": True}))
+    edit(env.p, lambda d: d["library"].append({"id": "r002", "kind": "image"}))
     assert "Nothing is written about r002 yet" in no(capsys, env.p, "picture", "make", "r002")
 
 
 def test_the_page_knows_which_picture_becomes_the_one_in_use(env):
     app = server.App(env.projects)
-    assert (app.assets("alpha")["cast"][0]["wanted"], app.assets("alpha")["cast"][0]["pictures"]) == (None, []) and ledger(env.p)["library"] == []  # reading makes nothing
+    assert (app.assets("alpha")["cast"][0]["to_make"], app.assets("alpha")["cast"][0]["pictures"]) == (None, []) and ledger(env.p)["library"] == []  # reading makes nothing
     assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
-    assert app.assets("alpha")["cast"][0]["wanted"] == "r001"
+    assert app.assets("alpha")["cast"][0]["to_make"] == "r001"
 
 
 # --------------------------------------------------------------------------- the pictures of a character or a place
@@ -231,7 +231,7 @@ def test_the_first_picture_added_is_the_one_in_use_and_a_later_one_joins_it(env)
     assert entry(env.p, "r003")["fills"] == "cast:Ada" and fp.hand_references(L, entry(env.p, "r003")) == []
     a = server.App(env.projects).assets("alpha")
     assert next(x for x in a["library"] if x["id"] == "r003")["taken"]
-    assert (a["cast"][0]["pictures"], a["cast"][0]["in_use"], a["cast"][0]["wanted"]) == (["r001", "r002", "r003"], "r001", None)  # the one in use first, what is not made last
+    assert (a["cast"][0]["pictures"], a["cast"][0]["in_use"], a["cast"][0]["to_make"]) == (["r001", "r002", "r003"], "r001", None)  # the one in use first, what is not made last
 
 
 def test_a_picture_asked_for_before_any_is_there_is_the_one_in_use_only_once(env):
@@ -390,80 +390,80 @@ def four(env):
 
 def test_four_are_made_to_choose_from_and_none_fills_the_entry(four):
     e = entry(four.p)
-    assert [c["id"] for c in e["candidates"]] == ["c01", "c02", "c03", "c04"] and e["wanted"]
-    assert [c["made_with"]["recipe"]["sampler"]["seed"] for c in e["candidates"]] == [10, 11, 12, 13]
-    assert all((four.p / c["path"]).is_file() and c["path"].startswith("refs/candidates/") for c in e["candidates"])
+    assert [c["n"] for c in e["takes"]] == [1, 2, 3, 4] and fp.shelf.to_make(e)
+    assert [c["made_with"]["recipe"]["sampler"]["seed"] for c in e["takes"]] == [10, 11, 12, 13]
+    assert all((four.p / c["path"]).is_file() and c["path"].startswith("refs/candidates/") for c in e["takes"])
     assert not picture_of(ledger(four.p), "Ada") and len(ledger(four.p)["library"]) == 1
     assert "end: 4 pictures to choose from are made for Ada's sheet" in four.out and four.out.count("took: ") == 4
     app = server.App(four.projects)
     assert app.refs("alpha")["loose"] == []  # kept with the entry, not in the way elsewhere
-    assert len(app.assets("alpha")["library"][0]["candidates"]) == 4
+    assert len(app.assets("alpha")["library"][0]["takes"]) == 4
 
 
 def test_the_one_kept_fills_the_entry_and_the_sheet_and_another_can_take_its_place(four, capsys):
-    assert fp_run(four.p, "picture", "keep", "r001", "c02") == 0
+    assert fp_run(four.p, "picture", "keep", "r001", "2") == 0
     led = ledger(four.p)
     e = led["library"][0]
-    assert e["path"] == e["candidates"][1]["path"] == picture_of(led, "Ada") and not e.get("wanted") and fp.pictures.in_use(e) == "c02"
-    assert e["made_with"]["recipe"]["sampler"]["seed"] == 11
-    assert "is c02 already" in no(capsys, four.p, "picture", "keep", "r001", "c02")
-    assert "Use another one instead first" in no(capsys, four.p, "picture", "remove", "r001", "c02")
-    assert fp_run(four.p, "picture", "keep", "r001", "c03") == 0
+    assert e["take"] == 2 and fp.shelf.path(e) == e["takes"][1]["path"] == picture_of(led, "Ada") and "path" not in e
+    assert fp.shelf.in_use(e)["made_with"]["recipe"]["sampler"]["seed"] == 11
+    assert "is take 2 already" in no(capsys, four.p, "picture", "keep", "r001", "2")
+    assert "Use another one instead first" in no(capsys, four.p, "picture", "remove", "r001", "2")
+    assert fp_run(four.p, "picture", "keep", "r001", "3") == 0
     led = ledger(four.p)
-    assert led["library"][0]["path"] == picture_of(led, "Ada") == led["library"][0]["candidates"][2]["path"]
+    assert fp.shelf.path(led["library"][0]) == picture_of(led, "Ada") == led["library"][0]["takes"][2]["path"]
     for _ in range(2):  # both keeps go back
-        assert fp_run(four.p, "revert", str(next(x["n"] for x in reversed(ledger(four.p)["log"]) if " is c0" in x["event"]
+        assert fp_run(four.p, "revert", str(next(x["n"] for x in reversed(ledger(four.p)["log"]) if " is take " in x["event"]
                                                   and not x.get("reverts") and not any(y.get("reverts") == x["n"] for y in ledger(four.p)["log"])))) == 0
     led = ledger(four.p)
-    assert led["library"][0]["wanted"] and not picture_of(led, "Ada") and len(led["library"][0]["candidates"]) == 4
+    assert fp.shelf.to_make(led["library"][0]) and not picture_of(led, "Ada") and len(led["library"][0]["takes"]) == 4
 
 
 def test_a_sheet_chosen_elsewhere_stays_when_another_is_used(four):
-    assert fp_run(four.p, "picture", "keep", "r001", "c02") == 0
+    assert fp_run(four.p, "picture", "keep", "r001", "2") == 0
     png(four.p / "refs" / "a.png")
     assert fp_run(four.p, "cast", "set", "Ada", "--sheet", "refs/a.png") == 0
-    assert fp_run(four.p, "picture", "keep", "r001", "c03") == 0
+    assert fp_run(four.p, "picture", "keep", "r001", "3") == 0
     assert picture_of(ledger(four.p), "Ada") == "refs/a.png"
 
 
 def test_a_removed_one_is_put_back_and_its_file_never_goes(four):
-    assert fp_run(four.p, "picture", "remove", "r001", "c01") == 0
+    assert fp_run(four.p, "picture", "remove", "r001", "1") == 0
     e = entry(four.p)
-    assert e["candidates"][0]["removed"] and (four.p / e["candidates"][0]["path"]).is_file()
-    assert fp_run(four.p, "picture", "restore", "r001", "c01") == 0
-    assert "removed" not in entry(four.p)["candidates"][0]
+    assert e["takes"][0]["verdict"] == "rejected" and (four.p / e["takes"][0]["path"]).is_file()
+    assert fp_run(four.p, "picture", "restore", "r001", "1") == 0
+    assert "verdict" not in entry(four.p)["takes"][0]
 
 
-def test_a_picture_that_was_no_candidate_is_kept_when_one_takes_its_place(four):
+def test_a_picture_of_the_directors_is_kept_when_one_takes_its_place(four):
     png(four.p / "refs" / "mine.png")
     assert fp_run(four.p, "ref", "fill", "r001", "refs/mine.png") == 0
-    assert fp_run(four.p, "picture", "keep", "r001", "c01") == 0
+    assert fp_run(four.p, "picture", "keep", "r001", "1") == 0
     e = entry(four.p)
-    assert e["candidates"][-1]["path"] == "refs/mine.png" and e["candidates"][-1]["id"] == "c05" and fp.pictures.in_use(e) == "c01"
+    assert e["takes"][-1]["path"] == "refs/mine.png" and e["takes"][-1]["n"] == 5 and e["take"] == 1 and "path" not in e
 
 
 def test_more_like_one_starts_from_its_picture(four):
-    code, out = four.run("r001", "--like", "c02", "--n", "2", "--go")
+    code, out = four.run("r001", "--like", "2", "--n", "2", "--go")
     assert code == 0, out
-    new = entry(four.p)["candidates"][-1]
+    new = entry(four.p)["takes"][-1]
     m = new["made_with"]
-    assert m["start"] == {"of": "c02", "path": entry(four.p)["candidates"][1]["path"], "denoise": 0.6, "steps": 8}
+    assert m["start"] == {"of": 2, "path": entry(four.p)["takes"][1]["path"], "denoise": 0.6, "steps": 8}
     assert m["recipe"]["sampler"]["steps"] == 13 and m["prompt"] == entry(four.p)["prompt"]
     graph = four.comfy.graphs[-1]
     by = {n["class_type"]: n["inputs"] for n in graph.values()}
     assert by["KSampler"]["denoise"] == 0.6 and graph[by["KSampler"]["latent_image"][0]]["class_type"] == "VAEEncode"
     assert four.comfy.uploads[by["LoadImage"]["image"]] == (four.p / m["start"]["path"]).read_bytes()
     # its look, taken over, has the steps of a whole picture again
-    assert fp_run(four.p, "picture", "keep", "r001", new["id"]) == 0 and fp_run(four.p, "ref", "another", "r001") == 0
+    assert fp_run(four.p, "picture", "keep", "r001", str(new["n"])) == 0 and fp_run(four.p, "ref", "another", "r001") == 0
     assert entry(four.p, "r002")["like"]["recipe"]["sampler"]["steps"] == 8
 
 
 def test_more_like_one_that_cannot_be(four, capsys):
-    code, out = four.run("r001", "--like", "c09", "--go")
-    assert code != 0 and "has no picture c09" in out
-    (four.p / entry(four.p)["candidates"][0]["path"]).unlink()
-    assert "is not there any more" in four.run("r001", "--like", "c01")[1]
-    assert "no" in no(capsys, four.p, "picture", "keep", "r001", "c01") and entry(four.p)["wanted"]
+    code, out = four.run("r001", "--like", "9", "--go")
+    assert code != 0 and "has no take 9" in out
+    (four.p / entry(four.p)["takes"][0]["path"]).unlink()
+    assert "is not there any more" in four.run("r001", "--like", "1")[1]
+    assert "no" in no(capsys, four.p, "picture", "keep", "r001", "1") and fp.shelf.to_make(entry(four.p))
     server.App(four.projects).assets("alpha")
 
 
@@ -473,7 +473,7 @@ def test_the_canvas_goes_first(env):
     asked = env.comfy.newest
     env.comfy.newest = lambda: env.comfy.canvas_ran() or asked() if env.comfy.graphs and not env.comfy.others else asked()
     code, out = env.run("r001", "--n", "4", "--go")
-    assert code == 0 and len(env.comfy.graphs) == 1 and len(entry(env.p)["candidates"]) == 1
+    assert code == 0 and len(env.comfy.graphs) == 1 and len(entry(env.p)["takes"]) == 1
     assert "end: 1 of 4 pictures" in out and "canvas" in out
 
 
@@ -481,13 +481,13 @@ def test_a_failure_part_way_keeps_what_is_made(env):
     assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
     env.comfy.on_specs = lambda: setattr(env.comfy, "mode", "error") if len(env.comfy.graphs) == 2 else None
     code, out = env.run("r001", "--n", "4", "--go")
-    assert code == 0 and len(entry(env.p)["candidates"]) == 2 and "end: 2 of 4" in out and "failed" in out
+    assert code == 0 and len(entry(env.p)["takes"]) == 2 and "end: 2 of 4" in out and "failed" in out
 
 
 def test_a_turn_does_not_choose(four, monkeypatch, capsys):
     monkeypatch.setenv("FILM_DESK_PANEL", "1")
     for op in ("keep", "remove", "restore"):
-        assert "choosing between the pictures" in no(capsys, four.p, "picture", op, "r001", "c01")
+        assert "choosing between the pictures" in no(capsys, four.p, "picture", op, "r001", "1")
 
 
 @pytest.mark.parametrize("odd", ["text", [1, None, {"id": 3}, {"id": "c01"}], {"id": "c01"}, [{"id": "c01", "path": "", "made_with": 4}]])
@@ -496,14 +496,14 @@ def test_hand_edited_records_read_without_a_crash(env, odd):
     edit(env.p, lambda d: d["library"][0].update(candidates=odd, candidates_seq="x", fills=7, parent="p"))
     server.App(env.projects).assets("alpha")
     code, out = env.run("r001", "--n", "1", "--go")
-    assert code == 0 and pictures.listed(entry(env.p))[-1]["id"].startswith("c"), out
+    assert code == 0 and fp.shelf.takes(entry(env.p))[-1]["made_with"], out
 
 
 def test_the_desk_makes_several_and_says_how_many(desk):
     assert fp_run(desk.p, "picture", "want", "cast:Ada") == 0
     for bad in (0, 13, "4", True):
         refused(400, desk.mgr.still_prepare, "alpha", "r001", None, bad)
-    refused(400, desk.mgr.still_prepare, "alpha", "r001", None, 2, "../c01")
+    refused(400, desk.mgr.still_prepare, "alpha", "r001", None, 2, "../1")
     q = desk.mgr.still_prepare("alpha", "r001", None, 3)
     assert (q["n"], q["choose"], q["one_press"]) == (3, True, False)  # not what a card showed: shown first
     desk.comfy.seconds = 1
@@ -524,7 +524,7 @@ def test_the_desk_stops_between_two_and_keeps_the_first(desk):
     until(lambda: (desk.mgr.status("alpha")["still"]["run"] or {}).get("made"), timeout=30)
     desk.mgr.still_stop("alpha", "r001")
     r = tool_done(desk.mgr, "alpha", "still")
-    n = len(entry(desk.p)["candidates"])
+    n = len(entry(desk.p)["takes"])
     assert r["state"] == "stopped" and 1 <= n < 4 and r["outcome"].startswith(f"{n} of 4 pictures")
 
 
@@ -543,9 +543,9 @@ def test_every_press_starts_only_what_the_card_showed(desk):
     assert ask("r001", card, n=4)["one_press"] and not ask("r001", None)["one_press"]
     desk.mgr.still_start("alpha", ask("r001", card, n=2)["quote"], "r001")
     assert tool_done(desk.mgr, "alpha", "still")["state"] == "done"
-    c = shown(desk)["candidates"][0]
-    q = ask("r001", c["mark"], n=4, like="c01")
-    assert q["one_press"] and c["mark"] != card and ask("r001", card, n=4, like="c01")["changed"]
+    c = shown(desk)["takes"][0]
+    q = ask("r001", c["mark"], n=4, like=1)
+    assert q["one_press"] and c["mark"] != card and ask("r001", card, n=4, like=1)["changed"]
     assert fp_run(desk.p, "ref", "set", "r001", "--prompt", "a barn") == 0
     q = ask("r001", card)
     assert q["changed"] and not q["one_press"] and "a barn" in q["prompt"] and shown(desk)["mark"] == q["mark"]
@@ -621,7 +621,7 @@ def test_a_new_look_is_an_entry_that_names_its_parent_and_the_locked_sheet_stays
     assert row["parent"]["file"]["exists"] and row["look_now"]["source"] == "edit" and row["write"] is None
     code, out = sheet.run("r002", "--go")
     assert code == 0, out
-    m = entry(sheet.p, "r002")["made_with"]
+    m = fp.shelf.in_use(entry(sheet.p, "r002"))["made_with"]
     assert m["edit"] == {"of": "library:r001", "path": "refs/ada.png"} and m["references"] == ["refs/ada.png"]
     assert [x["path"] for x in m["recipe"]["loras"]] == [EDIT] and m["recipe"]["size"] == {"width": 640, "height": 960}
     by = {n["class_type"]: n["inputs"] for n in sheet.comfy.graphs[0].values()}
@@ -638,7 +638,7 @@ def test_the_edits_lora_is_found_in_comfyuis_own_list_when_its_folder_is_not_kno
     assert fp_run(sheet.p, "picture", "new", "cast:Ada", "--change", "a red raincoat") == 0
     code, out = sheet.run("r002", "--go")
     assert code == 0, out
-    assert [x["path"] for x in entry(sheet.p, "r002")["made_with"]["recipe"]["loras"]] == [EDIT]
+    assert [x["path"] for x in fp.shelf.in_use(entry(sheet.p, "r002"))["made_with"]["recipe"]["loras"]] == [EDIT]
 
 
 def test_new_looks_of_one_sheet_share_its_library_entry(sheet):
@@ -665,7 +665,7 @@ def test_an_edit_that_cannot_run_here_says_so_and_names_the_other_way(sheet):
     assert fp_run(sheet.p, "picture", "new", "cast:Ada", "--change", "a red raincoat") == 0
     sheet.comfy.picture_nodes = ("LoadImage", "VAEEncode")
     code, out = sheet.run("r002", "--go")
-    assert code == 3 and "github.com/lbouaraba/comfyui-krea2edit" in out and "Making it by hand works without it" in out and entry(sheet.p, "r002")["wanted"] and not sheet.comfy.graphs
+    assert code == 3 and "github.com/lbouaraba/comfyui-krea2edit" in out and "Making it by hand works without it" in out and fp.shelf.to_make(entry(sheet.p, "r002")) and not sheet.comfy.graphs
     (sheet.p / "refs" / "ada.png").unlink()
     code, out = sheet.run("r002")
     assert "is not there any more" in out
@@ -685,10 +685,10 @@ def test_another_of_an_edit_starts_from_the_same_picture_and_has_no_look_to_give
     assert sheet.run("r002", "--go")[0] == 0
     assert fp_run(sheet.p, "ref", "another", "r002") == 0
     e = entry(sheet.p, "r003")
-    assert e["parent"]["path"] == "refs/ada.png" and e["wanted"]
+    assert e["parent"]["path"] == "refs/ada.png" and fp.shelf.to_make(e)
     lib = {x["id"]: x for x in server.App(sheet.projects).assets("alpha")["library"]}
     assert lib["r002"]["made"]["mark"] == lib["r003"]["mark"]  # what the press on the first one shows is what is made
-    assert sheet.run("r003", "--n", "2", "--go")[0] == 0 and entry(sheet.p, "r003")["candidates"][0]["made_with"]["edit"]
+    assert sheet.run("r003", "--n", "2", "--go")[0] == 0 and entry(sheet.p, "r003")["takes"][0]["made_with"]["edit"]
     assert "no recipe of its own" in no(capsys, sheet.p, "ref", "same-look", "r002", "--about", "a mill")
     assert "no recipe" in no(capsys, sheet.p, "look", "add", "--of", "r002")
 
@@ -714,5 +714,5 @@ def test_the_presses_of_the_page(sheet):
     app.field_set("alpha", {"op": "picture.make", "id": "r004", "route": "krea2"})
     assert sheet.run("r004", "--n", "2", "--go")[0] == 0
     for op in ("remove", "restore", "keep"):
-        assert app.field_set("alpha", {"op": f"picture.{op}", "id": "r004", "pick": "c02"})["change"]["item"] == "library:r004"
-    assert fp.pictures.in_use(entry(sheet.p, "r004")) == "c02"
+        assert app.field_set("alpha", {"op": f"picture.{op}", "id": "r004", "n": 2})["change"]["item"] == "library:r004"
+    assert entry(sheet.p, "r004")["take"] == 2

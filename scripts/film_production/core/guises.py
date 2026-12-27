@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import re
 
+from . import shelf
+
 FIRST = "g01"
 # a kind of thing that has looks -> its book in the bible, the word for its picture in the commands, what that picture is for a run
 KINDS = {"cast": ("cast", "sheet", "character"), "location": ("locations", "plate", "location"),
@@ -93,7 +95,7 @@ def _drop(x: dict, kind: str, name: str) -> None:
     """A scene or a library entry says nothing more of a look that is gone. A picture that was wanted for that look is nobody's to be: it
     does not become the picture of the look that stays."""
     choose(x, kind, name, None)
-    if x.get("wanted") and x.get("fills") == f"{kind}:{name}":
+    if x.get("fills") and shelf.to_make(x) and x["fills"] == f"{kind}:{name}":
         del x["fills"]
 
 
@@ -143,12 +145,12 @@ def pid(one, gid: str | None = None) -> str | None:
 def picture(data: dict, one, gid: str | None = None) -> dict | None:
     """The library entry of a look's picture in use."""
     rid = pid(one, gid)
-    return next((x for x in data.get("library") or [] if x.get("id") == rid and not x.get("wanted")), None) if rid else None
+    return next((x for x in data.get("library") or [] if x.get("id") == rid and not shelf.to_make(x)), None) if rid else None
 
 
 def file(data: dict, one, gid: str | None = None) -> str | None:
     """The file of a look's picture in use, as the ledger names it."""
-    path = (picture(data, one, gid) or {}).get("path")
+    path = shelf.path(picture(data, one, gid))
     return path if isinstance(path, str) and path else None
 
 
@@ -167,7 +169,7 @@ def holders(data: dict, rid: str) -> list[tuple[str, str, str]]:
 
 def _named(data: dict, rid) -> str | None:
     """A library id as its file, for who reads it; the id itself when the entry is gone."""
-    return next((x.get("path") for x in data.get("library") or [] if x.get("id") == rid), None) or rid
+    return next((shelf.path(x) for x in data.get("library") or [] if x.get("id") == rid), None) or rid
 
 
 def files_in(data: dict, x, key: str = "") -> list[str]:
@@ -247,8 +249,8 @@ def _same(a, b) -> bool:
 def _entry(data: dict, kind: str, name: str, one: dict, path: str, sha1: str | None) -> tuple[dict, bool]:
     """(the library entry with this file, whether it was made here)."""
     lib = data["library"] if isinstance(data.get("library"), list) else data.setdefault("library", [])
-    if hit := next((x for x in lib if x.get("path") == path and not x.get("wanted")), None) or next(
-            (x for x in lib if _same(x.get("path"), path) and not x.get("wanted")), None):
+    if hit := next((x for x in lib if shelf.path(x) == path), None) or next(
+            (x for x in lib if _same(shelf.path(x), path)), None):
         return hit, False
     row_ = entry_of(data, path)
     row_.update({"tags": [KINDS[kind][2]], KINDS[kind][0]: [name], "about": str(one.get("about") or "")[:600], "sha1": sha1, "date": data.get("updated")})
@@ -292,7 +294,7 @@ def _wear(data: dict, sc: dict) -> int:
         if not isinstance(e, dict) or "picture" not in e:
             continue
         rid, one = e.pop("picture"), member(data, "cast", name)
-        pic = next((x for x in data.get("library") or [] if x.get("id") == rid and x.get("kind") == "image" and not x.get("wanted")
+        pic = next((x for x in data.get("library") or [] if x.get("id") == rid and x.get("kind") == "image" and not shelf.to_make(x)
                     and name in (x.get("cast") if isinstance(x.get("cast"), list) else [])), None)
         if pic and isinstance(one, dict):
             g = next((x for x in rows(one) if x.get("picture") == rid), None)

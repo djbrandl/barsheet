@@ -45,7 +45,7 @@ export const ofShot = (tag) => /^shot-/.test(tag);
 const tagOf = (shot) => `shot-${shot.id.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 32);
 
 /** The wanted picture that was begun for a shot and is not made yet, of the world's library. */
-const begun = (library, shot) => arr(library).find((e) => e.wanted && arr(e.tags).includes(tagOf(shot))) || null;
+const begun = (library, shot) => arr(library).find((e) => e.to_make && arr(e.tags).includes(tagOf(shot))) || null;
 
 /** What a shot's picture shows, from its own properties. */
 const looksLike = (shot) => [[sizeWords(shot.size), shot.lens ? `${shot.lens} mm` : "", shot.height ? `camera ${shot.height}` : ""].filter(Boolean).join(", "), shot.action, shot.staging].filter(Boolean).join(". ").replace(/\.\./g, ".");

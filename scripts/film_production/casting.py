@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import re
 
-from film_production.core import cut, guises, h3, model, names, rows as rows_
+from film_production.core import cut, guises, h3, model, names, rows as rows_, shelf
 from film_production.core.paid import PAID
 
 HEARS = {**PAID, "h3": h3.MODEL}  # the models that can be sent a sound
@@ -155,7 +155,7 @@ def subjects(fp, L, sc: dict, shots: list[str], job: dict | None = None) -> list
     film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
     style = fp.styles.chosen(L.data, film)[0]
     lib = {e["id"]: e for e in fp.library_of(L.data)}
-    return there + [("style", r) for r in (style or {}).get("refs") or [] if r in lib and fp.picture_there(L, lib[r].get("path"))]
+    return there + [("style", r) for r in (style or {}).get("refs") or [] if r in lib and fp.picture_there(L, shelf.path(lib[r]))]
 
 
 def look_sent(fp, L, holder: dict, what: str, name: str) -> str:

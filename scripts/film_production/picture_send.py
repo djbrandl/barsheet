@@ -36,7 +36,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import bare_media, fp, still_run  # noqa: E402
-from film_production.core import requests_store as store, sends, stills  # noqa: E402
+from film_production.core import requests_store as store, sends, shelf, stills  # noqa: E402
 from film_production.core.picture_model import PLAN, NotMade  # noqa: E402
 from film_production.still_run import (EXIT_FAILED, EXIT_INPUT, EXIT_LEDGER, EXIT_OK, EXIT_REFUSED, EXIT_STOPPED,  # noqa: E402
                                        EXIT_UNREGISTERED, PANEL_REFUSAL, one_line)
@@ -80,7 +80,7 @@ def blockers(L, entry: dict, x: dict, not_there: list[str]) -> list[str]:
     rid, out = entry["id"], []
     if entry.get("kind") != "image":
         return [f"Library {rid} wants a {entry.get('kind')} file, not a picture."]
-    if not entry.get("wanted"):
+    if not shelf.to_make(entry):
         return [f"Library {rid} already has its picture. Ask for another like it."]
     if fp.state_of(entry) == "locked":
         out.append(f"Library {rid} is locked. Unlock it first.")

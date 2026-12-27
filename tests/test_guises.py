@@ -94,7 +94,7 @@ def test_a_ledger_from_before_reads_the_same_writes_nothing_on_a_read_and_the_fi
 def test_a_file_the_library_does_not_have_gets_its_entry_once(world):
     old_shape(world, sha1=False)
     data = ledger(world)
-    data["library"] = [{"id": "r007", "path": "refs/other.png", "kind": "image"}, {"id": "r008", "wanted": True, "kind": "image"}]
+    data["library"] = [{"id": "r007", "path": "refs/other.png", "kind": "image"}, {"id": "r008", "kind": "image"}]
     data["library_seq"] = 11
     data["bible"]["cast"]["Bo"] = {"sheet": "./refs/OTHER.png"}  # the same file, written another way
     data["bible"]["cast"]["Cy"] = {"sheet": ""}
@@ -562,12 +562,12 @@ def test_what_a_lock_holds_is_the_picture_in_use(capsys, shot_world):
     w, f = shot_world, shot_world / fp.LEDGER
     data = json.loads(f.read_text(encoding="utf-8"))
     e = next(x for x in data["library"] if x["id"] == "r001")
-    e["candidates"], e["candidates_seq"] = [{"id": "c01", "path": "refs/gown.png", "sha1": None}], 1
+    e["takes"], e["takes_seq"] = [{"n": 1, "path": "refs/gown.png", "sha1": None}], 1
     f.write_text(json.dumps(data), encoding="utf-8")
     ok(capsys, "cast", w, "state", "Vera", "locked")
     raw = f.read_bytes()
-    out = ok(capsys, "picture", w, "keep", "r001", "c01")
-    assert "Vera is locked: c01 is kept with the others, and the picture in use stays until you unlock it" in out and f.read_bytes() == raw
+    out = ok(capsys, "picture", w, "keep", "r001", "1")
+    assert "Vera is locked: take 1 is kept with the others, and the picture in use stays until you unlock it" in out and f.read_bytes() == raw
     ok(capsys, "picture", w, "add", "cast:Vera", "--about", "from behind")
     ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Gown")
     ok(capsys, "guise", w, "set", "cast:Vera/g02", "--picture", "r003")  # its first: nothing in use changes

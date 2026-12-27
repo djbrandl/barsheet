@@ -58,7 +58,7 @@ def test_the_two_presses_add_wanted_pictures(pdesk):  # noqa: F811
     src, old = add_picture(d, made_with=made(), scenes=["s01"]), add_picture(d, "old.png")
     out = ok(d, {"op": "ref.another", "id": src})
     new = row(d, out["change"]["item"].split(":")[1])
-    assert (new["wanted"], new["prompt"], new["scenes"], new["like"]) == (True, "a lighthouse", ["s01"], src)
+    assert (new["to_make"], new["prompt"], new["scenes"], new["like"]) == (True, "a lighthouse", ["s01"], src)
     assert new["look_now"]["source"] == "like" and new["look_now"]["settings"]["steps"] == 12
     out = ok(d, {"op": "ref.samelook", "id": src, "about": "a mill", "prompt": "a mill at noon", "scenes": []})
     new = row(d, out["change"]["item"].split(":")[1])

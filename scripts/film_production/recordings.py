@@ -10,7 +10,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from film_production.core import cut, names
+from film_production.core import cut, names, shelf
 
 LINE, WHOLE = "line", "recording"  # the tags: a line's own sound, and one that lines are cut from
 FOLDER = "audio/lines"
@@ -27,7 +27,7 @@ def of(data: dict, ln: dict) -> dict | None:
 
 def there(fp, L, ln: dict) -> bool:
     e = of(L.data, ln)
-    return bool(e) and fp.picture_there(L, e.get("path"))
+    return bool(e) and fp.picture_there(L, shelf.path(e))
 
 
 def sent_s(entry: dict) -> float:
@@ -82,15 +82,15 @@ def source(fp, L, given: str) -> dict:
     entry = next((e for e in L.data.setdefault("library", []) if e["id"] == given), None)
     if entry is None:
         f = fp.need_file(L, given)
-        entry = next((e for e in L.data["library"] if e.get("path") == fp.store_path(L, f)), None)
+        entry = next((e for e in L.data["library"] if shelf.path(e) == fp.store_path(L, f)), None)
         if entry is None:
             if f.suffix.lower() not in fp.AUDIO_EXT:
                 raise fp.refusal(f"{f.name} is not a sound file ({', '.join(fp.AUDIO_EXT)}).")
             entry = fp.library_add(L, f)
             entry["tags"] = [WHOLE]
-    if entry.get("kind") != "audio" or entry.get("wanted"):
+    if entry.get("kind") != "audio" or shelf.to_make(entry):
         raise fp.refusal(f"Library {entry['id']} is not a recording that is there.")
-    if not entry.get("seconds") and (s := seconds(fp.abs_path(L, entry["path"]))):
+    if not entry.get("seconds") and (s := seconds(fp.abs_path(L, shelf.path(entry)))):
         entry["seconds"] = s
     return entry
 
@@ -100,7 +100,7 @@ def _words(ln: dict) -> str:
 
 
 def _piece(fp, L, ln: dict, src: dict, start: float, end: float) -> dict:
-    entry = fp.library_add(L, cut_file(fp, L, fp.need_file(L, src["path"]), start, end, _words(ln)))
+    entry = fp.library_add(L, cut_file(fp, L, fp.need_file(L, shelf.path(src)), start, end, _words(ln)))
     entry.update({"tags": [LINE], "seconds": fp.num(round(end - start, 3)),
                   "cut_from": {"ref": src["id"], "in_s": fp.num(round(start, 3)), "out_s": fp.num(round(end, 3))}})
     return entry
@@ -130,7 +130,7 @@ def own_file(fp, L, sc: dict, ln: dict, given: str) -> str:
     s = entry.get("seconds")
     if not known and entry["tags"] == [WHOLE]:
         entry["tags"] = [LINE]
-    if s and LEAST_S <= s <= MOST_S and (s < 2 or Path(entry["path"]).suffix.lower() not in SENT_AS):
+    if s and LEAST_S <= s <= MOST_S and (s < 2 or Path(shelf.path(entry)).suffix.lower() not in SENT_AS):
         entry = _piece(fp, L, ln, entry, 0.0, s)
     return f", its recording is library {entry['id']}" + give(fp, L, sc, ln, entry)
 

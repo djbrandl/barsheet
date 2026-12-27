@@ -22,7 +22,7 @@ const SAYS = { sent: PAID, plan: PLAN };
 /** The press that makes a by-hand picture on the plan can go: nothing stands against it. */
 const goes = (x) => !!x && !arr(x.blocked).length;
 const routeOf = (model, how) => (firstMaker(model, how) || {}).route;
-const num = (id) => `no. ${parseInt(String(id).slice(1), 10)}`; // c02 as the page says it
+const num = (n) => `no. ${n}`; // a take of it, as the page says it
 const itemOf = (res) => ((res && res.change && res.change.item) || "").replace(/^library:/, "");
 const madeOf = (lines) => (/^library (r\d+) /.exec(arr(lines)[0] || "") || [])[1];
 
@@ -236,14 +236,14 @@ export const ownWords = (e) => (e.prompt || !e.own_words ? null
 export function newLooks(library, from, { href }) {
   const rows = arr(library).filter((e) => e.parent && from(e.parent));
   return rows.length ? h("p", { class: "small" }, h("span", { class: "muted" }, rows.length === 1 ? "New version: " : "New versions: "),
-    rows.map((e, i) => [i ? "; " : "", h("a", { href: href("assets", `library:${e.id}`) }, e.parent.change || e.id), e.wanted ? h("span", { class: "muted" }, " (not made yet)") : null])) : null;
+    rows.map((e, i) => [i ? "; " : "", h("a", { href: href("assets", `library:${e.id}`) }, e.parent.change || e.id), e.to_make ? h("span", { class: "muted" }, " (not made yet)") : null])) : null;
 }
 
 /** For the picture of a new version: the press that makes it the sheet of the cast member whose sheet it came from. */
 function useAsSheet(ctx, e, { out, model }) {
   const p = e.parent;
   const name = p.sheet_of;
-  if (!name || e.wanted || p.gone || !e.file || !e.file.exists) return null;
+  if (!name || e.to_make || p.gone || !e.file || !e.file.exists) return null;
   if (p.in_use) return h("div", { class: "small muted" }, `It is ${name}'s picture now.`);
   if (p.locked) return h("div", { class: "small muted" }, `${name} is locked, so the picture stays as it is.`);
   let busy = false;
@@ -264,7 +264,7 @@ export function madeFor(ctx, e, { href, model }) {
   const name = e.fills ? e.fills.slice(e.fills.indexOf(":") + 1) : "";
   const p = e.parent;
   return [
-    e.wanted && name ? h("p", { class: "small muted" }, e.taken ? `${name} has a picture in use. This one joins the others until you choose it.` : `It becomes ${name}'s picture in use.`) : null,
+    e.to_make && name ? h("p", { class: "small muted" }, e.taken ? `${name} has a picture in use. This one joins the others until you choose it.` : `It becomes ${name}'s picture in use.`) : null,
     p ? h("div", { class: "row as-parent" },
       p.file && p.file.exists ? mediaThumb(p.file, { onClick: () => openFile(p.file) }) : null,
       h("div", { class: "small" }, h("div", {}, h("span", { class: "muted" }, "A new version of "), h("a", { href: href("assets", p.of) }, p.sheet_of ? `${p.sheet_of}'s picture` : "another picture")), h("div", {}, p.change || ""), useAsSheet(ctx, e, { out, model }), out)) : null];
@@ -272,7 +272,7 @@ export function madeFor(ctx, e, { href, model }) {
 
 /** The pictures made to choose from: side by side on a wanted entry, folded on one that has its picture. */
 export function choices(ctx, e, { model }) {
-  const all = arr(e.candidates);
+  const all = arr(e.takes);
   if (!all.length) return null;
   const out = h("div", { class: "fm-out" });
   const files = (rows) => rows.map((c) => c.file).filter((f) => f && f.exists);
@@ -280,10 +280,10 @@ export function choices(ctx, e, { model }) {
   const pick = (op, c) => async () => {
     if (busy) return;
     busy = true;
-    const res = await runOp(ctx.project, { op: `picture.${op}`, id: e.id, pick: c.id }, { host: out, model });
+    const res = await runOp(ctx.project, { op: `picture.${op}`, id: e.id, n: c.n }, { host: out, model });
     busy = false;
     if (!res) return;
-    toastUndo(ctx, `${num(c.id).replace("no", "No")} is ${{ keep: "in use now", remove: "removed; its file stays", restore: "back" }[op]}.`, { n: res.change.n });
+    toastUndo(ctx, `${num(c.n).replace("no", "No")} is ${{ keep: "in use now", remove: "removed; its file stays", restore: "back" }[op]}.`, { n: res.change.n });
     await ctx.refreshAll().catch(() => {});
   };
   const cell = (c, rows) => {
@@ -292,13 +292,13 @@ export function choices(ctx, e, { model }) {
       : e.stays ? []
       : c.removed ? [button(act("put_back"), { small: true, onClick: pick("restore", c) })]
       : [button(act("use"), { small: true, disabled: !there, onClick: pick("keep", c) }),
-        moreMenu(num(c.id), [
-          e.wanted && c.like && there ? [act("start", `${MANY} variations of this one`), () => start(ctx, e.id, `variations of ${num(c.id)}`, c.mark, { n: MANY, like: c.id })] : null,
-          there ? reviewItem(ctx, `library:${e.id}`, `${num(c.id)} for ${e.id}`, c.file.path) : null,
+        moreMenu(num(c.n), [
+          e.to_make && c.like && there ? [act("start", `${MANY} variations of this one`), () => start(ctx, e.id, `variations of ${num(c.n)}`, c.mark, { n: MANY, like: c.n })] : null,
+          there ? reviewItem(ctx, `library:${e.id}`, `${num(c.n)} for ${e.id}`, c.file.path) : null,
           [act("remove"), pick("remove", c)]])];
-    return h("div", { class: `as-choice${c.in_use ? " used" : ""}`, dataset: { pick: c.id } },
-      mediaThumb(c.file || { exists: false, kind: "image", name: c.id }, { shape: "as-choice-thumb", onClick: there ? () => openFile(c.file, ctx.project, files(rows)) : undefined }),
-      h("div", { class: "small", title: c.seed === null || c.seed === undefined ? "" : `seed ${c.seed}` }, num(c.id).replace("no", "No"), c.label ? `: ${c.label}` : "", c.from ? h("span", { class: "muted" }, `, made from ${num(c.from)}`) : null),
+    return h("div", { class: `as-choice${c.in_use ? " used" : ""}`, dataset: { take: c.n } },
+      mediaThumb(c.file || { exists: false, kind: "image", name: num(c.n) }, { shape: "as-choice-thumb", onClick: there ? () => openFile(c.file, ctx.project, files(rows)) : undefined }),
+      h("div", { class: "small", title: c.seed === null || c.seed === undefined ? "" : `seed ${c.seed}` }, num(c.n).replace("no", "No"), c.label ? `: ${c.label}` : "", c.from ? h("span", { class: "muted" }, `, made from ${num(c.from)}`) : null),
       h("div", { class: "row wrap" }, presses));
   };
   const grid = (rows) => h("div", { class: "as-choices" }, rows.map((c) => cell(c, rows)));
@@ -307,7 +307,7 @@ export function choices(ctx, e, { model }) {
   const off = all.filter((c) => c.removed && !c.in_use);
   const folded = (words, rows) => (rows.length ? h("details", {}, h("summary", { class: "small" }, `${words} (${rows.length})`), grid(rows)) : null);
   return h("div", { class: "as-made" },
-    e.wanted ? [h("div", { class: "fm-sub" }, `To choose from (${open.length})`), open.length ? grid(open) : h("p", { class: "small faint" }, "All are removed."), folded("Removed", off)]
+    e.to_make ? [h("div", { class: "fm-sub" }, `To choose from (${open.length})`), open.length ? grid(open) : h("p", { class: "small faint" }, "All are removed."), folded("Removed", off)]
       : [e.stays ? h("p", { class: "small muted" }, `A take of ${inWords(`job:${e.stays}`)} was made with this picture, so it stays. "Another like this" makes a new one.`) : null,
         others || off.length ? h("details", {}, h("summary", { class: "small" }, others ? `${others} ${others === 1 ? "other" : "others"} ${e.stays ? "made with it" : "to choose from"}` : `Removed (${off.length})`), grid([...open, ...off])) : null],
     out);

@@ -99,7 +99,7 @@ POST /api/projects/<p>/own/bring {job, file, usd?}   the director's own video, a
 POST /api/projects/<p>/comfy/export {job} | comfy/found {job} | comfy/bring {job, name | file}   an H3 run made by hand
                                     (comfy_hand.py): its workflow and pictures put into ComfyUI, where nothing is queued; the
                                     videos that workflow made; one of them, or a file of the inbox, as the run's next take
-POST /api/projects/<p>/still/prepare {id, mark?, n?, like?: cNN} | still/start {quote, confirm: id} (202) | still/stop {id} (202)
+POST /api/projects/<p>/still/prepare {id, mark?, n?, like?: the number of a take} | still/start {quote, confirm: id} (202) | still/stop {id} (202)
                                     one wanted picture on ComfyUI (Krea 2), or n to choose from; stop ends its own job only.
                                     mark: the assets read's, of what the card showed; one_press only when it is still that,
                                     changed when it is not
@@ -1370,7 +1370,7 @@ def change_label(path: list, depth: int = 0) -> str:
     for i, k in enumerate(path):
         named = i > 0 and (path[i - 1] in ("scenes", "shots", "jobs", "takes", "films", "lines", "audio", "locks", "looks", "styles", "library",
                                            "learnings", "flags", "reports", "versions", "cast", "locations", "props", "sessions"))
-        words.append(k if named and k != "(order)" else CHANGE_WORDS.get(k, k.replace("_", " ")))
+        words.append(k if named and k != "(order)" else "take in use" if path[0] == "library" and path[i:] == ["take"] else CHANGE_WORDS.get(k, k.replace("_", " ")))
     return " ".join(w for w in words[depth:] if w) or "the whole entry"
 
 
@@ -1822,7 +1822,7 @@ FIELD_OPS = {
                       pick=lambda v, L: {"of": f"library:{v['id']}"}),
     "picture.make": Op(("picture", P, "make", "{id}"), (JOB_ID, Arg("route", "choice", "--route", choices=fp.LIB_ROUTES)),
                        lambda v, b, a: f"library:{v['id']}"),
-    **{f"picture.{k}": Op(("picture", P, k, "{id}", "{pick}"), (JOB_ID, Arg("pick", "id", required=True)),
+    **{f"picture.{k}": Op(("picture", P, k, "{id}", "{n}"), (JOB_ID, Arg("n", "int", required=True, lo=1, hi=100000)),
                           lambda v, b, a: f"library:{v['id']}") for k in fp.pictures.DIRECTORS},
     "lock.add": Op(("lock", P, "add"), (Arg("kind", "choice", "--kind", required=True, choices=fp.LOCK_KINDS),
                                         *LOCK_FIELDS, _text("text", "--text", fp.LOCK_TEXT_MAX, required=True)), _world),
@@ -2764,7 +2764,7 @@ class App:
             scenes.append({"id": sc["id"], "name": sc.get("name"), "refs": self.slot_view(name, base, sc, "refs"),
                            "stills": self.slot_view(name, base, sc, "stills")})
         for x in fp.library_of(data):  # a library entry's file is not loose
-            note(x.get("path"))
+            note(fp.shelf.path(x))
         refs_dir = base / "refs"
         inbox, loose = [], []
         if refs_dir.is_dir():
@@ -4301,7 +4301,9 @@ class App:
         elif kind == "library":
             entry = next((x for x in fp.library_of(data) if x.get("id") == ident), None)
             if entry is not None:
-                flatten(entry, "", out, ("id", "made_with", "like", "prompt_fields"))
+                flatten(fp.shelf.flat(entry), "", out, ("id", "like", "prompt_fields"))
+                out |= {"takes": fp.shelf.told(entry)}
+                out["take in use"] = short_value(entry.get("take"))
                 made = fp.looks.made_with(entry)
                 out["made with"] = short_value(fp.looks.facts(made["recipe"])) if made else ""
         elif kind == "job":
@@ -4513,16 +4515,16 @@ class App:
     def recording_view(self, name: str, base: Path, data: dict, ln: dict) -> dict | None:
         """A line's own recording: its file, how long the line lasts in it, and where it was cut from."""
         e = fp.recordings.of(data, ln)
-        return e and {"id": e["id"], "file": self.file_obj(name, base, e.get("path")), "seconds": e.get("seconds"), "cut_from": e.get("cut_from")}
+        return e and {"id": e["id"], "file": self.file_obj(name, base, fp.shelf.path(e)), "seconds": e.get("seconds"), "cut_from": e.get("cut_from")}
 
     def library_row(self, name: str, base: Path, L, x: dict, used: dict) -> dict:
         data = L.data
-        f = self.file_obj(name, base, x.get("path"))
-        return {"id": x.get("id"), "path": x.get("path"), "url": f["url"] if f else None, "file": f,
+        f = self.file_obj(name, base, fp.shelf.path(x))
+        return {"id": x.get("id"), "path": fp.shelf.path(x), "url": f["url"] if f else None, "file": f,
                 "kind": x.get("kind"), "seconds": x.get("seconds"), "cut_from": x.get("cut_from"), "name": x.get("name") or "", "tags": x.get("tags") or [], "about": x.get("about") or "",
                 "cast": x.get("cast") or [], "locations": x.get("locations") or [], "props": x.get("props") or [],
                 "scenes": x.get("scenes") or [], "used_by": used.get(x.get("id"), []),
-                "wanted": bool(x.get("wanted")), "route": x.get("route"), "surface": x.get("surface"),
+                "to_make": fp.shelf.to_make(x), "take": x.get("take"), "route": x.get("route"), "surface": x.get("surface"),
                 "prompt": x.get("prompt"), "uses": x.get("uses"), **fp.real_designs.view(x), "state": fp.state_of(x),
                 "state_log": x.get("state_log") or [], **self.picture_facts(data, x),
                 **fp.pictures.view(fp, L, x, lambda path: self.file_obj(name, base, path))}
@@ -4554,7 +4556,7 @@ class App:
         if x.get("kind") != "image":
             return {}
         like = fp.looks.as_dict(x.get("like")).get("of")
-        if not x.get("wanted"):
+        if not fp.shelf.to_make(x):
             return {"made": fp.looks.made_view(x), "like": like}
         look, write = fp.looks.resolve(data, x), None
         if x.get("route") == fp.looks.ROUTE:
@@ -4590,7 +4592,7 @@ class App:
 
         world = fp.model.World(fp, L)
         in_look = lambda x, g: {**g, "file": self.file_obj(name, base, guises.file(data, x.row, g["id"]))}
-        pictures = lambda kind, n: {**x.pictures(), "guises": [in_look(x, g) for g in x.looks()]} if (x := world.named(kind, n)) else {"pictures": [], "in_use": None, "wanted": None, "guises": []}
+        pictures = lambda kind, n: {**x.pictures(), "guises": [in_look(x, g) for g in x.looks()]} if (x := world.named(kind, n)) else {"pictures": [], "in_use": None, "to_make": None, "guises": []}
         makers = lambda kind, n: x.makers() if (x := world.named(kind, n)) else {}
         cast = [{"name": who, **called("cast", who), "made": makers(fp.model.Character, who), "about": (e or {}).get("about") or "", "height": (e or {}).get("height"),
                  "colour": (e or {}).get("colour"), "sheet": self.file_obj(name, base, guises.file(data, e)),
@@ -4614,7 +4616,7 @@ class App:
                 for rid in [r.get("ref") for r in jb.get("refs") or []]:
                     used.setdefault(rid, []).append(jb["id"])
         library = sorted((self.library_row(name, base, L, x, used) for x in fp.library_of(data)),
-                         key=lambda r: not r["wanted"])  # the wanted first, each group in the library's order
+                         key=lambda r: not r["to_make"])  # those still to be made first, each group in the library's order
         guides = []
         for sc in self.scenes_of(L, film):
             tr = fp.track(sc)
@@ -4750,9 +4752,9 @@ class App:
         refs = []
         for r in jb.get("refs") or []:
             e = lib.get(r.get("ref")) or {}
-            f = self.file_obj(name, base, e.get("path"))
+            f = self.file_obj(name, base, fp.shelf.path(e))
             refs.append({"id": r.get("ref"), "role": r.get("role"), "at_s": r.get("at_s"), "kind": e.get("kind"),
-                         "path": e.get("path"), "url": f["url"] if f else None, "about": e.get("about") or ""})
+                         "path": fp.shelf.path(e), "url": f["url"] if f else None, "about": e.get("about") or ""})
         takes_out = [{"n": t.get("n"), "verdict": cut.verdict(L.data, sc, jb, t), "usd": t.get("usd"), "date": t.get("date"),
                       "grade": t.get("grade"), "target": t.get("target"), "made_with": t.get("made_with"),
                       "file": self.file_obj(name, base, t.get("path")), "failed": bool(t.get("failed")),
@@ -4793,7 +4795,7 @@ class App:
             try:
                 read = r["of"] if isinstance(r.get("of"), str) else ""
                 of = fp.abs_path(L, read)
-                gone = kind in (*guises.KINDS, "library") and not (entry.get("path") and arrivals.covers(entry["path"], read))
+                gone = kind in (*guises.KINDS, "library") and not ((at := fp.shelf.path(entry)) and arrivals.covers(at, read))
                 with files_.for_show(base):
                     stale = gone or not read or not (of.is_file() or of.is_dir()) or fp.facts(of)[0] != r.get("of_sha1")
             except (OSError, ValueError, fp.UserError):
@@ -5106,7 +5108,7 @@ class App:
             L = self.load(name)[0] if name != PLATFORM else None
             data = L.data if L else {}
             what = next((w for w, rows in (("film", data.get("films")), ("scene", data.get("scenes")), (
-                "the style", data.get("styles")), ("the wanted picture", [x for x in data.get("library") or [] if x.get("wanted")]))
+                "the style", data.get("styles")), ("the wanted picture", [x for x in data.get("library") or [] if fp.shelf.to_make(x)]))
                          if any(x.get("id") == ident for x in rows or [])), None)
             kind, _, one = ident.partition(":")
             if what is None and kind in fp.pictures.BOOKS and one in ((data.get("bible") or {}).get(fp.pictures.BOOKS[kind][0]) or {}):
@@ -6123,7 +6125,7 @@ class App:
         def listed(word, xs):
             return f"{word} " + ", ".join(q(x) for x in xs) if xs else ""
 
-        lines = [f"library entry {q(ident)}: {q(e.get('kind'))}, file {self.path_of(name, base, e.get('path'))}",
+        lines = [f"library entry {q(ident)}: {q(e.get('kind'))}, file {self.path_of(name, base, fp.shelf.path(e))}",
                  listed("tags", e.get("tags")) or "no tags", f"about {q(e.get('about'))}" if e.get("about") else "",
                  listed("cast", e.get("cast")), listed("locations", e.get("locations")), listed("props", e.get("props")),
                  listed("scenes", e.get("scenes")), listed("used by jobs", used) or "used by no job",
@@ -6140,11 +6142,11 @@ class App:
     @staticmethod
     def making_lines(e) -> list[str]:
         """What a wanted picture is for, what it is a change of, and the pictures made to choose from."""
-        p, rows = fp.pictures.parent(e), fp.pictures.listed(e)
-        return [f"becomes the sheet or plate of {q(e.get('fills'))}" if e.get("wanted") and fp.pictures.fills(e) else "",
+        p, rows, now = fp.pictures.parent(e), fp.shelf.takes(e), fp.shelf.in_use(e)
+        return [f"becomes the sheet or plate of {q(e.get('fills'))}" if fp.shelf.to_make(e) and fp.pictures.fills(e) else "",
                 f"a new version of {q(p.get('of'))}, {q(p['path'])}: {q(p.get('change'))}" if p else "",
-                f"{len(rows)} pictures made to choose from: " + ", ".join(q(x["id"]) for x in rows)
-                + (f"; {q(now)} is in use" if (now := fp.pictures.in_use(e)) else "") if rows else ""]
+                f"{len(rows)} {'take' if len(rows) == 1 else 'takes'}: " + ", ".join(str(x["n"]) for x in rows)
+                + (f"; take {now['n']} is in use" if now else "") if rows else ""]
 
     def item_look(self, L, name, base, ident):
         k = next((x for x in L.data.get("looks") or [] if x.get("id") == ident), None)

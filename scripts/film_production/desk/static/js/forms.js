@@ -141,7 +141,7 @@ function inboxOptions(data, test) {
 
 /** Options for a sheet or plate: the inbox pictures, then the library's own pictures that name `name` (under `key`). */
 function pictureOptions(data, key, name) {
-  const named = arr(data.model.library).filter((e) => name && !e.wanted && e.kind === "image" && e.file && e.file.exists && arr(e[key]).includes(name));
+  const named = arr(data.model.library).filter((e) => name && !e.to_make && e.kind === "image" && e.file && e.file.exists && arr(e[key]).includes(name));
   return [...inboxOptions(data, IMAGE_EXT), ...named.map((e) => [e.path, `${((e.parent && e.parent.change) || e.about || e.file.name).slice(0, 80)} (${e.id})`])];
 }
 
@@ -380,8 +380,8 @@ export function openLibraryForm(ctx, id) {
       return {
         el: h("div", {},
           h("div", { class: "row wrap fm-libhead" },
-            e.wanted ? h("div", { class: "thumb placeholder" }, "not made yet") : mediaThumb({ exists: !!e.url || e.kind === "text", url: e.url, kind: e.kind, name: e.path }),
-            h("div", {}, h("div", { class: "mono small" }, e.wanted ? "no file yet" : e.path), h("div", { class: "small muted" }, [e.kind, arr(e.used_by).length ? `used by ${arr(e.used_by).map((x) => titleOf(`job:${x}`)).join(", ")}` : "in no run yet"].join(" · ")))),
+            e.to_make ? h("div", { class: "thumb placeholder" }, "not made yet") : mediaThumb({ exists: !!e.url || e.kind === "text", url: e.url, kind: e.kind, name: e.path }),
+            h("div", {}, h("div", { class: "mono small" }, e.to_make ? "no file yet" : e.path), h("div", { class: "small muted" }, [e.kind, arr(e.used_by).length ? `used by ${arr(e.used_by).map((x) => titleOf(`job:${x}`)).join(", ")}` : "in no run yet"].join(" · ")))),
           form.el,
           h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this picture", { op: "ref.remove", id }, (res) => added(res, { said: "Removed. Its file stays on disk." })))),
         refresh: (d) => { const x = libEntry(d, id); if (x) form.refresh(x); },
@@ -621,8 +621,8 @@ function gradeBlock(ctx, data, sc, jb, again) {
 }
 
 /** The entries of the library as lines to choose from: each with its picture, or the mark of what it is. */
-const ofLibrary = (entries, blank) => [{ value: "", words: blank }, ...entries.map((e) => ({ value: e.id, words: nameOf(`library:${e.id}`, e.path || e.id), ...(e.kind === "image" && e.url && !e.wanted ? { pic: e.url }
-  : e.wanted ? { said: "not made yet", mark: () => flag("none", "Not made yet", { alone: false }) } : { said: e.kind, mark: () => flag("ready", e.kind, { drawn: { audio: "wave", video: "take" }[e.kind] || "script", alone: false }) }) }))];
+const ofLibrary = (entries, blank) => [{ value: "", words: blank }, ...entries.map((e) => ({ value: e.id, words: nameOf(`library:${e.id}`, e.path || e.id), ...(e.kind === "image" && e.url && !e.to_make ? { pic: e.url }
+  : e.to_make ? { said: "not made yet", mark: () => flag("none", "Not made yet", { alone: false }) } : { said: e.kind, mark: () => flag("ready", e.kind, { drawn: { audio: "wave", video: "take" }[e.kind] || "script", alone: false }) }) }))];
 
 function refsBlock(ctx, data, sc, jb, again) {
   const host = h("div", { class: "fm-block" });

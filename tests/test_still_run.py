@@ -82,12 +82,12 @@ def test_go_fills_the_entry_with_what_made_it(env):
     code, out = env.run("--go", "--seed", "5")
     assert code == 0, out
     e = entry(env.p)
-    assert "wanted" not in e and e["path"] == "refs/r001_5.png" and e["state"] == "draft"
-    made = e["made_with"]
+    assert fp.shelf.path(e) == "refs/r001_5.png" and e["state"] == "draft"
+    made = fp.shelf.in_use(e)["made_with"]
     assert (made["route"], made["prompt"], made["references"], made["graph"]) == ("krea2", "a long hall,\none warm lamp", [], True)
     assert made["recipe"]["sampler"] == {**fp.looks.GUIDE["sampler"], "seed": 5} and made["recipe"]["model"]["unet"] == BUILD
     from PIL import Image
-    with Image.open(env.p / e["path"]) as im:
+    with Image.open(env.p / fp.shelf.path(e)) as im:
         assert json.loads(im.info["prompt"]) == env.comfy.graphs[0]  # the graph ComfyUI was sent is in the file
     assert [x.name for x in (env.p / "refs").iterdir() if x.is_file()] == ["r001_5.png"]
     assert env.run("--go")[0] == 3 and len(env.comfy.graphs) == 1  # it has its picture: a second start is refused
@@ -118,7 +118,7 @@ def test_go_refuses_in_a_panel_turn_and_with_comfyui_down_or_busy(env):
     env.comfy.running = []
     code, out = env.run("--go", "--comfy=http://127.0.0.1:9")
     assert code == 3 and "is not reachable" in out
-    assert env.comfy.graphs == [] and entry(env.p)["wanted"] is True
+    assert env.comfy.graphs == [] and fp.shelf.to_make(entry(env.p))
 
 
 def test_a_look_naming_what_comfyui_does_not_offer_is_refused(env):
@@ -143,7 +143,7 @@ def test_a_failed_render_changes_nothing(env, mode, last):
 def test_a_picture_without_its_graph_says_so(env):
     env.comfy.mode = "no_graph"
     code, out = env.run("--go")
-    assert code == 0 and "holds no graph" in out and entry(env.p)["made_with"]["graph"] is False
+    assert code == 0 and "holds no graph" in out and fp.shelf.in_use(entry(env.p))["made_with"]["graph"] is False
 
 
 def test_a_picture_made_while_the_entry_was_filled_is_kept_and_said(env):
@@ -270,7 +270,7 @@ def test_a_job_the_queue_still_holds_is_waited_for_whatever_else_is_answered(qui
 def test_a_picture_is_registered_when_comfyuis_answers_were_lost(env):
     env.comfy.lose_answer, env.comfy.mute, env.comfy.seconds = True, 4, 2
     code, out = env.run("--go", "--seed=5")
-    assert code == 0 and f"looking for the job {env.comfy.ids[0]}" in out and entry(env.p)["path"] == "refs/r001_5.png"
+    assert code == 0 and f"looking for the job {env.comfy.ids[0]}" in out and fp.shelf.path(entry(env.p)) == "refs/r001_5.png"
 
 
 def test_a_job_that_was_not_taken_fails_at_once(quick):
@@ -326,9 +326,9 @@ def test_another_like_this_wants_the_same_again(env):
     src = made(env)
     assert fp_run(env.p, "ref", "another", "r001") == 0
     new = entry(env.p, "r002")
-    assert new["wanted"] is True and "path" not in new and "made_with" not in new
+    assert fp.shelf.to_make(new) and "takes" not in new
     assert (new["about"], new["prompt"], new["route"], new["tags"]) == (src["about"], src["prompt"], "krea2", ["hall"])
-    assert new["like"]["of"] == "r001" and new["like"]["recipe"] == fp.looks.look_of(src["made_with"]["recipe"])
+    assert new["like"]["of"] == "r001" and new["like"]["recipe"] == fp.looks.look_of(fp.shelf.in_use(src)["made_with"]["recipe"])
     assert "seed" not in new["like"]["recipe"]["sampler"]  # a new seed is the point
     assert fp_run(env.p, "ref", "remove", "r001") == 0  # the look stays with the entry that asked for it
     L = fp.Ledger(str(env.p)).load()
@@ -379,7 +379,7 @@ def test_the_desk_quotes_then_makes_the_picture_it_quoted(desk):
     assert desk.mgr.still_start("alpha", q["quote"], "r001")["run"]["state"] == "running"
     run = tool_done(desk.mgr, "alpha", "still")
     assert run["state"] == "done" and run["key"] == "library:r001", run
-    assert entry(desk.p)["made_with"]["recipe"]["sampler"]["seed"] == q["seed"]
+    assert fp.shelf.in_use(entry(desk.p))["made_with"]["recipe"]["sampler"]["seed"] == q["seed"]
     refused(410, desk.mgr.still_start, "alpha", q["quote"], "r001")  # one quote, one picture
 
 
@@ -400,7 +400,7 @@ def test_the_desk_refuses_what_changed_what_is_blocked_and_a_second_run(desk):
     assert desk.mgr.making_still("alpha") and not desk.mgr.making_still("beta")
     assert st["still"]["busy"]["kind"] == "still" and st["busy"]["job"] == "library r001"
     assert tool_done(desk.mgr, "alpha", "still")["state"] == "done"
-    patch(desk.p, wanted=True, prompt=None)
+    patch(desk.p, take=None, prompt=None)
     assert "has no prompt" in refused(409, desk.mgr.still_prepare, "alpha", "r001").message
 
 
@@ -482,7 +482,7 @@ def test_the_desk_says_how_a_failed_picture_ended(desk):
     q = desk.mgr.still_prepare("alpha", "r001")
     desk.mgr.still_start("alpha", q["quote"], "r001")
     run = tool_done(desk.mgr, "alpha", "still")
-    assert run["state"] == "failed" and "secret_node" not in json.dumps(run) and entry(desk.p)["wanted"] is True
+    assert run["state"] == "failed" and "secret_node" not in json.dumps(run) and fp.shelf.to_make(entry(desk.p))
 
 
 def test_the_quote_shows_the_words_whatever_is_in_them(desk):
@@ -503,7 +503,7 @@ def test_the_desk_stops_the_picture_it_makes_and_only_that(desk):
     assert desk.mgr.still_stop("alpha", "r001") == {"ok": True}
     run = tool_done(desk.mgr, "alpha", "still")
     assert (run["state"], run["outcome"]) == ("stopped", "The picture was stopped; nothing changed.")
-    assert desk.comfy.posts == [("/interrupt", {"prompt_id": desk.comfy.ids[0]})] and entry(desk.p)["wanted"] is True
+    assert desk.comfy.posts == [("/interrupt", {"prompt_id": desk.comfy.ids[0]})] and fp.shelf.to_make(entry(desk.p))
     assert not list((desk.p / "takes/runs").glob("*.stop")) and not desk.mgr.busy()
 
 
@@ -521,5 +521,5 @@ def test_a_second_desk_finishes_a_picture_the_first_left(desk):
     other = runs.RunManager(desk.projects, [sys.executable, str(FAKE)], TOOLS, comfy=desk.comfy.url)
     assert other.status("alpha")["still"]["busy"]["kind"] == "still"
     until(lambda: other.status("alpha")["busy"] is None, timeout=40)
-    assert entry(desk.p)["path"].startswith("refs/r001_")
+    assert fp.shelf.path(entry(desk.p)).startswith("refs/r001_")
     other.shutdown()

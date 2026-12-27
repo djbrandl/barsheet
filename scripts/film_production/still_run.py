@@ -5,7 +5,7 @@
     add --seed N (default: a new one), --comfy URL (env COMFY_URL, default http://localhost:8000), --rev SHA1 (refuse when the
     ledger is not the one with this mark: the desk's quote was read from it), --stop-file FILE (end the run when FILE appears)
     --n N       pictures to choose from, one after another on seeds that count up, kept with the entry (fp picture keep)
-    --like cNN  the same, each starting from that picture of the entry and repainting part of it
+    --like N    the same, each starting from that take of the entry and repainting part of it
 
 Reads the wanted library entry: its words are the prompt, its look is what looks.resolve gives. The graph and the check of
 what ComfyUI offers are render_recipes.py's, so a picture made here is made like the recipes' own renders. One entry, one
@@ -45,7 +45,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, krea_edit, render_recipes as rr  # noqa: E402
-from film_production.core import settings  # noqa: E402
+from film_production.core import settings, shelf  # noqa: E402
 from film_production.desk import comfy_canvas  # noqa: E402
 from film_production.h3_run import (EXIT_FAILED, EXIT_INPUT, EXIT_LEDGER, EXIT_OK, EXIT_REFUSED,  # noqa: E402
                                     EXIT_UNREGISTERED, comfy_state, state_line)
@@ -71,7 +71,7 @@ def blockers(L, entry: dict, recipe: dict) -> list[str]:
     rid, out = entry["id"], []
     if entry.get("kind") != "image":
         return [f"Library {rid} wants a {entry.get('kind')} file, not a picture."]
-    if not entry.get("wanted"):
+    if not shelf.to_make(entry):
         return [f"Library {rid} already has its picture. Ask for another like it."]
     if fp.state_of(entry) == "locked":
         out.append(f"Library {rid} is locked. Unlock it first.")
@@ -320,7 +320,7 @@ def run(argv=None, sent: list | None = None) -> int:
     ap.add_argument("--go", action="store_true", help="make it (the director's go); without it, a dry run")
     ap.add_argument("--seed", type=int, help="the seed (default: a new one)")
     ap.add_argument("--n", type=int, help=f"make this many to choose from, at most {pictures.MOST}")
-    ap.add_argument("--like", help="make them from this picture of the entry, cNN")
+    ap.add_argument("--like", type=int, help="make them from this take of the entry, by its number")
     ap.add_argument("--rev", help="the ledger's sha1 when this was quoted; refuse when it is another one now")
     ap.add_argument("--stop-file", type=Path, help="end the run, and its job in ComfyUI, when this file appears")
     ap.add_argument("--comfy", default=settings.comfy_url())

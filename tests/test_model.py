@@ -184,8 +184,8 @@ def test_a_scene_with_shots_needs_no_beats_and_one_with_a_prompt_needs_nothing(m
 
 
 def test_a_picture_begun_for_one_shot_does_not_stand_for_the_cast_list(tmp_path):
-    assert not genesis.asked({"wanted": True, "tags": ["storyboard", "shot-s01-sh010"]})
-    assert genesis.asked({"wanted": True, "tags": ["character"]}) and not genesis.asked({"tags": ["character"]})
+    assert not genesis.asked({"tags": ["storyboard", "shot-s01-sh010"]})
+    assert genesis.asked({"tags": ["character"]}) and not genesis.asked({"path": "refs/a.png", "tags": ["character"]})
 
 
 def test_a_scene_is_past_its_pictures_when_everyone_in_it_has_one():

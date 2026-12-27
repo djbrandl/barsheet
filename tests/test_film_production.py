@@ -2974,7 +2974,7 @@ def test_wanted_library_entries(capsys, proj):
              "--route", "nano-banana-3", "--prompt", "A woman in green.\nWhite background.", "--scene", "s01")
     assert out.startswith("library r001 wanted: r001 image (wanted) [draft]")
     e = ledger(proj)["library"][0]
-    assert e["wanted"] is True and "path" not in e and e["prompt"] == "A woman in green.\nWhite background."
+    assert fp.shelf.to_make(e) and "path" not in e and e["prompt"] == "A woman in green.\nWhite background."
     code, _, err = run(capsys, "ref", proj, "want", "--kind", "image", "--about", "x", "--route", "gemini")
     assert code == 1 and "not one of: krea2, nano-banana-3" in err
     assert "all 0 registered files" in ok(capsys, "verify", proj)  # a wanted entry has no file to check
@@ -2988,7 +2988,7 @@ def test_wanted_library_entries(capsys, proj):
              "--uses", "3")
     assert "library r001 filled" in out
     e = ledger(proj)["library"][0]
-    assert "wanted" not in e and e["path"] == "refs/fury.png" and e["sha1"] and (e["surface"], e["uses"]) == ("Gemini app", 3)
+    assert e["path"] == "refs/fury.png" and e["sha1"] and (e["surface"], e["uses"]) == ("Gemini app", 3)
     code, _, err = run(capsys, "ref", proj, "fill", "r001", proj / "refs" / "fury.png")
     assert code == 1 and "already has its file" in err
     ok(capsys, "ref", proj, "set", "r001", "--uses", "", "--route", "krea2")

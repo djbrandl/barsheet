@@ -106,7 +106,7 @@ def test_with_600_pictures_each_has_its_address_and_none_is_loaded_before_it_is_
     wanted(d, 1)
     data = answers(d)
     (one,) = data["assets"]["library"]
-    data["assets"]["library"] = [{**one, "id": f"r{i:03d}", "about": f"picture {i}", "wanted": False, "path": f"refs/{i}.png", "file": picture(str(i))} for i in range(1, 601)]
+    data["assets"]["library"] = [{**one, "id": f"r{i:03d}", "about": f"picture {i}", "to_make": False, "path": f"refs/{i}.png", "file": picture(str(i))} for i in range(1, 601)]
     got = page(PAGE + """
       await page.mount(el, ctx('pictures'));
       const cells = el.querySelectorAll('.as-cell');
@@ -267,8 +267,8 @@ def picture(name: str, there=True) -> dict:
 
 def chosen(entry: dict, stays=None) -> dict:
     """The entry with three pictures made to choose from, the second in use."""
-    cs = [{"id": f"c0{i}", "file": picture(f"c0{i}"), "in_use": i == 2, "removed": False, "like": True, "seed": i} for i in (1, 2, 3)]
-    return {**entry, "wanted": False, "path": "refs/c02.png", "file": picture("c02"), "candidates": cs, "stays": stays}
+    cs = [{"n": i, "file": picture(f"c0{i}"), "in_use": i == 2, "removed": False, "like": True, "seed": i} for i in (1, 2, 3)]
+    return {**entry, "to_make": False, "path": "refs/c02.png", "file": picture("c02"), "takes": cs, "stays": stays}
 
 
 @pytest.mark.parametrize("stays, presses, said", [(None, 2, "2 others to choose from"), ("j_s01", 0, "A take of j_s01 was made with this picture")])
@@ -280,11 +280,11 @@ def test_the_picture_in_use_stands_first_and_one_a_take_used_has_no_press(pdesk,
     got = page("""
       const { choices } = await import('./js/making.js');
       const el = choices({ project: 'beta' }, DATA.one, {});
-      out({ said: text(el), used: el.querySelectorAll('.as-choice').filter((x) => x.querySelector('.mk')).map((x) => [x.dataset.pick, x.className, x.querySelector('.mk').getAttribute('aria-label')]), first: el.querySelectorAll('.as-choice')[0].dataset.pick,
+      out({ said: text(el), used: el.querySelectorAll('.as-choice').filter((x) => x.querySelector('.mk')).map((x) => [String(x.dataset.take), x.className, x.querySelector('.mk').getAttribute('aria-label')]), first: String(el.querySelectorAll('.as-choice')[0].dataset.take),
             presses: el.all.filter((x) => x.tagName === 'BUTTON' && text(x) === 'Use this').length });
     """, data)
-    assert got["first"] == "c02" and got["presses"] == presses and said in got["said"]
-    assert got["used"] == [["c02", "as-choice used", "In use"]]
+    assert got["first"] == "2" and got["presses"] == presses and said in got["said"]
+    assert got["used"] == [["2", "as-choice used", "In use"]]
 
 
 def test_review_with_gemini_on_a_picture_to_choose_from_lists_that_very_file(pdesk, page):  # noqa: F811
@@ -299,7 +299,7 @@ def test_review_with_gemini_on_a_picture_to_choose_from_lists_that_very_file(pde
       serve([['/review/prepare', (body) => { asked.push(body); return {}; }], ['/model', () => DATA.model], ['/run', () => ({})]]);
       const el = choices({ project: 'beta', refreshAll: async () => {} }, DATA.one, {});
       const cells = el.querySelectorAll('.as-choice');
-      find(cells.find((x) => x.dataset.pick === 'c03'), 'Check with Gemini').fire('click');
+      find(cells.find((x) => String(x.dataset.take) === '3'), 'Check with Gemini').fire('click');
       await settle(60);
       out({ asked, presses: cells.map((x) => !!find(x, 'Check with Gemini')) });
     """, data)
@@ -312,7 +312,7 @@ def test_the_new_versions_of_a_picture_are_named_by_their_change(pdesk, page):  
     wanted(d, 1)
     data = answers(d)
     one = {**chosen(data["assets"]["library"][0]), "fills": "cast:Mara"}
-    data["library"] = [one, {**one, "id": "r002", "fills": None, "candidates": [], "parent": {"of": "library:r001", "sheet_of": "Mara", "change": "a red wool coat"}}]
+    data["library"] = [one, {**one, "id": "r002", "fills": None, "takes": [], "parent": {"of": "library:r001", "sheet_of": "Mara", "change": "a red wool coat"}}]
     got = page("""
       const { newLooks } = await import('./js/making.js');
       out(text(newLooks(DATA.library, (p) => p.sheet_of === 'Mara', { href: (a, b) => `${a}/${b}` })));
@@ -324,7 +324,7 @@ def test_the_new_versions_of_a_picture_are_named_by_their_change(pdesk, page):  
     ({}, True, "A new version of Mara's picture"), ({"in_use": True}, False, "It is Mara's picture now."),
     ({"locked": True}, False, "Mara is locked, so the picture stays as it is.")])
 def test_a_new_look_can_become_the_sheet_unless_it_is_locked(page, parent, press, said):
-    entry = {"id": "r002", "wanted": False, "path": "refs/n.png", "file": picture("n"),
+    entry = {"id": "r002", "to_make": False, "path": "refs/n.png", "file": picture("n"),
              "parent": {"of": "library:r001", "sheet_of": "Mara", "change": "a red wool coat", "file": picture("m"), **parent}}
     got = page("""
       const { madeFor } = await import('./js/making.js');

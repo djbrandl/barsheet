@@ -2477,8 +2477,8 @@ class RunManager:
             raise RunError(409, "that is not a library entry")
         if many is not None and (not _int(many) or not 1 <= many <= fp.pictures.MOST):
             raise RunError(400, f"one press makes 1 to {fp.pictures.MOST} pictures")
-        if like is not None and (not isinstance(like, str) or not re.fullmatch(r"c\d{1,6}", like)):
-            raise RunError(400, "that is not a picture to choose from")
+        if like is not None and (not _int(like) or like < 1):
+            raise RunError(400, "that is not a take to choose from")
         with self._op:
             with self._guard:
                 self._still_quotes.pop(pdir.name, None)

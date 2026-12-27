@@ -3891,8 +3891,8 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
              ("voice/start", {"quote": "q3", "confirm_chars": 40}, 202, ("voice_start", ("beta", "q3", 40))),
              ("still/prepare", {"id": "r001"}, 200, ("still_prepare", ("beta", "r001", None, None, None, None))),
              ("still/prepare", {"id": "all", "mark": "m1", "film": "f01"}, 200, ("still_prepare", ("beta", "all", "m1", None, None, "f01"))),
-             ("still/prepare", {"id": "r001", "mark": "m1", "n": 4, "like": "c02"}, 200,
-              ("still_prepare", ("beta", "r001", "m1", 4, "c02", None))),
+             ("still/prepare", {"id": "r001", "mark": "m1", "n": 4, "like": 2}, 200,
+              ("still_prepare", ("beta", "r001", "m1", 4, 2, None))),
              ("still/start", {"quote": "q4", "confirm": "r001"}, 202, ("still_start", ("beta", "q4", "r001"))),
              ("still/stop", {"id": "r001"}, 202, ("still_stop", ("beta", "r001"))),
              ("local/stop", {"job": "j_b"}, 202, ("local_stop", ("beta", "j_b"))),
@@ -4159,7 +4159,7 @@ def test_the_assets_read_locks_states_and_a_wanted_picture_filled_through_the_up
     assert (k["id"], k["kind"], k["owner"], k["title"], k["state"]) == ("K001", "voice", "Bronson", "Bronson's voice",
                                                                          "tested")
     (want,) = a["library"]
-    assert (want["id"], want["wanted"], want["route"], want["prompt"], want["path"]) == (
+    assert (want["id"], want["to_make"], want["route"], want["prompt"], want["path"]) == (
         "r001", True, "nano-banana-3", "a subway car at night, two passengers", None)
     assert a["counts"]["cast"] == {"tested": 1} and a["counts"]["library"] == {"draft": 1}
     assert [g["scene"] for g in a["guides"]] == ["s01"] and set(a["guides"][0]["rungs"]) == {"previs", "blockout"}
@@ -4169,10 +4169,10 @@ def test_the_assets_read_locks_states_and_a_wanted_picture_filled_through_the_up
     out = ok(d, {"op": "ref.fill", "id": "r001", "file": "refs/_inbox/car.png", "surface": "Google's app", "uses": 3})
     assert out["change"]["item"] == "library:r001" and not (d.projects / "beta/refs/_inbox/car.png").exists()
     (entry,) = fp.library_of(d.ledger("beta"))
-    assert (entry["path"], entry.get("wanted"), entry.get("surface"), entry.get("uses")) == (
-        "refs/car.png", None, "Google's app", 3)
+    assert (entry["path"], entry.get("surface"), entry.get("uses")) == (
+        "refs/car.png", "Google's app", 3)
     filled = d.get("/api/projects/beta/assets")[1]["library"][0]
-    assert (filled["wanted"], filled["url"]) == (False, "/media/beta/refs/car.png")
+    assert (filled["to_make"], filled["url"]) == (False, "/media/beta/refs/car.png")
     ok(d, {"op": "ref.set", "id": "r001", "route": "krea2"})
     ok(d, {"op": "ref.state", "id": "r001", "state": "tested", "evidence": "j_b/2"})
     assert refused(d, {"op": "lock.state", "id": "K001", "state": "sideways"})

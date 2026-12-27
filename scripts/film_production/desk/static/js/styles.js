@@ -59,7 +59,7 @@ export function pictureStyle(ctx, e, { styles, out, model }) {
 /** A wanted picture marked as a real design with no source picture: it is made from its words, or perhaps only the art style was meant. One press takes the
  * mark off and makes that name a style, which Claude puts into words. Null for any other picture. */
 export function styleInstead(ctx, e, { styles, out, model }) {
-  if (!e.wanted || e.kind !== "image" || !e.real || arr(e.real_refs).length) return null;
+  if (!e.to_make || e.kind !== "image" || !e.real || arr(e.real_refs).length) return null;
   let busy = false;
   const press = async () => {
     if (busy) return;
@@ -150,7 +150,7 @@ function openStyleForm(ctx, id) {
     build: (data, again, close, added) => {
       const k = arr(data.model.styles).find((x) => x.id === id);
       if (!k) return { el: h("p", { class: "red" }, "This style is not there any more.") };
-      const pictures = () => arr(data.model.library).filter((x) => x.kind === "image" && !x.wanted).map((x) => [x.id, `${x.id} ${x.about || (x.path || "").split("/").pop()}`]);
+      const pictures = () => arr(data.model.library).filter((x) => x.kind === "image" && !x.to_make).map((x) => [x.id, `${x.id} ${x.about || (x.path || "").split("/").pop()}`]);
       const form = fieldForm({
         project: ctx.project, op: "style.set", fixed: { id }, model: data.model,
         fields: [

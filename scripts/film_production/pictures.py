@@ -1,12 +1,10 @@
-"""Making the pictures a world still wants: the entry for a sheet or plate that is missing, the candidates of a wanted
-picture and which one is kept, and a new look made from a picture that is there. fp.py holds the ledger, its rules and the
-command's arguments (fp picture ...); every function that writes takes that module as `fp`.
+"""Making the pictures a world still wants: the entry for a sheet or plate that is missing, the takes of a picture
+that was ordered and which one is used (core/shelf.py has their shape), and a new look made from a picture that is there. fp.py holds the
+ledger, its rules and the command's arguments (fp picture ...); every function that writes takes that module as `fp`.
 
 On a library entry:
-  fills       "cast:Ada" or "location:Hall": what fills the entry also becomes that sheet or plate, if it has none; of the look
-              that the entry's `guises` says it shows (core/guises.py), else of the first one
-  candidates  [{id: c01, path, date, made_with, label?, removed?}]: pictures made to choose from; none is a library entry, and
-              the one in use is the one whose file the entry has
+  fills   "cast:Ada" or "location:Hall": what fills the entry also becomes that sheet or plate, if it has none; of the look
+          that the entry's `guises` says it shows (core/guises.py), else of the first one
   parent      {of: "library:r005", path, change, sheet_of?: "Ada"}: the picture this one is a change of, and whose sheet it was
 Stdlib only, but for the size of a parent picture."""
 from __future__ import annotations
@@ -16,11 +14,11 @@ import hashlib
 import json
 import re
 
-from film_production.core import film_format, guises, stills
+from film_production.core import film_format, guises, shelf, stills
 
 BOOKS = {kind: (book, word) for kind, (book, word, _) in guises.KINDS.items()}  # kind: its book in the bible, the word for its picture
 ROLES = {kind: role for kind, (*_, role) in guises.KINDS.items()}  # what its picture is for a job: the tag that "Add to library" gives it
-FOLDER = "refs/candidates"
+FOLDER = "refs/candidates"  # where the takes made to choose from are written
 SHOT_TAG = "shot-"  # names.shot_mark: the tag of a picture made for one shot
 SET, FACE = "reference-set", "face"  # tags: a picture of the set planned for one member or place, and the face of the set
 MANY = 4  # how many are made to choose from
@@ -44,29 +42,13 @@ def held(fp, one: dict | None, gid: str = guises.FIRST) -> bool:
 
 
 # ----------------------------------------------------------------------------- reading an entry
-def listed(entry) -> list[dict]:
-    """An entry's candidates that name a file, whatever else is written there."""
-    rows = entry.get("candidates") if isinstance(entry, dict) else None
-    return [x for x in rows if isinstance(x, dict) and isinstance(x.get("id"), str) and isinstance(x.get("path"), str)
-            and x["path"].strip()] if isinstance(rows, list) else []
-
-
-def of_id(entry, cid):
-    return next((x for x in listed(entry) if x["id"] == cid), None)
-
-
 def removed(fp, L) -> set:
     """The files of pictures that were removed from the ones to choose from, where nothing else in the world is that file:
     they stay on this PC."""
     data = L.data
-    used = [x.get("path") for x in fp.library_of(data) if not x.get("wanted")]
-    gone = {c["path"] for x in fp.library_of(data) for c in listed(x) if c.get("removed") is True}
+    used = [shelf.path(x) for x in fp.library_of(data)]
+    gone = {t["path"] for x in fp.library_of(data) for t in shelf.takes(x) if t.get("verdict") == shelf.ASIDE}
     return {fp.abs_path(L, p).resolve() for p in gone - {x for x in used if isinstance(x, str)}}
-
-
-def in_use(entry) -> str | None:
-    """The candidate that is the entry's picture."""
-    return None if entry.get("wanted") else next((x["id"] for x in listed(entry) if x["path"] == entry.get("path")), None)
 
 
 def fills(entry) -> tuple[str, str] | None:
@@ -81,8 +63,8 @@ def parent(entry) -> dict | None:
 
 
 def wanted_for(data, kind: str, name: str, gid: str = guises.FIRST) -> dict | None:
-    """The wanted entry that already stands for the picture of a look."""
-    return next((x for x in data.get("library") or [] if x.get("wanted") and fills(x) == (kind, name) and guises.worn(data, x, kind, name) == gid), None)
+    """The entry still to be made that already stands for the picture of a look."""
+    return next((x for x in data.get("library") or [] if shelf.to_make(x) and fills(x) == (kind, name) and guises.worn(data, x, kind, name) == gid), None)
 
 
 def of(fp, L, kind: str, name: str, gid: str = guises.FIRST) -> tuple[list[dict], dict | None]:
@@ -92,7 +74,7 @@ def of(fp, L, kind: str, name: str, gid: str = guises.FIRST) -> tuple[list[dict]
     its = [x for x in fp.library_of(L.data) if x.get("kind") == "image" and name in fp.links(x, book)
            and guises.worn(L.data, x, kind, name) == gid and not any(str(t).startswith(SHOT_TAG) for t in x.get("tags") or [])]
     used = guises.picture(L.data, (L.data["bible"].get(book) or {}).get(name), gid)
-    return [*([used] if used else []), *(x for x in its if x is not used and not x.get("wanted")), *(x for x in its if x.get("wanted"))], used
+    return [*([used] if used else []), *(x for x in its if x is not used and not shelf.to_make(x)), *(x for x in its if shelf.to_make(x))], used
 
 
 def has_set(fp, data, kind: str, name: str) -> bool:
@@ -103,7 +85,7 @@ def has_set(fp, data, kind: str, name: str) -> bool:
 def faces(data, name: str) -> list[dict]:
     """The pictures of a cast member's face alone, made: what every other picture of them is matched to."""
     return [x for x in data.get("library") or [] if FACE in (x.get("tags") or []) and x.get("cast") == [name]
-            and x.get("kind") == "image" and not x.get("wanted")]
+            and x.get("kind") == "image" and not shelf.to_make(x)]
 
 
 def edits(fp, entry) -> bool:
@@ -205,7 +187,7 @@ def plain_of(made: dict) -> str:
 
 def same_style(fp, data, src: dict, entry: dict) -> None:
     """Another like `src` has the style that one was made with: its own choice, where the one in use is another by now."""
-    made = src["made_with"] if isinstance(src.get("made_with"), dict) else {}
+    made = fp.looks.as_dict(shelf.file(src).get("made_with"))
     was = (made.get("style") or {}).get("id") if isinstance(made.get("style"), dict) else None
     now_ = (style_of(fp, data, entry)[0] or {}).get("id")
     if was != now_:
@@ -213,23 +195,21 @@ def same_style(fp, data, src: dict, entry: dict) -> None:
 
 
 # ----------------------------------------------------------------------------- what a picture is made from, and its mark
-def plan(fp, L, entry, like: str | None = None) -> tuple[dict, str, dict | None, dict | None]:
-    """(the look, the prompt, edit, start) of an entry's picture; like: one of its candidates to start from, whose own words,
+def plan(fp, L, entry, like: int | None = None) -> tuple[dict, str, dict | None, dict | None]:
+    """(the look, the prompt, edit, start) of an entry's picture; like: the number of the take of it to start from, whose own words,
     look and settings it takes."""
     looks = fp.looks
     look, prompt = {**look_for(fp, L, entry), **style_mark(fp, L.data, entry)}, sent_words(fp, L, entry)
     edit = {"of": parent(entry).get("of"), "path": parent(entry)["path"]} if edits(fp, entry) else None
     if not like:
         return look, prompt, edit, None
-    c = of_id(entry, like)
-    if c is None:
-        raise fp.refusal(f"Library {entry['id']} has no picture {like}.")
-    made = looks.made_with(c)
+    t = _take(fp, entry, like)
+    made = looks.made_with(t)
     if not made:
-        raise fp.refusal(f"How {like} was made is not on record, so none like it can be made.")
+        raise fp.refusal(f"How take {like} was made is not on record, so none like it can be made.")
     recipe, was = looks.look_of(made["recipe"]), looks.as_dict(made.get("start"))
     steps = was.get("steps") or looks.as_dict(recipe.get("sampler")).get("steps") or 1
-    start = {"of": like, "path": c["path"], "denoise": REPAINT, "steps": steps}
+    start = {"of": t["n"], "path": t["path"], "denoise": REPAINT, "steps": steps}
     recipe["sampler"] = {**recipe["sampler"], "steps": min(100, round(steps / REPAINT)), "denoise": REPAINT}
     edit = looks.as_dict(made.get("edit")) or None
     return {**{k: looks.as_dict(made.get("look")).get(k) for k in ("id", "title", "source", "of")}, "recipe": recipe,
@@ -339,7 +319,7 @@ def entry_for(fp, data, kind: str, name: str, rid: str = "r000", route: str | No
     if not route:
         route = (data.get("route") or {}).get("stills")
         route = route if stills.of(route) else fp.looks.ROUTE
-    entry = {"id": rid, "kind": "image", "wanted": True, "tags": [ROLES[kind]], "about": f"{name}'s {key}",
+    entry = {"id": rid, "kind": "image", "tags": [ROLES[kind]], "about": f"{name}'s {key}",
              "cast": [], "locations": [], "scenes": [], "state": "draft", "date": fp.now(),
              "route": route, "fills": f"{kind}:{name}"}
     entry[book] = [name]
@@ -447,7 +427,7 @@ def in_words(one: dict, gid: str) -> str:
     return "" if gid == guises.FIRST else f" in the look {guises.called(guises.row(one, gid))}"
 
 
-# ----------------------------------------------------------------------------- candidates
+# ----------------------------------------------------------------------------- takes
 def record(fp, proj, rid: str, file, made: dict, label: str | None = None, cost: dict | None = None) -> str:
     """Runner hook: a picture made to choose from joins its entry, whatever happened to the entry meanwhile. cost: as fp.record_still's.
     Never raises."""
@@ -457,75 +437,60 @@ def record(fp, proj, rid: str, file, made: dict, label: str | None = None, cost:
             entry = fp.find_ref(L.data, rid)
             stored = fp.store_path(L, file)
             sha1, size, _ = fp.facts(file)
-            cid = add(entry, {"path": stored, "sha1": sha1, "bytes": size, "date": fp.now(), "made_with": made, **({"label": label} if label else {})})
-            L.save(f"library {rid} candidate {cid} made by {maker_said(made)}: {stored}{spent(L, cost)}")
-            return f"ledger: library {rid} candidate {cid} registered (draft): {stored}"
+            n = shelf.add(entry, {"path": stored, "sha1": sha1, "bytes": size, "date": fp.now(), "made_with": made, **({"label": label} if label else {})})
+            L.save(f"library {rid} take {n} made by {maker_said(made)}: {stored}{spent(L, cost)}")
+            return f"ledger: library {rid} take {n} registered (draft): {stored}"
     except (fp.UserError, fp.LedgerError, OSError) as e:
         return f"ledger: {str(e).splitlines()[0]}; the picture is not registered"
 
 
-def add(entry: dict, row: dict) -> str:
-    rows = entry["candidates"] = entry["candidates"] if isinstance(entry.get("candidates"), list) else []
-    used = [int(m[1]) for x in listed(entry) if (m := re.fullmatch(r"c(\d{1,6})", x["id"]))]
-    seq = entry.get("candidates_seq")
-    entry["candidates_seq"] = n = max([seq if isinstance(seq, int) else 0, *used]) + 1
-    rows.append({"id": f"c{n:02d}", **row})
-    return f"c{n:02d}"
-
-
-def _candidate(fp, entry, cid) -> dict:
-    hit = of_id(entry, cid)
+def _take(fp, entry, n) -> dict:
+    hit = shelf.take(entry, n)
     if hit is None:
-        raise fp.refusal(f"Library {entry['id']} has no picture {cid} to choose from.")
+        raise fp.refusal(f"Library {entry['id']} has no take {n}.")
     return hit
 
 
-def keep(fp, L, entry, cid) -> str:
-    """Make a candidate the entry's file, in place of the one it has. The others stay to choose from; a file that was no
-    candidate becomes one, so nothing is lost."""
-    rid, c = entry["id"], _candidate(fp, entry, cid)
+def keep(fp, L, entry, n) -> str:
+    """Use a take as the entry's picture, in place of the one it has. The others stay to choose from; the director's own file that it had
+    becomes a take too, so nothing is lost."""
+    rid, t = entry["id"], _take(fp, entry, n)
+    n = t["n"]
     fp.check_unlocked("library", rid, entry)
-    before = None if entry.get("wanted") else entry.get("path")
-    if before == c["path"]:
-        raise fp.refusal(f"Library {rid} is {cid} already.")
+    before = shelf.path(entry)
+    if shelf.in_use(entry) is t:
+        raise fp.refusal(f"Library {rid} is take {n} already.")
     if before:
         job = fp.run_used(L).get(("library", rid))
         if job:
             raise fp.refusal(f"Library {rid} was used by a run of job {job}, so its picture stays. Ask for another like it.")
-        if all(x["path"] != before for x in listed(entry)):
-            add(entry, {**{k: entry[k] for k in ("path", "sha1", "bytes") if k in entry}, "date": fp.now(), "made_with": entry.get("made_with")})
         if fp.state_of(entry) != "draft":
             entry["state"] = "draft"  # what was tested was the other picture
-    f = fp.need_file(L, c["path"])
-    fp.library_file(L, L.data["library"], entry, f)
-    entry.pop("wanted", None)
+    f = fp.need_file(L, t["path"])
+    fp.library_file(L, L.data["library"], entry, f, t)
+    shelf.use(entry, n, fp.now())
     entry.pop("look", None)
     entry.pop("style", None)
-    c.pop("removed", None)
-    if isinstance(c.get("made_with"), dict):
-        entry["made_with"] = c["made_with"]
-    else:
-        entry.pop("made_with", None)
-    return f"library {rid} is {cid} now: {entry['path']}" + fill(fp, L, entry, before)
+    return f"library {rid} is take {n} now: {t['path']}" + fill(fp, L, entry, before)
 
 
-def stays(fp, L, entry, cid) -> str | None:
-    """Why keep() changes nothing: the entry is the picture in use of somebody that is locked, whatever file it has. The candidate stays
-    among those to choose from."""
+def stays(fp, L, entry, n) -> str | None:
+    """Why keep() changes nothing: the entry is the picture in use of somebody that is locked, whatever file it has. The take stays among
+    those to choose from."""
     whose = [name for kind, name, gid in guises.holders(L.data, entry["id"]) if held(fp, guises.member(L.data, kind, name), gid)]
-    _candidate(fp, entry, cid)
-    return f"{fp.names_.listed(whose)} {'is' if len(whose) == 1 else 'are'} locked: {cid} is kept with the others, and the picture in use stays until you unlock {'it' if len(whose) == 1 else 'them'}" if whose else None
+    _take(fp, entry, n)
+    return f"{fp.names_.listed(whose)} {'is' if len(whose) == 1 else 'are'} locked: take {n} is kept with the others, and the picture in use stays until you unlock {'it' if len(whose) == 1 else 'them'}" if whose else None
 
 
-def remove(fp, entry, cid, off: bool) -> str:
-    c = _candidate(fp, entry, cid)
-    if off and in_use(entry) == cid:
-        raise fp.refusal(f"Library {entry['id']} is {cid} now. Use another one instead first.")
+def remove(fp, entry, n, off: bool) -> str:
+    t = _take(fp, entry, n)
+    if off and shelf.in_use(entry) is t:
+        raise fp.refusal(f"Library {entry['id']} is take {n} now. Use another one instead first.")
     if off:
-        c["removed"] = True
+        t["verdict"] = shelf.ASIDE
     else:
-        c.pop("removed", None)
-    return f"library {entry['id']} candidate {cid} " + ("removed; its file stays" if off else "is back")
+        t.pop("verdict", None)
+    return f"library {entry['id']} take {n} " + ("removed; its file stays" if off else "is back")
 
 
 # ----------------------------------------------------------------------------- a new version of a picture that is there
@@ -543,12 +508,12 @@ def new_look(fp, L, of: str, change: str, route: str, seen: str | None = None) -
         if name not in people:
             raise fp.refusal(f"There is no cast member {name} in this world.")
         src = guises.picture(L.data, people[name], gid)
-        path = (src or {}).get("path")
+        path = shelf.path(src)
     elif kind == "library":
         src = fp.find_ref(L.data, name)
-        if src.get("kind") != "image" or src.get("wanted"):
+        if src.get("kind") != "image" or shelf.to_make(src):
             raise fp.refusal(f"Library {name} is not a picture that is there.")
-        path = src.get("path")
+        path = shelf.path(src)
         whose = next((n for what, n, _ in guises.holders(L.data, name) if what == "cast"), None)
     else:
         raise fp.refusal("A new version starts from a cast member's sheet or a library picture.")
@@ -565,7 +530,7 @@ def new_look(fp, L, of: str, change: str, route: str, seen: str | None = None) -
     if stills.takes_pictures(route):
         prompt = f"The first attached picture is the one to change. {prompt}"
     rid, n = fp.next_id(L.data["library"], "r", L.data, "library_seq")
-    entry = {"id": rid, "kind": "image", "wanted": True, "tags": list(src.get("tags") or []),
+    entry = {"id": rid, "kind": "image", "tags": list(src.get("tags") or []),
              "about": f"{called}: {change}"[:fp.ABOUT_MAX], "cast": list(dict.fromkeys([*([whose] if whose else []), *fp.links(src, "cast")])),
              "locations": fp.links(src, "locations"), "scenes": [], "state": "draft", "date": fp.now(), "route": route,
              "prompt": prompt, "parent": {"of": f"library:{src['id']}", "path": path, "change": change, **({"sheet_of": whose} if whose else {})},
@@ -587,26 +552,26 @@ def view(fp, L, entry, file_of) -> dict:
         out["parent"] = {**{k: parent(entry).get(k) for k in ("of", "change", "sheet_of")}, "file": file_of(parent(entry)["path"]),
                          "in_use": bool(one) and guises.pid(one, guises.worn(data, entry, "cast", parent(entry).get("sheet_of"))) == entry["id"],
                          "locked": bool(one) and fp.state_of(one) == "locked", "gone": one is None}
-    rows = []
-    for c in listed(entry):
-        made = c["made_with"] if isinstance(c.get("made_with"), dict) else {}
+    rows, open_, now_ = [], shelf.to_make(entry), shelf.in_use(entry)
+    for c in shelf.takes(entry):
+        made = fp.looks.as_dict(c.get("made_with"))
         recipe = fp.looks.as_dict(made.get("recipe"))
         start = fp.looks.as_dict(made.get("start"))
-        rows.append({"id": c["id"], "file": file_of(c["path"]), "label": c.get("label") if isinstance(c.get("label"), str) else None,
-                     "from": start.get("of"), "removed": c.get("removed") is True, "like": bool(recipe),
+        rows.append({"n": c["n"], "file": file_of(c["path"]), "label": c.get("label") if isinstance(c.get("label"), str) else None,
+                     "from": start.get("of"), "removed": c.get("verdict") == shelf.ASIDE, "like": bool(recipe),
                      "seed": fp.looks.as_dict(recipe.get("sampler")).get("seed"),
-                     "in_use": in_use(entry) == c["id"],
-                     "mark": mark(fp, plan(fp, L, entry, c["id"])) if recipe and entry.get("wanted") else None})
-    out["candidates"] = rows
-    if rows and not entry.get("wanted"):
+                     "in_use": c is now_,
+                     "mark": mark(fp, plan(fp, L, entry, c["n"])) if recipe and open_ else None})
+    out |= {"takes": rows}
+    if rows and not open_:
         out["stays"] = fp.run_used(L).get(("library", entry["id"]))  # the job whose take ran with it
     if entry.get("kind") == "image":
         out["how"] = stills.how(entry.get("route"))
     made = fp.looks.made_with(entry)
-    if made and parent(entry) and not entry.get("wanted"):  # another like it starts from the same picture
+    if made and parent(entry) and not open_:  # another like it starts from the same picture
         again = {**entry, "route": fp.looks.ROUTE, "prompt": made.get("prompt") or entry.get("prompt")}
         out["made"] = {**fp.looks.made_view(entry), "mark": mark(fp, plan(fp, L, again))}
-    if entry.get("wanted") and entry.get("kind") == "image":
+    if open_ and entry.get("kind") == "image":
         if edits(fp, entry):
             look = look_for(fp, L, entry)
             out.update(write=None, look_now={**{k: look[k] for k in ("id", "title", "source", "of")},
@@ -640,7 +605,7 @@ DIRECTORS = ("keep", "remove", "restore")  # a choice between pictures is the di
 
 def command(fp, a) -> int:
     """fp picture <project> want cast:Ada|location:Hall | add cast:Ada|location:Hall [--about T] | make rNNN | new cast:Ada|library:rNNN --change T --route R |
-    keep|remove|restore rNNN cNN."""
+    keep|remove|restore rNNN N."""
     L = fp.Ledger(a.project).load()
     lib = L.data.setdefault("library", [])
     if a.op not in DIRECTORS and a.value is not None:
@@ -691,7 +656,7 @@ def command(fp, a) -> int:
     entry = fp.find_ref(L.data, a.target)
     if a.op == "make":
         rid = entry["id"]
-        if entry.get("kind") != "image" or not entry.get("wanted"):
+        if entry.get("kind") != "image" or not shelf.to_make(entry):
             raise fp.refusal(f"Library {rid} is not a wanted picture.")
         fp.check_unlocked("library", rid, entry)
         done = []
@@ -708,7 +673,7 @@ def command(fp, a) -> int:
         print(f"library {rid} is ready to be made" + (f"; set: {', '.join(done)}" if done else ""))
         return 0
     if not a.value:
-        raise fp.refusal("Name the picture, cNN.", f"fp picture {L.cli} {a.op} {entry['id']} c01")
+        raise fp.refusal("Name the take, by its number.", f"fp picture {L.cli} {a.op} {entry['id']} 1")
     if a.op == "keep" and (why := stays(fp, L, entry, a.value)):
         print(why)
         return 0

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 
-from film_production.core import guises
+from film_production.core import guises, shelf
 
 NAME_MAX = 120
 REFS_MAX = 40
@@ -24,7 +24,7 @@ WORDS = {"about": "description", "height": "height", "sheet": "sheet", "plate": 
 
 def has(entry, key: str):
     """What an entry holds of one of LOOKS: its value, or the library id of the picture in use."""
-    return guises.pid(entry) if key in PICTURED else (entry or {}).get(key)
+    return guises.pid(entry) if key in PICTURED else shelf.path(entry) if key == "path" else (entry or {}).get(key)
 
 
 def source(entry) -> str:
@@ -49,7 +49,7 @@ def facts(kind: str, name: str, entry, data, path_of) -> list[str]:
     if not source(entry):
         return []
     lib = {x.get("id"): x for x in data.get("library") or []}
-    shown = [f"{rid} {path_of((lib.get(rid) or {}).get('path'))}" for rid in refs(entry)]
+    shown = [f"{rid} {path_of(shelf.path(lib.get(rid)))}" for rid in refs(entry)]
     listed = lambda keys: " and ".join(x for x in (", ".join(WORDS[k] for k in keys[:-1]), WORDS[keys[-1]]) if x)
     empty = [k for k in LOOKS[kind] if not has(entry, k)]
     return [f"a real design, from {json.dumps(source(entry), ensure_ascii=False)}: only the director changes its "
@@ -62,7 +62,7 @@ def facts(kind: str, name: str, entry, data, path_of) -> list[str]:
 def pictured(data, entry) -> bool:
     """Whether at least one of its source pictures is in the library with its file named."""
     ids = refs(entry)
-    return any(x.get("id") in ids and x.get("path") for x in data.get("library") or [])
+    return any(x.get("id") in ids and shelf.path(x) for x in data.get("library") or [])
 
 
 def missing(data, cast=(), places=(), library=(), props=()) -> list[str]:
@@ -95,7 +95,7 @@ def ref_problem(data, kind: str, name: str, rid: str) -> str | None:
     x = next((x for x in data.get("library") or [] if x.get("id") == rid), None)
     if x is None:
         return f"The source picture {rid} of {called(kind, name)} is not in the library."
-    if x.get("wanted"):
+    if shelf.to_make(x):
         return f"Library {rid} has no file yet, so it cannot be a source picture of {called(kind, name)}."
     if x.get("kind") != "image":
         return f"Library {rid} is not a picture, so it cannot be a source picture of {called(kind, name)}."

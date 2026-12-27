@@ -33,7 +33,7 @@ export const cutFor = (line) => { asked = line; };
 /** The recordings of a world: every sound of the library that lines are cut from, or could be. */
 export function recordingsOf(library) {
   const from = new Set(arr(library).map((e) => e.cut_from && e.cut_from.ref).filter(Boolean));
-  return arr(library).filter((e) => e.kind === "audio" && !e.wanted && !e.cut_from && (from.has(e.id) || !arr(e.tags).includes("line")));
+  return arr(library).filter((e) => e.kind === "audio" && !e.to_make && !e.cut_from && (from.has(e.id) || !arr(e.tags).includes("line")));
 }
 
 const chosenOf = (id) => {

@@ -388,7 +388,7 @@ def test_the_conversion_leaves_a_file_that_only_has_the_same_words(p):
     plain(p)
     run_ = json.loads(raw(p))
     twin = touch(p / "refs/notes.md", (p / "story/story_v001.md").read_bytes().decode("utf-8"))
-    run_["library"].append({"id": "r900", "kind": "text", "path": "refs/notes.md", "about": "notes", "tags": [], "candidates": [],
+    run_["library"].append({"id": "r900", "kind": "text", "path": "refs/notes.md", "about": "notes", "tags": [],
                             "sha1": fp.facts(twin)[0], "bytes": fp.facts(twin)[1], "date": run_["created"]})
     (p / "production.json").write_text(json.dumps(run_, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     was = fp.affected(world(p))

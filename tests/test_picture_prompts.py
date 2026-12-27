@@ -168,7 +168,7 @@ def test_an_odd_record_of_the_fields_reads_as_the_prompt(pdesk, odd):  # noqa: F
 def test_an_odd_value_written_by_hand_stays_with_its_picture(pdesk, route, odd):  # noqa: F811
     d, rid = pdesk, want(pdesk, prompt="A mill.", route=route)
     patch(d, rid, **odd)
-    assert row(d, rid)["wanted"] is True and d.get("/api/projects/beta/model")[0] == 200
+    assert row(d, rid)["to_make"] is True and d.get("/api/projects/beta/model")[0] == 200
     d.app.open_folder = lambda folder: True
     for ask in ("hand", "still"):
         code, got, _ = d.post(f"/api/projects/beta/{ask}/prepare", {"id": rid}, headers=SAME)
@@ -393,11 +393,11 @@ def test_the_picture_dropped_back_fills_its_entry_and_keeps_what_was_laid_out(ha
     ok(d, {"op": "ref.fill", "id": d.rid, "file": "refs/_inbox/result.png", "surface": "Gemini app", "uses": 3})
     e = row(d, d.rid)
     m = e["made"]
-    assert e["wanted"] is False and (m["by_run"], m["by_hand"], m["prompt"], m["route"]) == (False, True, "The Mill at dusk, Mara at its door", "nano-banana-3")
+    assert e["to_make"] is False and (m["by_run"], m["by_hand"], m["prompt"], m["route"]) == (False, True, "The Mill at dusk, Mara at its door", "nano-banana-3")
     assert m["references"] == ["refs/mill.png", "refs/mara.png"] and (e["surface"], e["uses"]) == ("Gemini app", 3)
     new = ok(d, {"op": "ref.another", "id": d.rid})["change"]["item"].split(":")[1]
     e = row(d, new)
-    assert (e["route"], e["prompt"], e["wanted"]) == ("nano-banana-3", "The Mill at dusk, Mara at its door", True)
+    assert (e["route"], e["prompt"], e["to_make"]) == ("nano-banana-3", "The Mill at dusk, Mara at its door", True)
 
 
 def test_a_picture_filled_without_the_press_has_nothing_on_record(hand):
@@ -406,7 +406,7 @@ def test_a_picture_filled_without_the_press_has_nothing_on_record(hand):
     shutil.rmtree(p / "by_hand")  # the folder went, or was never made
     touch(p / "refs/_inbox/result.png", b"\x89PNG\r\n\x1a\nresult")
     ok(d, {"op": "ref.fill", "id": d.rid, "file": "refs/_inbox/result.png"})
-    assert row(d, d.rid)["made"]["references"] is None and "made_with" not in next(x for x in d.ledger("beta")["library"] if x["id"] == d.rid)
+    assert row(d, d.rid)["made"]["references"] is None and "takes" not in next(x for x in d.ledger("beta")["library"] if x["id"] == d.rid)
 
 
 def test_a_prompt_changed_after_it_was_laid_out_is_said(hand):

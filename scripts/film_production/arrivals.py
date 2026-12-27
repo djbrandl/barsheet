@@ -22,7 +22,7 @@ from pathlib import Path
 if (_scripts := str(Path(__file__).resolve().parents[1])) not in sys.path:
     sys.path.insert(0, _scripts)
 from film_production import changes as fp_changes  # noqa: E402
-from film_production.core import cut, files, guises  # noqa: E402
+from film_production.core import cut, files, guises, shelf  # noqa: E402
 
 FIELD = "review_arrivals"  # on the film: {"on_since", "go"}
 GOES = ".film_desk_turns/arrivals"  # in the projects folder: <go>.json per switch that is on, {"world", "folder"}
@@ -66,10 +66,9 @@ def holds(world: Path, go) -> bool:
 
 def _saves(data):
     """The ledger's saves with their changes, oldest first; an entry edited by hand into another shape is no save."""
-    for e in data.get("log") or []:
-        if isinstance(e, dict) and isinstance(e.get("n"), int) and isinstance(e.get("changes"), list):
-            changes = [c for c in e["changes"] if isinstance(c, dict) and isinstance(c.get("path"), list) and c["path"]]
-            yield e, changes
+    saves = [(e, [c for c in e["changes"] if isinstance(c, dict) and isinstance(c.get("path"), list) and c["path"]])
+             for e in data.get("log") or [] if isinstance(e, dict) and isinstance(e.get("n"), int) and isinstance(e.get("changes"), list)]
+    yield from shelf.told_flat(data, saves)
 
 
 def since(data, film: dict, world: Path) -> int | None:
@@ -148,7 +147,7 @@ def arrived(data, film: dict, world: Path) -> list[dict]:
     films = {sc["id"]: sc.get("film") for sc in data["scenes"]}
     scenes = {x["id"]: x.get("scenes") for x in data.get("library") or []}
     now = dict(films), dict(scenes)
-    held = Counter(m for k, x in data.items() if k != "log" for m in _marks([k], x))
+    held = Counter(m for k, x in data.items() if k != "log" for m in _marks([k], [shelf.flat(y) for y in x] if k == "library" else x))
     adds = []
     for e, changes in reversed(saves):
         hits = [(hit, c["path"][1]) for c in changes if _directors(e) and (hit := _added(c["path"], c.get("after")))]
@@ -220,7 +219,7 @@ def look_vouched(data, film: dict, world: Path, kind: str, name: str, gid: str, 
     this file, or both were so when the switch went on. Until 2026-12-27 the picture stood as a path on the character or the place:
     what was saved then is judged by that."""
     book, word, _ = guises.KINDS[kind]
-    place, file = ("bible", book, name, "guises", gid), {k: entry.get(k) for k in ("path", "sha1")}
+    place, file = ("bible", book, name, "guises", gid), {k: shelf.file(entry).get(k) for k in ("path", "sha1")}
     n0, held = since(data, film, world), {("library", entry["id"]): file, place: {"picture": entry["id"]}}
     since_ = [c for e, changes in _saves(data) if n0 is not None and e["n"] > n0 for c in changes]
     at = lambda c, spot, side: fp_changes.at(c.get(side), spot[len(c["path"]):]) if spot[:len(c["path"])] == tuple(c["path"]) else fp_changes.MISSING  # noqa: E731
@@ -300,7 +299,7 @@ def waits(data, a: dict) -> bool:
     """Whether it still waits for the facts: it is there, it is the version in use, nobody ruled it, nothing is on file."""
     kind, _, ident = a["key"].partition(":")
     if kind == "library":
-        return any(x["id"] == ident and x.get("path") == a["path"] for x in data.get("library") or []) and not reported(data, a)
+        return any(x["id"] == ident and shelf.path(x) == a["path"] for x in data.get("library") or []) and not reported(data, a)
     entry = None
     if kind == "take":
         entry = cut.take_ref(data, ident)

@@ -136,7 +136,7 @@ fp ref <p> want --kind image|video|audio|text --about T [--tags ..] [--cast N] [
     # a wanted entry rNNN, no file yet, state draft; no job sends it until filled; `ref state` to tested or locked
     #   is refused until filled: "rNNN has no file yet. Fill it first." + fp ref <p> fill rNNN FILE
 fp ref <p> prepare <rNNN>          # a picture made by hand: its prompt and numbered copies of its references in by_hand/<rNNN>/; the ledger is not changed
-fp ref <p> fill <rNNN> <file> [--surface T] [--uses N]       # the file of a wanted entry, of its kind; clears wanted
+fp ref <p> fill <rNNN> <file> [--surface T] [--uses N]       # the file of a wanted entry, of its kind: the director's own, or a take when `prepare` laid it out
 fp ref <p> set <rNNN> --size 2K --aspect 16:9   # for a picture that a paid model makes: one of its own sizes and shapes; "" goes back to the usual
 fp ref <p> set <rNNN> --fields '{"camera": "...", "light": "..."}'   # a Krea 2 prompt as its nine fields, joined into `prompt` in this order:
     #   camera head hair skin clothing arms background light capture; a field not named stays; not with --prompt; prints the check
@@ -148,8 +148,8 @@ fp picture <p> want cast:NAME[/gNN] | location:NAME[/gNN] | prop:NAME[/gNN] [--r
 fp picture <p> add cast:NAME | location:NAME | prop:NAME [--about T] [--route R]   # one more picture of them, also when one is in use: --about says what it shows (none: the whole
     #   figure or the wide place). The first is the one in use when made; a later one joins their pictures, and the one in use goes along as its reference
 fp picture <p> make <rNNN> [--route R]   # gives a wanted picture the route (krea2) and the prompt it lacks; makes nothing by itself. krea2 sends words only, so no reference picture goes along
-fp picture <p> keep|remove|restore <rNNN> <cNN>   # the director's choice between pictures made for an entry; keep fills it, or takes the place of its picture; no file goes
-    # `still_run.py <p> <rNNN> --n 4 [--like cNN]` shows what making several, or more like one, would send
+fp picture <p> keep|remove|restore <rNNN> <N>   # the director's choice between the takes of a picture, by number: keep uses it, remove takes it away from the ones to choose from; no file goes
+    # `still_run.py <p> <rNNN> --n 4 [--like N]` shows what making several, or more like one, would send
 fp picture <p> new cast:NAME | library:<rNNN> --change T [--route krea2|nano-banana-3-plan|nano-banana-3|seedream-5.5|by-hand] [--seen PATH]   # a wanted picture that is a change of one that is there; a sheet that is not in the library yet is added to it; the parent is not touched
 fp ref <p> remove <rNNN> | list [--tag T]   # remove keeps the file; refused while a job sends it or it is locked
 fp style <p> list [--film F] [--json] | add --title T [--note T] [--words T | --file F] [--refs rNNN,...]

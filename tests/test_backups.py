@@ -57,7 +57,7 @@ def test_every_removing_command_first_keeps_the_ledger_and_names_the_files(capsy
     ok(capsys, "ref", world, "add", touch(world / "refs/door.png", "door"))
     data = ledger(world)
     door = next(x for x in data["library"] if str(x.get("path")).endswith("door.png"))
-    door["candidates"] = [{"id": "c01", "path": Path(touch(world / "refs/candidates/door_1.png", "one")).relative_to(world).as_posix()}]
+    door["takes"] = [{"n": 1, "path": Path(touch(world / "refs/candidates/door_1.png", "one")).relative_to(world).as_posix()}]
     (world / "production.json").write_text(json.dumps(data), encoding="utf-8")
     steps = [  # (the command it stands for or None, the command, the files of what it takes out; None: it takes nothing)
         (None, segment, None), (None, segment, None),
@@ -68,7 +68,7 @@ def test_every_removing_command_first_keeps_the_ledger_and_names_the_files(capsy
         (("job", "ref", "remove"), ("job", world, "s01", "ref", "j1", "remove", "r001"), []),
         (None, ("job", world, "s01", "ref", "j1", "add", "r001", "--role", "prop"), None),
         (("job", "ref", "clear"), ("job", world, "s01", "ref", "j1", "clear"), []),
-        (("picture", "remove"), ("picture", world, "remove", door["id"], "c01"), None),  # a mark: the entry and its file stay
+        (("picture", "remove"), ("picture", world, "remove", door["id"], "1"), None),  # a mark: the entry and its file stay
         (("ref", "remove"), ("ref", world, "remove", "r001"), ["refs/lamp.png"]),
         (("audio", "remove"), ("audio", world, "s01", "remove", "a01"), ["audio/rain.wav"]),
         (("line", "remove"), ("line", world, "s01", "remove", "l01"), []),
@@ -120,7 +120,7 @@ def test_every_removing_command_first_keeps_the_ledger_and_names_the_files(capsy
         # the file stays in the world, so it is named and not copied
         assert row["files"] == [{"path": f, "kept": None, "stays": True} for f in files], argv
         assert all((world / f).is_file() for f in files) and not (folder(world, row) / "files").exists()
-    assert [x["candidates"][0]["removed"] for x in ledger(world)["library"] if x["id"] == door["id"]] == [True]
+    assert [x["takes"][0]["verdict"] for x in ledger(world)["library"] if x["id"] == door["id"]] == ["rejected"]
     assert (world / "refs/candidates/door_1.png").is_file()
     assert not (world / "backups").exists() and not list(backups.home(world).rglob(".part-*"))
 
