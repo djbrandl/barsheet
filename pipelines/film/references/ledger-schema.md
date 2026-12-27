@@ -35,10 +35,10 @@ The v3 core below, plus the v4 fields, plus the v5 fields after them.
      "plan": {"current": "v1", "versions": [
         {"v": "v1", "path": "scenes/s01/plan_v001.md", "note": "...", "date": "...", "verdict": "approved",
          "sha1": "...", "bytes": 0, "track": "full"}]},
-     "artifacts": {"beats": {"current": "v1", "versions": [...]}, "stills": {...}, "previs": {...},
+     "beats_seq": 2, "artifacts": {"beats": {"current": "v1", "versions": [{..., "rows": [{"id": "b01", "text": "..."}, {"id": "b02", "text": "...", "added": true, "why": "..."}]}]}, "stills": {...}, "previs": {...},
                    "blockout": {...}, "refs": {...}, "legacy_boards": {...}},
      "shots": [
-        {"id": "s01_sh010", "range_s": [0, 4], "beats": "1-2", "size": "wide", "lens": 35, "height": "eye 1.5m",
+        {"id": "s01_sh010", "range_s": [0, 4], "beats": ["b01", "b02"], "size": "wide", "lens": 35, "height": "eye 1.5m",
          "move": "HOLD", "intent": "neutral", "cut_out": "as he plants a boot: hard cut", "beat": null, "angle": null,
          "location": null, "cast": [], "made_by": {"cast": "hand|ai"}, "why": null, "staging": null, "action": null, "want": null, "turn": null, "reaction": null, "pause": null, "keyframe_candidate": false,
          "artifacts": {"board": {"current": null, "versions": []}, "paint": {"current": null, "versions": []}},
@@ -137,7 +137,7 @@ makes the ledger corrupt, exit 2); per cast member, place, prop and library entr
 `state_log: [{"state", "by": "claude|director", "date", "evidence", "note"}]`; a library entry may be `"wanted": true`
 with no `path`, `sha1` or `bytes` (cleared by `fp ref fill`), and a library picture may hold `made_with` (written by `still_run.py`, or by `fp ref fill` on a picture `fp ref prepare` laid out: then `by: "hand"`, `route`, `prompt`, `references` and `prepared`, the date, and no recipe; by `picture_send.py`: `by: "sent"`, `route`, `model`, `prompt` as sent and `plain` as written, `references`, `size`, `width`, `height`, `usd`, `request_id`, and its cost is an entry of `costs` with the same `request_id` and `picture`, or `plan: true` with no `size`, `usd` and `request_id` when it was made on a plan; by the run on this PC: `route`, the whole `recipe` as sent with its prompt and seed, `prompt` as written, `look: {id, title, source, of}`, `references`, `graph`: whether the file carries its ComfyUI graph), `sent_as: {size, aspect}` (what the director chose for a model it is sent to), `prompt_fields` (a Krea 2 prompt as its nine fields, `krea_prompt.FIELDS`, the empty ones left out; they count only while they join to `prompt`, and go when the prompt is set as one text), `fills` (`cast:NAME` or `location:NAME`: what fills the entry also becomes that sheet or plate, when it has none), `candidates: [{"id": "c01", "path", "sha1", "bytes", "date", "made_with", "label", "removed"}]` (pictures made to choose from, in `refs/candidates/`; the one in use is the one whose `path` the entry has; `candidates_seq`, never reused; `made_with.start: {of, path, denoise, steps}` when one started from another), `parent: {of, path, change, sheet_of}` (the library picture a new look starts from, and the cast member whose sheet it was; `made_with.edit: {of, path}` when this PC made it) and `like` (`of`: the picture it was asked for after, with a copy of its `recipe` and `look` when recorded); the world's `looks: [{"id": "LK001", "title", "recipe", "source", "by", "date"}]` (`looks_seq`, never reused; `recipe` is `comfyui_recipe/v1` with an empty positive prompt and no seed, a LoRA row may hold `trigger`, the words that go first in the prompt; absent reads as none) and `look`, the id of the one chosen for the world, a film or a wanted entry (first of entry, `like`, film, world; absent: the Krea guide's settings); a cast member's `sheet` and a place's `plate` are optional: with none the picture is wanted, and a place then has its `about`; `sheet_sha1` and `plate_sha1` beside them are the contents when the picture was set, which a review on arrival holds the file to; a cast member, place or library entry from a real game or world has `"real": "<its name>"` and `"real_refs": ["r004"]` (library pictures of it); per take the optional `symptoms: ["identity", ...]`
 (`fp.SYMPTOMS` keys), held only while the take is rejected (a later verdict replaces or clears them). A film's `target_length_s` null means that none is set. A cut's `finished` is the director's word on it (`gates` keeps the
-world's, e.g. `method_proof`). Ids `fNN` and `KNNN` are never reused (`films_seq`, `locks_seq`). `removed_films` (absent until a film is removed): `[{id, title, date, ids, jobs: [{id, takes: [{n, usd, path, request_id}]}]}]`, the ids it held and what its takes cost; Undo takes its row out. `removed` (absent until something is) is the same list for a scene, shot, job or take, each row also with its `kind` and `film`; what its takes cost counts in that film's spend. A job's `takes_seq`: the highest take number it had when one was removed. A beats version may hold `came`, the numbers of the beats put into the list, as `out` holds those taken out. `fp init` writes one
+world's, e.g. `method_proof`). Ids `fNN` and `KNNN` are never reused (`films_seq`, `locks_seq`). `removed_films` (absent until a film is removed): `[{id, title, date, ids, jobs: [{id, takes: [{n, usd, path, request_id}]}]}]`, the ids it held and what its takes cost; Undo takes its row out. `removed` (absent until something is) is the same list for a scene, shot, job or take, each row also with its `kind` and `film`; what its takes cost counts in that film's spend. A job's `takes_seq`: the highest take number it had when one was removed. `fp init` writes one
 film `f01` titled as the project, with the same format.
 
 The world may hold `bin_days`: how many days what was removed or edited over is kept in the backups, 0 for good; absent reads as 30, and a value
@@ -203,6 +203,14 @@ rejected`: `used` once a cut plays it or did; a rejected one plays in no cut; wh
 retired version brings it back. `notes[].t` is the time in seconds inside the artifact; the frame
 is `round(t x fps)`, derived, not stored.
 
+## Beats (`rows`, since 2026-12-27, no schema bump)
+Pure functions: `scripts/film_production/core/rows.py`.
+
+- **A beat is a row** of a version of the scene's beats list: `id` (`bNN`, never given twice in the scene: `beats_seq`), `text` (what it says, with every tag but the next), `added` and `why` (the draft's `[added: why]`). The scene's beats are the rows of `current`; an older version keeps its own.
+- **A shot names its beats by id.** The number anybody sees, types or reads in a file is the row's place in the list in use, computed. An id that is not in that list stays on the shot and is not shown, so a beat that comes back is shown again. `null`: nobody said, and the plan's row stands in. A number as text (`"7"`) stands only where there is no such row; it becomes the id when a list with that beat comes into use.
+- **A text is read into rows once,** when its version is registered. A press on a beat says whose each one is (`fp art <p> <sid> beats add FILE --rows b01,-,b02`, `-` for a new one); in any other text a beat that says the same as before, or stands or reads much like it, keeps its id. The file is the print: changing it by hand changes no beat, register a new version.
+- **Undo** puts the list in use or a shot's beats back only from what the change left them at, and is refused, naming the later change, when that was changed since or a shot was given a beat that would go.
+
 ## Kinds
 | Scope | Kinds | What a version is |
 |---|---|---|
@@ -223,6 +231,9 @@ Every older ledger is migrated in memory on every load, chained (v1 -> v2 -> v3 
 commands (`status`, `next`, `verify`, `board`, `handoff`, `affected`, `ready`, `package`, the `list` ops) never write
 it; the first write saves it as v5 and logs one line per step. Versions, verdicts, notes, takes, costs, log and paths
 never change.
+- **Beats as rows** (2026-12-27, no schema word of its own): each beats version without `rows` is read from its file (one that cannot be read is
+  tried again at the next load), a shot's `"1-2"` becomes the ids of these beats, `out`, `came` and `swapped` go (`core/rows.migrate`). Log:
+  `migrate: the beats of 3 scenes are rows with ids of their own, and their shots name them by these`.
 - **A film's format** (2026-12-27, no schema word of its own yet): each film without `aspect` gets the world's frame size, fps, length
   (where it had none), tempo and metre (`core/film_format.migrate`). Log: `migrate: frame size, frames per second, length, tempo and metre
   are now each film's own, as the world had them: f01`. `fp revert` tells by that line which changes are from before.

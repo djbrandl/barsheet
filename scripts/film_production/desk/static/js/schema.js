@@ -1091,6 +1091,10 @@ export const FIELDS = {
    "label": "Fact",
    "help": "The one thing the audience learns"
   },
+  "added": {
+   "label": "Added",
+   "help": "{ai} put it in; the script does not say it"
+  },
   "shots": {
    "label": "Shots"
   }

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
-from . import cut, cuts, guises, kinds, names, rehearsals
+from . import cut, cuts, guises, kinds, names, rehearsals, rows
 
 LIVE = ("going", "no_answer", "unfetched", "failed", "queued")
 GOING = ("going", "no_answer", "unfetched", "failed")  # one that is lined up is begun by nobody but the director
@@ -61,8 +61,7 @@ class Things:
 
     def shown(self, sc: dict) -> set[int]:
         """The numbers of the beats some shot shows."""
-        read = self.fp.beats_check().parse_beat_spec
-        return self._once("shown", sc["id"], lambda: {n for sh in sc["shots"] for n in read(str(sh.get("beats") or "")) or []})
+        return self._once("shown", sc["id"], lambda: {n for sh in sc["shots"] for n in rows.numbers(sc, sh.get("beats"))})
 
     def loose(self, sc: dict) -> list[int]:
         """The beats no shot shows; none while no shot says which it shows."""

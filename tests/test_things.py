@@ -140,17 +140,20 @@ def test_a_beat_put_in_moves_the_others_down_and_a_beat_out_moves_them_up():
 
 
 def test_the_shots_follow_a_beat_added_or_removed_and_go_back_with_the_list(p):
-    run(p, "shot", "s01", "set", "s01_sh010", "--beats", "2-3")
-    two = lambda n: str(touch(p / f"scenes/s01/b{n}.md", "".join(f"{i}. Beat {i}.\n" for i in range(1, n + 1)).encode()))
-    beats = lambda: load(p)["scenes"][0]["shots"][0]["beats"]
-    run(p, "art", "s01", "beats", "add", two(4), "--parent", "v1", "--came", "1")
-    assert beats() == "3-4"
-    run(p, "art", "s01", "beats", "add", two(3), "--parent", "v2", "--gone", "3")
-    assert beats() == "3"
-    run(p, "review", "s01", "beats", "v1", "use")
-    assert beats() == "2-3"
+    run(p, "shot", "s01", "set", "s01_sh010", "--beats", "2-3")  # numbers, while there is no list
+    held = lambda: load(p)["scenes"][0]["shots"][0]["beats"]
+    beats = lambda sc: fp.rows_.shown(sc, sc["shots"][0]["beats"])
+    listed = lambda name, *ns: str(touch(p / f"scenes/s01/{name}.md", ("## Beats\n" + "".join(f"{i}. Beat {n}.\n" for i, n in enumerate(ns, 1))).encode()))
+    run(p, "art", "s01", "beats", "add", listed("b2", 1, 2, 3))
+    assert held() == ["b02", "b03"]  # its beats from now on, whatever comes before them
+    run(p, "art", "s01", "beats", "add", listed("b3", 0, 1, 2, 3), "--rows=-,b01,b02,b03")
+    assert beats(load(p)["scenes"][0]) == "3-4"
+    run(p, "art", "s01", "beats", "add", listed("b4", 0, 1, 3))  # what matches keeps its id without being told
+    assert beats(load(p)["scenes"][0]) == "3"
     run(p, "review", "s01", "beats", "v2", "use")
-    assert beats() == "3-4"
+    assert beats(load(p)["scenes"][0]) == "2-3"
+    run(p, "review", "s01", "beats", "v3", "use")
+    assert beats(load(p)["scenes"][0]) == "3-4" and held() == ["b02", "b03"]
 
 
 # --------------------------------------------------------------------------- the same on the desk

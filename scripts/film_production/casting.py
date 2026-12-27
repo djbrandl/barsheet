@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import re
 
-from film_production.core import cut, guises, h3, model, names
+from film_production.core import cut, guises, h3, model, names, rows as rows_
 from film_production.core.paid import PAID
 
 HEARS = {**PAID, "h3": h3.MODEL}  # the models that can be sent a sound
@@ -61,7 +61,7 @@ def from_plan(fp, L, sc: dict, text: str | None = None) -> dict:
         return {}
     bc = _plans(fp)
     plan = bc.load_plan(text)
-    beats, rows = dict(plan.beats), {r["id"]: r for r in plan.shots if r.get("id")}
+    beats, listed, rows = dict(plan.beats), {r["id"]: r["text"] for r in rows_.of(sc)}, {r["id"]: r for r in plan.shots if r.get("id")}
     names_in = finder(people + places, text)
     head = names_in(", ".join(bc.location_names("\n".join(plan.head))))
     here = [sc["location"]] if sc.get("location") and model.maker(sc, "location") == model.HAND else [x for x in places if x in head]
@@ -69,7 +69,9 @@ def from_plan(fp, L, sc: dict, text: str | None = None) -> dict:
     out, seen, notes = {}, [], model.of_plan(text)[1]
     for sh in sc["shots"]:
         row = rows.get(sh["id"].removeprefix(f"{sc['id']}_")) or {}
-        said = " ".join([*(beats.get(n, "") for n in bc.parse_beat_spec(str(sh.get("beats") or row.get("beats") or "")) or []),
+        held = sh.get("beats") or row.get("beats")
+        said = " ".join([*([listed.get(x) or (beats.get(int(x), "") if x.isdigit() else "") for x in held] if isinstance(held, list)
+                           else [beats.get(n, "") for n in bc.parse_beat_spec(str(held or "")) or []]),
                          str(sh.get("intent") or ""), str(sh.get("action") or "")])
         named = names_in(said)
         who = [x for x in people if x in named]

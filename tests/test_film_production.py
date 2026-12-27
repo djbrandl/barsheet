@@ -716,7 +716,7 @@ def test_shots_import_plan_table_and_cutlist(capsys, proj):
     assert [s["id"] for s in shots] == ["s01_sh010", "s01_sh020", "s01_sh030", "s01_sh040", "s01_sh050"]
     assert [s["range_s"] for s in shots] == [[0, 4], [4, 6], [6, 10], [10, 14], [14, 20]]  # cumulative from dur
     s2 = shots[1]
-    assert (s2["beats"], s2["size"], s2["lens"], s2["height"], s2["move"]) == ("3", "mws", 35, "eye", "tilt up (character movement)")
+    assert (s2["beats"], s2["size"], s2["lens"], s2["height"], s2["move"]) == (["3"], "mws", 35, "eye", "tilt up (character movement)")
     assert s2["intent"].startswith("the move only follows") and s2["cut_out"] == "as his weight settles: hard cut"
 
     bad = touch(proj / "bad_plan.md", TAVERN.read_text(encoding="utf-8").replace("| sh020 | 3 |", "| sh020 | 4 |"))
@@ -1529,7 +1529,7 @@ def test_shot_set_and_remove(capsys, proj):
     assert out.strip() == "shot s01_01 set: beats, size, height, intent, lens, cast, keyframe"
     sh = scene(proj)["shots"][0]
     assert (sh["size"], sh["lens"], sh["intent"], sh["cast"], sh["keyframe_candidate"], sh["range_s"], sh["beats"]) == \
-        ("cu", 50, "her eyes", ["Fury", "Bronson"], False, [0, 3], "1-2")
+        ("cu", 50, "her eyes", ["Fury", "Bronson"], False, [0, 3], ["1", "2"])
     ok(capsys, "shot", proj, "s01", "set", "s01_01", "--size", "")
     assert scene(proj)["shots"][0]["size"] is None
     for bad, msg in ((["set", "s01_09", "--size", "x"], "has no shot s01_09"), (["set", "s01_01"], "Nothing to change"),

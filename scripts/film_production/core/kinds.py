@@ -229,6 +229,7 @@ FIELDS = {  # {kind: {field: (label, the one line under it or None)}}
     },
     "beat": {
         "text": ("Fact", "The one thing the audience learns"),
+        "added": ("Added", "{ai} put it in; the script does not say it"),
         "shots": ("Shots", None),
     },
     "shot": {

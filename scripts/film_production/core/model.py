@@ -12,7 +12,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 
-from . import film_format, guises, idents, kinds, pace
+from . import film_format, guises, idents, kinds, pace, rows
 from .paid import PAID
 
 HAND, AI = "hand", "ai"
@@ -382,6 +382,8 @@ class Shot(Thing):
         v = self.row.get(key)
         if v in (None, "") and maker(self.row, key) is None:  # a shot from before its plan's notes were kept on it
             v = self.scene.planned[1].get(self.short, {}).get(key)
+        if key == "beats":
+            return rows.shown(self.scene.row, v)
         return " to ".join(f"{x:g}" for x in v) if key == "range_s" and isinstance(v, list) else v
 
     def save(self) -> str:
@@ -468,19 +470,15 @@ class Scene(Thing):
     def beats(self) -> dict[int, str]:
         """{number: words} of the scene's beats in use."""
         if self._beats is None:
-            bc = self.fp.beats_check()
-            self._beats = {}
-            # the later of the two texts: a beats list changed after the plan is the one its shots are numbered by
-            when = {k: str((self.fp.current(self.fp.slot("scene", self.row, k)) or {}).get("date") or "") for k in ("plan", "beats")}
-            for kind in sorted(when, key=lambda k: when[k], reverse=True):
-                if found := dict(bc.load_plan(self.text_of(kind), beats_only=True).beats):
-                    self._beats = {n: ADDED.sub("", text).strip() for n, text in found.items()}
-                    break
+            found = {n: r["text"] for n, r in enumerate(rows.of(self.row), 1)}
+            if not found:  # no list of its own: those of its plan
+                found = dict(self.fp.beats_check().load_plan(self.text_of("plan"), beats_only=True).beats)
+            self._beats = {n: ADDED.sub("", text).strip() for n, text in found.items()}
         return self._beats
 
     def beats_of(self, shot: dict) -> list[tuple[int, str]]:
         beats = self.beats()
-        return [(n, beats[n]) for n in self.fp.beats_check().parse_beat_spec(str(shot.get("beats") or "")) or [] if n in beats]
+        return [(n, beats[n]) for n in rows.numbers(self.row, shot.get("beats")) if n in beats]
 
     def here(self) -> list[Fact]:
         """The scene's own time of day and what lies in it."""

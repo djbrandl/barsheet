@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 from film_production import changes as fp_changes
-from film_production.core import cut, files as files_, guises, idents, model, names as names_, sources
+from film_production.core import cut, files as files_, guises, idents, model, names as names_, rows as rows_, sources
 
 LETTER = {kind: idents.BOOKS[book] for kind, book in idents.KINDS.items()}
 KEPT = "before_names"  # in the world's backups: the ledger and the texts as they were before the conversion; never emptied
@@ -75,7 +75,7 @@ def hold_typed(fp, L, me: str) -> dict:
     names = idents.names_of(L.data)
     if any(names[me]["name"] in (x["name"], *x.get("was", [])) for i, x in names.items() if i != me):
         return {}
-    raw = idents.stored(L.data, L.text, L._as_read(), again=me)
+    raw = idents.stored(L.data, L.text, L._as_read(), again=me, kept=L.marks)
     text = json.dumps(raw, ensure_ascii=False)
     told = idents.ledger(text)
     data, writes = _hold_all(fp, L, copy.deepcopy(told), me)
@@ -321,6 +321,9 @@ def settle(fp, L, what: str, name: str, which: str) -> int:
             _note_sent(sent, entry, entry.get("sha1"), before, new, {ident: gone, **called}, L.data)
             writes += [(fp.store_path(L, f), raw) for f, raw in _package(L, jb, files).items()]
         L.data = _all(Written(L.data, files))
+        if x["what"] == "beats":  # its rows say it with their file
+            for r, words in zip(next(v for v in fp_changes.at(L.data, x["path"])["versions"] if v["v"] == entry["v"]).get("rows") or [], fp.beats_in(L, new, L.data)):
+                r.update(rows_.row(words))
     else:
         x["owner"][x["key"]] = text
         data = idents.ledger(json.dumps(raw, ensure_ascii=False))

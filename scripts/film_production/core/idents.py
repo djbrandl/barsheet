@@ -305,16 +305,18 @@ def _left(raw, b: Book, out: dict, key: str = "", again: str | None = None) -> N
             out[shown] = b.hold(raw, only=again) if again else raw
 
 
-def stored(data: dict, was_text: str | None = None, was: dict | None = None, again: str | None = None) -> dict:
+def stored(data: dict, was_text: str | None = None, was: dict | None = None, again: str | None = None,
+           kept: dict | None = None) -> dict:
     """The ledger as it is written: `names` first, ids for the names. was_text: the file it was read from, was: that file told in
-    the names of now; what is unchanged since is stored as it was. again: but the name of this id is held now where it was typed before it was one."""
+    the names of now; what is unchanged since is stored as it was. again: but the name of this id is held now where it was typed before it was one.
+    kept: {words: how they are stored}, of what was read from a file since."""
     if not held(data):
         return data
     give(data)
     called = [(i[0], x["name"]) for i, x in data["names"].items()]
     if len(set(called)) < len(called):  # a bug: what is said of one would be stored as said of the other
         raise base.UserError("internal: two ids of one name; nothing written")
-    b, kept, old_log = book(data), {}, []
+    b, kept, old_log = book(data), dict(kept or {}), []
     if was_text:
         raw = json.loads(was_text)
         if held(raw):

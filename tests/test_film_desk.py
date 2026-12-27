@@ -1698,7 +1698,8 @@ def test_a_shot_added_by_hand_stands_with_the_plans_and_covers_its_beats(desk, b
     beats = beta / "scenes/s01/beats_v001.md"
     text = beats.read_text(encoding="utf-8")
     assert "4. She has no eyes." in text
-    beats.write_text(text.replace("4. She has no eyes.", "4. She has no eyes.\n5. He runs."), encoding="utf-8")
+    five = touch(beta / "scenes/s01/beats_five.md", text.replace("4. She has no eyes.", "4. She has no eyes.\n5. He runs."))
+    assert fp.main(["art", str(beta), "s01", "beats", "add", str(five)]) in (0, None)
     read = lambda: desk.get("/api/projects/beta/storyboard")[1]["scenes"][0]  # noqa: E731
     assert [b["n"] for b in read()["beats"] if not b["shots"]] == [5]
     assert fp.main(["shot", str(beta), "s01", "add", "s01_sh015", "--range", "3", "4", "--beats", "5"]) in (0, None)
@@ -1729,14 +1730,17 @@ def test_a_plan_or_beats_file_that_does_not_parse_never_breaks_the_page(desk, be
     plan.write_text(BETA_PLAN.replace("| sh020 | 3-4 |", "| sh020 | 3-5 |"), encoding="utf-8")
     (beta / "scenes/s01/beats_v001.md").write_text("no numbers here\n", encoding="utf-8")
     sc = desk.get("/api/projects/beta/storyboard")[1]["scenes"][0]
+    assert [b["n"] for b in sc["beats"]] == [1, 2, 3, 4] and "beats_problem" not in sc  # they were read when it was registered
+    assert fp.main(["art", str(beta), "s01", "beats", "add", str(touch(beta / "scenes/s01/beats_v002.md", "no numbers here\n"))]) in (0, None)
+    sc = desk.get("/api/projects/beta/storyboard")[1]["scenes"][0]
     assert sc["plan_problem"].startswith("plan v1: ") and "sh020" in sc["plan_problem"]
-    assert sc["beats"] == [] and sc["structure"] == [] and sc["beats_problem"] == "beats v1: no numbered beats under ## Beats"
+    assert sc["beats"] == [] and sc["structure"] == [] and sc["beats_problem"] == "beats v2: no numbered beats under ## Beats"
     assert [s["id"] for s in sc["shots"]] == ["s01_sh010", "s01_sh020", "s01_sh005"] and sc["history"] == []
     assert sc["shots"][0]["size"] == "wide" and sc["shots"][1]["intent"] is None   # ledger fields only
     plan.unlink()
-    (beta / "scenes/s01/beats_v001.md").unlink()
+    (beta / "scenes/s01/beats_v002.md").unlink()
     sc = desk.get("/api/projects/beta/storyboard")[1]["scenes"][0]
-    assert sc["plan_problem"] == "plan v1: the file is missing" and sc["beats_problem"] == "beats v1: the file is missing"
+    assert sc["plan_problem"] == "plan v1: the file is missing" and sc["beats_problem"] == "beats v2: the file is missing"
     assert desk.get("/api/projects/beta/timeline")[0] == 200
 
 
@@ -5183,6 +5187,12 @@ def test_what_a_beats_draft_assumed_becomes_a_new_version(pdesk):
     assert (d.projects / "beta/scenes/s01/beats_v002.md").read_text(encoding="utf-8") == text
 
 
+def beats_shown(world, sid="s01") -> list[str]:
+    """The numbers of the beats each shot of a scene shows, as the ledger has them."""
+    sc = next(sc for sc in fp.Ledger(str(Path(world).parent)).load().data["scenes"] if sc["id"] == sid)
+    return [fp.rows_.shown(sc, x.get("beats")) for x in sc["shots"]]
+
+
 def test_a_beat_is_changed_where_it_stands_and_the_shots_keep_their_beats(pdesk):
     d = pdesk
     text = "## Beats\n1. A lamp.\n2. A knock. [added]\n3. A dog.\n4. Morning.\n\nCount: 4 beats\n"
@@ -5194,7 +5204,7 @@ def test_a_beat_is_changed_where_it_stands_and_the_shots_keep_their_beats(pdesk)
         sh["beats"] = beats
     path.write_text(json.dumps(ledger), encoding="utf-8")
     scene = lambda: d.get("/api/projects/beta/storyboard")[1]["scenes"][0]
-    spans = lambda: [x.get("beats") for x in next(sc for sc in read_world(path)["scenes"] if sc["id"] == "s01")["shots"]][:2]
+    spans = lambda: beats_shown(path)[:2]
     was = scene()
     assert [x["added"] for x in was["beats"]] == [None, 3, None, None]
     beats = was["rungs"]["beats"]
@@ -5221,7 +5231,7 @@ def test_only_a_line_under_beats_is_a_beat_and_a_shot_left_with_none_shows_none(
         sh["beats"] = beats
     path.write_text(json.dumps(ledger), encoding="utf-8")
     scene = lambda: d.get("/api/projects/beta/storyboard")[1]["scenes"][0]
-    spans = lambda: [x.get("beats") for x in next(sc for sc in read_world(path)["scenes"] if sc["id"] == "s01")["shots"]][:2]
+    spans = lambda: beats_shown(path)[:2]
 
     def strike(line):
         b = scene()["rungs"]["beats"]

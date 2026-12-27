@@ -31,7 +31,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 from film_production.core import assistants, base, clock, cut, cuts, files as files_, film_format, guises, idents, kinds, model, names as names_, paid, rehearsals, requests_store, settings, sources, spoken, standing, stills  # noqa: E402
-from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
+from film_production.core import money as money_, rows as rows_  # noqa: E402  (`money` is a figure in words here, `rows` any list)
+from film_production.desk import assumed  # noqa: E402  (pure: how a text's beats are told apart)
 
 
 
@@ -309,6 +310,7 @@ class Ledger:
         self.outside: money_.Beside | None = None  # what is paid for beside the ledger, read once per load
         self.copies: dict | None = None  # what kept_copy read of the backups, once per load
         self.makers: dict | None = None  # what the history tells of who made a property (model.told_by), once per load
+        self.marks: dict[str, str] = {}  # {a beat's words: how its file stores them}, for the rows read in this command
         self.made: set = set()  # (id(entry), key) of the properties this command itself says the maker of
 
     @property
@@ -326,7 +328,7 @@ class Ledger:
             raise LedgerError(f"ledger corrupt: {posix(self.path)}: {e}")
         check_shape(data, self.path)
         pass_over_rejected(data)
-        self.migrated = migrate(data)  # read-only commands never write; the first save writes v3 and logs this
+        self.migrated = migrate(data, self)  # read-only commands never write; the first save writes v3 and logs this
         derive_status(data)  # in memory: an older ledger's stored status followed an older ladder
         self.data = data
         self.outside = self.copies = self.makers = None
@@ -439,7 +441,7 @@ class Ledger:
 
     def _stored(self, was: dict | None) -> str:
         """The ledger as its file has it: the names of characters and places as ids (core/idents.py)."""
-        return json.dumps(idents.stored(self.data, self.text, was), indent=2, ensure_ascii=False) + "\n"
+        return json.dumps(idents.stored(self.data, self.text, was, kept=self.marks), indent=2, ensure_ascii=False) + "\n"
 
     def _write(self, text: str) -> None:
         tmp = self.path.with_name(LEDGER + ".tmp")
@@ -490,7 +492,7 @@ class Ledger:
         data = idents.ledger(self.text, idents.names_of(self.data))  # told in the names of now: a new name is one change, in `names`
         check_shape(data, self.path)
         pass_over_rejected(data)
-        migrate(data)
+        migrate(data, self)
         return data
 
 
@@ -586,14 +588,16 @@ def check_shape(data, path: Path) -> None:
             bad(f"scene {sc['id']}: 'lines' entries need an id and a text")
 
 
-def migrate(data) -> list[str]:
+def migrate(data, L: Ledger) -> list[str]:
     """Older schemas -> PLAIN in place, one step at a time. v1 -> v2: the retired scene rung `boards` becomes
     `legacy_boards` (history, off the ladder). v2 -> v3: an empty `stills` slot per scene (the rung between plan and
     previs). v3 -> v4: project story/script slots, library, learnings, scene motion, job target/grade/waiver/refs/h3,
     take grade/target. v4 -> v5: one film f01 titled as the project holds every scene, the project's story and script
     slots and a world finish gate; its target length is the format's; an empty lock list. Every version, verdict,
-    note, take and cost is kept as it was. Then what each part of the platform brings to its own shape. Returns the log events."""
-    return [*_to_plain(data), *film_format.migrate(data), *cuts.migrate(data), *guises.migrate(data)]  # each by the shape it finds, in this order
+    note, take and cost is kept as it was. Then what each part of the platform brings to its own shape. L: whose files the beats are
+    read from. Returns the log events."""
+    return [*_to_plain(data), *film_format.migrate(data), *cuts.migrate(data), *guises.migrate(data),
+            *rows_.migrate(data, lambda entry: _beats_file(L, data, entry))]  # each by the shape it finds, in this order
 
 
 def _to_plain(data) -> list[str]:
@@ -1062,7 +1066,7 @@ def keep_numbers(data, was=None) -> None:
         gone = [(key, next_vnum({"versions": [], **sl}) - 1) for key, sl in slots_of(was) if key not in have]
         scenes = {sc["id"] for sc in data["scenes"]}
         gone += [(f"{sc['id']}/{seq}", sc.get(seq) or 0) for sc in was["scenes"] if sc["id"] not in scenes
-                 for seq in ("audio_seq", "lines_seq")]
+                 for seq in ("audio_seq", "lines_seq", "beats_seq")]
         for key, n in gone:
             if n > kept.get(key, 0):
                 kept[key] = n
@@ -1073,7 +1077,7 @@ def keep_numbers(data, was=None) -> None:
         if key in kept:
             number_gone(sl, kept[key])
     for sc in data["scenes"]:
-        for seq in ("audio_seq", "lines_seq"):
+        for seq in ("audio_seq", "lines_seq", "beats_seq"):
             if kept.get(f"{sc['id']}/{seq}", 0) > (sc.get(seq) or 0):
                 sc[seq] = kept[f"{sc['id']}/{seq}"]
 
@@ -2948,11 +2952,11 @@ def set_track(L: Ledger, sc: dict, value: str) -> str:
     return f"scene {sc['id']} track {value}" + (f" (was {was})" if was and was != value else "")
 
 
-def use_plan(L: Ledger, sc: dict, entry: dict, raw: bytes | None = None, who: str | None = None) -> list[str]:
+def use_plan(L: Ledger, sc: dict, entry: dict, raw: bytes | None = None, who: str | None = None, beats: str | None = None) -> list[str]:
     """A plan that comes into use (registered, or gone back to) sets the scene's track, unless the director set it, and is
     checked: every problem is a `notice:` line, none stops it. raw: what its file will hold, when the save itself writes
     it. The scene's shots become what the plan says, but for what the director made by hand (who: whose words the plan
-    is). Returns the log events."""
+    is). beats: the version of the beats list it counts by (None: the one in use). Returns the log events."""
     tr, was = entry.get("track"), sc.get("track")
     if was in TRACKS and sc.get("track_by") == "director" and tr in TRACKS:
         if tr != was:
@@ -2967,7 +2971,7 @@ def use_plan(L: Ledger, sc: dict, entry: dict, raw: bytes | None = None, who: st
         text = idents.spelled(raw, L.data).decode("utf-8-sig") if raw is not None else files_.text(files_.named(L.dir, entry["path"]), "replace", L.data)
     except (OSError, UnicodeDecodeError, files_.Outside):
         text = ""
-    made = shots_from_plan(L, sc, text, who or model.AI) if text else []
+    made = shots_from_plan(L, sc, text, who or model.AI, beats) if text else []
     if tr not in TRACKS:
         return made
     sc["track"], sc["track_by"] = tr, "plan"
@@ -3153,7 +3157,7 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
             raw = held
     if kind_type in (PROJECT, "film") and kind in FILM_KINDS + ("song",) and f.suffix.lower() != ".md":
         raise UserError(f"a {kind} version is one markdown file (.md): {f.name}")
-    inputs = previs_inputs(L, kind, f)
+    inputs, was = previs_inputs(L, kind, f), rows_.of(obj) if kind == "beats" else []
     entry = new_version(L, sl, f, note=a.note, parent=getattr(a, "parent", None), raw=raw)
     copy = prompt_brought_in(L, obj, kind, entry) if raw is None else None
     if a.note and PANEL_MARK in os.environ:  # a desk turn wrote this note: never shown as the director's
@@ -3168,13 +3172,8 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         entry["track"] = tr
     if kind == "plan":
         events += use_plan(L, obj, entry, raw, model.HAND if actor() == "director" and len(sl["versions"]) > 1 else model.AI)
-    if getattr(a, "gone", None):
-        events += beats_gone(obj, entry, a.gone)
-    if getattr(a, "came", None):
-        events += beats_came(obj, entry, a.came)
-    if getattr(a, "swapped", None):
-        entry["swapped"] = a.swapped
-        events += _beats_swap(obj["shots"], a.swapped)
+    if kind == "beats":
+        _beats_come(L, obj, entry, raw or f.read_bytes(), was, getattr(a, "rows", None))
     if kind == "prompt":  # what it was written from, so that a later change of any of it is known by name
         entry["brief"] = model.World(sys.modules[__name__], L).job(obj["id"]).to_brief().marks()
         entry["for"] = obj.get("target")
@@ -3183,94 +3182,39 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
           + (f"; {ref_line(entry)}" if inputs else ""))
 
 
-def beats_gone(sc: dict, entry: dict, spec: str) -> list[str]:
-    """Beats were taken out of a scene's list, and the ones after them have new numbers: its shots point at the same beats
-    as before. entry: the version without them, which keeps what went (`out`), so that going back to the list before it
-    puts the numbers back. spec: the numbers they had. Returns the log events."""
-    gone = sibling("beats_check").parse_beat_spec(spec)
-    if not gone:
-        raise refusal(f"--gone names beats by their numbers (3 or 3,5-6), not {spec!r}.")
-    was = {sh["id"]: sh.get("beats") for sh in sc.get("shots") or []}
-    events = _beats_step(sc["shots"], gone)
-    entry["out"] = {"beats": gone, "shots": [{"id": sh["id"], "beats": sh["beats"], "beat": was[sh["id"]]}
-                                             for sh in sc["shots"] if sh.get("beats") != was[sh["id"]]]}
-    return events
+def beats_in(L: Ledger, raw: bytes, data: dict) -> list[str]:
+    """The beats of a text as its file has it: their lines without the numbers, told in the names of now. How each stands in the file is kept
+    beside them (L.marks), so that they are stored so too."""
+    text, held = (x.decode("utf-8-sig", "replace").replace("\r\n", "\n") for x in (idents.spelled(raw, data), raw))
+    out, lines = [], held.split("\n")
+    for _, start, end, said in assumed.beat_lines(text, beats_check()):
+        out.append(said)
+        first = beats_check().BEAT_LINE.match(lines[start])
+        if first:
+            now_, was = rows_.row(said), rows_.row(" ".join([first[2], *lines[start + 1:end]]))
+            L.marks |= {now_[k]: was[k] for k in ("text", "why") if k in now_ and k in was}
+    return out
 
 
-def beats_came(sc: dict, entry: dict, spec: str) -> list[str]:
-    """Beats were put into a scene's list: its shots point at the same beats as before. spec: the numbers they have in it."""
-    came = sibling("beats_check").parse_beat_spec(spec)
-    if not came:
-        raise refusal(f"--came names beats by their numbers (3 or 3,5-6), not {spec!r}.")
-    entry["came"] = came
-    return _beats_step(sc["shots"], came, [])
+def _beats_file(L: Ledger, data: dict, entry: dict) -> list[str] | None:
+    """beats_in of a version's file; None when it cannot be read."""
+    try:
+        return beats_in(L, files_.stored(files_.named(L.dir, entry.get("path"))), data)
+    except (OSError, files_.Outside, files_.NotAPath):
+        return None
 
 
-def _beats_swap(shots: list[dict], n: int) -> list[str]:
-    """Beats n and n + 1 changed places in the list: the shots go on showing the same beats. The same again puts it back."""
-    bc, events, to = sibling("beats_check"), [], {n: n + 1, n + 1: n}
-    for sh in shots:
-        was = sh.get("beats")
-        now = bc._spans(sorted(to.get(x, x) for x in nums)) if (nums := bc.parse_beat_spec(str(was or ""))) else was
-        if now != was:
-            events.append(f"shot {sh['id']} shows beats {now} (was {was})")
-            sh["beats"] = now
-    return events
-
-
-def _beats_step(shots: list[dict], gone: list[int], back: list[dict] | None = None) -> list[str]:
-    """Number the shots' beats for a list without the beats `gone`; with `back` (an entry's out.shots) for the list that
-    still has them. A shot left with none has "" (not a missing key, for which the plan's own number would stand)."""
-    bc, events = sibling("beats_check"), []
-    held = {x["id"]: x for x in back or []}
-    for sh in shots:
-        was, x = sh.get("beats"), held.get(sh["id"])
-        nums = bc.parse_beat_spec(str(was or "")) or []
-        if x and x["beats"] == was:
-            now = x["beat"]
-        elif not nums:
-            continue
-        elif back is None:
-            now = bc._spans([n - sum(g < n for g in gone) for n in nums if n not in gone])
-        else:
-            now = bc._spans([functools.reduce(lambda n, g: n + (g <= n), sorted(gone), n) for n in nums])
-        if now != was:
-            events.append(f"shot {sh['id']} shows beats {now or 'none'} (was {was or 'none'})")
-            sh["beats"] = now
-    return events
-
-
-def beats_moved(shots: list[dict], sl: dict, frm: str | None, to: str | None) -> list[str]:
-    """Another version of a scene's beats list is in use: number the shots' beats for it, over the beats taken out between
-    the two. Versions that do not come from one another keep the numbers as they are. Returns the log events."""
-    by = {x["v"]: x for x in sl["versions"]}
-
-    def line(v):
-        out = []
-        while v in by and v not in out:
-            out.append(v)
-            v = by[v].get("parent")
-        return out
-    up, down = line(frm), line(to)
-    meet = next((v for v in up if v in down), None)
-    if meet is None:
-        return []
-    events = []
-    for v in up[:up.index(meet)]:
-        if out := by[v].get("out"):
-            events += _beats_step(shots, out["beats"], out["shots"])
-        if came := by[v].get("came"):
-            events += _beats_step(shots, came)
-        if swapped := by[v].get("swapped"):
-            events += _beats_swap(shots, swapped)
-    for v in reversed(down[:down.index(meet)]):
-        if out := by[v].get("out"):
-            events += _beats_step(shots, out["beats"])
-        if came := by[v].get("came"):
-            events += _beats_step(shots, came, [])
-        if swapped := by[v].get("swapped"):
-            events += _beats_swap(shots, swapped)
-    return events
+def _beats_come(L: Ledger, sc: dict, entry: dict, raw: bytes, was: list[dict], spec: str | None) -> None:
+    """The text of a new beats version is read into its rows, once. was: those of the list it follows; spec: whose each beat is
+    (b01,-,b02; - a new one), where the press knows."""
+    words, ids = beats_in(L, raw, L.data), None
+    if spec is not None:
+        ids = [None if x.strip() == "-" else x.strip() for x in spec.split(",")]
+        known = [x for x in ids if x]
+        if len(ids) != len(words) or len(set(known)) < len(known) or not set(known) <= {r["id"] for r in was}:
+            raise refusal("The beats named are not those of the text. Look again.")
+    rows_.read_in(sc, entry, words, was, ids)
+    rows_.take_numbers(sc)
 
 
 def cmd_plan(a):
@@ -3287,8 +3231,8 @@ def cmd_art(a):
         raise refusal("A text file is named only when a version is edited in place.")
     if a.base is not None and a.op != "amend":
         raise refusal("The text a version held before is named only when it is edited in place.")
-    if a.gone is not None and not (a.op == "add" and a.kind == "beats"):
-        raise refusal("The beats taken out are named only when a beats list without them is added.")
+    if a.rows is not None and not (a.op == "add" and a.kind == "beats"):
+        raise refusal("Whose each beat is, is said only when a beats list is added.")
     if a.expect is not None and a.op != "remove":
         raise refusal("The versions expected are named only when versions are removed.")
     if a.rest is not None and a.op != "show":
@@ -3321,6 +3265,8 @@ def _retire(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         sl["current"] = max(live, key=lambda x: vnum(x["v"]))["v"] if live else None
         if kind == "plan" and live:
             events += use_plan(L, obj, current(sl))
+        if kind == "beats":
+            rows_.take_numbers(obj)
     L.save(*events)
     print(f"{oid(obj)} {kind} {entry['v']} retired; in use: {sl['current'] or 'none'}")
 
@@ -3645,7 +3591,7 @@ def keep(L: Ledger, row: dict, fields: dict, who: str) -> list[str]:
     return stays
 
 
-def shots_from_plan(L: Ledger, sc: dict, text: str, who: str) -> list[str]:
+def shots_from_plan(L: Ledger, sc: dict, text: str, who: str, beats: str | None = None) -> list[str]:
     """The shots and the scene as a plan in use has them, onto the objects themselves: what every later step reads. Returns
     the log events. A plan that does not pass its check changes nothing (use_plan has said why)."""
     try:
@@ -3663,6 +3609,7 @@ def shots_from_plan(L: Ledger, sc: dict, text: str, who: str) -> list[str]:
             sc["shots"].append(shot)
             created += 1
         shot.pop("beside_plan", None)
+        r["fields"]["beats"] = rows_.named(r["fields"]["beats"], rows_.of(sc, beats))
         if model.maker(sc, "location") == model.HAND and not shot.get("location"):
             r["fields"].pop("location", None)  # the director's place for the scene stands
         stays += [f"{r['nn']} {k.replace('_', ' ')}" for k in keep(L, shot, r["fields"], who)]
@@ -3716,6 +3663,8 @@ def cmd_shots(a):
             updated += 1
         if model.maker(sc, "location") == model.HAND and not shot.get("location"):
             r["fields"].pop("location", None)  # the director's place for the scene stands
+        if "beats" in r["fields"]:
+            r["fields"]["beats"] = rows_.named(r["fields"]["beats"], rows_.of(sc))
         stays += [f"{r['nn']} {k.replace('_', ' ')}" for k in keep(L, shot, r["fields"], model.AI)]
         if r["nn"] in boards:
             sl = slot("shot", shot, "board")
@@ -3827,6 +3776,8 @@ def cmd_shot(a):
         if a.range is None:
             raise UserError(f"Shot {a.shot_id} needs a time range (where it starts and ends in seconds) to be added.\n"
                             f"fp shot {L.cli} {sc['id']} add {a.shot_id} --range A B")
+    if a.beats:
+        a.beats = rows_.named(a.beats, rows_.of(sc))
     changed = []
     if a.op == "set" and (a.length is not None or a.step is not None):
         if shot not in clock.timed(sc):
@@ -3916,14 +3867,10 @@ def cmd_review(a):
         sl["current"] = v
         said += f" (was {was or 'none'})"
         if a.kind == "plan":
-            had = {x["id"]: x.get("beats") for x in obj["shots"]}
-            events = use_plan(L, obj, entry)
-            beats = slot("scene", obj, "beats")  # the plan's numbers are those of the list it was written from
-            of = [x["v"] for x in beats["versions"] if str(x.get("date") or "") <= str(entry.get("date") or "")]
-            if of:
-                events += beats_moved([x for x in obj["shots"] if x.get("beats") != had.get(x["id"])], beats, of[-1], beats.get("current"))
+            of = [x["v"] for x in slot("scene", obj, "beats")["versions"] if str(x.get("date") or "") <= str(entry.get("date") or "")]
+            events = use_plan(L, obj, entry, beats=of[-1] if of else None)  # its numbers are those of the list it was written from
         elif a.kind == "beats":
-            events = beats_moved(obj["shots"], sl, was, v)
+            rows_.take_numbers(obj)
     else:
         if a.act == "keep" and entry.get("verdict") == "approved":
             raise UserError(f"{oid(obj)} {a.kind} {v} is kept already")
@@ -5687,7 +5634,7 @@ def cmd_adopt(a):
     f = need_version(L, a.kind, a.path)
     check_turn_file(L, a.kind, f)
     not_over_kept(L, f)
-    inputs = previs_inputs(L, a.kind, f)
+    inputs, was = previs_inputs(L, a.kind, f), rows_.of(obj) if a.kind == "beats" else []
     entry = new_version(L, sl, f, note=a.note, v=norm_v(a.v) if a.v else None, date=a.date)
     copy = prompt_brought_in(L, obj, a.kind, entry)
     if inputs:
@@ -5697,6 +5644,8 @@ def cmd_adopt(a):
         entry["verdict"] = a.verdict
         if a.verdict == "approved":
             sl["current"] = entry["v"]
+    if a.kind == "beats":
+        _beats_come(L, obj, entry, f.read_bytes(), was, None)
     if a.kind == "plan" and sl["current"] == entry["v"]:
         entry["track"] = plan_track(f)
         events = use_plan(L, obj, entry)
@@ -8414,6 +8363,12 @@ def _beside_current(L: Ledger, save: dict) -> tuple[list[dict], list[str]]:
     return found, said
 
 
+def _stands(s: dict, n: int) -> bool:
+    """Whether a save (of history) came after change n and stands in the way of its Undo. One that was undone since, and that Undo, do not:
+    undoing either would bring it back, and lead here again."""
+    return bool(s["n"]) and s["n"] > n and not s["reverted_by"] and (s["reverts"] or 0) <= n
+
+
 def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[str, bytes]], "sessions.Outside | None"]:
     """(the ledger's data with change n put back, the change, its notices, the files to write with it and the write of
     the campaign file, as Ledger.save takes them), or a UserError saying why it cannot be. Nothing is written here. A version comes back only with the
@@ -8446,8 +8401,15 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
             data.setdefault(c["path"][0], [])
     saves = [s["changes"] for s in reversed(history(L.data)) if s["n"] and s["n"] > n]
     since = [c for s in saves for c in s]
+    beats = lambda entry: _beats_file(L, data, entry)  # noqa: E731
+    try:
+        found, way = rows_.to_undo(L.data, save["changes"], found, [(s["changes"], _stands(s, n)) for s in history(L.data) if s["n"] and s["n"] > n], beats)
+    except rows_.NoList:
+        raise refusal("This was made over a beats list that is not there any more, so it cannot be put back. Set which beats the shot shows on Storyboard instead.")
     old = n <= cuts.born(L.data["log"], L.migrated)
     try:
+        if way:
+            raise changes.ChangedSince(way["path"], lambda c: c is way)
         guises.unfold(data, found, n)
         if old:  # told as the cuts hold it now; its looks stay as they were then, where unfold has put the world's
             found = cuts.added_before(L.data, found, since, lambda d: [*_to_plain(d), *film_format.migrate(d), *cuts.migrate(d)])
@@ -8459,6 +8421,7 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
             raise changes.ChangedSince(path)
         cuts.migrate(data)  # what comes back from before a film held its cut
         guises.migrate(data)
+        rows_.migrate(data, beats)
         guises.fold(data, found, n)
         guises.strays(data)
         cuts.keep(data, L.data)
@@ -8475,9 +8438,7 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         its = [changes.ChangedSince(c["path"]).by for c in found if "before" not in c and len(c["path"]) == 2]  # a film or a scene, with all it came with
         if any(c["path"] == e.path and "before" not in c for c in found) and len(e.path) == 2:
             e.by = lambda c: any(by(c) for by in its)
-        # one that was undone since, and that Undo, are not in the way: undoing either would bring it back, and lead here again
-        standing = lambda by: next((s for s in history(L.data) if s["n"] and s["n"] > n and not s["reverted_by"] and (s["reverts"] or 0) <= n  # noqa: E731
-                                    and any(map(by, s["changes"]))), None)
+        standing = lambda by: next((s for s in history(L.data) if _stands(s, n) and any(map(by, s["changes"]))), None)  # noqa: E731
         later = standing(e.by)
         if not later and n <= data.get("guises_from", 0) and e.path[0] == "scenes" and e.path[2:3] == ["shots"]:  # the place was on the shot then
             places = lambda x: [sh.get("location") or None for sh in (x if isinstance(x, list) else [x]) if isinstance(sh, dict)]  # noqa: E731
@@ -8875,7 +8836,7 @@ def cmd_board(a):
         out += md_table(["id", "range", "beat", "size / angle / move", "location", "cast", "props", "board", "paint"],
                         [[sh["id"],
                           f"{sh['range_s'][0]}-{sh['range_s'][1]} s" if sh.get("range_s") else "",
-                          sh.get("beat") or (f"beats {sh['beats']}" if sh.get("beats") else None),
+                          sh.get("beat") or (f"beats {said}" if (said := rows_.shown(sc, sh.get("beats"))) else None),
                           " / ".join(str(sh.get(k) or (sh.get("height") if k == "angle" else None) or "-")
                                      for k in ("size", "angle", "move")),
                           guises.place_of(sc, sh), ", ".join(sh.get("cast") or []), ", ".join(guises.props_of(sh)),
@@ -9345,10 +9306,8 @@ def build_parser() -> Parser:
     s.add_argument("--rest", help="show, in a desk turn: the mark the part before ended with")
     s.add_argument("--base", help="amend: the sha1 of the version's file when it was read (show prints it); refused when it "
                                   "changed since, and required of a desk turn")
-    s.add_argument("--gone", help="add, beats: the numbers of the beats taken out of the list before it (3 or 3,5-6); its shots keep "
-                                  "pointing at the same beats")
-    s.add_argument("--came", help="add, beats: the numbers of the beats put into the list, as they are in it (3 or 3,5-6)")
-    s.add_argument("--swapped", type=int, metavar="N", help="add, beats: beats N and N + 1 have changed places; its shots keep pointing at the same beats")
+    s.add_argument("--rows", metavar="IDS", help="add, beats: whose each beat of the text is, by the ids of the list in use, - for a new one (b01,-,b02); "
+                                                 "without it the beats that match keep theirs")
     s.add_argument("--looked-up", metavar="FILE", help="add, amend: what was looked up online for it; the desk adds this by itself")
     s.add_argument("--expect", help="remove: the versions that go, v1,v2; refused when they are not exactly these")
     s.add_argument("--note")

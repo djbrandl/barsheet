@@ -312,7 +312,7 @@ import genesis  # noqa: E402  (reads a loaded ledger)
 import redraft  # noqa: E402  (reads a loaded ledger)
 import run_queue  # noqa: E402  (keeps an order; starts nothing)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
-from film_production.core import wires  # noqa: E402  (what went wrong with a service, in a sentence)
+from film_production.core import rows as beat_rows, wires  # noqa: E402  (what went wrong with a service, in a sentence)
 from film_production.core import assistants, cut, files as files_, film_format, guides, guises, money as money_, names as names_, pace, paid, sends as sends_, standing, stills  # noqa: E402
 
 log = logging.getLogger("film-desk")
@@ -1215,7 +1215,7 @@ MAX_LIST = 100
 MAX_ACTIVITY = 40        # changes in one answer of an item's history
 MAX_VERSIONS = 1000  # versions named in one removal
 AFFECTED_TTL = 30.0      # seconds a read route reuses `fp affected` at the same rev (it hashes every registered file)
-SNAP_NOISE = {"made_by", "looked_up", "sources", "drawn_from", "left_apart", "brief", "sha1", "sheet_sha1", "plate_sha1", "bytes", "date", "files", "notes", "of_sha1"}
+SNAP_NOISE = {"made_by", "looked_up", "sources", "drawn_from", "left_apart", "brief", "beats_seq", "sha1", "sheet_sha1", "plate_sha1", "bytes", "date", "files", "notes", "of_sha1"}
 TEXT_KINDS = ("story", "script", "song", "beats", "plan", "prompt")
 PROJECT_TEXT = ("story", "script", "song")
 TEXT_VERSION_GLOBS = ("story/**/*.md", "scenes/*/*.md", "jobs/*/prompt*.txt")  # where those and the prompts are
@@ -1320,7 +1320,7 @@ def change_value(x) -> str:
     if not isinstance(x, dict):
         return short_value(x)
     said = ((CHANGE_WORDS.get(k, k.replace("_", " ")), change_value(v)) for k, v in x.items() if k not in SNAP_NOISE
-            and k not in ("id", "v", "n", "text_sha1", "status", "created") and v is not False)
+            and k not in ("id", "v", "n", "text_sha1", "status", "created", "rows") and v is not False)
     return cap_value(", ".join(f"{word} {value}".strip() for word, value in said if value))
 
 
@@ -2831,6 +2831,12 @@ class App:
                         "bars": bars, "beats": [min(nums), max(nums)] if nums else None})
         return out
 
+    def beats_text(self, base: Path, sc: dict) -> tuple[str | None, str]:
+        """The scene's beats list in use as text, what it says told by its rows; (None, why) when its file cannot be read."""
+        text, why = self.read_project_text(base, fp.current(fp.slot("scene", sc, "beats")).get("path"))
+        held = beat_rows.of(sc)
+        return (beat_rows.printed(text, held, assumed.beat_lines(text, beats_check())) if text is not None and held else text), why
+
     def beats_view(self, base: Path, sc: dict) -> dict:
         """The current beats version's structure and numbered beats; a file that does not parse gives empty lists and
         a reason."""
@@ -2838,7 +2844,7 @@ class App:
         out = {"structure": [], "beats": [], "beats_problem": None}
         if not cur:
             return out
-        text, why = self.read_project_text(base, cur.get("path"))
+        text, why = self.beats_text(base, sc)
         if text is None:
             out["beats_problem"] = f"beats {cur.get('v')}: {why}"
             return out
@@ -2899,7 +2905,8 @@ class App:
 
         shot_id = led["id"] if led else f"{sc['id']}_{row['nn']}"
         short = shot_id[len(sc["id"]) + 1:] if shot_id.startswith(sc["id"] + "_") else shot_id
-        beats = "" if (led or {}).get("beats") == "" else pick("beats")  # "": its beats were taken out, whatever the plan says
+        held = (led or {}).get("beats")  # a list: also one that shows none now, whatever the plan says
+        beats = beat_rows.numbers(sc, held) if isinstance(held, list) else pick("beats")
         if isinstance(beats, str):
             beats = beats_check().parse_beat_spec(beats)
         rng = pick("range_s")
@@ -3990,10 +3997,11 @@ class App:
         beats list gets a new version."""
         kind, scope = v["kind"], v["scope"]
         _, _, sl = self.text_slot(name, L, kind, scope)
+        sc = fp.find_scene(L.data, scope) if kind == "beats" else None
         entry = fp.current(sl)
         if entry is None or entry["v"] != v["v"] or fp.words_mark(base, entry) != v["base"]:
             raise bad(fp.CHANGED_SINCE)
-        text, why = self.read_project_text(base, entry.get("path"))
+        text, why = self.beats_text(base, sc) if sc else self.read_project_text(base, entry.get("path"))
         if text is None:
             raise bad(f"{entry['v']} cannot be changed: {why}.")
         accept, strike = set(v.get("accept") or ()), set(v.get("strike") or ())
@@ -4005,8 +4013,8 @@ class App:
         if kind != "beats":
             return self.text_amend(name, base, L, {**v, "text": text})
         said = ", ".join(f"{len(x)} {word}" for x, word in ((accept, "kept"), (strike, "taken out")) if x)
-        gone = ",".join(str(n) for n, start, _, _ in beats if start + 1 in strike)
-        return self.text_new(name, base, L, {**v, "text": text, "note": f"From {entry['v']}: {said}", "parent": entry["v"], "gone": gone})
+        whose = ",".join(r["id"] for r, (_, start, _, _) in zip(beat_rows.of(sc), beats) if start + 1 not in strike)
+        return self.text_new(name, base, L, {**v, "text": text, "note": f"From {entry['v']}: {said}", "parent": entry["v"], "rows": whose})
 
     def beat_set(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
         """Change the words of one beat. The line's own tags stay, but not the mark of what Claude added: the words are the
@@ -4015,7 +4023,8 @@ class App:
 
     def beat_add(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
         n = int(v["after"]) + 1
-        return self.beats_with(name, base, L, v, lambda text: assumed.put_in(text, n - 1, v["text"], beats_check()), f"Beat {n} added", came=str(n))
+        return self.beats_with(name, base, L, v, lambda text: assumed.put_in(text, n - 1, v["text"], beats_check()), f"Beat {n} added",
+                               lambda ids: ids.insert(n - 1, "-"))
 
     def beat_first(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
         """A scene's first beat begins its list."""
@@ -4031,26 +4040,30 @@ class App:
     def beat_move(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
         """A beat changes places with the one before or after it; the shots go on showing the same beats."""
         n = int(v["n"]) - (v["step"] == "earlier")
-        return self.beats_with(name, base, L, v, lambda text: assumed.swap(text, n, beats_check()), f"Beat {v['n']} moved {v['step']}", swapped=str(n))
+        return self.beats_with(name, base, L, v, lambda text: assumed.swap(text, n, beats_check()), f"Beat {v['n']} moved {v['step']}",
+                               lambda ids: ids.insert(n, ids.pop(n - 1)))
 
     def beat_remove(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
         n = int(v["n"])
-        return self.beats_with(name, base, L, v, lambda text: assumed.drop(text, n, beats_check()), f"Beat {n} removed", gone=str(n))
+        return self.beats_with(name, base, L, v, lambda text: assumed.drop(text, n, beats_check()), f"Beat {n} removed", lambda ids: ids.pop(n - 1))
 
-    def beats_with(self, name: str, base: Path, L: fp.Ledger, v: dict, change, note: str, **moved) -> tuple[str, str]:
-        """The scene's beats list with one change to it is its next version. moved: gone, came or swapped, the beats whose
-        numbers the shots' own then follow."""
-        entry = fp.current(fp.slot("scene", fp.find_scene(L.data, v["scope"]), "beats"))
+    def beats_with(self, name: str, base: Path, L: fp.Ledger, v: dict, change, note: str, moved=None) -> tuple[str, str]:
+        """The scene's beats list with one change to it is its next version. moved(ids): the same change to the ids of its rows."""
+        sc = fp.find_scene(L.data, v["scope"])
+        entry = fp.current(fp.slot("scene", sc, "beats"))
         if entry is None or entry["v"] != v["v"] or fp.words_mark(base, entry) != v["base"]:
             raise bad(fp.CHANGED_SINCE)
-        text, why = self.read_project_text(base, entry.get("path"))
+        text, why = self.beats_text(base, sc)
         if text is None:
             raise bad(f"{entry['v']} cannot be changed: {why}.")
         try:
             text = change(text)
         except ValueError as exc:  # assumed.py's own sentences
             raise bad(str(exc))
-        return self.text_new(name, base, L, {**v, **moved, "text": text, "note": note, "parent": entry["v"]})
+        ids = [r["id"] for r in beat_rows.of(sc)]
+        if moved:
+            moved(ids)
+        return self.text_new(name, base, L, {**v, "rows": ",".join(ids), "text": text, "note": note, "parent": entry["v"]})
 
     def session_add(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
         """Session notes as pasted: the text goes to fp in a temp file, which it copies to the notes' own place."""
@@ -4133,7 +4146,7 @@ class App:
                 else ["art", str(base), scope, kind, "add", str(dest)])
         args += [f"--note={v['note']}"] if v.get("note") else []
         args += [f"--parent={v['parent']}"] if v.get("parent") else []
-        args += [f"--{k}={v[k]}" for k in ("gone", "came", "swapped") if v.get(k)]
+        args += [f"--rows={v['rows']}"] if v.get("rows") else []
         try:
             return self.run_checked(name, "fp.py", args)
         except BaseException:
@@ -4162,7 +4175,8 @@ class App:
             if "made_by" in c["path"] and len(found) > 1:
                 continue  # it goes with the property's own row
             if depth is None or (c["path"][-3:-2] == ["versions"] and c["path"][-1] in ("sha1", "bytes", "edited", "edited_by"))\
-                    or c["path"][-1] in ("sheet_sha1", "plate_sha1", "drawn_from", "guises_seq", "seats") or "sources" in c["path"][-2:]:
+                    or c["path"][-1] in ("sheet_sha1", "plate_sha1", "drawn_from", "guises_seq", "seats") or "sources" in c["path"][-2:]\
+                    or c["path"][2:5] == beat_rows.VERSIONS and "rows" in c["path"]:
                 continue  # of an edit in place the logged words say it: who and when
             if c["path"][0] == "sessions" and len(c["path"]) > 1:
                 row = session_row(c, titles)
@@ -4179,7 +4193,7 @@ class App:
                 sid, _, aid = path[5].partition("/")
                 path, depth = ["scenes", sid, "audio", aid, *path[6:]], 4 if depth == 6 else 0
             # a field is hidden by its own name, an entry by what is in it
-            before, after = (guises.told(data, c["path"], hide_replies({c["path"][-1]: c.get(k)})[c["path"][-1]])[1] for k in ("before", "after"))
+            before, after = (guises.told(data, c["path"], hide_replies({c["path"][-1]: beat_rows.told(data, c["path"], c.get(k))})[c["path"][-1]])[1] for k in ("before", "after"))
             path = guises.told(data, c["path"], None)[0]
             before, after = (said_marks(x, path[-2:-1] == ["versions"]) for x in (before, after))
             if path[-3:-2] == ["versions"] and path[-1] == "verdict":
@@ -4300,7 +4314,8 @@ class App:
         elif kind == "shot":
             sh = next((x for sc in data["scenes"] for x in sc["shots"] if x["id"] == ident), None)
             if sh is not None:
-                flatten(sh, "", out, ("id", "artifacts", "status"))
+                sc = next(sc for sc in data["scenes"] if sh in sc["shots"])
+                flatten({**sh, "beats": beat_rows.shown(sc, sh.get("beats"))} if sh.get("beats") else sh, "", out, ("id", "artifacts", "status"))
         elif kind in guises.KINDS:
             entry = guises.member(data, kind, ident)
             if entry is not None:
@@ -4459,7 +4474,7 @@ class App:
                              "route": jb.get("route"), "refs": jb.get("refs") or [], "held": fp.casting.pinned(fp, L, sc, jb), "h3": jb.get("h3"),
                              "inputs": jb.get("inputs") or {}, "by_hand": self.by_hand(reg, L, jb),
                              "takes": [{"n": t.get("n"), "refs": [r.get("id") for r in (t.get("made_with") or {}).get("refs") or []]} for t in jb["takes"]]})
-            shots = [{"id": sh["id"], **{k: sh.get(k) for k in ("range_s", "beats", "beat", "size", "lens", "height",
+            shots = [{"id": sh["id"], "beats": beat_rows.shown(sc, sh.get("beats")) or None, **{k: sh.get(k) for k in ("range_s", "beat", "size", "lens", "height",
                                                                 "angle", "move", "intent", "location", "action",
                                                                 "cut_out", "why", "staging", *fp.model.ACTING)},
                       "made": who_made[sh["id"]].makers(), "told": {k: who_made[sh["id"]].words(k) for k in ("action", "why", "staging", *fp.model.ACTING)},
