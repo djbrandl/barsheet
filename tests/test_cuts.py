@@ -1338,3 +1338,34 @@ def same_on_both(n: int) -> str | None:
 
 def test_every_made_up_scene_plays_and_sounds_as_it_did_with_shots_only_the_plan_has_too():
     assert [(n, x) for n in range(800) if (x := same_on_both(n))] == []
+
+
+@pytest.mark.parametrize("arranged", [False, True])
+def test_undo_of_leaving_out_a_shot_that_stood_behind_one_that_was_removed_then(three, capsys, arranged):
+    p = three
+    run(p, "shot", "s01", "add", "s01_sh040", "--range", "9", "12")
+    for step, sid in [("earlier", "sh040")] * 3 + [("later", "sh010")] * 2 if arranged else ():
+        on_cut(p, step, "--shot", sid)
+    was = order_of(p)
+    assert was == (["sh040", "sh020", "sh030", "sh010"] if arranged else ["sh010", "sh020", "sh030", "sh040"])
+    run(p, "shot", "s01", "remove", "s01_sh020")
+    gone = last(p)
+    on_cut(p, "off", "--shot", "sh030")
+    off = last(p)
+    run(p, "revert", gone)
+    assert order_of(p) == [x for x in was if x != "sh030"]
+    run(p, "revert", off)
+    assert order_of(p) == was and not held(p)["left_out"]
+
+
+def test_undo_of_a_move_is_still_refused_when_the_shot_that_came_back_was_not_all_that_moved(three, capsys):
+    p = three
+    run(p, "shot", "s01", "add", "s01_sh040", "--range", "9", "12")
+    run(p, "shot", "s01", "remove", "s01_sh020")
+    gone = last(p)
+    on_cut(p, "later", "--shot", "sh030")
+    later = last(p)
+    run(p, "revert", gone)
+    on_cut(p, "earlier", "--shot", "sh030")
+    moved = last(p)
+    assert f"by change {moved} " in will_not(p, capsys, "revert", later)

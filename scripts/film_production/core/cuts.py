@@ -818,6 +818,10 @@ def _before(c: dict | None, path: list, changes: list[dict]) -> dict | None:
             out[at[0]] = [{**p, "after": x.get("before")} if p["id"] == at[1] else p for p in box]
     there = {p["id"] for k in ("pieces", "left_out") for p in out[k]}
     out["gone"] = [p for p in c["gone"] if p["id"] not in there]  # one that was left out may stand behind one of these
+    for sid in dict.fromkeys(p["scene"] for k in ("pieces", "left_out") for p in c[k] if p["id"] not in there):  # or behind one that came with the save
+        row = line(c, sid)
+        out["gone"] += [{**p, "after": row[i - 1]["id"] if i else None, "came": True} for i, p in enumerate(row)
+                        if p["id"] not in there and not is_one(p, c["gone"])]
     return out
 
 
@@ -842,7 +846,7 @@ def _stand(data: dict, changes: list[dict], saves: list[list[dict]]) -> dict[tup
         aside = {p["id"] for k in ("left_out", "gone") for p in home[k]} | {p["id"] for p in was["left_out"]}
         aside -= {p["id"] for p in was["pieces"]} & {p["id"] for p in then["left_out"]}
         for sid in dict.fromkeys(p["scene"] for x in (home, was) for k in ("pieces", "left_out", "gone") for p in x[k]):
-            w, t, n = ([p["id"] for p in line(x, sid)] for x in (was, then, home))
+            w, t, n = ([p["id"] for p in line(x, sid) if not p.get("came")] for x in (was, then, home))
             both = lambda a, b: [x for x in a if x in b and x not in gone]  # noqa: E731
             turned, new = both(w, t) != both(t, w), [x for x in w if x not in t and x not in n]
             row = [x for x in n if x in w or x not in t]
