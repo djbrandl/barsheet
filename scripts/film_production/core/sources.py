@@ -12,6 +12,7 @@ import hashlib
 import json
 
 from . import base, guises, idents, model
+from . import rows as beat_rows
 
 ABOVE = {"script": "story", "beats": "script", "plan": "beats", "previs": "plan", "blockout": "plan", "stills": "plan"}
 GUIDES = ("previs", "blockout")
@@ -170,11 +171,16 @@ def apart(fp, L, sc: dict, plan: bytes | None = None) -> list[dict]:
     def look(kind, row, path, ident, says):
         labels = {k: label for k, label, _ in kind.PROPS}
         for k, v in says.items():
-            if k not in labels or row.get(k) == v or (model.maker(row, k) or told.get((*path, k))) != model.HAND:
+            mine = row.get(k)
+            if k == "beats" and kind is model.Shot:  # the shot names its beats by id, the plan by number: both as numbers
+                if (nums := beat_rows.numbers(sc, mine)) and nums == beat_rows.numbers(sc, v):
+                    continue
+                mine = beat_rows.shown(sc, mine)
+            if k not in labels or mine == v or (model.maker(row, k) or told.get((*path, k))) != model.HAND:
                 continue
-            mark = _hash(L.data, [row.get(k), v])
+            mark = _hash(L.data, [mine, v])
             if left.get(f"{ident}.{k}") != mark:
-                out.append({"id": ident, "key": k, "label": labels[k].partition(" (")[0].lower(), "mine": _words(row.get(k)),
+                out.append({"id": ident, "key": k, "label": labels[k].partition(" (")[0].lower(), "mine": _words(mine),
                             "plan": _words(v), "mark": mark})
     look(model.Scene, sc, ("scenes", sc["id"]), sc["id"], {k: v for k, v in model.of_plan(text)[0].items() if k != "purpose"})
     shots = {sh["id"]: sh for sh in sc.get("shots") or []}
