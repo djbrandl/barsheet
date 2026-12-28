@@ -1,7 +1,9 @@
 /* barsheet: tokens, shell and shared components. Views add their own files (library.css: lib-*, review.css: rev-*,
    film.css: a film's strip, its home and the world page; story.css: the storyboard; timeline.css: the cut).
-   The ground is true neutral (chroma 0): the director judges colour in takes on this screen. Colour only where it
-   needs someone: amber (--you) = it is the director's: what waits on them, and the one press that moves a page on, both
+   The desk is deep navy with a gold for what is the director's (the colours of Cassini's dark theme). Where a picture or
+   a video shows, the ground goes back to true neutral (chroma 0, the block "a neutral frame" below): the director judges
+   colour in takes on this screen, and a blue ground would warm every one of them. Colour only where it
+   needs someone: gold (--you; "amber" in the names below) = it is the director's: what waits on them, and the one press that moves a page on, both
    filled; an amber edge = a press that costs money; a hollow amber ring = worth a look, not blocking;
    cyan (--machine) = the machine is running something now; red (--stop) = refused, failed, or over a limit.
    Approved work is unlit: "approved" is a word in ink.
@@ -10,41 +12,43 @@
    well, back at the ground.
    Sizes: 13 for what stands beside something, 15 for the page, 16 for text to be read, 18 for a heading, 22 for the name of the
    thing the page is of. Distances: 4, 8, 12, 16, 24, 32.
-   Contrast (on a section #1e1e1e / raised #343434 / hover #454545): --text 14.9 / 11.1 / 8.6, --muted #bababa 8.6 / 6.4 / 4.9,
-   --faint #a8a8a8 7.0 / 5.2 / 4.0, --you 9.1 / 6.8. The edge of a press or a field (--edge) is 3.7 on a section: it is seen
-   without its words. --line parts things that are not pressed. */
+   Contrast (on a section #191e29 / raised #29303d / hover #384151): --text 14.9 / 11.8 / 9.2, --muted #b6bac3 8.6 / 6.8 / 5.3,
+   --faint #a4a9b2 7.1 / 5.6 / 4.4, --you 9.1 / 7.2, navy ink on gold 10.5. The edge of a press or a field (--edge) is 3.9 on
+   a section: it is seen without its words. --line parts things that are not pressed. */
 
 :root {
   color-scheme: dark;
-  --bg: #0b0b0b;
-  --side: #0b0b0b;
-  --panel: #1e1e1e;
-  --head: #1e1e1e;
-  --raised: #343434;
-  --hover: #454545;
-  --line: #4a4a4a;
-  --edge: #777777;
-  --line-soft: #333333;
+  --bg: #040d20;
+  --side: #040d20;
+  --panel: #191e29;
+  --head: #191e29;
+  --raised: #29303d;
+  --hover: #384151;
+  --line: #3a404a;
+  --edge: #707a8f;
+  --line-soft: #282e39;
   --text: #f2f2f2;
-  --muted: #bababa;
-  --faint: #a8a8a8;
-  --you: #ffb020;
-  --you-ink: #1a1100;
+  --muted: #b6bac3;
+  --faint: #a4a9b2;
+  --you: #dfbc49;
+  --you-hover: #eccc65;
+  --you-press: #caa62f;
+  --you-ink: #040d20;
   --machine: #38c6f4;
   --stop: #ff5a4f;
   --amber: var(--you);
-  --amber-bg: #241a06;
+  --amber-bg: #302812;
   --red: var(--stop);
-  --red-bg: #2a1210;
+  --red-bg: #321517;
   --cyan: var(--machine);
   /* green has left the palette: approved and met read in ink */
   --green: var(--text);
   --green-bg: transparent;
-  --grey: #a8a8a8;
+  --grey: var(--faint);
   --grey-bg: var(--hover);
   --focus: var(--text);
   /* state borders: a full 1px border carries a state, never a stripe */
-  --amber-line: rgba(255, 176, 32, .55);
+  --amber-line: rgba(223, 188, 73, .55);
   --green-line: var(--line);
   --red-line: rgba(255, 90, 79, .55);
   --cyan-line: rgba(56, 198, 244, .55);
@@ -60,6 +64,16 @@
   --t: 180ms;
 }
 
+/* a neutral frame: where a picture or a video shows (a take's player, the cut's monitor, a picture's tile, what a run sends,
+   the full-screen viewer), the grounds, lines and grey words are the same names back at chroma 0, for the frame and for
+   all that stands in it. Gold, cyan and red stay: they are small there. A new place that shows a picture joins this list. */
+.rev-player, .tl-watch, .pic-card, .sent figure, .pk-ref, .lightbox, .thumb, .face {
+  --bg: #0b0b0b; --side: #0b0b0b; --panel: #1e1e1e; --head: #1e1e1e; --raised: #343434; --hover: #454545;
+  --line: #4a4a4a; --edge: #777777; --line-soft: #333333; --muted: #bababa; --faint: #a8a8a8;
+}
+.rev-player, .pic-card, .sent figure, .pk-ref { padding: 8px; border-radius: var(--radius); background: var(--bg); }
+.pic-big { padding: 8px; } /* a picture on its own page: its black ground is its mat */
+
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--text); font: 15px/1.47 var(--font); -webkit-font-smoothing: antialiased; }
@@ -70,7 +84,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 img, video { display: block; max-width: 100%; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 ::placeholder { color: var(--faint); opacity: 1; }
-::selection { background: #5a4310; color: var(--text); }
+::selection { background: #685927; color: var(--text); }
 * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 
 /* ---------------------------------------------------------------- shell
@@ -218,8 +232,8 @@ details.section:not([open]) > summary { margin-bottom: 0; border-bottom: 0; bord
 /* primary: the page's own next press; approve: the director's yes. Both are theirs: filled amber with dark ink. pays: a press
    that costs money has an amber edge and amber words wherever it stands, so it is never taken for a free one. reject is plain */
 .btn.primary, .btn.approve { background: var(--you); border-color: var(--you); color: var(--you-ink); font-weight: 600; }
-.btn.primary:hover, .btn.approve:hover { background: #ffc04d; border-color: #ffc04d; }
-.btn.primary:active, .btn.approve:active { background: #e69a14; border-color: #e69a14; }
+.btn.primary:hover, .btn.approve:hover { background: var(--you-hover); border-color: var(--you-hover); }
+.btn.primary:active, .btn.approve:active { background: var(--you-press); border-color: var(--you-press); }
 .btn.primary:disabled, .btn.approve:disabled { background: var(--raised); border-color: var(--edge); color: var(--muted); opacity: .7; }
 .btn.pays:not(.primary) { border-color: var(--you); color: var(--you); }
 .btn.pays:not(.primary):hover { background: var(--amber-bg); border-color: var(--you); }

@@ -147,11 +147,11 @@ select.f { padding-right: 28px; cursor: pointer; background-image: linear-gradie
 .prompt-box { width: 100%; min-height: 220px; padding: 14px 16px; background: var(--bg); border: 1px solid transparent; border-radius: var(--radius); font-size: 16px; line-height: 26px; resize: vertical; }
 .prompt-box:focus { border-color: var(--text); outline: 0; }
 .sent { display: flex; flex-wrap: wrap; gap: 10px; }
-.sent figure { position: relative; width: 112px; margin: 0; }
+.sent figure { position: relative; width: 128px; margin: 0; }
 .sent img { width: 112px; height: 84px; object-fit: cover; border-radius: var(--radius); background: #000; cursor: zoom-in; }
 .sent-open { display: block; width: 100%; padding: 0; border: 0; border-radius: var(--radius); background: none; cursor: zoom-in; }
 .sent figcaption { margin-top: 4px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
-.sent .x { position: absolute; right: 4px; top: 4px; display: grid; place-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius); background: rgba(0, 0, 0, .78); cursor: pointer; }
+.sent .x { position: absolute; right: 12px; top: 12px; display: grid; place-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius); background: rgba(0, 0, 0, .78); cursor: pointer; }
 .sent .x:hover { background: #000; }
 .sent .plus { width: 112px; height: 84px; border: 1px dashed var(--line); border-radius: var(--radius); background: none; color: var(--muted); cursor: pointer; }
 .sent .plus:hover { color: var(--text); border-color: var(--grey); }
@@ -176,7 +176,7 @@ select.f { padding-right: 28px; cursor: pointer; background-image: linear-gradie
 .rows td { padding: 8px 12px 8px 0; vertical-align: top; }
 .rows a { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
 .rows a:hover { text-decoration-color: var(--text); }
-ins.new { text-decoration: none; background: #3a3a3a; border-bottom: 1px solid var(--text); }
+ins.new { text-decoration: none; background: var(--hover); border-bottom: 1px solid var(--text); }
 del.old { color: var(--faint); }
 
 @media (max-width: 1279px) { .cols.c3 { grid-template-columns: 190px minmax(0, 1fr) minmax(280px, 1fr); } .cols.cl { grid-template-columns: 190px minmax(0, 1fr); } .col-p { padding: 14px 16px 20px; } }
