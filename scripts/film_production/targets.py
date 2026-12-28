@@ -784,15 +784,15 @@ IN_WORDS = "prompt_in_words.txt"  # beside a job's prompt: the same with the nam
 
 
 def args_in_words(L, job: dict, args: list[str]) -> list[str]:
-    """The arguments of the H3 studio with a prompt file that says names: it reads the file by its path. Written anew for each run."""
+    """The arguments of the H3 studio with a prompt file that says names and the words of spoken lines: it reads the file by its path. Written anew for each run."""
     args = list(args)
     at = args.index("--prompt-file") + 1 if "--prompt-file" in args else None
     f = Path(args[at]) if at and args[at] else None
-    if f is None or not f.is_file() or not fp.idents.ids_in(raw := f.read_bytes()):
+    if f is None or not f.is_file() or not (fp.idents.ids_in(raw := f.read_bytes()) or fp.idents.said_in(raw)):
         return args
     text = fp.idents.spelled(raw, L.data)
     if left := fp.idents.left_open(text.decode("utf-8", "replace")):
-        raise fp.UserError(f"the prompt speaks of somebody who is not in this world any more ({left}). Write their name in it")
+        raise fp.UserError(f"the prompt speaks of somebody or of a line that is not in this world any more ({left}). Write the name or the words in it")
     to = L.dir / "jobs" / job["id"] / IN_WORDS
     files_.swap_in(to, text)
     args[at] = str(to)

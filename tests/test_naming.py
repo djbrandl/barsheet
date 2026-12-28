@@ -622,6 +622,10 @@ def test_the_local_render_is_handed_the_names(p):
     touch(f, "{{c09}} waits.\n")
     with pytest.raises(fp.UserError, match="not in this world any more"):
         targets.args_in_words(L, {"id": "j1"}, args)
+    said = L.data["scenes"][0]
+    touch(f, "<Subject 1> says, <d>{{%s/%s}}</d>\n" % (said["id"], said["lines"][0]["id"]))  # a line's mark and no name
+    told = targets.args_in_words(L, {"id": "j1"}, args)
+    assert open(told[1], encoding="utf-8").read() == "<Subject 1> says, <d>%s</d>\n" % said["lines"][0]["text"]
 
 
 def test_the_paid_mark_of_a_prompt_holds_its_names(p):
