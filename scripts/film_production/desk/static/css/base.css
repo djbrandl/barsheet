@@ -16,6 +16,13 @@
    --faint #a4a9b2 7.1 / 5.6 / 4.4, --you 9.1 / 7.2, navy ink on gold 10.5. The edge of a press or a field (--edge) is 3.9 on
    a section: it is seen without its words. --line parts things that are not pressed. */
 
+/* The desk's own copies of its two faces (static/fonts, each with its licence): nothing is fetched from outside. Inter for
+   text, in every weight from 400 to 700; Sansation for headings, regular and bold. Latin only: a letter outside it falls to
+   the system's face. */
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 400 700; font-display: swap; src: url("/static/fonts/inter-latin.woff2") format("woff2"); }
+@font-face { font-family: "Sansation"; font-style: normal; font-weight: 400; font-display: swap; src: url("/static/fonts/sansation-400-latin.woff2") format("woff2"); }
+@font-face { font-family: "Sansation"; font-style: normal; font-weight: 700; font-display: swap; src: url("/static/fonts/sansation-700-latin.woff2") format("woff2"); }
+
 :root {
   color-scheme: dark;
   --bg: #040d20;
@@ -57,7 +64,8 @@
   --radius-s: 6px;
   --radius-m: 8px;
   --gap: 12px;
-  --font: "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-head: "Sansation", "Inter", "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   --dock-w: 340px;
   --ease: cubic-bezier(.2, .7, .3, 1);
@@ -79,6 +87,8 @@ html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--text); font: 15px/1.47 var(--font); -webkit-font-smoothing: antialiased; }
 p, dd, li { text-wrap: pretty; }
 h1, h2, h3, h4, p { margin: 0; }
+/* a heading, a section's title, a dialog's title and the name of the thing a page is of */
+h1, h2, h3, h4, .section-title, .modal-head, .th-name { font-family: var(--font-head); }
 a { color: inherit; text-decoration: none; }
 button, input, select, textarea { font: inherit; color: inherit; }
 img, video { display: block; max-width: 100%; }
