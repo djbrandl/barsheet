@@ -32,7 +32,7 @@ from pathlib import Path
 
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from film_production.core import idents, pace  # noqa: E402
+from film_production.core import idents  # noqa: E402
 from film_production.core.paid import PAID  # noqa: E402
 
 SECTIONS = ["Subject", "Action", "Camera", "Style", "Constraints"]
@@ -625,17 +625,6 @@ ASKED_AFTER = re.compile(r"(?:^|\n)\W*(?=the camera \w+s\b|(?:shot|phase) \d)", 
 PART = re.compile(r"^\W*(?:shot|phase) \d|^#|\b\d{2}:\d{2}\.\d{3}\b|^(?:[-*•]|\\-) [^.:\n]{1,40}:", re.I)
 # someone else moves from here on: "... as she turns"
 OTHER_SUBJECT = re.compile(r"\b(?:as|while|when|until)\s+(?!\w+ing\b|it\b|the camera\b)", re.I)
-HOLD = re.compile(r"\b(?:(?:holds?|holding)(?= (?:still|there|on|steady|position|"
-                  r"(?:his|her|its|their|the|this) (?:pose|position|stance|gaze|look))\b|\s*[.,;]|\s*$)|"
-                  r"stays?(?! (?:those|attached|connected|open|closed|in focus|visible)\b)|"
-                  r"hangs(?! (?:on|from|over|above|behind|beside) )|"
-                  r"remains?(?= (?:still|motionless|frozen|silent|seated|standing|facing|in|on|at|there|where)\b)|"
-                  r"waits|pauses|freezes|lingers|stands? (?:still|straight|motionless)|"
-                  r"(?:is|are|still) pressed|motionless)\b", re.I)
-A_HOLD = re.compile(r"\b(?:waltz|dance|dancing|ballroom|tango|closed|open|promenade)\s+$|"  # the noun: how two dancers stand
-                    r"\b(?:an?|in|into)\s+(?:(?!they\b|we\b|both\b|and\b)[\w-]+\s+){0,2}$", re.I)
-BOUNDED = re.compile(r"\bfor (?:(?:a|one) (?:third|quarter|half)|half)(?: of)?(?: an?)? second\b|\bfor 0?\.[1-5]\d* ?s(?:ec(?:onds?)?)?\b|"
-                     r"\b1/[2-9](?: of)?(?: a)? second\b", re.I)
 LIPS = re.compile(r"\blips?\b|\bmouth\b", re.I)
 KEEPS = re.compile(r"\b(?:preserv\w+|unchanged|identical|consistent|constant|the same)\b", re.I)
 _BREAK = r"\n\s*\n|\n\s*(?:[-*•#]|\[)"  # a blank line, a bullet, a heading or a [tag] ends a sentence too
@@ -652,7 +641,8 @@ SPEAKER_RE = re.compile(r"\(S\d+(?:\s*,\s*S\d+)*\)")
 MUSIC_RE = re.compile(r"\b(?:music|musical score|soundtrack|background song)\b", re.I)
 SAID_PLAIN = re.compile(r"\b(?:says|shouts|yells|screams|whispers|asks|replies|answers)\b[^.<\n“\"]{0,60}[:,]\s*([“\"])")
 SOFT_LENGTH = 5500  # characters: a denser H3 prompt drops details from its start (director's research, 2026-12-01)
-SLACK_S = 1.0
+FULL_WORDS, FULL_S, LEAST_WORDS = 500, 15.0, 200  # 07-h3-local/prompt.md: 350 to 500 words of description for a full job
+SAID_A_S, SAID_SLACK = 3.0, 0.3  # prompt.md, Speech: about two words a second, three at most; a recorded line may run a hair faster
 SEEDANCE_OWNS = "the Seedance grammar decides this: "
 
 
@@ -901,37 +891,6 @@ def _law_audio(p, music):
     return out
 
 
-def _law_dead_time(p, pauses=()):
-    """pauses: how long each shot of the job may hold still on purpose, in its order; where the prompt's shots are not those one
-    by one, the longest holds for any."""
-    out = []
-    may = lambda k: pauses[k] if len(pauses) == len(p.shots) else max(pauses, default=0)  # noqa: E731
-    shots = p.shots[:-1] if p.target == "seedance" else p.shots  # its last phase is the hold the grammar asks for
-    for k, (name, a, b, start, end) in enumerate(shots):
-        action = [(at, s) for at, s in p.sentences(a, b) if not re.search(r"\bcamera\b", s, re.I) and not KEEPS.search(s)]
-        if p.chain and k:
-            action = action[1:]  # a later segment opens on the state the one before it left (the runner's procedure.md)
-        still = may(k)
-        for at, s in action:
-            if still and (n := pace.seconds(s)) is not None and n <= still + pace.SLACK_S + 1e-6:
-                continue  # the pause the shot asks for
-            for m in HOLD.finditer(s) if not BOUNDED.search(s) else ():
-                if m.group(0).lower() == "hold" and A_HOLD.search(s[:m.start()]):
-                    continue
-                if re.search(r"\b(?:lips?|mouth)\b[^.,;]*$", s[:m.start()], re.I):
-                    continue  # the lips of someone who does not speak
-                out.append((at + m.start(), f"“{m.group(0).lower()}”: " + (
-                    f"say how long, {still:g} s at most: that is the shot's pause" if still else
-                    "write the next motion, or give the stillness its length, half a second at most; a longer one goes in the shot's Pause")))
-        marks = [(int(m.group(1)) * 60 + float(m.group(2)), m.start()) for m in MARK_RE.finditer(p.words, a, b)]
-        if p.target == "h3" and marks and start is not None and end is not None:
-            last, at = max(marks)
-            if last > start and end - last > SLACK_S + still + 1e-6:
-                out.append((at, f"the last thing timed in {name} is at {last:g} s and it runs to {end:g} s: "
-                                f"{end - last:.1f} s with nothing timed"))
-    return out
-
-
 def _law_lean(p):
     out = []
     if p.chain:
@@ -949,6 +908,37 @@ def _law_lean(p):
     for k, (_, _, at) in p.fields.items():
         if at and not re.search(r"\n[ \t]*\n[ \t]*$", p.text[:at]) and p.text[:at].strip():
             out.append((at, f"no blank line before {k}"))
+    if any(k in p.fields for k in H3_BODY):  # what is said is not description: it is counted by _law_said
+        a, b = p.body
+        n = len(re.findall(r"[A-Za-z][\w'-]*", p.words[a:b]))
+        room = FULL_WORDS if p.duration is None else max(LEAST_WORDS, round(FULL_WORDS * min(p.duration, FULL_S) / FULL_S))
+        if n > room:
+            out.append((a, f"the description has {n} words" + (f" for {p.duration:g} s" if p.duration is not None else "")
+                        + f": a full {FULL_S:g} s job holds 350 to {FULL_WORDS}, so about {room} here. What is over gets dropped or blurred"))
+    return out
+
+
+def _law_said(p):
+    """Words said between two timed moments of a shot, against how fast anybody speaks."""
+    out, windows = [], {}
+    for m in SPOKEN_RE.finditer(p.text):
+        shot = next(((a, b, t0, t1) for _, a, b, t0, t1 in p.shots if a <= m.start() < b), None)
+        if shot is None or idents.left_open(m.group(1)):
+            continue
+        a, b, t0, t1 = shot
+        secs = lambda x: int(x.group(1)) * 60 + float(x.group(2))  # noqa: E731
+        before = [secs(x) for x in MARK_RE.finditer(p.words, a, m.start())]
+        after = next((secs(x) for x in MARK_RE.finditer(p.words, m.end(), b)), t1)
+        start = before[-1] if before else t0
+        if start is None or after is None or after <= start:
+            continue
+        said = re.sub(r"^\s*(?:<\w+>\s*)?\[[^\]]*\]|<\w+>", " ", m.group(1))
+        w = windows.setdefault((start, after), [m.start(), 0])
+        w[1] += len(re.findall(r"[\w’'-]+", said))
+    for (start, after), (at, n) in windows.items():
+        if n / (after - start) > SAID_A_S + SAID_SLACK:
+            out.append((at, f"{n} words are said in {after - start:g} s: about two a second are spoken, three at most. "
+                            f"Give them {n / SAID_A_S:.1f} s at least, or say less"))
     return out
 
 
@@ -994,15 +984,14 @@ def _law_speakers(p):
     return out
 
 
-def laws(text, target=None, duration=None, music=False, pauses=()):
+def laws(text, target=None, duration=None, music=False):
     """The director's prompt laws against one prompt: [{"id", "law", "state": ok | broken | other, "why", "hits":
     [{"line", "words", "says"}], "read", "listed"}]. state other: something else decides, and why says what. words: the
     prompt's own, around the place. read: the part of the law no text check can judge. listed: the law is only looked up
     in a list of words, so ok means none of them was found and not that the law is kept.
 
     target: h3, a paid model of core/paid.py (one whose prompt is timed has its own rules in guide_lint.py) or None (only the laws that hold for any prompt); duration: the job's seconds (a chain's: one
-    segment's); music: the job sends a music reference, so a score was asked for; pauses: how long each shot of the job holds
-    still on purpose, in seconds. Notices only: lint() is the gate."""
+    segment's); music: the job sends a music reference, so a score was asked for. Notices only: lint() is the gate."""
     text = text.replace("\r\n", "\n")
     p = _Prompt(text, target, None if duration is None else float(duration))
     lines = text.split("\n")
@@ -1031,15 +1020,15 @@ def laws(text, target=None, duration=None, music=False, pauses=()):
             read="what Shot 1 locks")
         row("audio", "Audio on purpose: exact sounds, no music unless you asked for a score", _law_audio(p, music),
             read="whether each sound is exact, and whether the picture shows what makes it", listed=target == "seedance")
-    row("dead-time", "No dead time: nothing holds, stays or waits" + (", but for the pause a shot asks for" if any(pauses) else ""),
-        _law_dead_time(p, tuple(pauses)), listed=True)
     if target != "seedance":  # lint() asks these two of a Seedance prompt, and a paid take is refused for them
         row("describe", "Describes what to show, tells no story", shared(narration_fails(lines)), listed=True)
         row("moves", "Names moves, never poses", shared(pose_fails(lines)), listed=True)
     if target == "h3":
         row("timing", "Written against the job's exact length, cuts in order", _law_timing(p))
         row("speakers", "Speaker id and language on every spoken line, on nobody else", _law_speakers(p))
-        row("lean", f"Lean: {SOFT_LENGTH:,} characters at most, a blank line between fields", _law_lean(p))
+        row("lean", f"Lean: {SOFT_LENGTH:,} characters at most, 350 to {FULL_WORDS} words of description for {FULL_S:g} s and fewer "
+                    f"for less, a blank line between fields", _law_lean(p))
+        row("said", "A line has the seconds it takes to say", _law_said(p))
         row("positive", "Says what is there, never what is not", [
             (m.start(), f"“{m.group(0).lower()}”: write the positive state")
             for m in NEGATIVES.finditer(p.words) if not (p.chain and GUARDS.match(p.words, m.start()))], listed=True)

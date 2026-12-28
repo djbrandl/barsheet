@@ -1516,6 +1516,13 @@ def project_line(data) -> str:
             f"{n['dropped']} dropped")
 
 
+def song_against_plan(song_s, planned_s) -> str:
+    """' (7.2 s longer than the plan)' where a film's finished song and its planned shots differ by a second or more."""
+    if not song_s or not planned_s or abs(d := float(song_s) - float(planned_s)) < 1:
+        return ""
+    return f" ({num(round(abs(d), 1))} s {'longer' if d > 0 else 'shorter'} than the plan)"
+
+
 def film_line(L: Ledger, film: dict) -> str:
     """'film f01 "Title"  [step 3/6 storyboard | 2 scene(s), 12 s planned of 36 s | story v1 | script - |
     finish -]'."""
@@ -1527,7 +1534,7 @@ def film_line(L: Ledger, film: dict) -> str:
             f" | spend {money(f['spend']['total'])}"
             + (f" of {money(f['budget_usd'])} budget" if f["budget_usd"] is not None else "")
             + (f" | finished song \"{song['label']}\"" + (f", {num(song['seconds'])} s" if song.get("seconds") else "")
-               if (song := film_format.song_file(film)) else "")
+               + song_against_plan(song.get("seconds"), f["planned_s"]) if (song := film_format.song_file(film)) else "")
             + f" | format {film_format.words(film_format.of(L.data, film), 'target_length_s')}"
             + f" | waiting {f['waiting']}]")
 

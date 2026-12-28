@@ -16,8 +16,8 @@ from test_targets import CHAIN_TEXT, add_chain, add_job, comp, fp, load, proj, s
 
 GOOD_H3 = """integrated_multimodal_description: [Shot 1] A woman in a red wool coat, short black hair, stands at a tiled
 counter at night under one bare bulb. The camera pushes in with small amplitude at slow speed toward her hands as
-she lifts a steel kettle. At 00:01.500 she pours the water into a white cup. At 00:02.600 she (S1) says: <d>[English] No
-music tonight, it feels epic.</d> [Shot 2] At 00:03.000, cut to a static shot of the cup from above. At 00:04.200 she
+she lifts a steel kettle. At 00:01.500 she pours the water into a white cup. At 00:02.000 she (S1) says: <d>[English] No
+epic music.</d> [Shot 2] At 00:03.000, cut to a static shot of the cup from above. At 00:04.200 she
 drops a tea bag into it. Preserve across the cut: the red wool coat, the white cup, the tiled counter, the bare bulb.
 
 overall_soundscape: Water hits china. The kettle's handle clicks.
@@ -37,6 +37,17 @@ def change(old, new):
     return GOOD_H3.replace(old, new)
 
 
+def test_a_description_too_long_for_its_seconds_and_a_line_too_long_for_its_moment_are_said():
+    packed = change("she lifts a steel kettle", "she lifts a steel kettle " + "and tilts it a little more " * 40)
+    [(_, says)] = broken(packed)["lean"]
+    assert "words for 5 s" in says and "about 200 here" in says and "lean" not in broken(packed, duration=15)
+    text = ("detailed_description: [Shot 1] A baker at a counter. At 00:01.000, the baker (S1) says, <d>[English] one two three four five "
+            "six seven eight nine ten</d> At 00:03.000, his lips close.\n")
+    [(line, says)] = broken(text)["said"]
+    assert line == 1 and "10 words are said in 2 s" in says and "3.3 s at least" in says
+    assert "said" not in broken(text.replace("00:03.000", "00:04.500"))
+
+
 def test_a_prompt_that_keeps_the_laws_breaks_none_and_spoken_words_are_not_judged():
     assert broken(GOOD_H3) == {}
     assert broken(GOOD_H3.replace("\n", "\r\n")) == {}
@@ -52,8 +63,6 @@ def test_a_prompt_that_keeps_the_laws_breaks_none_and_spoken_words_are_not_judge
     ("non_diegetic_music: N/A", "non_diegetic_music: none", "audio", 9, "write N/A, exactly"),
     ("non_diegetic_music: N/A", "non_diegetic_music: A slow piano at 60 BPM.", "audio", 9, "unless you asked for one"),
     ("The kettle's handle clicks.", "One. Two. Three. Four.", "audio", 7, "5 sentences, 4 at most"),
-    ("she pours the water into a white cup", "she stands still", "dead-time", 3, "stands still"),
-    ("At 00:04.200 she\ndrops", "At 00:03.200 she\ndrops", "dead-time", 4, "1.8 s with nothing timed"),
     ("At 00:04.200", "At 00:05.500", "timing", 4, "past the job's 5 s"),
     ("[Shot 2] At 00:03.000, cut", "[Shot 2] Cut", "timing", 4, "does not open with its time"),
     ("she (S1) says: <d>[English] No", "she says: <d>No", "speakers", 3, "no speaker id"),
@@ -120,7 +129,7 @@ def test_the_seedance_camera_section_is_judged(camera, lines):
 
 @pytest.mark.parametrize("words, law", [
     ("she feels the wall with one hand", "seen"), ("a man in a sad clown mask", "seen"), ("thin, confident linework", "seen"),
-    ("the pair in closed waltz hold, turning", "dead-time"), ("a red no-entry sign", "positive"),
+    ("a red no-entry sign", "positive"),
     ("her breathing becomes nervous", "seen"), ("an involuntary gasp of fear", "seen"),
     ("the metal should feel physically real", "seen")])
 def test_words_that_name_what_is_seen_or_heard_are_no_hits(words, law):
@@ -128,8 +137,8 @@ def test_words_that_name_what_is_seen_or_heard_are_no_hits(words, law):
 
 
 @pytest.mark.parametrize("words, law", [
-    ("she feels lost", "seen"), ("a sad woman", "seen"), ("a confident man", "seen"), ("the two hold still", "dead-time"),
-    ("she waits and they hold", "dead-time"), ("no one is there", "positive"), ("with no sign", "positive")])
+    ("she feels lost", "seen"), ("a sad woman", "seen"), ("a confident man", "seen"),
+    ("no one is there", "positive"), ("with no sign", "positive")])
 def test_the_tightened_lists_still_find_the_rest(words, law):
     assert law in broken(change("At 00:01.500 she", f"{words[0].upper()}{words[1:]}. At 00:01.500 she"))
 
@@ -143,17 +152,7 @@ def test_the_houses_own_example_names_no_feeling():
 def test_a_law_that_is_a_word_list_says_so():
     rows = {r["id"]: r for r in pl.laws(GOOD_H3, "h3", 5)}
     assert all(r["state"] in ("ok", "other") for r in rows.values())
-    assert {k for k, r in rows.items() if r["listed"]} == {"buzzwords", "seen", "camera", "dead-time", "describe", "moves", "positive"}
-
-
-def test_a_pause_the_shot_asks_for_is_let_through_up_to_its_length():
-    still = change("she pours the water into a white cup.", "she stands still for 1.5 seconds, then pours into a white cup.")
-    assert "dead-time" in broken(still) and "Pause" in broken(still)["dead-time"][0][1]
-    assert "dead-time" not in broken(still, pauses=[1.5, 0])
-    assert "2" not in broken(still, pauses=[1, 0])["dead-time"][0][1] and "1 s at most" in broken(still, pauses=[1, 0])["dead-time"][0][1]
-    assert "dead-time" in broken(still, pauses=[0, 1.5])                                 # it is another shot's
-    assert "dead-time" not in broken(still, pauses=[1.5])                                # one text for shots it does not divide
-    assert "dead-time" in broken(change("she pours the water into a white cup", "she stands still"), pauses=[1.5, 0])  # with no length
+    assert {k for k, r in rows.items() if r["listed"]} == {"buzzwords", "seen", "camera", "describe", "moves", "positive"}
 
 
 @pytest.mark.parametrize("text, s", [("1.5 s after the clasp shuts", 1.5), ("half a second", 0.5), ("a half second", 0.5), ("two seconds, then", 2),
@@ -164,9 +163,6 @@ def test_a_length_is_read_from_words(text, s):
 
 
 def test_the_edges_that_are_allowed():
-    still = change("she pours the water into a white cup.", "she stands still for half a second, then pours into a white cup.")
-    assert "dead-time" not in broken(still)
-    assert "dead-time" not in broken(change("she lifts a steel kettle", "she holds a steel kettle"))
     assert "seen" not in broken(change("she (S1) says:", "she (S1) says in a nervous voice:"))
     assert "timing" not in broken(change("At 00:04.200", "At 00:05.000"))  # exactly the job's length
     assert "audio" not in broken(change("non_diegetic_music: N/A", "non_diegetic_music: A slow piano."), music=True)
@@ -180,7 +176,7 @@ def test_the_edges_that_are_allowed():
 def test_odd_texts_are_judged_without_a_crash(text, target):
     rows = pl.laws(text, target, None)
     assert all(h["line"] >= 1 for r in rows for h in r["hits"])
-    assert {r["id"] for r in rows} >= {"buzzwords", "seen", "camera", "dead-time", "one-block"}
+    assert {r["id"] for r in rows} >= {"buzzwords", "seen", "camera", "one-block"}
 
 
 def test_the_chain_blocks_are_read_as_one_prompt():

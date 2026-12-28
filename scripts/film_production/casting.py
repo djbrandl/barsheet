@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import re
 
-from film_production.core import cut, guises, h3, model, names, rows as rows_, shelf
+from film_production.core import cut, guises, h3, model, names, pace, rows as rows_, shelf
 from film_production.core.paid import PAID
 
 HEARS = {**PAID, "h3": h3.MODEL}  # the models that can be sent a sound
@@ -318,10 +318,50 @@ def recorded(fp, L, sc: dict, shots: list[str]) -> list[dict]:
     lines = [ln for ln in sc.get("lines") or [] if fp.recordings.there(fp, L, ln)]
     if not lines:
         return []
+    at = said_where(fp, L, sc)
+    every = {sh["id"] for sh in sc["shots"]}
+    return [ln for ln in lines if (hit := at(ln)) in shots or hit is None and every <= set(shots)]
+
+
+def said_where(fp, L, sc: dict):
+    """line -> the shot it is said in: the one whose seconds hold its time, else the one whose action says its words, whole or in
+    pieces of three words and more ("He was sitting down." ... "Blow it good!" are one line); None when nothing places it."""
     flat = lambda t: model.flat(t).strip(" .,!?")  # noqa: E731
     says = {s.id: {flat(x) for x in s.says()} for s in model.World(fp, L).scene(sc["id"]).shots}
-    at = lambda ln: fp.line_shot(sc, ln) or next((k for k, v in says.items() if flat(ln["text"]) in v), None)  # noqa: E731
-    return [ln for ln in lines if (hit := at(ln)) in shots or hit is None and set(says) <= set(shots)]
+
+    def of(ln: dict) -> str | None:
+        words = flat(ln["text"])
+        return fp.line_shot(sc, ln) or next((k for k, v in says.items() if words in v), None) or next(
+            (k for k, v in says.items() if any(len(x.split()) >= 3 and x in words for x in v)), None)
+    return of
+
+
+def clock(fp, L, sc: dict, job: dict) -> list[str]:
+    """What the scene's clock says of a job before it runs, as sentences: a shot that is shorter than the lines said in it and its
+    pause, and, for H3, a recording that is sent and not held at its moment. Facts beside the button; nothing is refused."""
+    shots = [sh for sh in sc["shots"] if sh["id"] in (job.get("shots") or []) and isinstance(sh.get("range_s"), list) and len(sh["range_s"]) == 2]
+    lines = [ln for ln in sc.get("lines") or [] if (ln.get("text") or "").strip()]
+    if not shots or not lines:
+        return []
+    at, out, say = said_where(fp, L, sc), [], lambda x: f"{round(x, 1):g} s"
+    for sh in shots:
+        mine = [ln for ln in lines if at(ln) == sh["id"]]
+        clips = [fp.recordings.of(L.data, ln) if fp.recordings.there(fp, L, ln) else None for ln in mine]
+        need = sum(float(e["seconds"]) if e and e.get("seconds") else pace.line_s(ln["text"]) for ln, e in zip(mine, clips))
+        has, still = float(sh["range_s"][1]) - float(sh["range_s"][0]), pace.pause_s(sh.get("pause"))
+        if mine and need + still > has + 0.1:
+            how = "as recorded" if all(e and e.get("seconds") for e in clips) else "at about two words a second" if not any(clips) else "recorded and spoken"
+            out.append(f"Shot {sh['id']} lasts {say(has)}. Its {'lines need' if len(mine) > 1 else 'line needs'} about {say(need)} {how}"
+                       + (f" and its pause {say(still)}" if still else "") + ": make the shot longer, or shorten what is said in it.")
+    if job.get("target") == "h3" and takes_pictures(sc, job):
+        held, sent = pinned(fp, L, sc, job), {r.get("ref") for r in job.get("refs") or [] if r.get("role") == "voice"}
+        for ln in lines:
+            if ln.get("clip") in sent and ln["clip"] not in held:
+                why = "has no time on the scene's clock" if ln.get("at_s") is None else "has a time that falls in no shot of this job"
+                out.append(f"The recording of {ln['id']}, “{ln['text'] if len(ln['text']) <= 40 else ln['text'][:38].rstrip() + '...'}”, is not held at its moment: the line {why}. H3 gets it as a loose "
+                           f"voice and hardly follows its words or its timing. Give the line its time "
+                           f"(fp line {L.cli} {sc['id']} set {ln['id']} --at S).")
+    return out
 
 
 def heard(fp, L, sc: dict, job: dict) -> list[tuple[str, str]]:
@@ -472,6 +512,7 @@ def gaps(fp, L, sc: dict, job: dict) -> dict:
     lines += [f"This job does not send {w}: {why}." for w, why in sounds if why]
     if b:
         lines.append(f"The prompt never names {', '.join(b)}, so the model is not told what {'they are' if len(b) > 1 else 'it is'} for.")
+    lines += clock(fp, L, sc, job)
     return {"unsent": [*([] if full else a), *free], "unnamed": b, "lines": lines}
 
 

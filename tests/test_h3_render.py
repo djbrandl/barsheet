@@ -91,9 +91,11 @@ def test_a_recording_is_held_for_its_own_seconds_and_a_name_never_leaves(ui):
     (("--ref-audio", "voice.wav"), "only beside reference pictures"),
     (("--duration", "16"), "at most 15 s"),
     (("--anchor", "one.png@900"), "held at frame 900, and the clip has 124"),
-    (("--lora", "gone.safetensors"), "does not list the LoRA gone.safetensors")])
+    (("--lora", "gone.safetensors"), "does not list the LoRA gone.safetensors"),
+    (("--prompt-file", "marked.txt"), "still holds {{s01/l01}} where a name or a line's words belong")])
 def test_what_h3_cannot_make_is_refused_before_anything_is_queued(ui, capsys, args, why):
-    assert video(ui, *(ui.tmp / x if x.endswith((".png", ".wav")) else x for x in args)) == 2
+    (ui.tmp / "marked.txt").write_text("[Shot 1] She (S1) says, <d>[English] {{s01/l01}}</d>\n", encoding="utf-8")  # a line nothing filled in
+    assert video(ui, *(ui.tmp / x if x.endswith((".png", ".wav", ".txt")) else x for x in args)) == 2
     assert why in capsys.readouterr().out and ui.graphs == []
 
 

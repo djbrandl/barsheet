@@ -23,7 +23,7 @@ A draft runs 10 steps with a speed LoRA, a final 20 without. A clip has 17k + 5 
 
 1. `fp status <p>`, then `fp package <p> <jid>`: read the problems first.
 2. Continuity, per scene: `none` (each job stands alone), `context` (a job starts from the frames before it), `chain` (one action longer than a single job). Say which and why in one line; the director decides.
-3. Fill the fields: target `h3`, mode, size, duration, references with roles (two or three character pictures a job at most).
+3. Fill the fields: target `h3`, mode, size, duration, references with roles (two or three character pictures a job at most). A line with a recording gets its time on the scene's clock first (`fp line <p> <sid> set <lid> --at S`), and its shot the seconds the recording lasts: `fp package` says which recording is not held and which shot is too short.
 4. Write the prompt as a new version and register it: it is then the one in use. `fp package <p> <jid>` names each prompt law it breaks, with its line: fix those lines.
 5. `fp package <p> <jid> --write`; report the package and any problem left.
 

@@ -44,7 +44,7 @@ In this order, each always there:
 1. `subject_definitions:` one line for each label. `<Subject 1>` is the person or thing, and which picture shows it: "<Subject 1> is the woman in <Picture 1>: short grey hair, a green oilskin coat." A place: `<Subject 3>` from `<Picture 3>`. A recording: `<Audio 1>` is the voice of `<Subject 1>`.
 2. `summary:` starts with the kind of work in square brackets, here `[reference generation]`, with `+ audio reference` when a recording lends a voice. Then one or two sentences on what happens from start to end.
 3. `retention_analysis:` one line for each picture and recording, with how much of it stays: `fully_preserved`, `partially_preserved`, `attribute_transfer`, `weak_reference`; for a recording `reference` or `weak_reference`. Name what stays (face, hair, coat) and what does not (its white background, its pose).
-4. `detailed_description:` a sentence on the look, then `[Shot 1] ...` as above, 350 to 500 words for a full job. A label stands where its subject first appears, and again in every shot it is in.
+4. `detailed_description:` a sentence on the look, then `[Shot 1] ...` as above, 350 to 500 words for a full job of 15 s and fewer for a shorter one, in proportion (`fp package` says how many): what is over gets dropped or blurred. A label stands where its subject first appears, and again in every shot it is in.
 5. `overall_soundscape:`
 6. `non_diegetic_music:`
 
@@ -70,7 +70,7 @@ A subject that speaks is written `<Subject 1> (S1)`.
 1. **Only what a camera sees and a microphone hears.** A feeling is posture, a gaze, breath, what the hands do. No praise words (cinematic, stunning, epic, 8K, dynamic).
 2. **Describe the pictures as they are.** Look at each before writing. One line fixes a person: hair, clothes, what they carry. A closing sentence says what stays the same to the end.
 3. **Say what is there.** H3 has no negative prompt, and "no umbrella" brings an umbrella.
-4. **No dead time.** Every sentence starts or continues a movement. A pause that is wanted has its length and what ends it: "for half a second, then she ...".
+4. **An action gets the seconds it takes.** One that takes half a second and is given two leaves a second and a half the model fills by itself. A pause that is wanted has its length and what ends it: "for half a second, then she ...".
 5. **A slow change shows from the first frame.** Give it a start: "unchanged until 00:03.000, then the light ...".
 6. **What happens out of sight is given to whoever is in sight.** Write it as sound only.
 7. **A first picture wins over the words.** What is wrong in it is mended in the picture.

@@ -35,7 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import colour_hold  # noqa: E402
-from film_production.core import base, comfy as comfy_, files, settings  # noqa: E402
+from film_production.core import base, comfy as comfy_, files, idents, settings  # noqa: E402
 from film_production.local_comfy import Comfy, G, file_name, offered  # noqa: E402
 
 FPS = 24
@@ -220,8 +220,11 @@ def video_graph(c: Comfy, a) -> tuple[dict, str, dict]:
         raise Refused(f"a still is held at frame {late}, and the clip has {frames}")
     seed = random.randint(0, 2**48) if a.seed is None else a.seed
     steps = a.steps or (20 if a.final else 10)
+    words = Path(a.prompt_file).read_text(encoding="utf-8").strip()
+    if left := idents.left_open(words):  # a name or a spoken line that nothing filled in: H3 would be sent the mark
+        raise Refused(f"the prompt still holds {left} where a name or a line's words belong: nothing is sent")
     t = Take(c, bool(refs), a.final, a.lora or [])
-    t.words(Path(a.prompt_file).read_text(encoding="utf-8").strip(), w, h, frames, refs, sounds, a.first, a.last)
+    t.words(words, w, h, frames, refs, sounds, a.first, a.last)
     for i, (path, frame) in enumerate(anchors, 1):
         t.pin(f"Hold Still {i} at {frame}", frame, image=t.picture(path, f"Still {i}"))
     if a.audio:

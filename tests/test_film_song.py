@@ -39,6 +39,8 @@ def test_a_song_goes_on_a_film_with_no_scene_and_undo_takes_it_off(bare, capsys)
     assert (song["path"], song["label"]) == ("audio/waltz.wav", "waltz") and song["sha1"]
     run(p, "status")
     assert 'finished song "waltz"' in capsys.readouterr().out
+    assert fp.song_against_plan(47.2, 40) == " (7.2 s longer than the plan)" and fp.song_against_plan(30, 40) == " (10 s shorter than the plan)"
+    assert fp.song_against_plan(40.5, 40) == fp.song_against_plan(None, 40) == fp.song_against_plan(47, 0) == ""
     run(p, "revert", last(p))
     assert plain(load(p)) == plain(was) and (p / "audio/waltz.wav").is_file()
     run(p, "film", "set", "f01", "--song", str(touch(p / "audio/words.txt", b"no")), code=1)

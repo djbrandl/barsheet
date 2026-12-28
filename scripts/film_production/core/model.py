@@ -583,6 +583,9 @@ class Job(Thing):
         long = f", {e['seconds'] if held else self.fp.recordings.sent_s(e):g} s" if e.get("seconds") else ""
         if ln is None:
             return " | ".join(x for x in (", ".join(self.fp.links(e, "cast")), f"{r.get('role')}{long}", str(e.get("about") or "")) if x)
+        if not held and self.row.get("target") == "h3":  # pipelines/film/07-h3-local/CONTEXT.md: a loose reference, expect little of it
+            return (f"{ln['who']} | the recording of the line \"{ln['text']}\"{long}: a loose reference for this voice. H3 hardly follows its "
+                    f"words or its timing; with the line's time set (fp line ... --at S) it is held at its moment")
         return f"{ln['who']} | the recording of the line \"{ln['text']}\"{long}: this very voice, these words, this timing, once"
 
     def to_brief(self, named: list | None = None) -> Brief:

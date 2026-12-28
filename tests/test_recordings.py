@@ -235,6 +235,35 @@ def test_a_line_of_a_later_shot_is_held_at_its_moment_in_the_run(world):
     assert got["h3"]["args"][got["h3"]["args"].index("--pin-audio") + 1].endswith("@24+1") and got["audio"][0]["label"] == "held at 1 s"
 
 
+def test_a_recording_that_is_not_held_and_a_shot_shorter_than_its_lines_are_said_before_the_run(world):
+    p = world
+    touch(p / "refs/tailor.png", b"\x89PNG tailor")
+    run(p, "ref", "add", str(p / "refs/tailor.png"), "--cast", "Tailor")
+    pic = load(p)["library"][-1]["id"]
+    if not any(r["ref"] == pic for r in job(p, "h1")["refs"]):
+        run(p, "job", "s09", "ref", "h1", "add", pic, "--role", "character")
+    cut(p, "l01", 2, 5)                                                              # three seconds, said at 1 s of a 4 s shot
+    said = lambda: " ".join(fp.casting.clock(fp, L := fp.Ledger(str(p)).load(), sc := fp.find_scene(L.data, "s09"),  # noqa: E731
+                                             next(j for j in sc["jobs"] if j["id"] == "h1")))
+    assert said() == ""
+    cut(p, "l01", 2, 7)                                                              # five seconds in a shot of four
+    assert f"Shot {scene(p)['shots'][0]['id']} lasts 4 s. Its line needs about 5 s as recorded" in said() and "not held" not in said()
+    run(p, "line", "s09", "set", "l01", "--at", "")                                  # no time: the action's words place it, nothing holds it
+    run(p, "shot", "s09", "set", scene(p)["shots"][0]["id"], "--action", 'Tailor says "Hold still, please." and waits')
+    assert "lasts 4 s" in said() and "The recording of l01, “Hold still, please.”, is not held at its moment" in said()
+    assert "set l01 --at S" in said() and "a loose reference for this voice" in fp.model.World(fp, fp.Ledger(str(p)).load()).job("h1").to_prompt()
+    assert "loose reference" not in fp.model.World(fp, fp.Ledger(str(p)).load()).job("a1").to_prompt()
+
+
+def test_a_line_said_in_pieces_is_placed_in_the_shot_that_says_them(world):
+    p = world
+    run(p, "line", "s09", "add", "--who", "Client", "--text", "He was sitting down, reading a book. Blow it good!")
+    run(p, "shot", "s09", "set", scene(p)["shots"][1]["id"], "--action", 'Client adds "He was sitting down, reading a book." Then: "Blow it good!"')
+    L = fp.Ledger(str(p)).load()
+    sc = fp.find_scene(L.data, "s09")
+    assert fp.casting.said_where(fp, L, sc)(sc["lines"][-1]) == sc["shots"][1]["id"]
+
+
 def test_a_model_is_sent_no_more_sound_than_it_takes(world):
     p = world
     run(p, "job", "s09", "set", "a1", "--shots", ",".join(s["id"] for s in scene(p)["shots"]), "--target", "magi")
