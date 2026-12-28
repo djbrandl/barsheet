@@ -29,7 +29,7 @@ export function pageOf(world, w) {
 
 const rowKey = (world, w) => JSON.stringify([world.name, w.kind, w.job, w.asked || (w.take && w.take.n)]);
 const WAITS = { // {kind: [its mark, what is said of it when nothing else is, the press]}
-  take: [["take", "waits"], "", act("watch", "Watch it")], failed: [["job", "failed"], "failed", act("open", "Open the run")], unfetched: [["job", "unfetched"], "paid, not here yet", act("fetch", "Fetch it")], unanswered: [["job", "no_answer"], "it got no answer", act("open", "Open the run")] };
+  take: [["take", "waits"], "", act("watch", "Watch it")], failed: [["job", "failed"], "failed", act("open", "Open the take")], unfetched: [["job", "unfetched"], "paid, not here yet", act("fetch", "Fetch it")], unanswered: [["job", "no_answer"], "it got no answer", act("open", "Open the take")] };
 
 function row(L, world, w) {
   const [is, what, go] = WAITS[w.kind];
@@ -65,7 +65,7 @@ function draw(L) {
       arr(x.items).map((w) => row(L, x, w)),
       late.length ? [h("h3", {}, "Behind a change"), late] : null);
   }), worlds.length ? null : h("p", { class: "muted" }, "Nothing waits for you."));
-  L.less.textContent = L.reading ? "Reading what your changes left behind" : "Older takes are not listed: each says on itself what it was made from.";
+  L.less.textContent = L.reading ? "Reading what your changes left behind" : "Older versions are not listed: each says on itself what it was made from.";
   if (held) {
     const again = [...L.list.querySelectorAll("[data-fk]")].find((el) => el.dataset.fk === held);
     if (again) again.focus({ preventScroll: true });

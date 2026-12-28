@@ -44,12 +44,12 @@ class HappyWan(PaidModel):
     def can(self):
         both = self.limits.clip_s[1]
         return {"Length": f"{self.durations[0]} to {self.durations[-1]} s, in whole seconds",
-                "A longer take": "no: one job is one take",
+                "A longer take": "no: one take is one video",
                 "Pictures": f"none, or up to {self.most['image']}, as references",
                 "First and last picture": "the model can, but not with references: not built here",
                 "Guide video": f"none, or up to {self.most['video']}, {both} s together",
                 "Sound sent with it": f"none, or up to {self.most['audio']} files, {both} s together; it makes its own sound too",
-                "Picture size": f"{', '.join(SIZES)}: the job's quality; {', '.join(self.aspects)}",
+                "Picture size": f"{', '.join(SIZES)}: the take's quality; {', '.join(self.aspects)}",
                 "Cost": "; ".join(self.quality_words(q) for q in self.qualities) + "; a guide video's seconds cost too"}
 
 

@@ -188,7 +188,7 @@ def test_a_rejection_closes_the_takes_flags_and_no_others_and_an_approval_closes
     assert fp.main(["take", str(real.p), "j_a", "1", "approve"]) in (0, None)
     assert [(f["state"], f["note"]) for f in real.data()["flags"]] == [("open", ""), ("open", "")]  # nothing was addressed
     assert fp.main(["take", str(real.p), "j_a", "1", "reject"]) in (0, None)
-    assert [(f["state"], f["note"]) for f in real.data()["flags"]] == [("addressed", "the take was rejected"), ("open", "")]
+    assert [(f["state"], f["note"]) for f in real.data()["flags"]] == [("addressed", "the version was rejected"), ("open", "")]
     n = real.data()["log"][-1]["n"]  # the revert of the verdict opens them again
     assert fp.main(["revert", str(real.p), str(n)]) in (0, None)
     assert [f["state"] for f in real.data()["flags"]] == ["open", "open"]

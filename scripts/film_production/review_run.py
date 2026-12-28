@@ -455,8 +455,8 @@ def resolve(L, key: str) -> Item:
             raise fp.UserError(f"bad item key {key!r}: use take:<jid>/<n>")
         job, sc = find_job(L, jid)
         take = fp.find_take(job, n)
-        f = need_media(fp.abs_path(L, take["path"]), f"take {n} of {jid}")
-        return Item(key, "take", f"take {take['n']} of job {jid} (scene {sc['id']})", f, [f], sc=sc, job=job, take=take)
+        f = need_media(fp.abs_path(L, take["path"]), f"version {n} of {jid}")
+        return Item(key, "take", f"version {take['n']} of take {jid} (scene {sc['id']})", f, [f], sc=sc, job=job, take=take)
     if kind == "rung":
         sid, sep, rung = ident.partition("/")
         sc = fp.find_scene(L.data, sid)
@@ -586,10 +586,10 @@ def plan_send(item: Item, cap: int) -> tuple[list[dict], list[str]]:
 def plan_cut(L, item: Item, cap: int, ffprobe, ffmpeg) -> tuple[list[dict], list[str], list[str]]:
     """The whole cut as the one file to send, with its parts; blockers; and what is not in it."""
     if ffprobe is None:
-        return [], ["ffprobe is not on this PC (or give --ffprobe): the lengths of the takes cannot be read"], []
+        return [], ["ffprobe is not on this PC (or give --ffprobe): the lengths of the versions cannot be read"], []
     cut = item.ctx["cut"] = cut_reel.layout(L, item.ctx["film"], lambda f: probe(ffprobe, f))
     if not cut["laid"]:
-        raise fp.UserError("no approved take of this film is on its cut, so there is nothing to watch: put takes in the cut on Shoot first")
+        raise fp.UserError("no final version of this film is on its cut, so there is nothing to watch: put versions in the cut on Shoot first")
     if cut_reel.too_long(cut["length_s"], cap):
         return [], [f"the cut runs {clock(cut['length_s'])}, and one review takes at most {clock(cut_reel.longest_s(cap))}"], []
     parts = [{"src": x["file"], "bytes": x["file"].stat().st_size, "sha1": fp.facts(x["file"])[0],
@@ -855,7 +855,7 @@ def withheld(L, item, brief_name: str, request: str) -> list[str]:
     if item.kind == "take" and brief_name == "review":
         why = prompt_text(L, item.ctx["job"], item.ctx["take"], bool(item.ctx.get("arrival")))[2]
         if why:
-            out.append(f"the prompt of job {item.ctx['job']['id']} {why}, so it does not go to Google: "
+            out.append(f"the prompt of take {item.ctx['job']['id']} {why}, so it does not go to Google: "
                        + ("take that out" if "reads as a key" in why else "write a new version of it") + f", {AGAIN}")
     out += [f"{x} holds what reads as a key, so it does not go to Google: take that out, {AGAIN}" for x in keys_in(L, request)]
     if not out and fp.holds_key(request):
@@ -1320,7 +1320,7 @@ def run(argv=None) -> int:
     kept = withheld(L, item, a.brief, brief)
     blockers += kept
     if long:
-        blockers.append(f"the film has {len(shots_on(item))} shots, more than one request can name: review its takes one at a time"
+        blockers.append(f"the film has {len(shots_on(item))} shots, more than one request can name: review its versions one at a time"
                         if item.kind == "cut" else f"the brief makes the command line longer than {CMDLINE_MAX} characters: "
                                                    f"shorten the prompt or name one file with --file")
     fp_cmd = [*tool_cmd(a.fp), "report", str(L.dir), "add", "--item", item.key, "--by", "gemini", "--file",

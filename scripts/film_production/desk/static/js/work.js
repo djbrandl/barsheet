@@ -63,7 +63,7 @@ const ROUTINES = {
   "beats-from-script": ["Write the beats of %", "writing the beats of %"],
   "plan-from-beats": ["Plan the shots of %", "planning the shots of %"],
   "assets-from-script": ["List the cast and the places", "listing the cast and the places"],
-  "scenes-to-prompt": ["Set up the run of %, with its prompt", "setting up the run of % and its prompt"],
+  "scenes-to-prompt": ["Set up the take of %, with its prompt", "setting up the take of % and its prompt"],
   "asset-pictures": ["Write what the pictures of % show", "writing what the pictures of % show"],
   "cast-designs": ["Propose six designs of %", "thinking up six designs of %"],
   "krea-prompt": ["Write the prompt of %", "writing the prompt of %"],
@@ -99,10 +99,10 @@ export function askedFor(message, mode = "do") {
   return null;
 }
 
-/** What the director says of a rehearsal's take (views/take.js, tellRehearsal). */
+/** What the director says of a rehearsal's version (views/take.js, tellRehearsal). */
 const REHEARSED = /^I watched take (\d+) of job ([\w-]+), the H3 rehearsal of job [\w-]+\. ([^\n]*)/;
 
-/** Whether a message has Claude write the prompt of this run. */
+/** Whether a message has Claude write the prompt of this take. */
 export const writesPrompt = (message, job) => {
   const text = String(message || "");
   return new RegExp(`prompt of job ${job.id.replace(/[^\w-]/g, "")}\\b`).test(text) || text === `Draft the routine scenes-to-prompt for ${job.scene}.`;
@@ -110,7 +110,7 @@ export const writesPrompt = (message, job) => {
 
 // ----------------------------------------------------------------------------- what a turn changed, in words
 const TEXT = { story: "the idea", script: "the script", song: "the song brief", beats: "the beats", plan: "the shot plan", prompt: "the prompt", stills: "the shot pictures", previs: "the pre-vis", blockout: "the blockout", refs: "the style pictures" };
-const HIDE = /^(package|images|audio|order|film|track|motion\..*|keyframe_candidate|h3\.(continuity|segments.*|stage|seed|mode)|state|tags|sha1|key|kind|route|on_ladder)$/;
+const HIDE = /^(grade|package|images|audio|order|film|track|motion\..*|keyframe_candidate|h3\.(continuity|segments.*|stage|seed|mode)|state|tags|sha1|key|kind|route|on_ladder)$/;
 /** A field of a thing as the page beside it calls it, inside a sentence: "camera position". */
 const labelOf = (kind, key) => {
   const last = key.replace(/^.*\./, "");
@@ -184,7 +184,7 @@ export function changeRows(changes) {
 export function doneWords(changes) {
   const rows = changeRows(changes);
   const words = [];
-  const noun = { shot: ["shot", "shots"], scene: ["scene", "scenes"], cast: ["character", "characters"], location: ["place", "places"], prop: ["prop", "props"], job: ["run", "runs"], library: ["picture", "pictures"], line: ["spoken line", "spoken lines"] };
+  const noun = { shot: ["shot", "shots"], scene: ["scene", "scenes"], cast: ["character", "characters"], location: ["place", "places"], prop: ["prop", "props"], job: ["take", "takes"], library: ["picture", "pictures"], line: ["spoken line", "spoken lines"] };
   const n = new Map();
   for (const r of rows) {
     if (/^Wrote /.test(r.words)) words.push(low(r.words.split(". ")[0].replace(/\.$/, "")) + (r.kind === "job" ? ` of ${r.names.map((x) => x[0]).join(", ")}` : ""));

@@ -141,7 +141,7 @@ def of_world(data, rows: list[dict]) -> dict:
 
 def unread(rows: list[dict]) -> list[str]:
     """What could not be read, in words."""
-    return [r["job"] if r["take"] is None else f"take {r['take']} of {r['job']}" for r in rows if r["state"] == "unread"]
+    return [r["job"] if r["take"] is None else f"version {r['take']} of {r['job']}" for r in rows if r["state"] == "unread"]
 
 
 def against_cap(data, at: Beside, job: str) -> list[dict]:

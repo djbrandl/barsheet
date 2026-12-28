@@ -23,10 +23,12 @@ function pair(key, label, value, why, before, { none, ...extra } = {}) {
 function edit(ctx, title, form) {
   const body = h("div", { class: "fm-dialog" });
   const m = modal({ title, body, wide: true });
-  body.appendChild(fieldForm({ project: ctx.project, op: "continuity.set", ...form, onSaved: (res) => {
+  const { el } = fieldForm({ project: ctx.project, op: "continuity.set", saveLabel: act("update_scene"), ...form, onSaved: (res) => {
     if (!res.unsaved) m.close();
     ctx.refreshAll().catch(() => {});
-  } }).el);
+  } });
+  el.querySelector(".fm-foot").children[0].after(button(act("cancel"), { small: true, onClick: () => m.close() }));
+  body.appendChild(el);
   const first = body.querySelector("input:not([type=checkbox]), select");
   if (first) first.focus();
 }

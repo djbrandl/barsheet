@@ -39,9 +39,9 @@ const TEXT_ROWS = { story: ["Idea", "idea"], script: ["Script", "script"], song:
 const textRow = (w) => !w.scene && !w.take && Object.hasOwn(TEXT_ROWS, w.rung || "");
 /** The page of a film's idea, script or the world's song brief (the song opens on the open film's Idea). */
 export const textRowHref = (p, w, fid) => stepHref(p, w.film || fid, TEXT_ROWS[w.rung][1]);
-/** The name of a waiting item, or of a take or version the jump box found: "Take 2 of j_a", "Plan v1", "Board v1 of sh010". */
+/** The name of a waiting item, or of a version the jump box found: "Version 2 of j_a", "Plan v1", "Board v1 of sh010". */
 export function waitTitle(w) {
-  if (w.kind === "unanswered") return `Take ${w.asked} of ${inWords(`job:${w.job}`)}`;
+  if (w.kind === "unanswered") return `Version ${w.asked} of ${inWords(`job:${w.job}`)}`;
   if (w.take && w.kind !== "failed") return cap(inWords(`take:${w.take.job}/${w.take.n}`));
   if (!w.review) return say(w.what);
   if (textRow(w)) return `${TEXT_ROWS[w.rung][0]} ${w.review.v}`;
@@ -59,16 +59,16 @@ function runsOf(run) {
 }
 
 // ----------------------------------------------------------------------------- what waits
-/** The press that closes a request without an answer; none while its run still waits or its record is held. */
+/** The press that closes a request without an answer; none while its take still waits or its record is held. */
 export const notMadeLabel = (w) => (!w.state ? "It was not made" : w.state === "damaged" ? "It was not made: set the record aside" : null);
 
-/** Take a failed run off the list: its row in the run queue, and the record a refused paid take left (rejected: it made no video). */
+/** Take a failed generation off the list: its row in the run queue, and the record a refused paid take left (rejected: it made no video). */
 export const clearFailed = (project, w) => attempt(async () => {
   if (w.kind === "unanswered") return !!(await api.runNotMade(project, { job: w.job, take: w.asked }));
   if (w.queue) await api.queueRemove(w.queue);
-  if (w.take) await api.takeVerdict(project, { job: w.take.job, take: w.take.n, verdict: "reject", note: "The run failed and made no video." });
+  if (w.take) await api.takeVerdict(project, { job: w.take.job, take: w.take.n, verdict: "reject", note: "The generation failed and made no video." });
   return true;
-}, w.kind === "unanswered" ? "It was not made: the run can start again." : "The failed run is put aside.");
+}, w.kind === "unanswered" ? "It was not made: the video can be generated again." : "The failed generation is put aside.");
 
 // ----------------------------------------------------------------------------- shared rows
 export function sec(title, count, actions, ...body) {
@@ -236,9 +236,9 @@ function nextDraft(L, n) {
 const PRESS = { // what is to be done, on the press that takes the director to it
   watch: (n) => act("watch", `Watch ${numberOf(n.key)}`),
   look: (n) => act("open", `Open ${numberOf(n.key)}`),
-  fetch: (n) => act("fetch", `Fetch the take of ${numberOf(n.key)}`),
+  fetch: (n) => act("fetch", `Fetch the version of ${numberOf(n.key)}`),
   write: (n) => act("write", { story: "Write the idea", script: "Write the script", prompt: "Write its prompt" }[n.rung] || "Write its beats"),
-  add: (n) => act("new", n.rung === "beats" ? "New scene" : n.rung === "plan" ? "New shot" : "New run"),
+  add: (n) => act("new", n.rung === "beats" ? "New scene" : n.rung === "plan" ? "New shot" : "New take"),
   make: (n) => act("open", `Open ${numberOf(n.key)}`),
   picture: (n) => act("add", `Give ${nameOf(n.key)} a picture`),
   voice: (n) => act("add", `Give ${nameOf(n.key)} a voice`),
@@ -277,21 +277,23 @@ function running(L) {
   if (r.kind === "review") return `Gemini is reading ${r.key ? inWords(r.key) : "something"}.`;
   if (r.kind === "voice") return `The lines of ${r.scene ? titleOf(`scene:${r.scene}`) : "a scene"} are being spoken.`;
   if (r.kind === "still") return "A picture is being made.";
-  return `${r.job ? cap(inWords(`job:${r.job}`)) : "A run"} is making a take${r.kind === "local" ? " on this PC" : ""}.`;
+  return `${r.job ? cap(inWords(`job:${r.job}`)) : "A take"} is making a version${r.kind === "local" ? " on this PC" : ""}.`;
 }
 
 // ----------------------------------------------------------------------------- what Claude changed
 const RUNG = { beats: "The beats", plan: "The shot plan", script: "The script", story: "The idea", song: "The song brief", stills: "The shot pictures", previs: "The pre-vis", blockout: "The blockout", refs: "The style pictures" };
 /** Fields as a change names them ("target happywan; route x"), by their labels: "Model, Provider". */
 const fieldsOf = (kind, s) => [...new Set(s.replace(/\([^)]*\)/g, "").split(/; |, (?=[a-z_]+(?: |$|,))/).map((x) => fieldOf(kind, x.trim().split(/[ :]/)[0]).label).filter(Boolean))].join(", ");
+/** The ledger's kind for a word of a history row: the desk's rows say take where the ledger says job. */
+const kindOf = (word) => (word === "take" ? "job" : word);
 /** The other changes the ledger writes, each as [what it is, what was done]. */
 const TOLD = [
-  [/^job (\S+) ref (\S+) \((\w+)\) added/, (m) => [cap(inWords(`job:${m[1]}`)), `It sends ${nameOf(`library:${m[2]}`, "one more file")} now`]],
-  [/^job (\S+) ref \S+ replaced by (\S+?)(?:,|:|$)/, (m) => [cap(inWords(`job:${m[1]}`)), `It sends ${nameOf(`library:${m[2]}`, "another file")} now, in the same place`]],
-  [/^job (\S+) ref (\S+) removed/, (m) => [cap(inWords(`job:${m[1]}`)), `It no longer sends ${nameOf(`library:${m[2]}`, "one file")}`]],
+  [/^(?:job|take) (\S+) ref (\S+) \((\w+)\) added/, (m) => [cap(inWords(`job:${m[1]}`)), `It sends ${nameOf(`library:${m[2]}`, "one more file")} now`]],
+  [/^(?:job|take) (\S+) ref \S+ replaced by (\S+?)(?:,|:|$)/, (m) => [cap(inWords(`job:${m[1]}`)), `It sends ${nameOf(`library:${m[2]}`, "another file")} now, in the same place`]],
+  [/^(?:job|take) (\S+) ref (\S+) removed/, (m) => [cap(inWords(`job:${m[1]}`)), `It no longer sends ${nameOf(`library:${m[2]}`, "one file")}`]],
   [/^(\S+) sends (.+)'s (?:plate|sheet) too/, (m) => [cap(inWords(`job:${m[1]}`)), `It sends the picture of ${m[2]} now`]],
-  [/^(job|shot|scene|line) (\S+) set(?: on (\S+))?: (.+)$/s, (m) => [cap(inWords(m[1] === "line" ? `line:${m[3]}/${m[2]}` : `${m[1]}:${m[2]}`)), fieldsOf(m[1], m[4])]],
-  [/^(job|shot) (\S+) (added|removed)/, (m) => [known(`${m[1]}:${m[2]}`) ? cap(inWords(`${m[1]}:${m[2]}`)) : KINDS[m[1]].word, cap(m[3])]],
+  [/^(job|take|shot|scene|line) (\S+) set(?: on (\S+))?: (.+)$/s, (m) => [cap(inWords(m[1] === "line" ? `line:${m[3]}/${m[2]}` : `${kindOf(m[1])}:${m[2]}`)), fieldsOf(kindOf(m[1]), m[4])]],
+  [/^(job|take|shot) (\S+) (added|removed)/, (m) => [known(`${kindOf(m[1])}:${m[2]}`) ? cap(inWords(`${kindOf(m[1])}:${m[2]}`)) : KINDS[kindOf(m[1])].word, cap(m[3])]],
   [/^scene (\S+) (added|removed)/, (m) => [known(`scene:${m[1]}`) ? titleOf(`scene:${m[1]}`) : KINDS.scene.word, cap(m[2])]],
   [/^line \S+ (added to|removed from) (\S+)(?: at [^:]*: (.*))?$/s, (m) => [`${KINDS.line.word} in ${titleOf(`scene:${m[2]}`)}`, m[3] || (m[1].startsWith("added") ? "Added" : "Removed")]],
   [/^(?:shots import (\S+):|(\S+): its \d+ shots? )/, (m) => [`The shots of ${titleOf(`scene:${m[1] || m[2]}`)}`, "From the shot plan"]],
@@ -307,8 +309,8 @@ export function changeWords(events) {
   if (m) return [`The prompt of ${inWords(`job:${m[1]}`)}`, why(m[2])];
   m = /^(?:film:)?(\S+) (beats|plan|script|story|song|stills|previs|blockout|refs) v\d+ registered: \S+ ?(.*)$/s.exec(first);
   if (m) return [`${RUNG[m[2]]}${known(`scene:${m[1]}`) ? ` of ${titleOf(`scene:${m[1]}`)}` : ""}`, why(m[3])];
-  m = /^note on (\S+) take (\d+).* by claude: (.*)$/s.exec(first);
-  if (m) return [`A note on ${inWords(`take:${m[1]}/${m[2]}`)}`, say(m[3])];
+  m = /^note on (?:version (\d+) of (\S+)|(\S+) take (\d+)).* by claude: (.*)$/s.exec(first);
+  if (m) return [`A note on ${inWords(`take:${m[2] || m[3]}/${m[1] || m[4]}`)}`, say(m[5])];
   for (const [re, tell] of TOLD) if ((m = re.exec(first))) return tell(m);
   return [cap(told(first)), ""];
 }
@@ -339,7 +341,7 @@ function sceneTable(L) {
   const cell = (words, href) => h("td", {}, words ? h("a", { href }, words) : flag("none", "None yet"));
   const board = new Map(arr(L.film.board && L.film.board.scenes).map((s) => [s.id || s.sid, s]));
   const rows = arr(d.scenes).map((s) => {
-    const jobs = arr(s.jobs).filter((j) => !j.rehearses);
+    const jobs = arr(s.jobs).filter((j) => !j.rehearses && !j.archived);
     const takes = jobs.flatMap((j) => arr(j.takes).map((t) => `take:${j.id}/${t.n}`));
     const here = board.get(s.id) || {};
     const last = takes.findLast((k) => isIn(k, "waits")) || takes.find((k) => isIn(k, "in_cut")) || takes[takes.length - 1];
@@ -359,9 +361,9 @@ function story(L, next) {
   const { last } = L;
   const since = [];
   if (last) {
-    const takes = arr(L.film.takes && L.film.takes.jobs).flatMap((j) => arr(j.takes)).filter((t) => t.date > last.at).length;
+    const takes = arr(L.film.takes && L.film.takes.jobs).filter((j) => !j.archived).flatMap((j) => arr(j.takes)).filter((t) => t.date > last.at).length;
     const changes = arr(L.changes).filter((c) => isWriter(c.by) && !c.reverted_by && c.at > last.at).length;
-    if (takes) since.push(`${plural(takes, "take")} arrived`);
+    if (takes) since.push(`${plural(takes, "version")} arrived`);
     if (changes) since.push(`AI changed ${plural(changes, "thing")}`);
   }
   const now = running(L);

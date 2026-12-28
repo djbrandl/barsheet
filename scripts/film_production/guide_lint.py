@@ -52,7 +52,7 @@ def _files(m_, text, sent):
         seen.setdefault((kind, n), []).append((a, b))
     for kind, count in sent.items():
         out += [(0, f"{m_.file_name(kind, n)} is sent and the prompt never names it") for n in range(1, count + 1) if (kind, n) not in seen]
-    out += [(at[0][0], f"{m_.file_name(*key)} is named, and the job sends {sent[key[0]] or 'no'} {key[0]}{'' if sent[key[0]] == 1 else 's'}")
+    out += [(at[0][0], f"{m_.file_name(*key)} is named, and the take sends {sent[key[0]] or 'no'} {key[0]}{'' if sent[key[0]] == 1 else 's'}")
             for key, at in seen.items() if not 1 <= key[1] <= sent[key[0]]]
     return out, {k: v for k, v in seen.items() if 1 <= k[1] <= sent[k[0]]}
 
@@ -82,7 +82,7 @@ def _times(text, shots, duration):
         was = max(b, was)
     out += [(at, f"shot {i} is {b - a:g} s long: too short to be seen") for i, (at, _, _, a, b) in enumerate(shots, 1) if 0 < b - a < SHORTEST_S]
     if duration and abs(was - duration) > 0.05:
-        out.append((shots[-1][0], f"the last shot ends at {was:g} s and the job is {duration:g} s long: "
+        out.append((shots[-1][0], f"the last shot ends at {was:g} s and the take is {duration:g} s long: "
                                   "the times have to fill it exactly"))
     return out
 
@@ -149,7 +149,7 @@ def rows(target, text, images=0, videos=0, audios=0, duration=None, music=False)
 
     row("files", "Every file that is sent is named, as Image 1, Video 1 or Audio 1, and no other", wrong)
     row("jobs", "Every file has one job", _jobs(m_, text, seen), "whether a picture is described again instead of being shown")
-    row("times", "A time range before every shot, from 0 to the job's end", _times(text, shots, duration),
+    row("times", "A time range before every shot, from 0 to the take's end", _times(text, shots, duration),
         "whether each shot has one main action and says how it ends")
     row("speech", "Spoken words in quotes, with who says them, and time to say them", _speech(text, shots),
         "whether everyone in the shot has a place, and the speaker's mouth is in sight")

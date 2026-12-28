@@ -197,6 +197,7 @@ del.old { color: var(--faint); }
 .rev-cl-about { align-self: flex-start; margin: 8px 14px 0; padding: 3px 9px; background: var(--raised); border: 1px solid var(--line-soft); border-radius: var(--radius); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .rev-cl-about b { color: var(--text); font-weight: 600; }
 .rev-cl-about[hidden] { display: none; }
+.rev-cl-loaded { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 
 /* a take */
 .stage .rev-player { margin: 0; }

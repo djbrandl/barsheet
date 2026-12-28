@@ -34,7 +34,7 @@ export function setNames(names) {
     }
   }
   const any = [...new Set(ids)].sort((a, b) => b.length - a.length).map(esc).join("|");
-  codes = any ? new RegExp(`(?<![\\w/.-])(?:(take) (\\d+) of |(?:(shot|job|take|scene|lock|film|picture) )?)(${any})(?:/(\\d+))?(?![\\w/-]|\\.\\w)`, "gi") : null;
+  codes = any ? new RegExp(`(?<![\\w/.-])(?:(take|version) (\\d+) of |(?:(shot|job|take|scene|lock|film|picture) )?)(${any})(?:/(\\d+))?(?![\\w/-]|\\.\\w)`, "gi") : null;
 }
 
 /** What build() makes, said with the names of another world. */
@@ -56,16 +56,16 @@ export const known = (key) => (Object.hasOwn(book, key) ? book[key] : null);
 /** The name alone; `spare` when the thing is not known. */
 export const nameOf = (key, spare = "") => (known(key) || {}).name || spare;
 
-/** "Run 1", or the name of a thing that stands in no order. */
+/** "Take 1", or the name of a thing that stands in no order. */
 export function numberOf(key) {
   const x = known(key);
   if (!x) return idOf(key);
   return x.n !== null && WORDS[kindOf(key)] ? `${WORDS[kindOf(key)]} ${x.n}` : x.name;
 }
 
-/** The run a take is of: "take:j1/2" -> "job:j1". */
+/** The take a version is of: "take:j1/2" -> "job:j1". */
 const runOf = (key) => `job:${idOf(key).replace(/\/[^/]*$/, "")}`;
-/** "Run 1. The whole scene", as a heading or a row says it; a take says its run: "Take 7 of Run 1. The whole scene". */
+/** "Take 1. The whole scene", as a heading or a row says it; a version says its take: "Version 7 of Take 1. The whole scene". */
 export function titleOf(key) {
   const x = known(key);
   if (!x) return idOf(key);
@@ -73,7 +73,7 @@ export function titleOf(key) {
   return x.n !== null && WORDS[kindOf(key)] ? [`${WORDS[kindOf(key)]} ${x.n}`, x.name].filter(Boolean).join(". ") : x.name;
 }
 
-/** As titleOf, with its scene in front when that is not the one on screen: "Scene 2, Run 1. The whole scene". */
+/** As titleOf, with its scene in front when that is not the one on screen: "Scene 2, Take 1. The whole scene". */
 export function placed(key) {
   const x = known(key);
   return x && x.scene && x.scene !== here && known(`scene:${x.scene}`) ? `${numberOf(`scene:${x.scene}`)}, ${titleOf(key)}` : titleOf(key);
@@ -85,7 +85,7 @@ export function shortTitle(key) {
   return x ? [x.n, x.name].filter((p) => p !== null && p !== "").join(". ") : idOf(key);
 }
 
-/** "Scene 2, Run 1 (The whole scene)", as a sentence says it; the scene only when it is not the one on screen. */
+/** "Scene 2, Take 1 (The whole scene)", as a sentence says it; the scene only when it is not the one on screen. */
 export function inWords(key) {
   const x = known(key);
   if (!x) return idOf(key);
@@ -115,11 +115,12 @@ export function say(text, scene = null) {
     const key = keyFor(id, of);
     if (!key) return whole;
     const nth = n || slash;
-    if (nth && kindOf(key) === "job") return `Take ${nth} of ${inWords(key)}`;
+    if (nth && kindOf(key) === "job") return `Version ${nth} of ${inWords(key)}`;
     if (slash) return whole;
+    if (take && take.toLowerCase() === "version") return `${take} ${n} of ${inWords(key)}`; // of a thing that has no videos
     return inWords(key);
   });
 }
 
-/** A sentence the tool wrote: its codes by name, and a "job" by the name it has here, a run. Never the director's own words. */
-export const told = (text, scene = null) => (typeof text === "string" ? say(text, scene).replace(/(?<![\w/.:-])(j)ob(s?)(?![\w/:-]|\.\w)/gi, (m, j, s) => `${j === "J" ? "R" : "r"}un${s}`) : text);
+/** A sentence the tool wrote: its codes by name, and a "job" by the name it has here, a take. Never the director's own words. */
+export const told = (text, scene = null) => (typeof text === "string" ? say(text, scene).replace(/(?<![\w/.:-])(j)ob(s?)(?![\w/:-]|\.\w)/gi, (m, j, s) => `${j === "J" ? "T" : "t"}ake${s}`) : text);

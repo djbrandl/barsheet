@@ -115,7 +115,7 @@ def test_a_word_finds_the_thing_and_its_address_opens_its_page(desk, tmp_path): 
     """, worlds)
     at = "#/p/alpha/f/f01/"
     assert out["cast"] == [["Character", "Zoë/Ann #1", at + "assets/cast%3AZo%C3%AB%2FAnn%20%231", False]]
-    assert out["take"] == ["Take", "Take 2 of Run 1. No action yet", at + "shoot/j_a/2", False]
+    assert out["take"] == ["Version", "Version 2 of Take 1. No action yet", at + "shoot/j_a/2", False]
     assert out["script"] == ["Version", "Script v1", at + "script/script%3Av1", False]
     assert out["plan"] == ["Version", "Plan v1 of Scene 1 (One)", at + "storyboard/s01", True]
     assert out["refs"] == ["Version", "Reference set v1 of Scene 1 (One)", at + "assets/rung%3As01%2Frefs%40v1", False]
@@ -125,7 +125,7 @@ def test_a_word_finds_the_thing_and_its_address_opens_its_page(desk, tmp_path): 
     assert out["castFromF2"].startswith("#/p/alpha/f/f02/assets/") and out["castFromHome"].startswith(at)
     assert out["kindWord"] == ["Scene 1. Years on"] and out["none"] == [] and out["marks"] == "Zed"
     assert out["all"] == sum(len(w["items"]) for w in worlds)
-    assert out["noFilm"] == [["s9", "#/p/w"], ["Al", "#/p/w"], ["Take 1", "#/p/w"]]
+    assert out["noFilm"] == [["s9", "#/p/w"], ["Al", "#/p/w"], ["Version 1", "#/p/w"]]
 
 
 @NODE

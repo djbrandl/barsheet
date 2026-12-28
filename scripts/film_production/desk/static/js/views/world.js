@@ -40,7 +40,7 @@ const FILM_FIELDS = (adding) => [
   { key: "length", kind: "num", clearable: !adding, hint: adding ? "Empty: what the world gives a new film." : "Empty clears it.", says: ["length"] },
   { key: "bpm", kind: "num", clearable: !adding, hint: `Of its song, in beats per minute; the length of a bar follows. ${adding ? "Empty: what the world gives a new film." : "Empty clears it."}`, says: ["tempo"] },
   { key: "meter", kind: "text", placeholder: "3/4", says: ["metre"] },
-  { key: "budget", kind: "num", clearable: !adding, hint: `What you mean to spend on this film. The desk says when a take goes over it; only a run's own budget refuses one.${adding ? "" : " Empty clears it."}`, says: ["budget"] },
+  { key: "budget", kind: "num", clearable: !adding, hint: `What you mean to spend on this film. The desk says when a version goes over it; only a take's own budget refuses one.${adding ? "" : " Empty clears it."}`, says: ["budget"] },
   { key: "order", kind: "int", says: ["order"] },
   ...(adding ? [] : [ARRIVALS_FIELD]),
 ];
@@ -149,20 +149,20 @@ export const overBudget = (f) => !!(f && f.over);
 export const showSpend = () => { if (live && live.spendEl) { live.spendEl.open = true; live.spendEl.scrollIntoView({ block: "start" }); } };
 
 const count = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
-const RUN_KINDS = { paid: ["paid take"], check: ["price check"], local: ["local render"], review: ["Gemini review"], voice: ["voice run"], fetch: ["fetched result"], turn: ["conversation turn"] };
+const RUN_KINDS = { paid: ["paid version"], check: ["price check"], local: ["local render"], review: ["Gemini review"], voice: ["voice run"], fetch: ["fetched result"], turn: ["conversation turn"] };
 const runWords = (runs) => Object.entries(RUN_KINDS).filter(([k]) => runs && runs[k]).map(([k, w]) => `${count(runs[k].n, ...w)}, ${runs[k].took}`).join("; ");
 const OUTSIDE = { sent: "sent, not fetched yet", asked: "no answer: it may have been charged", here: "arrived, not in the ledger yet", log: "in the take log only", unread: "cannot be read, so its cost is not known" };
-/** Takes paid for that the ledger does not hold, each on its own line. */
+/** Versions paid for that the ledger does not hold, each on its own line. */
 const outsideRows = (rows) => arr(rows).map((r) => h("span", { class: "small" },
-  `${fmt.money(r.usd)}${r.usd !== null && r.estimated ? " (estimated)" : ""}: ${inWords(r.job.startsWith("library:") ? r.job : `job:${r.job}`)}${r.take === null ? "" : `, ${r.job.startsWith("library:") ? "picture" : "take"} ${r.take}`}`, h("span", { class: "muted" }, `, ${OUTSIDE[r.state]}`)));
+  `${fmt.money(r.usd)}${r.usd !== null && r.estimated ? " (estimated)" : ""}: ${inWords(r.job.startsWith("library:") ? r.job : `job:${r.job}`)}${r.take === null ? "" : `, ${r.job.startsWith("library:") ? "picture" : "version"} ${r.take}`}`, h("span", { class: "muted" }, `, ${OUTSIDE[r.state]}`)));
 
-/** Every dollar of the world: each film against its budget with its jobs, the takes the ledger does not hold, the costs
+/** Every dollar of the world: each film against its budget with its jobs, the versions the ledger does not hold, the costs
     that belong to no film's job, and what the desk's timed runs took. The parts add up to the total. */
 function spendSec(L) {
   const S = L.extra.spend;
   if (!S) return foldSec(L, "Money spent", "could not be read", null, h("p", { class: "small faint" }, "The spend could not be read."));
   const jobRows = (jobs, fid) => h("table", { class: "wd-spend" },
-    h("thead", {}, h("tr", {}, ["Run", "Takes", "Spent", "Budget"].map((x) => h("th", { attrs: { scope: "col" } }, x)))),
+    h("thead", {}, h("tr", {}, ["Take", "Versions", "Spent", "Budget"].map((x) => h("th", { attrs: { scope: "col" } }, x)))),
     h("tbody", {}, jobs.map((j) => {
       const cost = arr(j.costs).reduce((n, c) => n + (Number(c.usd) || 0), 0);
       return h("tr", {},
@@ -171,29 +171,29 @@ function spendSec(L) {
         h("td", {}, fmt.money(j.usd + cost), cost ? ` (${fmt.money(cost)} in other costs)` : ""),
         h("td", { class: j.cap_over ? "red" : "" }, j.cap_usd === null ? "none" : fmt.money(j.cap_usd)));
     })));
-  const jobsOf = (jobs, fid) => (jobs.length ? h("details", { class: "small", open: L.openJobs.has(fid), on: { toggle: (e) => L.openJobs[e.currentTarget.open ? "add" : "delete"](fid) } }, h("summary", {}, count(jobs.length, "run")), jobRows(jobs, fid)) : null);
+  const jobsOf = (jobs, fid) => (jobs.length ? h("details", { class: "small", open: L.openJobs.has(fid), on: { toggle: (e) => L.openJobs[e.currentTarget.open ? "add" : "delete"](fid) } }, h("summary", {}, count(jobs.length, "take")), jobRows(jobs, fid)) : null);
   const filmRowOf = (f) => {
     const pct = f.budget_usd ? (f.spend.total / f.budget_usd) * 100 : 0;
     return h("div", { class: "fl-row" },
       h("div", { class: "fl-row-text" },
         h("b", {}, f.title || f.id),
         h("span", { class: overBudget(f) ? "red" : "" }, `${spentWords(f)}${overBudget(f) ? `: ${fmt.money(f.over)} over the budget` : f.budget_usd ? "" : ", no budget set"}`,
-          f.spend.unpriced ? h("span", { class: "muted" }, `, ${count(f.spend.unpriced, "take")} not priced`) : null),
+          f.spend.unpriced ? h("span", { class: "muted" }, `, ${count(f.spend.unpriced, "version")} not priced`) : null),
         f.budget_usd ? h("div", { class: `meter${overBudget(f) ? " over" : pct >= 80 ? " near" : ""}`, attrs: { role: "meter", "aria-valuemin": "0", "aria-valuemax": String(f.budget_usd), "aria-valuenow": String(Math.min(f.spend.total, f.budget_usd)), "aria-label": `Spend of ${f.title || f.id} against its budget` } }, h("span", { style: { width: `${Math.min(100, pct)}%` } })) : null,
         outsideRows(f.outside),
-        f.removed && f.removed.takes ? h("span", { class: "small" }, `${fmt.money(f.removed.usd)} of it in ${count(f.removed.takes, "take")} you removed`) : null,
+        f.removed && f.removed.takes ? h("span", { class: "small" }, `${fmt.money(f.removed.usd)} of it in ${count(f.removed.takes, "version")} you removed`) : null,
         jobsOf(arr(f.jobs), f.id)),
       h("div", { class: "fl-row-acts" }, button(act("budget", f.budget_usd ? "Change the budget" : "Set a budget"), { small: true, title: `Budget of ${f.title || f.id}`, onClick: () => openFilmSettings(L.ctx, f.id, BUDGET) })));
   };
   const [real, standIn] = [runWords(S.runs && S.runs.real), runWords(S.runs && S.runs.stand_in)];
   return foldSec(L, "Money spent", fmt.money(S.total), null,
-    h("p", {}, h("b", {}, fmt.money(S.total)), ` in this world: ${fmt.money(S.takes)} in takes, ${fmt.money(S.costs)} in other costs${S.outside_usd ? `, ${fmt.money(S.outside_usd)} in takes the ledger does not hold` : ""}${S.unpriced ? `; ${count(S.unpriced, "take")} not priced` : ""}.`),
+    h("p", {}, h("b", {}, fmt.money(S.total)), ` in this world: ${fmt.money(S.takes)} in versions, ${fmt.money(S.costs)} in other costs${S.outside_usd ? `, ${fmt.money(S.outside_usd)} in versions the ledger does not hold` : ""}${S.unpriced ? `; ${count(S.unpriced, "version")} not priced` : ""}.`),
     arr(S.films).map(filmRowOf),
     arr(S.removed).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "What was removed"),
-      S.removed.map((f) => h("span", {}, `${f.title || f.id}: ${fmt.money(f.usd)} in ${count(f.takes, "take")}${f.unpriced ? `, ${f.unpriced} not priced` : ""}`, h("span", { class: "muted" }, `, removed ${fmt.date(f.date)}`))))) : null,
+      S.removed.map((f) => h("span", {}, `${f.title || f.id}: ${fmt.money(f.usd)} in ${count(f.takes, "version")}${f.unpriced ? `, ${f.unpriced} not priced` : ""}`, h("span", { class: "muted" }, `, removed ${fmt.date(f.date)}`))))) : null,
     arr(S.loose).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Scenes in no film"), jobRows(S.loose, null))) : null,
     arr(S.outside).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Of no film, paid for and not in the ledger"), outsideRows(S.outside))) : null,
-    arr(S.other).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Costs that belong to no film's run"),
+    arr(S.other).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Costs that belong to no film's take"),
       S.other.map((c) => h("span", {}, `${fmt.money(c.usd)}: ${c.what || "no words"}`, h("span", { class: "muted" }, `, ${fmt.date(c.date)}`))))) : null,
     h("p", { class: "small muted wd-note" }, real ? `Time spent by the runs this desk has timed: ${real}.` : "No run has been timed in this world yet."),
     standIn ? h("p", { class: "small muted wd-note" }, `Stand-in tools, not counted there: ${standIn}.`) : null);

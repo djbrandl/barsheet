@@ -155,7 +155,7 @@ def piece(file, sha1=None):
     """The file as it is sent. sha1: of the bytes that were checked and confirmed; any others end the run."""
     data = file.read_bytes()
     if sha1 is not None and hashlib.sha1(data).hexdigest() != sha1:
-        sys.exit(f"NOT SENT: {file.name} is not the file that was checked any more. Nothing was billed. Start the take again.")
+        sys.exit(f"NOT SENT: {file.name} is not the file that was checked any more. Nothing was billed. Generate it again.")
     return Piece(file, data)
 
 

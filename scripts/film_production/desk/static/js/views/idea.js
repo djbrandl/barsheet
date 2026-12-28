@@ -188,25 +188,36 @@ function justNext(L, kind) {
   return n.href ? [n.label, () => L.ctx.navigate(n.href)] : [act("write_ai", wordsOf(n.label).replace("Next: draft", "Draft only")), n.onClick];
 }
 
+/** Ask AI about a text: the words in its box when it is open, else those of the version shown. */
+async function askText(L, kind, version) {
+  const [, words] = WORDS[kind];
+  const e = L.edit;
+  const v = e ? e.v : version && version.v;
+  const said = e ? e.text : version ? await textOf(L, kind, version) : "";
+  if (live !== L) return;
+  const value = typeof said === "string" ? said : "";
+  const saved = e ? e.start : value;
+  L.ctx.askAi(threadOf(L, kind), words, { title: words, fields: [{ key: kind, label: `${cap(words)}${v ? `, version ${vnum(v)}` : ", not written yet"}`, value, saved, changed: value !== saved }] });
+}
+
 function readBar(L, kind, version) {
   const [, words] = WORDS[kind];
   const block = blockOf(L, kind);
   const versions = arr(block.versions);
   const at = { scope: scopeOf(L, kind), kind, what: words };
   const write = { label: act("write", version ? "Edit" : "Write it"), onClick: () => edit(L, kind, version) };
-  const claude = { label: act("ask"), onClick: () => L.ctx.discuss(threadOf(L, kind), words, { mode: "do", text: `Change ${words}: ` }) };
   if (!version) {
     const draft = kind === "script" && blockOf(L, "story").current ? { label: act("write_ai", `Draft ${words}`), onClick: () => askDraft(L.ctx, "script-from-story", L.data.film) } : null;
     const all = draft && boardPress(L.ctx);
     return setBar({ state: `No ${words.replace(/^the /, "")} yet.`, what: words, others: draft ? [all ? draft : null, write] : [],
-      main: all || draft || write, more: [undoItem(L.ctx, threadOf(L, kind), words)] });
+      main: all || draft || write, ask: () => askText(L, kind, null), more: [undoItem(L.ctx, threadOf(L, kind), words)] });
   }
   const inUse = version.v === block.current;
   const use = inUse ? null : useButton(L.project, at, version, () => after(L));
   if (use) { use.classList.remove("small"); use.classList.add("primary"); }
   setBar({
     state: inUse ? "This is the version in use." : `An earlier version. Version ${vnum(block.current)} is in use.`,
-    main: inUse ? (kind === "song" ? null : boardPress(L.ctx) || nextStep(L, kind)) : use, others: inUse ? [claude, write] : [write], what: words,
+    main: inUse ? (kind === "song" ? null : boardPress(L.ctx) || nextStep(L, kind)) : use, others: [write], what: words, ask: () => askText(L, kind, version),
     more: [inUse && kind !== "song" && boardPress(L.ctx) ? justNext(L, kind) : null, keepItem(L.project, at, version, () => after(L)),
       compareItem(L.ctx, { scope: scopeOf(L, kind), kind, what: words, count: versions.length, v: version.v }),
       kind === "story" ? clipItem(L.ctx, "Start again from a clip") : null,
@@ -258,12 +269,13 @@ function editBar(L, kind) {
     return setBar({ state: hasBasis(L) ? `Write it here, or let ${ai()} draft it from what you wrote about the film.` : "Write it here, or start from a clip.", main: { ...fresh, label: act("save", "Save the idea") }, what: "the idea",
       others: [{ label: act("new", "Start from a clip"), title: `Gemini reads the clip as a story, then ${ai()} writes an idea from it: shows what is uploaded first`, onClick: () => openClipIdea(L.ctx) },
         hasBasis(L) ? { label: act("write_ai", `Have ${ai()} draft it`), onClick: () => askDraft(L.ctx, "story-from-idea", L.data.film) } : null].filter(Boolean),
-      more: [undoItem(L.ctx, threadOf(L, kind), "the idea")] });
+      ask: () => askText(L, kind, null), more: [undoItem(L.ctx, threadOf(L, kind), "the idea")] });
   }
   setBar({
     state: !e.v ? "Saving writes the first version." : e.over ? `You are changing version ${vnum(e.v)}.` : `Saving writes a new version; version ${vnum(e.v)} stays.`,
     main: e.over ? over : { ...fresh, label: e.v ? fresh.label : act("save", "Save") }, what: "saving",
     others: [{ label: act("cancel"), onClick: () => { typed.delete(editKey(L, kind)); draw(L); } }, e.over ? fresh : null].filter(Boolean),
+    ask: () => askText(L, kind, null),
     more: [[byAi(act("ask", `Save, and have ${ai()} look at what else it touches`)), () => save(L, kind, e.over, true)]],
   });
   if (e.over && block.current !== e.v) e.over = false; // another version came into use meanwhile

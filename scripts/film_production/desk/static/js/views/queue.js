@@ -14,8 +14,8 @@ import { ai } from "../models.js";
 const POLL_MS = 3000;
 const CANVAS_EVERY = 5; // the canvas is asked every fifth look
 const arr = (x) => (Array.isArray(x) ? x : []);
-const GOING = { paid: "A paid take", local: "A local render", still: "A picture on this PC", fetch: "Fetching a result", review: "A Gemini review", voice: "A voice run", archive: "An archive is being saved" };
-const SOURCE = { job: "worked out when the run was written", rates: "the rates on file" };
+const GOING = { paid: "A paid version", local: "A local render", still: "A picture on this PC", fetch: "Fetching a result", review: "A Gemini review", voice: "A voice run", archive: "An archive is being saved" };
+const SOURCE = { job: "worked out when the take was written", rates: "the rates on file" };
 let live = null; // {ctx, el, d, canvas, seq, timer, looks}
 
 const jobHref = (r) => (r.film ? stepHref(r.world, r.film, "shoot", r.job) : stepHref(r.world, null));
@@ -60,16 +60,16 @@ function row(L, rows, r, i, shared) {
   };
   const b = r.budget;
   const stop = r.cannot || r.blocked;
-  const checkBtn = press("check", act("check", "Check"), { kind: i === 0 ? "primary" : "", disabled: Boolean(stop), title: stop || "Opens the run's own check. Nothing starts before your press there.", onClick: () => check(L, r) });
+  const checkBtn = press("check", act("check", "Check"), { kind: i === 0 ? "primary" : "", disabled: Boolean(stop), title: stop || "Opens the take's own check. Nothing starts before your press there.", onClick: () => check(L, r) });
   return h("div", { class: "fl-row rq-row" },
     h("span", { class: "rq-n", attrs: { "aria-hidden": "true" } }, String(i + 1)),
     h("div", { class: "fl-row-text" },
       keyed(h("a", { href: jobHref(r), title: "Open it on Shoot" }, h("b", {}, r.name)), "open"),
       h("span", { class: "small muted" }, [...new Set([r.scene, r.film_title, r.title].filter(Boolean))].join(", ")),
-      r.kind ? h("span", {}, r.kind === "paid" ? `Paid take on ${routeWords(r.route)}` : "Local render on this PC", r.grade ? `, ${r.grade}` : "",
+      r.kind ? h("span", {}, r.kind === "paid" ? `Paid version on ${routeWords(r.route)}` : "Local render on this PC",
         r.kind === "paid" ? [": ", h("b", {}, r.usd === null ? "no price on file" : fmt.money(r.usd)), r.usd === null ? "; its check asks for it" : `, ${SOURCE[r.usd_source] || "on file"}; its check gives the exact price`] : ": no charge") : null,
       r.time ? h("span", { class: "small muted" }, `Time: ${r.time}`) : null,
-      b && b.usd !== null ? h("span", { class: `small ${b.over ? "red" : "muted"}` }, b.over ? budgetOver({ ...b, title: b.title }).replace("This take goes", "With what is queued before it, this take goes") : `${fmt.money(b.after)} of ${fmt.money(b.usd)} for ${b.title || b.film}, with what is queued before it`) : null,
+      b && b.usd !== null ? h("span", { class: `small ${b.over ? "red" : "muted"}` }, b.over ? budgetOver({ ...b, title: b.title }).replace(/^This (take|version) goes/, "With what is queued before it, this $1 goes") : `${fmt.money(b.after)} of ${fmt.money(b.usd)} for ${b.title || b.film}, with what is queued before it`) : null,
       r.said ? h("span", { class: "warn" }, told(r.said)) : null,
       r.cannot ? h("span", { class: "red" }, `It cannot run: ${told(r.cannot).replace(/\.?$/, ".")}`) : r.blocked && !shared ? h("span", { class: "warn" }, r.blocked) : null),
     h("div", { class: "fl-row-acts" }, checkBtn,
@@ -81,7 +81,7 @@ function row(L, rows, r, i, shared) {
 function totals(t) {
   if (!t || !(t.priced + t.unpriced)) return null;
   const n = t.priced + t.unpriced;
-  return h("p", { class: "small muted" }, `${n} paid ${n === 1 ? "take" : "takes"}: ${fmt.money(t.usd)} by the prices on file${t.unpriced ? `, ${t.unpriced} without one` : ""}.`);
+  return h("p", { class: "small muted" }, `${n} paid ${n === 1 ? "version" : "versions"}: ${fmt.money(t.usd)} by the prices on file${t.unpriced ? `, ${t.unpriced} without one` : ""}.`);
 }
 
 function draw(L) {
@@ -91,13 +91,13 @@ function draw(L) {
   const held = document.activeElement && L.list.contains(document.activeElement) ? document.activeElement.dataset.fk : null;
   const lines = rows.some((r) => r.kind === "local") && L.canvas ? arr(L.canvas.lines) : [];
   add(clear(L.list),
-    broken ? h("div", { class: "banner red" }, "The run queue's file does not read, so it shows as empty. The next run you add starts a new one; the old file is kept beside it.") : null,
-    unread ? h("p", { class: "small warn" }, `${unread} ${unread === 1 ? "line" : "lines"} of the run queue could not be read and ${unread === 1 ? "is" : "are"} left out.`) : null,
+    broken ? h("div", { class: "banner red" }, "The queue's file does not read, so it shows as empty. The next take you add starts a new one; the old file is kept beside it.") : null,
+    unread ? h("p", { class: "small warn" }, `${unread} ${unread === 1 ? "line" : "lines"} of the queue could not be read and ${unread === 1 ? "is" : "are"} left out.`) : null,
     sec("Going now", null, null, arr(going).length ? going.map((g) => goingRow(live, g)) : h("p", { class: "muted" }, "Nothing is running on this PC.")),
     sec("Queued", rows.length, null,
       lines.length ? h("div", { class: "banner warn", attrs: { role: "status" } }, lines.map((x) => h("p", {}, x))) : null,
       shared ? h("p", { class: "warn" }, shared) : null,
-      rows.length ? rows.map((r, i) => row(L, rows, r, i, shared)) : emptyState("No run is queued. Queue one from its page on Shoot."),
+      rows.length ? rows.map((r, i) => row(L, rows, r, i, shared)) : emptyState("No take is queued. Queue one from its page on Shoot."),
       totals(total)));
   if (held) {
     const [id, what] = held.split(" ");
@@ -151,8 +151,8 @@ export default {
     live = L;
     L.list = h("div", {}, spinner());
     add(el, h("div", { class: "fl-work rq" },
-      h("h1", {}, "Runs waiting to start"),
-      h("p", { class: "muted" }, "The takes and renders you mean to make next, from every world, in your order. Nothing here starts by itself: each keeps its own check, its price and your press. One runs at a time."),
+      h("h1", {}, "Waiting to generate"),
+      h("p", { class: "muted" }, "The versions and renders you mean to make next, from every world, in your order. Nothing here starts by itself: each keeps its own check, its price and your press. One runs at a time."),
       L.list));
     ctx.refreshProjects().catch(() => {});
     lookCanvas(L);
@@ -172,13 +172,13 @@ export default {
   },
 };
 
-/** The press that queues a run; done(queue) once it is answered. */
+/** The press that queues a take; done(queue) once it is answered. */
 export function queueButton(ctx, project, job, done, label) {
   const b = button(label, {
-    small: true, title: "It stands in the run queue then. Nothing starts.",
+    small: true, title: "It is listed under Waiting to generate then. Nothing starts.",
     onClick: async () => {
       b.disabled = true;
-      const d = await attempt(() => api.queueAdd(project, job), `${titleOf(`job:${job}`)} is in the run queue.`);
+      const d = await attempt(() => api.queueAdd(project, job), `${titleOf(`job:${job}`)} is listed under Waiting to generate.`);
       b.disabled = false;
       ctx.refreshProjects().catch(() => {});
       done(d && d.rows ? d : null);

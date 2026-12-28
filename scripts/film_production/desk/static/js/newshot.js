@@ -98,7 +98,7 @@ export async function makePicture(ctx, scene, shot) {
       problem.textContent = errorText(err);
     }
   };
-  const make = press((id) => openRun(ctx, { kind: "still", item: id, press: true, label: titleOf(`shot:${shot.id}`), title: "Make its picture", told: async () => {
+  const make = press((id) => openRun(ctx, { kind: "still", item: id, press: true, label: titleOf(`shot:${shot.id}`), title: act("generate_picture").words, told: async () => {
     try {
       const now = arr((await api.model(ctx.project, ctx.film)).library).find((x) => x.id === id);
       if (now && now.path) await api.boardAdd(ctx.project, { shot: shot.id, file: now.path });
@@ -120,9 +120,9 @@ export async function makePicture(ctx, scene, shot) {
     ctx.afterTurn(() => again(2));
     askDraft(ctx, "krea-prompt", id, { stay: true });
   });
-  const m = modal({ title: `Make the picture of ${titleOf(`shot:${shot.id}`)}`, wide: true,
-    body: [h("p", { class: "muted" }, `This is what it is made from. Change anything, or have ${ai()} fill in what is not said, such as the light, the clothes and the background.`), area, problem],
-    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("write_ai", `Have ${ai()} fill the gaps`), onClick: () => fill() }, { label: act("start", "Make it"), kind: "primary", onClick: () => make() }] });
+  const m = modal({ title: act("generate_picture").words, wide: true,
+    body: [h("p", { class: "muted" }, `This is what the picture is made from. Change anything, or have ${ai()} fill in what is not said, such as the light, the clothes and the background.`), area, problem],
+    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("write_ai", `Have ${ai()} fill the gaps`), onClick: () => fill() }, { label: act("generate_picture"), kind: "primary", onClick: () => make() }] });
   area.focus();
   area.setSelectionRange(0, 0);
   area.scrollTop = 0;

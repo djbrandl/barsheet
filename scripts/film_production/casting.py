@@ -274,7 +274,7 @@ def _sit(row: list[dict], ref: dict, mine: dict | None) -> None:
 
 
 def _told(jobs: list[str]) -> str:
-    return f"; sent by job{'s' if len(jobs) > 1 else ''} {', '.join(jobs)}" if jobs else ""
+    return f"; sent by take{'s' if len(jobs) > 1 else ''} {', '.join(jobs)}" if jobs else ""
 
 
 def follow(fp, L, sc: dict, was: dict[str, dict]) -> str:
@@ -357,7 +357,7 @@ def clock(fp, L, sc: dict, job: dict) -> list[str]:
         held, sent = pinned(fp, L, sc, job), {r.get("ref") for r in job.get("refs") or [] if r.get("role") == "voice"}
         for ln in lines:
             if ln.get("clip") in sent and ln["clip"] not in held:
-                why = "has no time on the scene's clock" if ln.get("at_s") is None else "has a time that falls in no shot of this job"
+                why = "has no time on the scene's clock" if ln.get("at_s") is None else "has a time that falls in no shot of this take"
                 out.append(f"The recording of {ln['id']}, “{ln['text'] if len(ln['text']) <= 40 else ln['text'][:38].rstrip() + '...'}”, is not held at its moment: the line {why}. H3 gets it as a loose "
                            f"voice and hardly follows its words or its timing. Give the line its time "
                            f"(fp line {L.cli} {sc['id']} set {ln['id']} --at S).")
@@ -392,7 +392,7 @@ def no_room(fp, L, target: str, refs: list[dict], name: str) -> str | None:
     if new > m.limits.sound_s[1]:
         return f"it lasts {new:g} s, and {m.name} takes sounds of up to {m.limits.sound_s[1]:g} s"
     if len(sent) >= m.most["audio"]:
-        return f"the job sends {len(sent)} sounds already, as many as {m.name} takes"
+        return f"the take sends {len(sent)} sounds already, as many as {m.name} takes"
     most = m.limits.sounds_s or m.limits.sound_s[1]
     return f"{m.name} takes {most:g} s of sound together" if sum(map(fp.recordings.sent_s, sent)) + new > most else None
 
@@ -503,13 +503,13 @@ def gaps(fp, L, sc: dict, job: dict) -> dict:
     full = limit is not None and sum(r.get("role") in PICTURES for r in job.get("refs") or []) >= limit
     lines = []
     if a:
-        lines.append(f"This job does not send {', '.join(a)}: " + (
+        lines.append(f"This take does not send {', '.join(a)}: " + (
             f"it sends {limit} pictures already, as many as its model takes." if full else "the model makes up what it is not shown."))
     if bare:
-        lines.append(f"This job does not send {names.listed(bare)}: no picture of {'that look is' if len(bare) == 1 else 'those looks is'} there yet, so the model makes up what it is not shown.")
+        lines.append(f"This take does not send {names.listed(bare)}: no picture of {'that look is' if len(bare) == 1 else 'those looks is'} there yet, so the model makes up what it is not shown.")
     if free := [w for w, why in sounds if not why]:
-        lines.append(f"This job does not send {', '.join(free)}: the model makes up how {'they are' if len(free) > 1 else 'it is'} said.")
-    lines += [f"This job does not send {w}: {why}." for w, why in sounds if why]
+        lines.append(f"This take does not send {', '.join(free)}: the model makes up how {'they are' if len(free) > 1 else 'it is'} said.")
+    lines += [f"This take does not send {w}: {why}." for w, why in sounds if why]
     if b:
         lines.append(f"The prompt never names {', '.join(b)}, so the model is not told what {'they are' if len(b) > 1 else 'it is'} for.")
     lines += clock(fp, L, sc, job)

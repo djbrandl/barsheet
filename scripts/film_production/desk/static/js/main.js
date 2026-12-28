@@ -41,7 +41,7 @@ import { sceneView } from "./sceneview.js";
 import { placeIn, stand, see, placeOf, placeHref, itemAt, carrierOf } from "./place.js";
 import { openJobAdd, openSceneAdd } from "./forms.js";
 import { addShot } from "./newshot.js";
-import { addBeat, newTake } from "./things.js";
+import { addBeat } from "./things.js";
 import { ai, setAssistants, whyNot, modelName, onChosenGone } from "./models.js";
 import { startTooltips } from "./tooltip.js";
 
@@ -52,7 +52,7 @@ const PAGES = {
   script: { view: script, focus: "the script and its spoken lines" },
   storyboard: { view: storyboard, focus: "the storyboard" },
   assets: { view: assets, focus: "the assets" },
-  shoot: { view: shoot, focus: "the runs and their takes" },
+  shoot: { view: shoot, focus: "the takes and their versions" },
   cut: { view: cut, focus: "the cut" },
 };
 const DOCK_KEY = "film-desk.dock";
@@ -215,6 +215,7 @@ function ctx() {
     setFocus,
     askClaude,
     discuss,
+    askAi,
     review: (what) => panel.review(what),
     reviewPrompt: (what) => panel.reviewPrompt(what),
     checkWorld: (done) => panel.checkWorld(done),
@@ -398,7 +399,7 @@ function defaultFocus() {
 /** What Claude is told the director is looking at; the film is named in every label on a film's page. */
 function setFocus(focus) {
   let f = focus;
-  if (f && f.label && state.film && state.tab && state.project) see(state.project, state.film, location.hash, `${STEP_LABELS[state.tab]}: ${say(f.label).replace(/^the (?=Run|Scene|Shot)/, "")}`);
+  if (f && f.label && state.film && state.tab && state.project) see(state.project, state.film, location.hash, `${STEP_LABELS[state.tab]}: ${say(f.label).replace(/^the (?=Take|Version|Scene|Shot)/, "")}`);
   if (f && f.job && state.tab === "shoot") shown(f);
   const ff = filmFacts();
   if (f && ff && typeof f.label === "string") {
@@ -427,6 +428,15 @@ function discuss(key, label, { mode, text, send = false, stay = false } = {}) {
   const went = panel.discuss(key, label, { mode, text, send, stay });
   if (send && went === false) { setDock(true); panel.focusComposer(); } // it waits in the box
   return went;
+}
+
+/** Ask AI, on the form of a thing: a new conversation about it that has read `fields` (thing.js, as they stand at the press) and the open film.
+ *  title: the thing as the line over the box says it. Nothing is sent. */
+function askAi(key, label, { fields = [], title = label } = {}) {
+  if (!state.space) return;
+  closeOverlays();
+  setDock(true);
+  panel.askAi(key, label, { fields, title, film: state.film });
 }
 
 // ----------------------------------------------------------------------------- data
@@ -585,7 +595,7 @@ const RUN_STATE = { live: "live", test: "stand-in", none: "not set up" };
 
 function toolLines() {
   const H = state.health || {};
-  const rows = [["Paid takes", H.runner], ["This PC", H.local], ["Gemini", H.reviewer], ["Voice", H.voice]];
+  const rows = [["Paid versions", H.runner], ["This PC", H.local], ["Gemini", H.reviewer], ["Voice", H.voice]];
   const out = rows.filter(([, v]) => typeof v === "string").map(([k, v]) =>
     h("li", { class: "top-tool" }, flag(v === "live" ? "done" : v === "none" ? "none" : "ready", RUN_STATE[v] || v, { alone: v !== "test" }), k, v === "test" ? h("b", {}, RUN_STATE.test) : null));
   const lacks = whyNot("");
@@ -730,7 +740,7 @@ function settingsMenu() {
   const menu = topMenu("Settings", "Settings and tools", (close) => [
     menuGroup("Go to", [
       d ? menuItem("This world and its settings", { lead: "world", href: stepHref(d.name, null), act: close }) : null,
-      menuItem("Runs waiting to start", { lead: "queue", on: state.tab === "runs", href: QUEUE_HREF, act: close, end: queued ? h("span", { class: "count" }, String(queued)) : null }),
+      menuItem("Waiting to generate", { lead: "queue", on: state.tab === "runs", href: QUEUE_HREF, act: close, end: queued ? h("span", { class: "count" }, String(queued)) : null }),
       menuItem("Tools and keys", { lead: "health", on: state.tab === "health", href: "#/health", act: close }),
     ]),
     menuGroup("Do", [
@@ -747,7 +757,7 @@ function settingsMenu() {
 /** The way to what needs the director, on every page, with how much there is in every world. */
 function waitingLink() {
   const n = ((state.projects && state.projects.projects) || []).reduce((sum, p) => sum + (p.waiting || 0), 0);
-  return h("a", { class: "top-platform top-waiting", href: "#/waiting", title: "Takes that wait for you, runs that failed, and what fell behind a change", attrs: { "aria-label": n ? `For you: ${n}` : "For you", ...(state.tab === "waiting" ? { "aria-current": "page" } : {}) } },
+  return h("a", { class: "top-platform top-waiting", href: "#/waiting", title: "Versions that wait for you, takes that failed, and what fell behind a change", attrs: { "aria-label": n ? `For you: ${n}` : "For you", ...(state.tab === "waiting" ? { "aria-current": "page" } : {}) } },
     icon("bell"), "For you", n ? h("b", { attrs: { "aria-hidden": "true" } }, String(n)) : null);
 }
 
@@ -784,7 +794,7 @@ function renderTop() {
     h("div", { class: "top-right" },
       panel ? panel.away : null,
       d && state.run ? h("a", { class: "top-running", href: runningHref(d.name, state.film, d.films, state.still) }, "a render is going") : null,
-      d ? h("a", { class: "top-spend", href: spendHref(d.name), title: `${budget ? `${spent} ${spentOn}. ` : ""}${overBudget(ff) ? "Over this film's budget. " : ""}${unpriced ? `${unpriced} ${unpriced === 1 ? "take" : "takes"} not priced. ` : ""}Open the world's spend`,
+      d ? h("a", { class: "top-spend", href: spendHref(d.name), title: `${budget ? `${spent} ${spentOn}. ` : ""}${overBudget(ff) ? "Over this film's budget. " : ""}${unpriced ? `${unpriced} ${unpriced === 1 ? "version" : "versions"} not priced. ` : ""}Open the world's spend`,
         attrs: budget ? { "aria-label": `${spent} ${spentOn}${overBudget(ff) ? ", over its budget" : ""}` } : {}, on: { click: showSpend } }, // no address changes when it is open already
         h("b", { class: overBudget(ff) ? "red" : "" }, spent), budget ? null : ` ${spentOn}`) : null,
       waitingLink(),
@@ -846,15 +856,13 @@ function buildScene(F) {
       go("shoot", j.id);
     },
     onAddScene: () => openSceneAdd(ctx(), (sid) => go("storyboard", sid)),
-    onTake: (j, n) => navigate(`${stepHref(name, fid, "shoot", j.id)}/${n}`),
     onNoShot: (g) => addShot(ctx(), scene, g),
     onBeatShot: (n) => addShot(ctx(), scene, {}, n),
     // one more at the end of each row: after what is chosen in it, else the last
     more: {
       beat: ["Beat", "Add a beat to this scene", () => addBeat(ctx(), scene)],
       shot: ["Shot", at.shot ? "Add a shot after the one that is chosen" : "Add a shot at the end", () => addShot(ctx(), scene, at.shot && scene.shots.some((s) => s.id === at.shot) ? { after: at.shot } : {})],
-      job: ["Run", "Add a run for this scene's shots", () => addJob()],
-      take: ["New take", "Opens the run where you start it. Nothing starts yet.", () => newTake(ctx(), jobs, at.job)],
+      job: ["Take", "Add a take for this scene's shots", () => addJob()],
     },
     onNoRun: (some) => addJob(some.map((s) => s.id)),
     onLoose: () => go("storyboard", scene.id),

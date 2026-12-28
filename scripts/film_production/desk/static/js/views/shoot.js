@@ -1,19 +1,19 @@
 // barsheet: Shoot (#/p/<world>/f/<film>/shoot[/<job>[/<take n>] | scene:<id> | shot:<id> | compare:<job> | test:<job>/<n>]).
-// The scene's rows above choose a run or a take of it. The page has the run on the left (run.js: its prompt, what it sends, its
-// settings) and what it gave on the right (take.js: the take, its notes, Gemini's facts), so a prompt is changed beside
-// the take it is changed for. One bar holds both: the verdict while a take waits for one, the next take otherwise.
+// The scene's rows above choose a take. The page has the take on the left (run.js: one form of all it is made of) and a version of
+// it on the right (take.js: its video, the notes, Gemini's facts), so a prompt is changed beside the video it is changed for. The
+// bar holds the same five presses whatever the state; one that cannot act now is off, and its title says why.
 
 import { readFilm, loadFilm } from "../filmdata.js";
 import { h, add, clear, spinner, errorText, fmt } from "../ui.js";
-import { setBar } from "../bar.js";
-import { wordsOf } from "../icons.js";
-import { S, hold } from "../shootstate.js";
-import { columns } from "../thing.js";
+import { setBar, press } from "../bar.js";
+import { act, wordsOf } from "../icons.js";
+import { S, hold, saveFirst } from "../shootstate.js";
+import { columns, chooseFirst } from "../thing.js";
 import { isIn } from "../kinds.js";
-import { numberOf } from "../names.js";
+import { numberOf, titleOf } from "../names.js";
 import { sceneOfShot, parseItem, jobAt, jobHref, listedJobs } from "../place.js";
-import { runState, openRunPart, closeRunPart, showRun, showNoRun, runBar, runMore, loadRun, loadQueue } from "./run.js";
-import { takeState, closeTakePart, showTake, showNoTake, showTest, showCompare, takeBar, takeMore, takeUp, rule, onKeyDown, onKeyUp } from "./take.js";
+import { runState, openRunPart, closeRunPart, showRun, showNoRun, genBar, paintStop, takeActs, formDirty, formBusy, formStands, updateTake, cancelTake, loadRun, loadQueue } from "./run.js";
+import { takeState, closeTakePart, showTake, showNoTake, showTest, showCompare, paintVersions, finalPress, asksWords, versionActs, takeUp, rule, onKeyDown, onKeyUp } from "./take.js";
 import { takesOfShots } from "./compare.js";
 
 const DEFAULT_FPS = 24;
@@ -30,11 +30,11 @@ export default {
   async mount(el, ctx) {
     const mine = {
       root: el, ctx, project: ctx.project, film: ctx.film || null, fps: fpsOf(ctx),
-      data: null, // the film's runs with their takes
-      model: null, // the world's model: the library, and what each run sends
+      data: null, // the film's takes with their versions
+      model: null, // the world's model: the library, and what each take sends
       aff: null, // what is out of date
       seq: 0, sel: null, itemKey: null, frame: null, barSig: null, focusKey: null, detail: null,
-      pin: null, // the take shown for a run whose address names none: {job, n, of (how many it had)}
+      pin: null, // the version shown: {job, n}; it stays while something is written about it
       render, paintBar, refetch,
       ...runState(), ...takeState(),
     };
@@ -74,17 +74,17 @@ export default {
     if (S && S.rev) S.rev.reports.reload(); // a review that came in; the comparison reads its own
   },
 
-  /** A and R: the take on the page is used, or set aside. false: the takes side by side have their own. */
+  /** A and R: the version on the page is marked final, or set aside. false: versions side by side have their own. */
   rule: (verdict) => rule(verdict),
 
-  /** The next or previous take, on into the next run; a run with no take yet is a stop too. */
+  /** The next or previous version, on into the next take. */
   step(dir) {
     if (!S || !S.data) return null;
     if (S.compare) return S.compare.view.step(dir);
     const { job, take } = S.sel;
-    const all = listedJobs(S.data.jobs, job && job.id).flatMap((j) => (j.takes.length ? j.takes.map((t) => ({ job: j, n: t.n })) : [{ job: j }]));
-    if (!all.length) return "No runs in this film yet.";
-    const to = all[all.findIndex((x) => job && x.job.id === job.id && x.n === (take ? take.n : undefined)) + dir];
+    const all = listedJobs(S.data.jobs, job && job.id).flatMap((j) => arr(j.versions).map((v) => ({ job: j, n: v.n })));
+    if (!all.length) return "No takes in this film yet.";
+    const to = all[all.findIndex((x) => job && x.job.id === job.id && x.n === (take ? take.n : (nextVersion(job) || {}).n)) + dir];
     if (!to) return `That is the ${dir > 0 ? "last" : "first"} one.`;
     S.ctx.navigate(jobHref(S.ctx, to.job, to.n));
     return null;
@@ -126,12 +126,15 @@ async function readBehind() {
 }
 
 // ----------------------------------------------------------------------------- what is on the page
-const waiting = (j) => arr(j.takes).some((t) => isIn(takeKey(j, t), "waits"));
+const waitsIn = (j) => arr(j.takes).find((t) => isIn(takeKey(j, t), "waits")) || null;
+const waiting = (j) => waitsIn(j) !== null;
+/** The version nothing was made of yet, after a change of the take: it has a number and no entry. */
+const nextVersion = (j) => arr(j.versions).find((v) => v.take === null) || null;
 
 function select() {
   const { jobs, tests } = S.data;
   const raw = S.ctx.item || (S.ctx.params || []).join("/") || "";
-  if (raw !== S.itemKey) S.pin = S.noting = S.turning = null; // a fresh address: its take, or the one that waits
+  if (raw !== S.itemKey) S.pin = S.noting = S.turning = null; // a fresh address: its version, or the one that waits, or the current one
   S.itemKey = raw;
   if (raw.startsWith("test:")) {
     const [name, n] = raw.slice(5).split("/");
@@ -140,32 +143,33 @@ function select() {
   }
   const side = raw.startsWith("compare:") ? jobs.find((j) => j.id === raw.slice(8)) : null;
   if (side && takesOfShots(jobs, side).length > 1) return { kind: "compare", job: side };
-  const want = side ? { job: side.id } : parseItem(S.ctx); // fewer than two takes with a video: the run itself
+  const want = side ? { job: side.id } : parseItem(S.ctx); // fewer than two versions with a video: the take itself
   const at = jobAt(jobs, want, waiting);
   if (at === null) return { kind: "none", shot: want.shot || null, scene: want.scene || (sceneOfShot((S.ctx.data || {}).scenes, want.shot) || {}).id || null };
-  const live = jobs.filter((j) => j.on_ladder);
+  const live = jobs.filter((j) => j.on_ladder && !j.archived);
   const job = at || live.find(waiting) || live.find((j) => !isIn(`job:${j.id}`, "in_cut")) || live[0] || jobs[0] || null;
   if (!job) return { kind: "none", shot: null, scene: null };
   const { takes } = job;
-  if (S.pin && (S.pin.job !== job.id || (S.pin.of !== takes.length && !S.noting && !S.turning))) S.pin = null; // a new take came: it is the one to look at
-  const take = (want.n !== undefined && takes.find((t) => t.n === want.n)) || (S.pin && takes.find((t) => t.n === S.pin.n))
-    || takes.findLast((t) => isIn(takeKey(job, t), "waits")) || takes.find((t) => isIn(takeKey(job, t), "in_cut")) || takes[takes.length - 1] || null;
-  S.pin = take ? { job: job.id, n: take.n, of: takes.length } : null;
-  S.cameFrom = S.pin;
+  if (S.pin && S.pin.job !== job.id) S.pin = null;
+  const now = arr(job.versions).find((v) => v.current);
+  const nth = (n) => takes.find((t) => t.n === n) || null;
+  const take = (want.n !== undefined && nth(want.n)) || (S.pin && (S.noting || S.turning) && nth(S.pin.n)) || (now && now.take === null && want.n === now.n ? null : waitsIn(job) || (now && now.take !== null ? nth(now.take) : null)); // what waits for the director is seen first; the one with no video by its number
+  S.pin = take ? { job: job.id, n: take.n } : null;
+  S.cameFrom = S.pin || S.cameFrom;
   if (take) takeUp(job, take);
   return { kind: "job", job, take, named: want.n !== undefined };
 }
 
-/** What a message to Claude is about: the run, or its take when the address names one. The rows light both. */
+/** What a message to Claude is about: the take, or its version when the address names one. The rows light both. */
 function announce() {
   const { sel } = S;
   let focus = null;
   if (sel.kind === "job") {
     const run = `job:${sel.job.id}`;
     focus = { view: "shoot", job: sel.job.id, ...(sel.take ? { take: sel.take.n } : {}),
-      ...(sel.take && sel.named ? { label: `take ${sel.take.n} of ${sel.job.id}`, thread: takeKey(sel.job, sel.take) } : { label: `the job ${sel.job.id}`, thread: run }) };
-  } else if (sel.kind === "compare") focus = { view: "shoot", job: sel.job.id, label: `the takes of ${sel.job.id}, side by side` };
-  else if (sel.kind === "test") focus = { view: "shoot", job: sel.log.job, take: sel.log.take, label: `test take ${sel.log.take} of ${sel.log.job}` };
+      ...(sel.take && sel.named ? { label: `${numberOf(takeKey(sel.job, sel.take))} of ${numberOf(run)} (${sel.job.id})`, thread: takeKey(sel.job, sel.take) } : { label: `${numberOf(run)} (${sel.job.id})`, thread: run }) };
+  } else if (sel.kind === "compare") focus = { view: "shoot", job: sel.job.id, label: `the versions of ${numberOf(`job:${sel.job.id}`)} (${sel.job.id}), side by side` };
+  else if (sel.kind === "test") focus = { view: "shoot", job: sel.log.job, take: sel.log.take, label: `test ${sel.log.take} of ${sel.log.job}` };
   const key = focus ? JSON.stringify(focus) : "";
   if (key === S.focusKey) return;
   S.focusKey = key;
@@ -183,9 +187,10 @@ function frame(kind) {
   clear(S.detail);
   if (kind !== "job") return;
   S.runHost = h("div", { class: "run-left" });
-  S.liveHost = h("div", { class: "run-live" }); // the take being made, and what became of the last press
+  S.liveHost = h("div", { class: "run-live" }); // the video being made, and what became of the last press
+  S.versionHost = h("div", {});
   S.takeHost = h("div", {});
-  const cols = columns(S.runHost, h("div", {}, S.liveHost, S.takeHost));
+  const cols = columns(S.runHost, h("div", {}, S.versionHost, S.liveHost, S.takeHost));
   cols.classList.add("shoot");
   add(S.detail, cols);
 }
@@ -199,62 +204,59 @@ function render() {
   if (sel.kind === "test") return void showTest(sel.log, testsFold());
   if (sel.kind === "compare") return void showCompare(sel.job);
   showRun(sel.job);
+  paintVersions(sel.job, sel.take);
   if (sel.take) showTake(sel.job, sel.take);
-  else showNoTake(sel.job);
-  paintBar();
+  paintBar(); // a version with no video is said there, with its price as it is known
 }
 
-/** The takes of the log that belong to no run of the film, folded. */
+/** The tests of the log that belong to no take of the film, folded. */
 function testsFold() {
   const { tests } = S.data;
-  return arr(tests).length ? h("details", { class: "fold-p" }, h("summary", {}, `Tests outside the film's runs (${tests.length})`),
-    tests.map((t) => h("p", {}, h("a", { class: "chip", href: `${jobHref(S.ctx, { id: `test:${t.job}` })}/${encodeURIComponent(t.take)}` }, `${t.job}, take ${t.take}`), h("span", { class: "small muted" }, ` ${[t.passed ? "passed" : "", fmt.date(t.date)].filter(Boolean).join(", ")}`)))) : null;
+  return arr(tests).length ? h("details", { class: "fold-p" }, h("summary", {}, `Tests outside the film's takes (${tests.length})`),
+    tests.map((t) => h("p", {}, h("a", { class: "chip", href: `${jobHref(S.ctx, { id: `test:${t.job}` })}/${encodeURIComponent(t.take)}` }, `${t.job}, ${t.take}`), h("span", { class: "small muted" }, ` ${[t.passed ? "passed" : "", fmt.date(t.date)].filter(Boolean).join(", ")}`)))) : null;
 }
 
 // ----------------------------------------------------------------------------- the bar
 /**
- * One bar for a run and the take beside it. A take that waits asks for its verdict first; a prompt being typed, a take being
- * turned down or a take being made is finished first; else the next take, or the way on when nothing is left to do here.
- * R: runBar's {state, main, mends, extra, only (nothing else now), going}; T: takeBar's {state, main, others, next, only}.
+ * The bar of a take: the same five presses in the same order and words whatever the state, and More in its own order. gen: genBar's
+ * {off, go, title, state, going}; clash: the fields whose saved value changed under what was typed; ready: something is left to save; fin: finalPress's {off, onClick}; asks: what the version shown waits for; own, ver: {what: [words,
+ * press, why it is off]} of the take and of its version. -> {state, buttons, more}.
  */
-export function barFor(R, T) {
-  const start = R.main ? [R.main] : [];
-  const [mend = null, ...mends] = arr(R.mends);
-  const extra = [...mends, R.rehearse, ...arr(R.extra)];
-  if (T && T.only) return { state: T.state, main: T.main, others: T.others, over: [] };
-  if (R.only) return { state: R.state, main: R.main, others: arr(R.others), over: [] };
-  if (!T) return { state: R.state, main: R.main, others: [mend, R.rehearse, R.own].filter(Boolean).slice(0, 2), over: [mend && R.rehearse ? R.own : null, ...extra] };
-  if (T.rehearsal) { // it is watched, not chosen: told what to change and made again, until it goes to the run it rehearses
-    if (R.going) return { state: R.state, main: null, others: [T.tell, ...arr(R.others)], over: [T.carry, T.pin, ...extra] };
-    const [main, second] = R.fresh && R.main ? [R.main, T.carry] : [T.carry, R.main];
-    return { state: R.state, main, others: [T.tell, second].filter(Boolean), over: [mend, T.pin, T.use, R.own, ...extra] };
-  }
-  if (R.going) return { state: R.state, main: T.is === "waits" ? T.use : null, others: [T.pin, ...(T.is === "waits" ? [T.aside] : []), ...arr(R.others)], over: [R.own, ...extra] };
-  if (T.is === "waits") return { state: R.state, main: T.use, others: [T.pin, T.aside, ...start], over: [mend, R.own, ...extra] };
-  if (R.watch) return { state: R.state, main: R.watch, others: [T.pin, ...start], over: [mend, R.own, ...extra] };
-  if (T.is === "in_cut") return { state: R.state, main: T.next || T.cut, others: [T.pin, mend, ...start].filter(Boolean), over: [T.aside, R.own, ...extra] };
-  if (T.is === "failed" || T.is === "aside") return { state: R.state, main: R.main, others: [T.is === "aside" ? T.use : null, mend].filter(Boolean), over: [T.next, T.pin, R.own, ...extra] };
-  return { state: R.state, main: T.next || T.use, others: [...(T.next ? [T.use] : [T.pin]), ...start], over: [T.next ? T.pin : null, T.aside, mend, R.own, ...extra] };
+export function barFor({ gen, fin, dirty = false, busy = false, clash = [], ready = dirty, asks = "", own = {}, ver = {} }) {
+  const update = act("update_take");
+  const cancel = act("cancel");
+  const none = "Nothing is changed in the form.";
+  const form = busy ? "Saving." : dirty ? "" : none;
+  const choose = dirty ? chooseFirst(clash) : "";
+  const unsaved = choose || (dirty || busy ? saveFirst() : "");
+  const off = gen.going ? gen.off : unsaved || gen.off;
+  const x = { ...own, ...ver };
+  return {
+    state: gen.going ? gen.state : busy ? "Saving." : choose || (dirty ? `Not saved yet: ${update.words} keeps it, ${cancel.words} takes it back.` : gen.look ? gen.state : asks || gen.state),
+    buttons: [
+      { label: update, key: "update", disabled: Boolean(form) || !ready, title: form || (ready ? "" : choose) || "Saves everything changed on the left", onClick: updateTake },
+      { label: cancel, key: "cancel", kind: "ghost", disabled: Boolean(form), title: form || "Takes back everything changed and not saved", onClick: cancelTake },
+      { label: act("generate"), key: "generate", main: true, disabled: Boolean(off), title: off || gen.title || "", onClick: gen.go },
+      { label: act("mark_final"), key: "final", disabled: Boolean(fin.off), title: fin.off || "This version goes into the cut. Key: A", onClick: fin.onClick }],
+    more: [x.write, x.length, x.file, x.review, x.rehearse, x.queue, x.own, x.workflow, x.comfy, x.compare, x.wrong, x.back, x.copy, x.archive, x.remove, x.history, x.undo, x.remind].filter(Boolean),
+  };
 }
+
+/** A label without its act: a menu sorts by acts, and this one has its own order. */
+const plain = (label) => (label && label.act ? { ...label, act: undefined } : label);
 
 function paintBar() {
   if (!S || !S.sel || S.sel.kind !== "job") return;
   const { job, take } = S.sel;
-  const R = runBar(job);
-  if (!R) return;
-  const T = take ? takeBar(job, take) : null;
-  const b = barFor(R, T);
-  const others = arr(b.others);
-  const onBar = new Set([b.main, ...others].filter(Boolean).map((x) => wordsOf(x.label)));
-  const fresh = (rows) => rows.filter((r) => r && !onBar.has(wordsOf(r[0]))); // what stands on the bar is not said again in its menu
-  const over = arr(b.over).filter(Boolean);
-  const words = (x) => [x.label, x.href, !!x.disabled];
-  const sig = JSON.stringify([job.id, R.sig, typeof b.state === "string" ? b.state : "", b.main && words(b.main), others.map((x) => (x.key === "note" ? "note" : words(x))), over.map(words), T && [T.is, T.sig], job.takes.length, job.prompt && job.prompt.v]);
+  if (!take) showNoTake(job);
+  const gen = genBar(job);
+  if (!gen) return;
+  paintStop(gen);
+  const b = barFor({ gen, fin: finalPress(job, take), dirty: formDirty(), busy: formBusy(), ...formStands(), asks: asksWords(job, take), own: takeActs(job), ver: versionActs(job, take) });
+  const sig = JSON.stringify([job.id, take && take.n, typeof b.state === "string" ? b.state : [gen.sig || "", gen.off], b.buttons.map((x) => [x.disabled, x.title]), b.more.map((x) => [wordsOf(x[0]), x[2]]), job.prompt && job.prompt.v, job.pictures, job.shots, job.duration_s, job.target, job.takes.length, job.archived]);
   if (sig === S.barSig) return;
   S.barSig = sig;
-  const row = (x) => [x.label, x.onClick || (() => S.ctx.navigate(x.href))];
-  setBar({ state: b.state, main: b.main, others, what: "this run and its take", more: [
-    ...(take ? [{ head: numberOf(takeKey(job, take)) }, ...over.filter((x) => x.of === "take").map(row), ...fresh(takeMore(job, take))] : []),
-    { head: numberOf(`job:${job.id}`) }, ...over.filter((x) => x.of !== "take" && !x.disabled).map(row), ...fresh(runMore(job))] });
-  if (S.rev) S.rev.noteBtn = [...document.querySelectorAll("#bar [data-key]")].find((x) => x.dataset.key === "bar:note") || null;
+  const about = `job:${job.id}`;
+  const ask = () => S.ctx.askAi(about, titleOf(about), { fields: S.pane && S.pane.F ? S.pane.F.fields() : [], title: "this take" });
+  setBar({ of: `${job.id}/${take ? take.n : ""}`, state: b.state, others: b.buttons.map((x) => (x.main ? press(x, true) : x)), ask, what: "this take", more: b.more.map(([words, go, off]) => [plain(words), go, off]) });
 }

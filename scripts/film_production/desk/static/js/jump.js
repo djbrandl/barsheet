@@ -12,7 +12,7 @@ import { waitTitle, textRowHref } from "./views/film.js";
 import { pageOf } from "./views/waiting.js";
 
 const SHOWN = 50;
-const KINDS = { film: "Film", scene: "Scene", cast: "Character", place: "Place", prop: "Prop", shot: "Shot", job: "Run", take: "Take", version: "Version" };
+const KINDS = { film: "Film", scene: "Scene", cast: "Character", place: "Place", prop: "Prop", shot: "Shot", job: "Take", take: "Version", version: "Version" };
 const ORDER = Object.keys(KINDS);
 const arr = (x) => (Array.isArray(x) ? x : []);
 const enc = encodeURIComponent;
@@ -43,7 +43,7 @@ function hrefOf(world, x, film) {
   }
 }
 
-/** A take's verdict, or a version's mark. */
+/** A version's verdict, or a version's mark. */
 const stateSaid = (x, key) => (x.kind === "version" ? x.mark || "" : stateWords(key));
 
 const plain = (s) => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -61,7 +61,7 @@ export function entriesOf(worlds, here = {}) {
     for (const x of arr(world.items)) {
       const ruled = x.kind === "take" || x.kind === "version";
       const key = x.kind === "take" ? `take:${x.take.job}/${x.take.n}` : x.kind === "cast" ? `cast:${x.name}` : x.kind === "place" ? `location:${x.name}` : x.kind === "prop" ? `prop:${x.name}` : `${x.kind}:${x.id}`;
-      const name = String(["scene", "shot", "job", "take"].includes(x.kind) && known(key) ? titleOf(key) : x.kind === "take" ? `Take ${x.take.n}` : ruled ? waitTitle(x) : x.name || x.id);
+      const name = String(["scene", "shot", "job", "take"].includes(x.kind) && known(key) ? titleOf(key) : x.kind === "take" ? `Version ${x.take.n}` : ruled ? waitTitle(x) : x.name || x.id);
       const sub = [
         x.kind !== "scene" && x.scene ? scenes.get(x.scene) : "",
         x.kind !== "film" && films.length > 1 ? titles.get(x.film) : "",
@@ -165,7 +165,7 @@ export function openJump(here, go) {
       input,
       unsavedText() ? h("p", { class: "small warn" }, "What you typed on this page and did not save is lost when you go.") : null,
       count, add(list, h("div", { class: "muted small" }, spinner(), " Reading the worlds...")), problem,
-      h("p", { class: "small faint" }, "On a page: A uses a take and R sets it aside, N next, P previous, J this box, / the conversation. No key acts while you type in a field."),
+      h("p", { class: "small faint" }, "On a page: A marks a version final and R sets it aside, N next, P previous, J this box, / the conversation. No key acts while you type in a field."),
     ],
     onClose: () => { closed = true; },
   });

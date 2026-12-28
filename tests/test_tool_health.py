@@ -98,7 +98,7 @@ def paid_keys(monkeypatch, folder: Path, *there: str) -> None:
 def test_the_paid_tools_are_the_providers_of_the_paid_models():
     """One row for each provider a run can pay, with every model it makes; the runner reads the same table (sends.PROVIDERS)."""
     assert [(r["id"], r["use"], r["host"]) for r in health.PAID] == [
-        ("fal", "Paid Seedance and MAGI-2 takes, and Seedream 5.5 pictures", "queue.fal.run"), ("replicate", "Paid HappyWan takes", "api.replicate.com")]
+        ("fal", "Paid Seedance and MAGI-2 videos, and Seedream 5.5 pictures", "queue.fal.run"), ("replicate", "Paid HappyWan videos", "api.replicate.com")]
     for r in health.PAID:
         assert r["key"].parent == server.LIVE_RUNNER.parent and r["key"].match("*token*.txt")  # git ignores it there
 
@@ -132,10 +132,10 @@ def test_live_routes_say_which_key_is_missing_and_what_it_stops(make, comfy, tmp
     T = table(d)
     assert (T["fal"]["wired"], T["fal"]["key"]["state"]) == ("live", "no")
     assert T["fal"]["sets"] == {"key": False, "env": "", "page": "https://fal.ai/dashboard/keys"}
-    assert whys(T["fal"]) == {"a paid Seedance or MAGI-2 take or a Seedream 5.5 picture": ["Its key is missing."]}
+    assert whys(T["fal"]) == {"a paid Seedance or MAGI-2 video or a Seedream 5.5 picture": ["Its key is missing."]}
     assert (T["elevenlabs"]["wired"], T["elevenlabs"]["key"]["state"]) == ("none", "no")
     assert whys(T["elevenlabs"]) == {"speaking a scene's lines": ["Its key is missing."]}
-    assert whys(T["replicate"]) == {"a paid HappyWan take": ["Its key is missing."]}
+    assert whys(T["replicate"]) == {"a paid HappyWan video": ["Its key is missing."]}
     assert sorted(asked) == [("api.elevenlabs.io", 443), ("api.replicate.com", 443), ("queue.fal.run", 443)]
     assert str(tmp_path) not in str(T)  # no folder of this PC on the page
     # the page and the top bar name one state for each tool
@@ -174,7 +174,7 @@ def test_what_does_not_answer_or_is_not_there_is_said(make, tmp_path, monkeypatc
     assert T["comfyui"]["reach"]["state"] == "no"
     said = [f"ComfyUI does not answer at {away}. Start ComfyUI."]
     assert whys(T["comfyui"]) == {"an H3 render on this PC": said, "a picture on this PC (Krea 2)": said}
-    assert whys(T["fal"]) == {"a paid Seedance or MAGI-2 take or a Seedream 5.5 picture": ["The paid runner is not set up on this desk.",
+    assert whys(T["fal"]) == {"a paid Seedance or MAGI-2 video or a Seedream 5.5 picture": ["The paid runner is not set up on this desk.",
                                                        "queue.fal.run does not answer."]}
     assert whys(T["elevenlabs"]) == {"speaking a scene's lines": ["api.elevenlabs.io does not answer."]}
     assert T["claude"]["wired"] == T["gemini"]["wired"] == T["ffmpeg"]["wired"] == "none"
@@ -205,7 +205,7 @@ def test_a_connection_that_hangs_costs_only_its_own_answer(make, comfy, tmp_path
         hold.set()
     assert time.monotonic() - t0 < health.WAIT_S and len(asked) == 3
     assert T["fal"]["wired"] == "live" and T["fal"]["key"]["state"] == "no" and T["fal"]["reach"]["state"] == "no"
-    assert whys(T["fal"]) == {"a paid Seedance or MAGI-2 take or a Seedream 5.5 picture": ["Its key is missing.", "queue.fal.run does not answer."]}
+    assert whys(T["fal"]) == {"a paid Seedance or MAGI-2 video or a Seedream 5.5 picture": ["Its key is missing.", "queue.fal.run does not answer."]}
     assert whys(T["elevenlabs"])["speaking a scene's lines"][0] == "Its key is missing."
 
 
@@ -288,7 +288,7 @@ def test_ffmpeg_is_judged_by_what_each_use_calls(make, comfy, tmp_path, monkeypa
     d = make(runner_cmd=LIVE_RUNNER, run_options={"comfy": comfy.url})
     row = table(d)["ffmpeg"]
     gone = ["ffprobe is not on this PC's PATH."]
-    assert row["wired"] == "none" and whys(row) == {"a paid take": gone, "a pre-vis or a blockout": gone}
+    assert row["wired"] == "none" and whys(row) == {"a paid video": gone, "a pre-vis or a blockout": gone}
     monkeypatch.setattr(health.shutil, "which", lambda n, *a, **k: n)
     monkeypatch.setenv("FILM_FFMPEG", str(tmp_path / "gone.exe"))
     monkeypatch.setattr(health, "found", lambda p: Path(p).is_file())

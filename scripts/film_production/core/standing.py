@@ -9,11 +9,11 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
-from . import cut, cuts, guises, kinds, names, rehearsals, rows, shelf
+from . import cut, cuts, guises, kinds, names, rehearsals, rows, shelf, versions
 
 LIVE = ("going", "no_answer", "unfetched", "failed", "queued")
 GOING = ("going", "no_answer", "unfetched", "failed")  # one that is lined up is begun by nobody but the director
-ASKS = {"failed": ("look", "failed"), "no_answer": ("look", "was sent, and no answer came yet"), "unfetched": ("fetch", "made a take that is paid for and not here yet")}
+ASKS = {"failed": ("look", "failed"), "no_answer": ("look", "was sent, and no answer came yet"), "unfetched": ("fetch", "made a version that is paid for and not here yet")}
 GUIDES = ("stills", "previs", "blockout")
 
 
@@ -96,8 +96,12 @@ class Things:
             sh["id"] for sh in sc["shots"] if sh["id"] not in self.off(sc) and not self.on(sc, sh["id"])])
 
     def waits(self, sc: dict, jb: dict) -> list[dict]:
-        """The takes of a run that wait for the director's word."""
+        """The take of a run that waits for the director's word: a list of one or none (cut.to_pick)."""
         return self._once("waits", jb["id"], lambda: cut.to_pick(self.data, sc, jb))
+
+    def changed_since(self, sc: dict, jb: dict) -> list[str]:
+        """What of a run is new since its newest video, in the director's words."""
+        return self._once("changed", jb["id"], lambda: versions.changed_since(self.fp, self.L, sc, jb))
 
     # ------------------------------------------------------------------------- where each thing stands
     def take(self, sc: dict, jb: dict, t: dict) -> str:
@@ -114,6 +118,8 @@ class Things:
         return "rehearsal" if jb.get("rehearses") else "waits" if any(x is t for x in self.waits(sc, jb)) else "not_picked"
 
     def job(self, sc: dict, jb: dict) -> str:
+        if jb.get("archived"):
+            return "archived"
         if (now := self.now(jb["id"])) in LIVE:
             return now
         last = jb["takes"][-1] if jb["takes"] else {}
@@ -143,17 +149,12 @@ class Things:
         return [x[1] for x, rid in now.items() if rid and rid not in sent]
 
     def news(self, sc: dict, jb: dict) -> str:
-        """What a run would send now and its newest take was not made with, and whose picture is an earlier one; "" when nothing."""
+        """What a run would send now and its newest video was not made with, and whose picture is an earlier one; "" when nothing."""
+        if jb.get("archived"):
+            return ""
         told = [f"It sends an earlier picture of {names.listed(old)}"] if (old := self.dated(sc, jb)) else []
-        last = next((t for t in reversed(jb["takes"]) if not cut.no_video(t)), None)
-        mw = (last or {}).get("made_with") or {}
-        if mw and not mw.get("own"):
-            use, had = self.fp.current(self.fp.slot("job", jb, "prompt")) or {}, {r.get("id") for r in mw.get("refs") or []}
-            whose = lambda rid: next((f"{x[1]}'s picture" for x in self.owns(rid)), (self.names.get(f"library:{rid}") or {}).get("name") or "a file")  # noqa: E731
-            new = [*(["the prompt"] if use.get("v") and (mw.get("prompt") or {}).get("v") not in (None, use["v"]) else []),
-                   *dict.fromkeys(whose(r["ref"]) for r in jb.get("refs") or [] if r.get("ref") not in had)]
-            if new:
-                told.append(f"New since Take {last.get('n')}: {names.listed(new)}")
+        if new := self.changed_since(sc, jb):
+            told.append(f"New since {kinds.KINDS['take'][0]} {cut.videos(jb)[-1].get('n')}: {names.listed(new)}")
         return ". ".join(told)
 
     def shot(self, sc: dict, sh: dict) -> str:
@@ -164,6 +165,11 @@ class Things:
         if self.on(sc, sh["id"]):
             return "in_cut"
         return "has_run" if cut.shot_job(self.data, sc, sh["id"]) else "no_run"
+
+    @staticmethod
+    def filmed_by(sc: dict) -> list[dict]:
+        """The runs of a scene that are not archived."""
+        return [jb for jb in sc["jobs"] if not jb.get("archived")]
 
     def line(self, sc: dict, ln: dict) -> str:
         if self.fp.line_heard(self.data, sc, ln):
@@ -186,7 +192,7 @@ class Things:
         if any(self.now(jb["id"]) == "going" for jb in rehearsals.runs(sc)):
             return "going"
         if need is None:
-            return "in_cut" if sc["jobs"] else "open"
+            return "in_cut" if self.filmed_by(sc) else "open"
         return {"beats": "no_beats", "plan": "open" if sc["shots"] else "no_shots"}.get(need.rung, "open")
 
     # ------------------------------------------------------------------------- what is missing
@@ -197,7 +203,7 @@ class Things:
             for jb in sc["jobs"]:
                 for t in reversed(self.waits(sc, jb)):
                     key = f"take:{jb['id']}/{t.get('n')}"
-                    out.append(Need("take", "watch", key, f"{self.call(key)} waits for you", **at))
+                    out.append(Need("take", "watch", key, f"{self.call(key)} is ready to review", **at))
             for jb in rehearsals.runs(sc):  # a rehearsal that failed is said on its own page: the film does not wait for it
                 state, why = self.live.get(jb["id"]) or (None, "")
                 if state is None and jb["takes"] and self.take(sc, jb, jb["takes"][-1]) == "failed":
@@ -231,7 +237,7 @@ class Things:
             if not has("plan"):
                 need("plan", "add", key, f"{self.call(key)} has no shots")
         for n in self.loose(sc) if sc["shots"] else ():
-            need("plan", "add", f"beat:{sc['id']}/{n}", f"Beat {n} of {self.call(key)} has no shot", passed=bool(sc["jobs"]))
+            need("plan", "add", f"beat:{sc['id']}/{n}", f"Beat {n} of {self.call(key)} has no shot", passed=bool(self.filmed_by(sc)))
         if sc.get("track") in ("quick", "full"):  # said by the plan or the director: a scene made by hand asks for no guide
             for rung in GUIDES:
                 if rung in fp.ladder(sc) and not has(rung) and (open_ or not sc["shots"]):
@@ -245,7 +251,7 @@ class Things:
         bare = [s for s in open_ if cut.shot_job(self.data, sc, s) is None]
         if bare or not sc["shots"] and not jobs:
             one = f"shot:{bare[0]}" if len(bare) == 1 else key
-            need("prompt", "add", one, f"{self.call(one)} has no run" if one != key or not jobs else f"{len(bare)} shots of {self.call(key)} have no run",
+            need("prompt", "add", one, f"{self.call(one)} has no take" if one != key or not jobs else f"{len(bare)} shots of {self.call(key)} have no take",
                  passed=not sc["shots"] and bool(out))
         for jb in jobs:
             k, mine = f"job:{jb['id']}", [s for s in open_ if cut.shot_job(self.data, sc, s) is jb]
@@ -254,16 +260,16 @@ class Things:
             if jb["takes"] and self.take(sc, jb, jb["takes"][-1]) == "failed":
                 continue
             if self.now(jb["id"]) == "queued":
-                need("draft", "start", k, f"{self.call(k)} is lined up and not started")
+                need("draft", "start", k, f"{self.call(k)} is queued and not started")
             elif not fp.has_words(jb):
                 need("prompt", "write", k, f"{self.call(k)} has no prompt")
             elif not cut.videos(jb):
-                need("draft", "start", k, f"{self.call(k)} waits for your video" if jb.get("target") == fp.OWN else f"{self.call(k)} has no take")
+                need("draft", "start", k, f"{self.call(k)} waits for your video" if jb.get("target") == fp.OWN else f"{self.call(k)} has no video yet")
             elif not (t := cut.picked_take(self.data, sc, jb)):
-                need("final", "start", k, f"No take of {self.call(k)} is in the cut")
+                need("final", "start", k, f"No version of {self.call(k)} is final")
             elif mine:
                 shots = self.call(f"shot:{mine[0]}") if len(mine) == 1 else f"{len(mine)} of its shots"
-                need("final", "start", k, f"{self.call(k)} needs a new take", f"{shots} {'is' if len(mine) == 1 else 'are'} not in Take {t.get('n')}.")
+                need("final", "start", k, f"{self.call(k)} needs a new version", f"{shots} {'is' if len(mine) == 1 else 'are'} not in Version {t.get('n')}.")
         return out
 
     def coming(self, scenes: list[dict]) -> list[str]:
@@ -315,7 +321,7 @@ class Things:
             elif all(n.passed for n in work) and not self.coming(scenes):
                 n = self.drafts(film)
                 work.append(Need("finish", "finish", f"film:{fid}", "Every shot is in the cut",
-                                 f"{n} {'take is a draft' if n == 1 else 'takes are drafts'}. Make {'it' if n == 1 else 'them'} again as "
+                                 f"{n} {'version is a draft' if n == 1 else 'versions are drafts'}. Make {'it' if n == 1 else 'them'} again as "
                                  f"{'a final' if n == 1 else 'finals'}, or finish the film as it is." if n else "", film=fid))
             return [n for sc in scenes for n in self.waiting(sc)] + work
         return self._once("needs", film["id"], rows)

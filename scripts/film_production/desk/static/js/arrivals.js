@@ -11,15 +11,15 @@ import { ai } from "./models.js";
 const arr = (x) => (Array.isArray(x) ? x : []);
 const LOOK_MS = 4000;
 const SENT_SHOWN = 3; // the last ones; the rest on opening
-/** On a press that ends in a take, and on a take with no report yet. */
+/** On a press that ends in a version, and on a version with no report yet. */
 export const GOES_ON = "Review on arrival is on for this film";
-export const goesOn = (sends) => (sends && sends.arrival ? `${GOES_ON}: the take it makes is then uploaded to Google for Gemini's facts, without another press.` : "");
+export const goesOn = (sends) => (sends && sends.arrival ? `${GOES_ON}: the version it makes is then uploaded to Google for Gemini's facts, without another press.` : "");
 
 /** The switch, as a field of the film's settings: what is sent is said before it is on. */
 export const ARRIVALS_FIELD = {
   key: "review_arrivals", label: "Review on arrival", kind: "bool",
-  boxText: "Upload each take and picture I add to this film to Google, for Gemini's facts",
-  hint: "On, every take and picture you add here from then on is uploaded without asking again, a take with its cast sheets, place plates, shot list and prompt. "
+  boxText: "Upload each version and picture I add to this film to Google, for Gemini's facts",
+  hint: "On, every version and picture you add here from then on is uploaded without asking again, a version with its cast sheets, place plates, shot list and prompt. "
     + `What ${ai()} adds, what is here already, and what you rule or replace before its turn is not sent. Turning it off drops what waits.`,
 };
 
@@ -65,7 +65,7 @@ export function arrivalsLine(ctx, fid, since, model) {
       return;
     }
     add(clear(el),
-      h("div", {}, `on since ${fmt.datetime(since) || since}: each take and picture you add goes to Gemini`),
+      h("div", {}, `on since ${fmt.datetime(since) || since}: each version and picture you add goes to Gemini`),
       h("div", { class: `small ${w.stopped ? "warn" : "muted"}` }, typeof w.state === "string" ? w.state : `Gemini is reading ${itemLabel(w.state.key, model) || w.state.key}${w.state.waits ? `; ${w.state.waits}` : ""}.`),
       w.going ? h("div", { class: "row" }, button(act("stop"), { small: true, title: "End the review that is going; what waits after it waits for Go on", onClick: () => press(api.reviewStop) })) : null,
       w.stopped ? h("div", { class: "row" }, button(act("start", "Go on"), { small: true, title: "Send what waits, one at a time", onClick: () => press(api.reviewGoOn) }), h("span", { class: "small muted" }, "The stop holds for every film of this world, and so does Go on.")) : null,

@@ -215,7 +215,7 @@ def test_a_job_without_an_answer_is_open_counts_and_stops_the_next_one(ui, mode)
     assert (u["take"], u["request_id"], ui.off()) == (1, pid, [(1, "asked", USD)])
     ui.s.mode = "ok"
     said = ui.go()
-    assert said.startswith("NOT SENT: Take 1 (5 s at 720p, $1.16") and f"seedance_comfy.py <job folder> --resume {pid}" in said and "--go --not-made 1" in said
+    assert said.startswith("NOT SENT: Version 1 (5 s at 720p, $1.16") and f"seedance_comfy.py <job folder> --resume {pid}" in said and "--go --not-made 1" in said
     assert len(ui.s.queued) == 1
     assert ui.run("--resume", pid) == "" and len(ui.s.queued) == 1  # ComfyUI has it after all
     assert [(t["n"], t["request_id"], t["usd"]) for t in ui.takes()] == [(1, pid, USD)] and fp.unanswered(ui.jd) == [] == ui.off()
@@ -276,7 +276,7 @@ def test_a_job_that_comfyui_forgot_is_open_until_the_director_looked(ui, tmp_pat
     said = ui.run("--resume", pid)
     assert said.startswith(f"NOT FETCHED: ComfyUI does not know {pid} any more") and "--not-made 1" in said and "--asked 1" in said
     assert [(u["take"], u["request_id"]) for u in fp.unanswered(ui.jd)] == [(1, pid)] and ui.off() == [(1, "asked", USD)]
-    assert ui.go().startswith("NOT SENT: Take 1") and len(ui.s.queued) == 1
+    assert ui.go().startswith("NOT SENT: Version 1") and len(ui.s.queued) == 1
     video = touch(tmp_path / "output/seedance_1.mp4", VIDEO)
     assert (fp.main(["take", str(ui.p), "j", "add", str(video), "--asked", "1", "--request-id", "replicates-id"]) or 0) == 0
     assert [(t["usd"], t["request_id"]) for t in ui.takes()] == [(USD, "replicates-id")] and fp.unanswered(ui.jd) == [] == ui.off()

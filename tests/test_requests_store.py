@@ -157,7 +157,7 @@ def test_a_new_request_goes_out_only_when_none_is_open(jd, lock, state):
     put(jd, lock, state)
     lock.acquire(0)
     if state in store.OPEN:
-        with pytest.raises(store.StepRefused, match="Take 1|take 1"):
+        with pytest.raises(store.StepRefused, match="Version 1|version 1"):
             store.ask(jd, "fal-seedance", "x", 1, None)
         assert store.next_take(jd) == 2
     else:

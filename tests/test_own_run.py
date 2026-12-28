@@ -59,7 +59,7 @@ def test_it_goes_into_a_run_of_any_model_and_stays_right_when_the_run_changes(p)
 
 
 @pytest.mark.parametrize("name, body, more, says", [
-    ("a.mp4", b"words", [], "does not read as a video"), ("a.txt", b"x", [], "a take is a video file"),
+    ("a.mp4", b"words", [], "does not read as a video"), ("a.txt", b"x", [], "a version is a video file"),
     ("a.mp4", b"x", ["--usd", "-1"], "number of dollars")])
 def test_what_is_no_video_or_no_price_leaves_nothing(p, capsys, name, body, more, says):
     add_job(p, "j", **SD)
@@ -71,7 +71,7 @@ def test_the_same_file_twice_is_said(p, capsys):
     add_job(p, "j", **SD)
     f = touch(p.parent / "a.mp4", b"one")
     assert bring(p, f) == 0 and bring(p, f) == 1
-    assert "is Take 1 of this run already" in capsys.readouterr().err
+    assert "is Version 1 of this take already" in capsys.readouterr().err
 
 
 # --------------------------------------------------------------------------- a prompt and settings for each model
@@ -162,4 +162,4 @@ def test_a_cleared_prompt_is_kept_among_its_versions_and_the_run_asks_for_one(p,
 
 def test_only_a_runs_prompt_is_cleared(p, capsys):
     assert do(p, "review", "s01", "blockout", "v1", "unuse") != 0
-    assert "Only a run's prompt" in capsys.readouterr().err
+    assert "Only a take's prompt" in capsys.readouterr().err

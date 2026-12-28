@@ -342,7 +342,7 @@ def test_a_stop_ends_the_render_and_takes_only_its_own_job_out(env, capsys, wait
 
     threading.Thread(target=press, daemon=True).start()
     code, out = run(env, "--go", f"--stop-file={stop}", capsys=capsys)
-    assert code == h3_run.EXIT_STOPPED and "stopped: the render was stopped; no take was made" in out and "may still" not in out
+    assert code == h3_run.EXIT_STOPPED and "stopped: the render was stopped; no video was made" in out and "may still" not in out
     assert env.comfy.stops == [("/queue", {"delete": ["mine"]}) if waits else ("/interrupt", {"prompt_id": "mine"})]
     assert [x[1] for x in env.comfy.running + env.comfy.pending] == ["other"]
     assert takes(env) == [] and not stop.exists()
@@ -367,7 +367,7 @@ def test_a_job_of_the_same_name_from_the_canvas_stays(env):
 def test_go_without_an_output_file_is_a_failure(env, capsys, monkeypatch):
     monkeypatch.setenv("STUB_NO_FILE", "1")
     code, out = run(env, "--go", capsys=capsys)
-    assert code == 4 and "the renderer wrote no take" in out and takes(env) == []
+    assert code == 4 and "the renderer wrote no video" in out and takes(env) == []
 
 
 # --------------------------------------------------------------------------- one long take

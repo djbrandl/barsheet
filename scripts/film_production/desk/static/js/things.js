@@ -5,10 +5,9 @@
 import { fieldOf } from "./kinds.js";
 import { act } from "./icons.js";
 import { api } from "./api.js";
-import { h, attempt, modal, toast, button, field } from "./ui.js";
-import { afterSave, note, carryNote, rehearseMessage } from "./bar.js";
+import { h, attempt, modal, field } from "./ui.js";
+import { afterSave, carryNote, rehearseMessage } from "./bar.js";
 import { openTextForm } from "./forms.js";
-import { stepHref } from "./nav.js";
 import { jobHref } from "./place.js";
 import { titleOf, inWords } from "./names.js";
 
@@ -63,7 +62,7 @@ export function addBeat(ctx, scene, after = null) {
   where.value = String(after === null ? last : after);
   const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
   let busy = false;
-  modal({ title: "New beat", body: [field(fieldOf("beat", "text").label, area, fieldOf("beat", "text").help), begun ? field("Where", where) : null, problem], actions: [{ label: act("new", "Add the beat"), kind: "primary", onClick: async (close) => {
+  modal({ title: act("add_beat").words, body: [field(fieldOf("beat", "text").label, area, fieldOf("beat", "text").help), begun ? field("Where", where) : null, problem], actions: [{ label: act("add_beat"), kind: "primary", onClick: async (close) => {
     if (busy) return;
     if (!area.value.trim()) { problem.textContent = "Say what happens in it."; area.focus(); return; }
     busy = true;
@@ -74,7 +73,7 @@ export function addBeat(ctx, scene, after = null) {
     close();
     afterSave(ctx, res, `Beat ${Number(where.value) + 1} is added.`);
     if (ctx.refreshAll) await ctx.refreshAll().catch(() => {});
-  } }] });
+  } }, { label: act("cancel") }] });
   area.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); area.closest(".modal, dialog, [role=dialog]").querySelector(".btn.primary").click(); } });
   area.focus();
 }
@@ -94,21 +93,6 @@ export async function removeBeat(ctx, scene, n) {
   if (!res) return;
   afterSave(ctx, res, `Beat ${n} is removed.`);
   if (ctx.refreshAll) await ctx.refreshAll().catch(() => {});
-}
-
-// ----------------------------------------------------------------------------- one more take
-/** Opens the run the take is made by, at its Start; several runs: which one. Nothing starts. chosen: the run that is open. */
-export function newTake(ctx, jobs, chosen) {
-  const open = (j) => {
-    note(j.target === "own" ? "A new take of this run is a video of yours: choose it at the bottom right." : "Set up the new take here: it sends the prompt and the pictures you see now. Start it at the bottom right when they are right. Nothing has started.");
-    carryNote();
-    ctx.navigate(stepHref(ctx.project, ctx.film, "shoot", j.id));
-  };
-  const live = jobs.filter((j) => j.on_ladder);
-  const one = jobs.find((j) => j.id === chosen) || (live.length === 1 ? live[0] : null);
-  if (one) return void open(one);
-  if (!live.length) return void toast("Add a run first: a take is made by a run.", "info");
-  const m = modal({ title: "A new take of which run?", body: h("div", { class: "row wrap" }, live.map((j) => button(titleOf(`job:${j.id}`), { onClick: () => { m.close(); open(j); } }))) });
 }
 
 /** A run that costs money made here first, small and by H3: its rehearsal is made or brought up to it, Claude writes the prompt it lacks,

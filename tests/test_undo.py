@@ -368,6 +368,23 @@ def test_the_logged_words_are_said_without_marks_and_paths(capsys, world):
     assert fp.plain_event("scene s01 set") == "scene s01 set"
 
 
+@pytest.mark.parametrize("logged, said", [
+    ("job j1 set: duration 6 (was 5)", "take j1 set: duration 6 (was 5)"),
+    ("job j1 archived", "take j1 archived"),
+    ("job j3 set: duration as job j1; job j4 added, a rehearsal of j1", "take j3 set: duration as take j1; take j4 added, a rehearsal of j1"),
+    ("take j1/2 back to draft", "version 2 of j1 back to draft"),
+    ("take j1/2 approved: job done, better than take j1/1; superseded take 1", "version 2 of j1 approved: job done, better than take j1/1; superseded version 1"),
+    ("take j1/2 added (pending): jobs/j1/take_2.mp4 $1.00", "version 2 of j1 added (pending): jobs/j1/take_2.mp4 $1.00"),
+    ("note on j1 take 2 at 3 s by director: the job of take 2", "note on version 2 of j1 at 3 s by director: the job of take 2"),
+    ("cut of s01: sh010 plays take j1/2", "cut of s01: sh010 plays version 2 of j1"),
+    ("flag F001 on take:j1/2 by claude: job x", "flag F001 on version 2 of j1 by claude: job x"),
+    ("reverted change 4: take j1/2 approved", "Undid change 4: version 2 of j1 approved"),
+    ("library r001 take 2 made by Krea 2: a.png", "library r001 take 2 made by Krea 2: a.png"),
+    ("j1 prompt v2 registered: jobs/j1/prompt_v002.txt", "j1 prompt v2 registered: jobs/j1/prompt_v002.txt")])
+def test_the_desk_says_take_and_version_where_the_log_says_job_and_take(logged, said):
+    assert fp.desk_event(logged) == said and (logged.startswith("reverted") or fp.plain_event(logged) == logged)
+
+
 def test_the_words_of_a_file_outside_the_world_are_not_shown(capsys, world, tmp_path):
     away = touch(tmp_path / "away" / "fake_api_key.txt", "FAKE-SECRET-123")
     data = ledger(world)

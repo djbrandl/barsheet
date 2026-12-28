@@ -78,7 +78,7 @@ def test_a_run_that_is_lined_up_is_still_to_be_started_and_one_being_made_is_not
     first = lambda live: next((n for n in needs(p, live)[1] if n.key == "job:j1"), None)
     assert first(None).act == "start"
     up = first({"j1": ("queued", "")})
-    assert up.act == "start" and up.words.endswith("is lined up and not started")
+    assert up.act == "start" and up.words.endswith("is queued and not started")
     assert first({"j1": ("going", "")}) is None
     t = needs(p, {"j1": ("queued", "")})[0]
     assert t.coming(t.data["scenes"]) == [] and t.scene(t.data["scenes"][0]) != "going"
@@ -200,7 +200,7 @@ def filmed(p, monkeypatch):
 def test_a_film_is_saved_and_says_when_the_cut_has_changed_since(p, filmed):
     see = lambda: (lambda L: filmed.view(L, L.data["films"][0]))(fp.Ledger(str(p)).load())
     make = lambda: (lambda L: filmed.make(L, L.data["films"][0]))(fp.Ledger(str(p)).load())
-    with pytest.raises(film_file.NoFilm, match="No take is in the cut yet"):
+    with pytest.raises(film_file.NoFilm, match="No version is in the cut yet"):
         make()
     run(p, "take", "j1", "1", "approve")
     assert see()["state"] == "none"

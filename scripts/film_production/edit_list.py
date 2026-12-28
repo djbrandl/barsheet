@@ -48,7 +48,7 @@ def build(title: str, fps: float, scenes: list[dict]) -> dict:
     for sc in scenes:
         sid, end = sc["id"], at(sc["length_s"] or 0)
         if end <= 0:
-            left.append(f"{sid}: it has no length yet (no shot with times and no job).")
+            left.append(f"{sid}: it has no length yet (no shot with times and no take).")
             continue
         cur = 0
 
@@ -58,17 +58,17 @@ def build(title: str, fps: float, scenes: list[dict]) -> dict:
 
         for t in sc["takes"]:
             if not t["file"]:
-                left.append(f"{sid}: take {t['n']} of {t['job']}: its file is not there.")
+                left.append(f"{sid}: version {t['n']} of {t['job']}: its file is not there.")
                 continue
             a, b = max(at(t["start_s"]), cur), min(at(t["end_s"]), end)
             src = at(t["in_s"]) + a - at(t["start_s"])
             if t["dur_s"] is not None:
                 b = min(b, a + int(t["dur_s"] * fps + 0.5) - src)  # a take shorter than its span ends where it ends
             if b <= a:
-                left.append(f"{sid}, {', '.join(t['shots'])}: take {t['n']} of {t['job']} has nothing to show there.")
+                left.append(f"{sid}, {', '.join(t['shots'])}: version {t['n']} of {t['job']} has nothing to show there.")
                 continue
             gap(cur, a)
-            event("T", "B" if t["sound"] else "V", t, src, off + a, b - a, f"{sid}, take {t['n']} of {t['job']}")
+            event("T", "B" if t["sound"] else "V", t, src, off + a, b - a, f"{sid}, version {t['n']} of {t['job']}")
             cur = b
             shown.add((t["job"], t["n"]))
         gap(cur, end)

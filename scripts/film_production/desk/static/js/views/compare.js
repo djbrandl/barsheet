@@ -1,7 +1,7 @@
-// barsheet desk: takes of a shot side by side (Shoot, #/p/<world>/f/<film>/shoot/compare:<job>). The takes of the job and of
-// the other jobs that cover one of its shots, up to four at once, on one clock: play, pause, a frame, the speed and the bar
+// barsheet desk: the videos of a shot side by side (Shoot, #/p/<world>/f/<film>/shoot/compare:<job>). The versions of the take
+// and of the other takes that cover one of its shots, up to four at once, on one clock: play, pause, a frame, the speed and the bar
 // move all of them. Under each: what Gemini lists and the director's verdict, given here as on
-// the take's own page. Takes stand in the jobs' and takes' order: nothing here ranks them.
+// its own page. They stand in the takes' and versions' order: nothing here ranks them.
 
 import { h, add, clear, fmt, button, patch } from "../ui.js";
 import { act, relabel } from "../icons.js";
@@ -22,10 +22,10 @@ const playable = (t) => !t.failed && !!t.file && t.file.kind === "video" && t.fi
 const idOf = (x) => `${x.job.id}/${x.take.n}`;
 const nameOf = (x) => titleOf(`take:${idOf(x)}`);
 
-/** Every take of the job and of the jobs that share a shot with it: [{job, take}] in their order. */
+/** Every version of the take and of the takes that share a shot with it: [{job, take}] in their order. An archived one only when it is the one that is open. */
 function everyTake(jobs, job) {
   const mine = new Set(job.shots || []);
-  return jobs.filter((j) => j.id === job.id || (j.shots || []).some((s) => mine.has(s)))
+  return jobs.filter((j) => j.id === job.id || (!j.archived && (j.shots || []).some((s) => mine.has(s))))
     .flatMap((j) => j.takes.map((take) => ({ job: j, take })));
 }
 
@@ -83,11 +83,11 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
 
   // ---- the controls
   const playBtn = button(act("play"), { small: true, onClick: () => toggle() });
-  const range = h("input", { class: "rev-scrub", type: "range", min: 0, max: 0, step: "any", value: 0, attrs: { "aria-label": "Position in the takes" } });
+  const range = h("input", { class: "rev-scrub", type: "range", min: 0, max: 0, step: "any", value: 0, attrs: { "aria-label": "Position in the videos" } });
   const timeEl = h("span", { class: "rev-time mono" });
   const speedBtns = SPEEDS.map((r) => button(`${r}x`, { small: true, onClick: () => setRate(r) }));
   const soundSeg = h("div", { class: "rev-seg", attrs: { role: "group", "aria-label": "Sound" } });
-  const chips = h("div", { attrs: { role: "group", "aria-label": "Takes shown" } });
+  const chips = h("div", { attrs: { role: "group", "aria-label": "Versions shown" } });
   const note = h("p", { class: "small muted" });
   const missing = h("p", { class: "small muted" });
   const grid = h("div", { class: "tc-grid" });
@@ -201,7 +201,7 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
     const said = verdictPresses((verdict, words) => rule(verdict, c.x.job, c.x.take, words));
     c.presses = said.presses;
     c.verdict = h("div", {}, said.note);
-    c.reports = reportsBlock(ctx, key, { title: "What Gemini lists", seek: (t) => { pause(); seek(t + c.wait); }, none: "No Gemini review of this take yet." });
+    c.reports = reportsBlock(ctx, key, { title: "What Gemini lists", seek: (t) => { pause(); seek(t + c.wait); }, none: "No Gemini review of this version yet." });
     c.el = ruleItem(h("div", { class: "tc-col" },
       h("div", { class: "tc-top" }, c.head, c.presses), h("div", {}, c.video), c.verdict,
       h("div", {}, c.reports.el, h("div", { class: "row wrap" }, reviewButton(ctx, key, nameOf(x))))), id, nameOf(x));
@@ -262,14 +262,14 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
   /** The words that change with the ledger: the chips, each take's name and its verdict. */
   function paint() {
     const several = new Set(list.map((x) => x.job.id)).size > 1;
-    missing.textContent = without ? `${without === 1 ? "1 take has" : `${without} takes have`} no video here and cannot be shown.` : "";
+    missing.textContent = without ? `${without === 1 ? "1 version has" : `${without} versions have`} no video here and cannot be shown.` : "";
     missing.hidden = !without;
     patch(chips, JSON.stringify([ids, list.map((x) => known(`take:${idOf(x)}`))]), () => h("div", { class: "rev-strip" }, list.map((x) => {
       const id = idOf(x);
       const on = ids.includes(id);
       return h("button", {
         class: `rev-chip${on ? " active" : ""}`, type: "button",
-        title: on && ids.length <= 2 ? "Two takes stay shown: add another before taking this one away" : !on && ids.length >= MOST ? `At most ${MOST} at once: take one away first` : `${nameOf(x)}, ${stateWords(`take:${idOf(x)}`)}`,
+        title: on && ids.length <= 2 ? "Two versions stay shown: add another before taking this one away" : !on && ids.length >= MOST ? `At most ${MOST} at once: put one away first` : `${nameOf(x)}, ${stateWords(`take:${idOf(x)}`)}`,
         attrs: { "aria-pressed": String(on), "aria-disabled": String(on ? ids.length <= 2 : ids.length >= MOST) },
         on: { click: () => { choose(id); const again = chips.querySelector(`[data-id="${CSS.escape(id)}"]`); if (again) again.focus(); } },
         dataset: { id },
@@ -277,7 +277,7 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
     })));
     for (const c of cols()) {
       const { job: j, take } = c.x;
-      c.presses.firstElementChild.hidden = isIn(`take:${idOf(c.x)}`, "in_cut"); // it is the one in use
+      c.presses.firstElementChild.hidden = j.archived || isIn(`take:${idOf(c.x)}`, "in_cut"); // it cannot be final, or is already
       patch(c.head, JSON.stringify([known(`take:${idOf(c.x)}`), take.date, take.usd]), () => h("div", { class: "tc-head" },
         h("a", { href: jobHref(ctx, j, take.n), title: `${nameOf(c.x)}, on its own with its guide, notes and log` }, h("b", {}, several ? nameOf(c.x) : numberOf(`take:${idOf(c.x)}`))),
         stateSays(`take:${idOf(c.x)}`),
@@ -299,7 +299,7 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
     h("div", { class: "row wrap rev-opts" },
       h("div", { class: "rev-opt" }, h("span", { class: "faint small" }, "Speed"), h("div", { class: "rev-seg", attrs: { role: "group", "aria-label": "Speed" } }, speedBtns)),
       h("div", { class: "rev-opt" }, h("span", { class: "faint small" }, "Sound"), soundSeg)));
-  player.el.title = "Space plays, left and right step a frame, comma and full stop change the speed. N and P choose a take, A uses it, R sets it aside.";
+  player.el.title = "Space plays, left and right step a frame, comma and full stop change the speed. N and P choose a version, A marks it final, R sets it aside.";
 
   const el = h("div", { class: "col-p tc" }, chips, player.el, missing, note, grid);
   layout();
@@ -324,7 +324,7 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
       const shown = cols();
       const i = shown.findIndex((c) => c.el.contains(document.activeElement));
       const to = i < 0 ? (dir > 0 ? 0 : shown.length - 1) : i + dir;
-      if (!shown[to]) return dir > 0 ? "That is the last take shown." : "That is the first take shown.";
+      if (!shown[to]) return dir > 0 ? "That is the last version shown." : "That is the first version shown.";
       shown[to].el.focus({ preventScroll: true });
       shown[to].el.scrollIntoView({ block: "nearest", inline: "nearest" });
       return null;

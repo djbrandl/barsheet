@@ -389,11 +389,11 @@ def test_a_request_without_an_answer_is_named_before_the_next_one_goes_out(live,
         said = live.go("--go", live.confirmed())
         assert said.startswith("submit outcome unknown: the request may be queued and billed") and "nothing billed" not in said
     [open_] = fp.unanswered(live.jd)
-    assert re.fullmatch(r"Take 1 \(5 s at 720p, \$2\.36, asked for on \S+ \S+\) got no answer\. This may have been "
+    assert re.fullmatch(r"Version 1 \(5 s at 720p, \$2\.36, asked for on \S+ \S+\) got no answer\. This may have been "
                         r"charged: look at fal's own page\.", open_["said"])
     assert [(r["job"], r["state"], r["usd"]) for r in fp.off_ledger(fp.Ledger(str(live.p)).load())] == [("j", "asked", 2.36)]
     live.net.answer = None
-    assert live.go("--go", live.confirmed()).startswith("NOT SENT: Take 1 (") and len(live.net.sent) == 1
+    assert live.go("--go", live.confirmed()).startswith("NOT SENT: Version 1 (") and len(live.net.sent) == 1
     assert live.go("--go", "--not-made", "1", live.confirmed()) == "" and len(live.net.sent) == 2
     assert fp.unanswered(live.jd) == [] and fp.off_ledger(fp.Ledger(str(live.p)).load()) == []
     assert Path(job_of(live.p)["takes"][0]["path"]).name == "take_2.mp4"
@@ -418,7 +418,7 @@ def ask_for(live, n: int, **asked) -> Path:
 
 def test_what_another_world_asked_for_is_not_open_in_the_opened_copy(live):
     ask_for(live, 1)
-    assert live.go("--go", live.confirmed()).startswith("NOT SENT: Take 1 (")
+    assert live.go("--go", live.confirmed()).startswith("NOT SENT: Version 1 (")
     touch(live.p / "takes/runs" / fp.OPENED, json.dumps({"a1": "the other world"}))
     assert fp.unanswered(live.jd) == [] and live.go("--go", live.confirmed()) == ""
     touch(live.p / "takes/runs" / fp.OPENED, "{")  # whose it is cannot be told
@@ -436,9 +436,9 @@ def test_a_record_that_cannot_be_read_stops_the_next_paid_run(live, how):
     else:
         f.write_bytes(good[:40] if how == "half" else b"[]")
     said = live.go("--go", live.confirmed())
-    assert said.startswith("NOT SENT: The record of take 1 cannot be ") and "may have been charged" in said and live.net.sent == []
+    assert said.startswith("NOT SENT: The record of version 1 cannot be ") and "may have been charged" in said and live.net.sent == []
     if how == "held":
-        assert "--not-made" not in said and live.go("--go", "--not-made", "1", live.confirmed()).startswith("NOT SENT: The record of take 1")
+        assert "--not-made" not in said and live.go("--go", "--not-made", "1", live.confirmed()).startswith("NOT SENT: The record of version 1")
         assert f.is_dir() and live.net.sent == []
         f.rmdir()
         f.write_bytes(good)
@@ -477,8 +477,8 @@ def test_an_id_is_that_of_the_open_request_and_never_of_a_closed_one(live):
 
 def test_with_two_open_requests_the_id_waits_for_which_one_it_is(live):
     ask_for(live, 1), ask_for(live, 2)
-    assert live.go("--resume", "found-1") == "NOT FETCHED: takes 1, 2 got no answer: say which of them this is, --take N"
-    assert live.net.fetched == [] and live.go("--resume", "found-1", "--take", "3") == "NOT FETCHED: take 3 has no open request"
+    assert live.go("--resume", "found-1") == "NOT FETCHED: versions 1, 2 got no answer: say which of them this is, --take N"
+    assert live.net.fetched == [] and live.go("--resume", "found-1", "--take", "3") == "NOT FETCHED: version 3 has no open request"
     assert live.go("--resume", "found-1", "--take", "1") == ""
     assert [(t["request_id"], t["usd"]) for t in job_of(live.p)["takes"]] == [("found-1", 1)]
     assert [u["take"] for u in fp.unanswered(live.jd)] == [2]
@@ -527,7 +527,7 @@ def test_a_request_is_said_to_be_running_while_its_run_waits(live):
 
 def test_a_request_asked_for_while_this_run_uploaded_stops_it(live):
     live.net.uploading = lambda: ask_for(live, 1)
-    assert live.go("--go", live.confirmed()).startswith("NOT SENT: Take 1 (") and live.net.sent == []
+    assert live.go("--go", live.confirmed()).startswith("NOT SENT: Version 1 (") and live.net.sent == []
 
 
 def test_closing_never_writes_over_an_answer_that_came_meanwhile(live, monkeypatch):
@@ -549,7 +549,7 @@ def test_a_file_added_with_an_open_requests_id_closes_it_and_counts_once(live, c
     assert do(live.p, "take", "j", "add", video, "--request-id", "found-1") == 1 and len(job_of(live.p)["takes"]) == 1
     ask_for(live, 2), ask_for(live, 3)
     assert do(live.p, "take", "j", "add", video, "--request-id", "found-2") == 1
-    assert "takes 2, 3 got no answer: say which of them this is, --asked N" in capsys.readouterr().err
+    assert "versions 2, 3 got no answer: say which of them this is, --asked N" in capsys.readouterr().err
     assert do(live.p, "take", "j", "add", video, "--request-id", "found-2", "--asked", "3", "--usd", "7") == 0
     assert job_of(live.p)["takes"][1]["usd"] == 7 and [u["take"] for u in fp.unanswered(live.jd)] == [2]
 
@@ -738,7 +738,7 @@ def test_a_take_whose_run_could_not_keep_it_says_so(tmp_path):
     assert do(p, "take", "j", "add", send(p, 1, "a", sent=None)) == 0
     [take] = job_of(p)["takes"]
     assert take["made_with"] is None
-    assert [n["text"] for n in take["notes"]] == ["what this take was made with is not known: its run could not keep it"]
+    assert [n["text"] for n in take["notes"]] == ["what this version was made with is not known: its run could not keep it"]
 
 
 def test_a_take_added_without_its_request_id_takes_it_from_the_runs_record(live):
@@ -817,7 +817,7 @@ def test_a_take_of_a_hand_written_job_json_is_held_to_that_file(tmp_path):
     assert (made["sent"], made["duration_s"], made["refs"][0]["id"]) == ("hand", 12, "jobs/j/hero.png")
     assert stale(p) == []  # the job's own fields say 5 s and no picture: they were not sent
     touch(p / "jobs/j/job.json", json.dumps({**spec, "inputs": {**spec["inputs"], "duration": 8}}))
-    assert stale(p) == ["take 1 of j was made at 12 s; the job is 8 s now"]
+    assert stale(p) == ["version 1 of j was made at 12 s; the take is 8 s now"]
 
 
 def test_the_record_of_a_run_holds_the_bytes_sent_whatever_the_package_beside_it_says(tmp_path):

@@ -51,8 +51,8 @@ def paid_tools() -> tuple[dict, ...]:
         makes = [m.name for m in paid.PAID.values() if any(w.provider == p.id for w in m.ways.values())]
         stills_ = [m.name for m in stills.STILLS.values() if stills.sent(m.route) and m.way.provider == p.id]
         if makes or stills_:
-            use = [*([f"{' and '.join(makes)} takes"] if makes else []), *([f"{' and '.join(stills_)} pictures"] if stills_ else [])]
-            work = [*([f"a paid {' or '.join(makes)} take"] if makes else []), *([f"a {' or '.join(stills_)} picture"] if stills_ else [])]
+            use = [*([f"{' and '.join(makes)} videos"] if makes else []), *([f"{' and '.join(stills_)} pictures"] if stills_ else [])]
+            work = [*([f"a paid {' or '.join(makes)} video"] if makes else []), *([f"a {' or '.join(stills_)} picture"] if stills_ else [])]
             out.append({"id": p.id, "name": p.name, "use": f"Paid {', and '.join(use)}", "work": " or ".join(work),
                         "env": p.key_env, "key": p.key_file, "page": p.key_page, "host": urllib.parse.urlsplit(p.api).hostname})
     return tuple(out)
@@ -223,7 +223,7 @@ def comfyui(app) -> dict:
         away = f"ComfyUI answers at {settings.OTHER_COMFY}, not at {url}: give that address here."
     blocked = (stops("an H3 render on this PC", away) if away else
                stops("an H3 draft from words or a first picture", *plain) + stops("an H3 draft from reference pictures", *ref))
-    return row("comfyui", "ComfyUI", "H3 takes and Krea 2 pictures on this PC's own graphics card", paid.local_kind(),
+    return row("comfyui", "ComfyUI", "H3 videos and Krea 2 pictures on this PC's own graphics card", paid.local_kind(),
                answer(ok, f"{url}, {st['running']} running, {st['pending']} waiting" if ok else url),
                blocked=blocked + stops("a picture on this PC (Krea 2)", away),
                sets={"folder": posix(settings.comfy_home()), "url": settings.comfy_url(),
@@ -304,7 +304,7 @@ def ffmpeg(app) -> dict:
         f"reviews use their own {' and '.join(own)}"
     return row("ffmpeg", "ffmpeg and ffprobe", "Measuring clips, smaller copies for review, guide clips",
                "live" if ok else "none", here(ok, note), blocked=[
-                   *(stops("a paid take", lost["ffprobe"]) if app.paid.runner == "live" else ()),
+                   *(stops("a paid video", lost["ffprobe"]) if app.paid.runner == "live" else ()),
                    *stops("a review of a file too large to send as it is", review["ffmpeg"]),
                    *stops("the check that a review read its file", review["ffprobe"]),
                    *stops("a pre-vis or a blockout", *lost.values())])

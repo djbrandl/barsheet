@@ -111,9 +111,12 @@ class Comfy:
     def upload(self, path, name: str | None = None) -> str:
         """A file into ComfyUI's input folder; the name a Load node takes. Named by what it holds, so nothing of the world's
         names goes along and the same file is kept once."""
-        path = Path(path)
-        data = path.read_bytes()
-        return self.at.upload(name or f"barsheet_{hashlib.sha1(data).hexdigest()[:16]}{path.suffix.lower()}", data)
+        data = Path(path).read_bytes()
+        return self.at.upload(name or self.kept_as(path, data), data)
+
+    @staticmethod
+    def kept_as(path, data: bytes) -> str:
+        return f"barsheet_{hashlib.sha1(data).hexdigest()[:16]}{Path(path).suffix.lower()}"
 
     def free(self) -> None:
         """What it still holds of earlier jobs, let go: a large video model needs the room."""

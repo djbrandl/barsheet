@@ -303,7 +303,7 @@ def waits(data, a: dict) -> bool:
     entry = None
     if kind == "take":
         entry = cut.take_ref(data, ident)
-        entry = entry if entry and entry.get("path") == a["path"] else None
+        entry = entry if entry and entry.get("path") == a["path"] and not cut.job_of(data, ident.partition("/")[0])[1].get("archived") else None
     for sc in data["scenes"] if kind != "take" else []:
         holders = [(sc, (ident.partition("/")[2],))] if kind == "rung" and sc["id"] == ident.partition("/")[0] else \
             [(sh, BOARDS) for sh in sc["shots"] if sh["id"] == ident] if kind == "shot" else []

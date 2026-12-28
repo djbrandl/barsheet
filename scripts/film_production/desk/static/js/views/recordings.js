@@ -73,8 +73,8 @@ function lineChosen(R, o) {
 export function sentWith(res) {
   const runs = (word) => arr(res.lines).flatMap((l) => { const m = new RegExp(`; ${word} by jobs? ([^;]+)`).exec(l); return m ? m[1].split(", ").map((id) => inWords(`job:${id.trim()}`)) : []; });
   const [goes, not] = [runs("sent"), runs("not sent")];
-  return [goes.length ? `${goes.join(", ")} ${goes.length === 1 ? "sends" : "send"} it.` : not.length ? "" : "The runs you make for this line will send it.",
-    not.length ? `${not.join(", ")} ${not.length === 1 ? "has a take" : "have takes"} in the cut and ${not.length === 1 ? "does" : "do"} not send it yet: press Send what is missing there.` : ""].filter(Boolean).join(" ");
+  return [goes.length ? `${goes.join(", ")} ${goes.length === 1 ? "sends" : "send"} it.` : not.length ? "" : "The takes you make for this line will send it.",
+    not.length ? `${not.join(", ")} ${not.length === 1 ? "has a version" : "have versions"} in the cut and ${not.length === 1 ? "does" : "do"} not send it yet: press Send what is missing there.` : ""].filter(Boolean).join(" ");
 }
 
 // ----------------------------------------------------------------------------- the page
@@ -270,7 +270,7 @@ export function recordingView(e, o) {
     const ln = R.line === NEW ? null : linesOf(o).find((y) => y.key === R.line) || null;
     const text = (R.text === null ? (ln ? ln.text : "") : R.text).trim();
     const not = why() || (text ? "" : "Write the words that are said.");
-    return { state: not || `${round(R.out - R.in)} s for ${ln && ln.id ? `${ln.who}'s line` : "a new line"}.`, main: { label: act("cut_line", ln && ln.recording ? "Cut it again" : "Cut this line"), key: "cut", disabled: !!not, title: "The line keeps this piece as its recording, and the runs that film it send it. It is not put on the cut.", onClick: (ev) => save(ev, ln, text) } };
+    return { state: not || `${round(R.out - R.in)} s for ${ln && ln.id ? `${ln.who}'s line` : "a new line"}.`, main: { label: act("cut_line", ln && ln.recording ? "Cut it again" : "Cut this line"), key: "cut", disabled: !!not, title: "The line keeps this piece as its recording, and the takes that film it send it. It is not put on the cut.", onClick: (ev) => save(ev, ln, text) } };
   }
 
   async function save(ev, ln, text) {

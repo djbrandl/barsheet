@@ -17,7 +17,7 @@ from unittest import mock
 import pytest
 
 from test_changes import last, refused, undo  # noqa: F401
-from test_film_desk import FAKE_CLAUDE, Desk, server
+from test_film_desk import FAKE_CLAUDE, Desk, one_waits, server
 from test_film_production import init, ledger, ok, proj, run, touch  # noqa: F401
 
 from film_production import fp  # noqa: E402  (test_film_production puts scripts/ on the path)
@@ -521,6 +521,7 @@ def test_the_desk_takes_notes_and_settles_what_was_drafted(desk):
     assert "need a title" in said_no(d, op="session.add", title=" ", text="x")
     with given(DRAFT):
         assert fp.main(["session", str(d.alpha), "candidates", "n001", "-"]) in (0, None)
+    one_waits(d)  # a video for the director: only the newest of a take waits, and this world's newest is decided
     waiting = d.get("/api/waiting")[1]
     out = save(d, op="session.settle", id="n001", accept=["c02"], strike=["c04"])  # a scene takes its film along
     rows = {c["id"]: c for c in read(d)["sessions"][1]["candidates"]}

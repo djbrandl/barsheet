@@ -226,7 +226,7 @@ def test_check_reads_a_judged_asset_pass_and_a_stub_fail_from_the_merged_view(tm
     run("log", tmp_path, "judge", "--job", "j1", "--take", 4, "--fail", "the cape clipped the arm")
     capsys.readouterr()
     assert check(tmp_path, "--cap-usd", 10, "--assets", "bronson") == 0
-    assert "take 4: the cape clipped the arm" in capsys.readouterr().out
+    assert "version 4: the cape clipped the arm" in capsys.readouterr().out
 
 
 def test_check_counts_ledger_takes_that_were_never_logged(tmp_path, capsys):
@@ -239,12 +239,12 @@ def test_check_counts_ledger_takes_that_were_never_logged(tmp_path, capsys):
     capsys.readouterr()
     assert check(tmp_path, "--cap-usd", 20) == 0
     out = capsys.readouterr().out
-    assert "3 take(s) on record (1 logged, 2 in the ledger only), $5.00 spent" in out
-    assert "take(s) 2 have no charge on record" in out
+    assert "3 version(s) on record (1 logged, 2 in the ledger only), $5.00 spent" in out
+    assert "version(s) 2 have no charge on record" in out
     assert check(tmp_path, "--cap-usd", 6) == 1
     assert "$5.00 spent + $1.32 is over the $6.00 cap" in capsys.readouterr().out
     assert check(tmp_path, "--cap-usd", 20, "--cap-takes", 3) == 1
-    assert "3 takes are on record" in capsys.readouterr().out
+    assert "3 versions are on record" in capsys.readouterr().out
 
 
 def test_check_takes_the_runners_price_over_the_rates_held_here(tmp_path, capsys):
@@ -255,7 +255,7 @@ def test_check_takes_the_runners_price_over_the_rates_held_here(tmp_path, capsys
     capsys.readouterr()
     assert check(tmp_path, "--cap-usd", 3, "--price-usd", 1.9) == 1
     out = capsys.readouterr().out
-    assert "the next take is $1.90" in out and "the runner's figure" in out and "+ $1.90 is over the $3.00 cap" in out
+    assert "the next version is $1.90" in out and "the runner's figure" in out and "+ $1.90 is over the $3.00 cap" in out
     assert check(tmp_path, "--cap-usd", 3, "--price-usd", 1.5) == 0
 
 
@@ -267,11 +267,11 @@ def test_check_refuses_a_take_the_rates_cannot_price_unless_told_cap_and_spend_o
     assert run("check", tmp_path, "--job", "j1", "--seconds", 5, "--res", "1080p", "--route", "replicate",
                "--cap-usd", 3) == 1
     out = capsys.readouterr().out
-    assert "REFUSED: the rates on file cannot price this take" in out and "--price-usd" in out
+    assert "REFUSED: the rates on file cannot price this version" in out and "--price-usd" in out
     assert "clear to ask" not in out
     assert run("check", tmp_path, "--job", "j1", "--seconds", 5.5, "--cap-usd", 3, "--cap-and-spend-only") == 0
     out = capsys.readouterr().out
-    assert "the next take is not priced here" in out and "the take itself is not priced yet" in out
+    assert "the next version is not priced here" in out and "the version itself is not priced yet" in out
     assert "clear to ask" not in out
     assert run("check", tmp_path, "--job", "j1", "--seconds", 5.5, "--cap-usd", 1.3, "--cap-and-spend-only") == 1
     assert "has reached the $1.30 cap" in capsys.readouterr().out
@@ -309,13 +309,13 @@ def test_a_non_finite_cap_already_in_the_log_is_not_a_cap(tmp_path):
 
 # --------------------------------------------------------------------------- a conversation on the desk (2026-12-21)
 @pytest.mark.parametrize("argv,what", [
-    (["log", "{p}", "judge", "--job", "j1", "--take", "1", "--verdict", "keep"], "recording a verdict for take 1"),
-    (["log", "{p}", "cap", "--job", "j1", "--usd", "50"], "setting the dollar cap for job j1"),
+    (["log", "{p}", "judge", "--job", "j1", "--take", "1", "--verdict", "keep"], "recording a verdict for version 1"),
+    (["log", "{p}", "cap", "--job", "j1", "--usd", "50"], "setting the dollar cap for take j1"),
     (["log", "{p}", "add", "--job", "j1", "--label", "test", "--seconds", "5", "--win", "the turn"],
-     "recording a verdict with a take of job j1"),
+     "recording a verdict with a version of take j1"),
     (["log", "{p}", "add", "--job", "j1", "--label", "test", "--seconds", "5", "--passed"], "recording a verdict"),
-    (["check", "{p}", "--job", "j1", "--seconds", "5", "--cap-usd", "99"], "setting the dollar cap for job j1"),
-    (["check", "{p}", "--job", "j1", "--seconds", "5", "--cap-takes", "12"], "raising the take cap for job j1 to 12"),
+    (["check", "{p}", "--job", "j1", "--seconds", "5", "--cap-usd", "99"], "setting the dollar cap for take j1"),
+    (["check", "{p}", "--job", "j1", "--seconds", "5", "--cap-takes", "12"], "raising the version cap for take j1 to 12"),
 ])
 def test_the_panel_mark_refuses_verdicts_and_caps(tmp_path, capsys, monkeypatch, argv, what):
     p = tmp_path / "proj"

@@ -29,10 +29,10 @@ BUSY = "the run queue is being changed elsewhere: try again"
 GONE = "that is no longer in the run queue"
 ID_RE = re.compile(r"[0-9a-f]{16}")
 QUEUED = ("paid", "local")  # the runs that share the one render slot
-NOT_SEEN = "The run ended and no desk saw how. The job's takes say what came of it."
-NO_TAKE = "The run ended without its take. Its page on Shoot has its lines."
+NOT_SEEN = "The run ended and no desk saw how. The take's versions say what came of it."
+NO_TAKE = "The run ended without its video. Its page on Shoot has its lines."
 NO_ANSWER = "The request got no answer: it may have been charged. Its page on Shoot says where to look."
-TO_FETCH = "The take did not arrive. Its request was sent: fetch it on Shoot, no new charge."
+TO_FETCH = "The video did not arrive. Its request was sent: fetch it on Shoot, no new charge."
 
 
 def valid(x) -> bool:
@@ -93,15 +93,15 @@ class RunQueue:
         def fn(rows):
             hit = next((x for x in rows if (x["world"], x["job"]) == (world, job)), None)
             if (world, job) in going:
-                raise film_runs.RunError(409, f"a run or a fetch of job {job} is going now: queue it when that has ended")
+                raise film_runs.RunError(409, f"a run or a fetch of take {job} is going now: queue it when that has ended")
             if hit is None:
                 if len(rows) >= MAX:
-                    raise film_runs.RunError(409, f"the run queue holds {MAX} jobs at most")
+                    raise film_runs.RunError(409, f"the run queue holds {MAX} takes at most")
                 hit = {"id": secrets.token_hex(8), "world": world, "job": job, "at": film_runs.utc(), "run": None,
                        "ended": None}
                 return [*rows, hit], hit
             if not hit["ended"]:
-                raise film_runs.RunError(409, f"job {job} is in the run queue already")
+                raise film_runs.RunError(409, f"take {job} is in the run queue already")
             again = {**hit, "run": None, "ended": None}
             return [again if x is hit else x for x in rows], again
         return self._change(fn)
@@ -261,9 +261,9 @@ def view(app) -> dict:
             row["cannot"] = exc.message
         except Exception:  # one odd value of a ledger stays with its row
             log.exception("the job %s of %s could not be read for the run queue", x["job"], x["world"])
-            row["cannot"] = "the desk could not read this run, or its film's money"
+            row["cannot"] = "the desk could not read this take, or its film's money"
         row["blocked"] = ("A conversation is running in this world: a check waits until that ends." if row["world"] in turns else
-                          f"{called(slot)} is going: one paid take or render at a time."
+                          f"{called(slot)} is going: one paid video or render at a time."
                           if slot else fp.ARCHIVING if row["world"] in saving else None)
         rows.append(row)
     for g in going:

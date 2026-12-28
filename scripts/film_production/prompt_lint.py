@@ -243,7 +243,7 @@ def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None):
             if not m:
                 fails.append(_at("video_1 entry must name the clip 'the <N>-second 3D blockout video'", at))
             elif duration is not None and not _same(float(m.group(1)), float(duration)):
-                fails.append(_at(f"video_1 entry says {m.group(1)}-second but the job duration is "
+                fails.append(_at(f"video_1 entry says {m.group(1)}-second but the take duration is "
                                  f"{_num(float(duration))} s", at))
     add("Subject: reference definitions, one entry per attached file", fails,
         None if "Subject" in sec else "'## Subject' is missing")
@@ -398,7 +398,7 @@ def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None):
     if "Camera" in sec and videos and not re.search(r"\bvideo_1\b", "\n".join(sec["Camera"][1])):
         fails.append(_at("Camera must delegate to video_1", sec["Camera"][0] + 1))
     if not videos:
-        fails += [_at(f"this job sends no guide clip, so its prompt cannot name one: '{m.group(0)}'", ln)
+        fails += [_at(f"this take sends no guide clip, so its prompt cannot name one: '{m.group(0)}'", ln)
                   for ln, m in _scan(r"\b(?:3D )?blockout\b", lines, re.I)]
     add("Action and Camera delegate to the video" if videos else "Action and Camera give the shots themselves", fails,
         None if "Action" in sec and "Camera" in sec else "'## Action' or '## Camera' is missing")
@@ -480,7 +480,7 @@ def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None):
         add("each tagged shot's conceit move is stated in Action", fails,
             skip=None if conceit else "no conceit tags")
     else:
-        add("each tagged shot's conceit move is stated in Action", [], skip="no conceit tags for this job")
+        add("each tagged shot's conceit move is stated in Action", [], skip="no conceit tags for this take")
 
     failures = [f"{name}: {f}" for name, ok, fs in checks if ok is False for f in fs]
     return {"ok": not failures, "failures": failures, "checks": checks, "words": len(text.split()), "chars": len(text)}
@@ -544,7 +544,7 @@ def job_conceit(job_dir):
         return {}
     except (OSError, ValueError, AttributeError, TypeError, IndexError) as exc:
         print(f"warning: job_conceit({job_dir}): {type(exc).__name__}: {exc}", file=sys.stderr)
-        return "the job's job.json cannot be read, so nothing the hand-off sheet asks for was checked"
+        return "the take's job.json cannot be read, so nothing the hand-off sheet asks for was checked"
     not_checked = f"the hand-off sheet {Path(str(sheet)).name} was not checked: "
     try:
         if not CONCEIT_TABLE.search(sheet_path.read_text(encoding="utf-8-sig")):
@@ -567,7 +567,7 @@ def job_conceit(job_dir):
         if shots:
             break
     if not isinstance(shots, list) or not shots:
-        return not_checked + f"no jobs.json that can be read, in the job's folder or beside the clip, says which shots {clip.name} holds"
+        return not_checked + f"no jobs.json that can be read, in the take's folder or beside the clip, says which shots {clip.name} holds"
     return conceit_from_sheet(sheet_path, map(str, shots))
 
 
@@ -914,7 +914,7 @@ def _law_lean(p):
         room = FULL_WORDS if p.duration is None else max(LEAST_WORDS, round(FULL_WORDS * min(p.duration, FULL_S) / FULL_S))
         if n > room:
             out.append((a, f"the description has {n} words" + (f" for {p.duration:g} s" if p.duration is not None else "")
-                        + f": a full {FULL_S:g} s job holds 350 to {FULL_WORDS}, so about {room} here. What is over gets dropped or blurred"))
+                        + f": a full {FULL_S:g} s take holds 350 to {FULL_WORDS}, so about {room} here. What is over gets dropped or blurred"))
     return out
 
 
@@ -1024,7 +1024,7 @@ def laws(text, target=None, duration=None, music=False):
         row("describe", "Describes what to show, tells no story", shared(narration_fails(lines)), listed=True)
         row("moves", "Names moves, never poses", shared(pose_fails(lines)), listed=True)
     if target == "h3":
-        row("timing", "Written against the job's exact length, cuts in order", _law_timing(p))
+        row("timing", "Written against the take's exact length, cuts in order", _law_timing(p))
         row("speakers", "Speaker id and language on every spoken line, on nobody else", _law_speakers(p))
         row("lean", f"Lean: {SOFT_LENGTH:,} characters at most, 350 to {FULL_WORDS} words of description for {FULL_S:g} s and fewer "
                     f"for less, a blank line between fields", _law_lean(p))

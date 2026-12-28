@@ -53,4 +53,4 @@ export function looksBlock(ctx, kind, x, { open, to }) {
 
 /** On a scene's page: a row for each one in it that has more than one look, with which it has there. */
 export const sceneLooks = (sc) => arr(sc.looks).filter((x) => arr(x.looks).length > 1).map((x) => ({ key: `look:${x.kind}:${x.name}`, label: `${x.name}'s look`, kind: "select", value: x.look,
-  options: x.looks.map((g) => [g.id, g.name]), said: "The runs of this scene send this look's picture. While it has none, they tell it in words.", body: (v) => ({ op: "guise.wear", sid: sc.id, look: `${x.kind}:${x.name}/${v}` }) }));
+  options: x.looks.map((g) => [g.id, g.name]), said: "The takes of this scene send this look's picture. While it has none, they tell it in words.", body: (v) => ({ op: "guise.wear", sid: sc.id, look: `${x.kind}:${x.name}/${v}` }) }));

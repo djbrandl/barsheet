@@ -250,11 +250,11 @@ def test_a_verdict_given_again_since_names_the_later_change(capsys, world):
     (("cast", "add", "Bo"), ("shot", "s01", "set", "sh020", "--cast", "Bo"), "cast Bo is named by shot sh020"),
     (("film", "add", "--title", "B"), ("scene", "set", "s01", "--film", "f02"), "What this changed was changed again since, by change"),
     (("shot", "s01", "add", "sh030", "--range", "5", "6"), ("job", "s01", "set", "j1", "--shots", "sh010,sh030"),
-     "job j1: Scene s01 has no shot sh030"),
+     "take j1: Scene s01 has no shot sh030"),
     (("line", "s01", "remove", "l01"), None, None),
-    (("job", "s01", "ref", "j1", "remove", "r001"), ("ref", "remove", "r001"), "job j1: no library entry r001"),
+    (("job", "s01", "ref", "j1", "remove", "r001"), ("ref", "remove", "r001"), "take j1: no library entry r001"),
     (("job", "s01", "ref", "j1", "remove", "r001"), ("job", "s01", "ref", "j1", "add", "r001", "--role", "prop"),
-     "job j1 already sends r001 as prop"),
+     "take j1 already sends r001 as prop"),
 ])
 def test_a_revert_leaves_nothing_naming_what_is_gone(capsys, world, setup, later, said):
     ok(capsys, setup[0], world, *setup[1:])
@@ -291,7 +291,7 @@ def test_a_tested_place_keeps_its_plate(capsys, world):
 def test_a_run_a_spend_and_a_report_stay(capsys, world):
     touch(world / "jobs/j1/take_1.mp4", "a take")
     ok(capsys, "take", world, "j1", "add", world / "jobs/j1/take_1.mp4", "--usd", "1.5")
-    assert "A take stays on record" in refused(capsys, world)
+    assert "A version stays on record" in refused(capsys, world)
     ok(capsys, "take", world, "j1", "1", "price", "--usd", "2")
     assert "What was spent stays on record" in refused(capsys, world)
     ok(capsys, "cost", world, "add", "--usd", "2", "--what", "upscale")
@@ -307,10 +307,10 @@ def test_a_run_a_spend_and_a_report_stay(capsys, world):
 def test_a_job_that_was_run_stays(capsys, world):
     ok(capsys, "job", world, "s01", "add", "j2", "--duration", "4")
     marker = touch(world / "takes/runs/going.json", json.dumps({"job": "j2"}))
-    assert "Job j2 was run or is running" in refused(capsys, world)
+    assert "Take j2 was run or is running" in refused(capsys, world)
     marker.unlink()
     asked = touch(world / "jobs/j2/take_1.json", "{}")  # a request sent, its result not fetched
-    assert "Job j2 was run or is running" in refused(capsys, world)
+    assert "Take j2 was run or is running" in refused(capsys, world)
     asked.unlink()
     undo(capsys, world)
     assert [j["id"] for j in scene(world)["jobs"]] == ["j1"]
@@ -425,8 +425,8 @@ def test_what_a_take_was_made_with_stays(capsys, world):
     ok(capsys, "job", world, "s01", "ref", "j1", "clear")  # the job sends the picture no more: the take still names it
     second = prompt(capsys, world, v=2)
     undo(capsys, world, second)  # no take was made with it
-    assert "Prompt v1 was used by a run of job j1, so it stays on record" in refused(capsys, world, first)
-    assert "Library r001 was used by a run of job j1, so it stays on record" in refused(capsys, world, lamp)
+    assert "Prompt v1 was used by a run of take j1, so it stays on record" in refused(capsys, world, first)
+    assert "Library r001 was used by a run of take j1, so it stays on record" in refused(capsys, world, lamp)
 
 
 @pytest.mark.parametrize("trace", ["marker", "request", "take without its package"])
@@ -515,7 +515,7 @@ def test_a_job_another_job_goes_on_from_stays(capsys, world):
     ok(capsys, "job", world, "s01", "add", "j2", "--duration", "4")
     n = last(world)["n"]
     ok(capsys, "job", world, "s01", "set", "j1", "--target", "h3", "--h3-mode", "i2v", "--context-from", "j2/1")
-    assert "job j1: The context take names job j2, which is not in this project" in refused(capsys, world, n)
+    assert "take j1: The version to carry on from names take j2, which is not in this project" in refused(capsys, world, n)
 
 
 def test_one_file_is_never_two_library_entries(capsys, world):
@@ -530,9 +530,9 @@ def test_one_file_is_never_two_library_entries(capsys, world):
 @pytest.mark.parametrize("make, later, said", [
     ([("ref", "s01", "j1", "remove", "r001"), ("set", "--duration", "9"), ("ref", "s01", "j1", "add", "r001", "--role",
       "anchor", "--at", "8"), ("ref", "s01", "j1", "remove", "r001")], ("set", "--duration", "5"),
-     "The anchor at 8 s is past the job's 5 s"),
+     "The anchor at 8 s is past the take's 5 s"),
     ([("set", "--target", "h3", "--h3-mode", "i2v"), ("set", "--h3-mode", "t2v")], ("set", "--target", "seedance"),
-     "the H3 settings apply only to a job that targets H3"),
+     "the H3 settings apply only to a take that targets H3"),
 ])
 def test_a_jobs_settings_are_held_to_each_other(capsys, world, make, later, said):
     def job(args):
@@ -561,7 +561,7 @@ def test_a_clip_never_changes_under_a_prompt(capsys, world):
     ok(capsys, "job", world, "s01", "add", "j1", "--clip", touch(world / "b.mp4", "b"), "--blockout", "v1")
     n = last(world)["n"]
     prompt(capsys, world)
-    assert "a new clip is a new job" in refused(capsys, world, n)
+    assert "a new clip is a new take" in refused(capsys, world, n)
 
 
 def test_symptoms_never_stay_without_their_rejection(capsys, world):

@@ -9,6 +9,7 @@ import { act, sign } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, button, spinner, errorText, modal, fmt } from "./ui.js";
 import { itemHref } from "./form.js";
+import { unsavedIn } from "./shootstate.js";
 import { goesOn } from "./arrivals.js";
 import { reviewPanel } from "./reviewpanel.js";
 import { told, titleOf, nameOf, inWords, numberOf } from "./names.js";
@@ -27,7 +28,7 @@ const KIND = {
     stop: (p, it) => api.localStop(p, { job: it.item }),
     go: () => "Start the render",
     mine: (run, it) => run.job === it.item,
-    link: (p, it, model) => [itemHref(p, `job:${it.item}`, model), "Open the run"],
+    link: (p, it, model) => [itemHref(p, `job:${it.item}`, model), "Open the take"],
   },
   voice: {
     title: "Speak these lines",
@@ -51,7 +52,7 @@ const KIND = {
 /** A price of a few cents, with no more figures than it has. */
 export const cents = (usd) => (typeof usd === "number" ? `$${usd.toFixed(4).replace(/0{1,2}$/, "")}` : "not known");
 
-const RUN_WORDS = { local: "local render", voice: "voice run", still: "picture", paid: "paid take" };
+const RUN_WORDS = { local: "local render", voice: "voice run", still: "picture", paid: "paid video" };
 
 function refusal(host, e) {
   const more = arr(e && e.lines).filter((x) => x.trim() !== errorText(e).trim()); // the reason once
@@ -88,7 +89,7 @@ export function sendsRows(sends, { plain = false } = {}) {
   const files = arr(sends.files);
   const total = files.reduce((n, f) => n + (Number(f.bytes) || 0), 0);
   const fileRow = (f) => {
-    const mark = plain ? "" : f.changed_since === true ? `added or changed since ${(sends.since && sends.since.what) || "the last take"}`
+    const mark = plain ? "" : f.changed_since === true ? `added or changed since ${(sends.since && sends.since.what) || "the last version"}`
       : f.changed === true ? (f.exists === false ? "missing on disk" : "differs from the file as registered") : "";
     return [
       `${f.ref ? nameOf(`library:${f.ref}`) : `${f.role}: ${f.path ? f.path.split("/").pop() : "no file"}`}${f.bytes !== null && f.bytes !== undefined ? `, ${fmt.bytes(f.bytes)}` : ""}`,
@@ -100,13 +101,13 @@ export function sendsRows(sends, { plain = false } = {}) {
     ["Prompt", plain && sends.prompt ? promptName(sends.prompt) : promptWords(sends.prompt)],
     ["What will be sent", files.length
       ? [listOr(files.map(fileRow), ""), h("div", { class: "small muted" }, `${files.length} ${files.length === 1 ? "file" : "files"}, ${fmt.bytes(total)} in all`), after]
-      : [h("span", { class: "faint" }, "nothing: this run sends no files"), after]],
+      : [h("span", { class: "faint" }, "nothing: this take sends no files"), after]],
   ];
 }
 
 /** What is missing or changed before a run, beside the button that starts it: said, never in the way. */
 export function missingView(notices) {
-  return arr(notices).length ? h("div", { class: "rn-missing small" }, h("b", {}, "Missing or changed (the run starts all the same)"), listOr(arr(notices).map((x) => told(String(x))), "")) : null;
+  return arr(notices).length ? h("div", { class: "rn-missing small" }, h("b", {}, "Missing or changed (it starts all the same)"), listOr(arr(notices).map((x) => told(String(x))), "")) : null;
 }
 
 /** The facts of a quote, as rows [label, value]; a null row is left out. Shared with the paid take on Shoot. */
@@ -165,7 +166,7 @@ function quoteView(kind, q) {
   if (kind === "local") {
     return [
       facts([
-        ["What will run", `${titleOf(`job:${q.job}`)}, on H3${q.grade ? `, meant as a ${q.grade}` : ""}`],
+        ["What will run", `${titleOf(`job:${q.job}`)}, on H3`],
         ["On", `this PC's ComfyUI${q.target ? ` (target ${q.target})` : ""}`],
         ["Cost", "no charge: it runs on this PC's GPU"],
         timeRow(q.time),
@@ -250,6 +251,8 @@ export function runPanel(ctx, it) {
   const el = h("div", { class: "rn" }, body);
   const S = { phase: "idle", quote: null, run: null, error: null, timer: 0, tick: 0, elapsedEl: null, other: null, model: null, stopping: false };
 
+  /** Why a render of a take cannot start: what its form holds is not what would be made. */
+  const unsaved = () => (it.kind === "local" ? unsavedIn(project, it.item) : "");
   const alive = () => el.isConnected || S.phase === "idle"; // before it is placed, it is still alive
 
   /** Whether the picture this panel is for is made: one entry, one picture. An earlier run's was undone since, and one of
@@ -290,7 +293,7 @@ export function runPanel(ctx, it) {
       add(body, h("div", { class: "rn-state", attrs: { role: "status" } }, spinner(),
         it.kind === "still" ? [S.run.n > 1 ? ` The pictures are being made, ${S.run.made || 0} of ${S.run.n} so far` : " The picture is being made", since ? [": ", S.elapsedEl] : "."]
           : since ? [` The ${RUN_WORDS[it.kind]} is going: `, S.elapsedEl, " elapsed."] : ` The ${RUN_WORDS[it.kind]} is going.`),
-        h("p", { class: "small muted" }, it.kind === "still" ? "It goes on when you close this." : "Closing this panel does not stop the run."),
+        h("p", { class: "small muted" }, it.kind === "still" ? "It goes on when you close this." : "Closing this panel does not stop it."),
         K.stop && !(S.run.away && !(S.run.n > 1)) ? h("div", { class: "row" }, stopButton()) : null); // one that is asked for is on its way
       if (S.error) refusal(body, S.error);
     } else if (S.phase === "ended" && S.run) {
@@ -375,13 +378,15 @@ export function runPanel(ctx, it) {
     if (open.length) return h("div", { class: "rn-confirm" }, open.map((r) => h("div", { class: "rn-line warn" }, h("div", {}, r.said),
       r.running ? null : h("div", { class: "row" }, button(act("accept", "It was not made"), { small: true, title: "Closes this request, so the picture can be asked for again. Look at the provider's own page first.", onClick: () => notMade(r.take) })))));
     const fix = it.fix ? it.fix() : null; // what mends a notice comes first, and the start stands behind it
-    const go = button(act("start", fix ? `${K.go(S.quote)} as it is` : K.go(S.quote)), { kind: `${fix ? "run-go" : "primary run-go"}${S.quote.paid && S.quote.usd > 0 ? " pays" : ""}`, onClick: () => start() });
+    const first = unsaved();
+    const go = button(act("start", fix ? `${K.go(S.quote)} as it is` : K.go(S.quote)), { disabled: Boolean(first), title: first, kind: `${fix ? "run-go" : "primary run-go"}${S.quote.paid && S.quote.usd > 0 ? " pays" : ""}`, onClick: () => start() });
     go.dataset.rn = "start";
     const moved = arr(S.quote.changed);
     return h("div", { class: "rn-confirm" },
       moved.length ? h("div", { class: "rn-line warn", attrs: { role: "alert" } }, `Nothing was started, because this is not what was shown: ${moved.join("; ")}. Above is what it is now.`) : null,
       missingView([...new Set([...(it.kind === "local" ? many(S.quote.problems) : []), ...arr(S.quote.notices), ...(it.against ? it.against() : [])].map(String))]),
       fix,
+      first ? h("div", { class: "rn-line warn" }, `This take has changes on Shoot that are not saved. ${first}`) : null,
       h("div", { class: "row wrap" }, go));
   }
 
@@ -417,6 +422,7 @@ export function runPanel(ctx, it) {
 
   async function start() {
     if (S.phase !== "ready" || !S.quote) return;
+    if (unsaved()) return paint();
     S.phase = "starting";
     S.earlier = false;
     S.error = null;
@@ -425,7 +431,7 @@ export function runPanel(ctx, it) {
       // the check again, against what this panel shows; a still's start does it itself, and keeps the seed that was shown
       if (it.kind !== "still") {
         S.quote = await K.prepare(project, it, S.quote.mark);
-        if (S.quote.changed.length) {
+        if (S.quote.changed.length || unsaved()) {
           S.phase = "ready";
           return paint();
         }
@@ -517,7 +523,7 @@ export const reviewItem = (ctx, key, label, file) => [act("check_gemini"), () =>
 
 /** A READY entry from a turn: the button that opens that item's run panel (paid: the job on Shoot). */
 export function readyButton(ctx, r) {
-  const words = { review: "Check with Gemini", local: "Check this render", paid: "Check this take", voice: "Speak these lines" }[r.kind];
+  const words = { review: "Check with Gemini", local: "Check this render", paid: "Check this video", voice: "Speak these lines" }[r.kind];
   if (!words || typeof r.key !== "string") return null;
   const [kind, id] = [r.key.slice(0, r.key.indexOf(":")), r.key.slice(r.key.indexOf(":") + 1)];
   const label = r.label || r.key;

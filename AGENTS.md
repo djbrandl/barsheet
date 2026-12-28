@@ -15,7 +15,7 @@ An AI video production platform for one director. An agent fills in a world's da
 
 ## The flow
 
-Six steps per film: idea, script, storyboard, assets, shoot, cut (`pipelines/film/overview.md`). The order is the recommended path, never a wall. The newest version of each text and picture is the one in use, and nothing waits for an approval: draft and final only say what a take is meant for, and what is missing or changed is listed beside the button that starts it. Cost against caps, what went out of date, and learnings run across every step.
+Six steps per film: idea, script, storyboard, assets, shoot, cut (`pipelines/film/overview.md`). The order is the recommended path, never a wall. The newest version of each text and picture is the one in use, and nothing waits for an approval: a job's `grade`, draft or final, only says what its videos are meant for, and what is missing or changed is listed beside the press that generates one. Cost against caps, what went out of date, and learnings run across every step.
 
 ## Who owns what
 

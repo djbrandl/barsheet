@@ -78,7 +78,9 @@ def test_a_take_passed_over_by_a_later_pick_waits_no_more():
     cut.decide(data, sc, jb, jb["takes"][4], "rejected")                                 # the pick is taken back: the old ones stay passed over
     assert [t["n"] for t in cut.to_pick(data, sc, jb)] == [6]
     data, sc = one(("j1", ["a"], [take(1), take(2, "rejected"), take(3)]))
-    assert [t["n"] for t in cut.to_pick(data, sc, sc["jobs"][0])] == [1, 3]
+    assert [t["n"] for t in cut.to_pick(data, sc, sc["jobs"][0])] == [3]                 # of one job only its newest video
+    sc["jobs"][0]["archived"] = True
+    assert cut.to_pick(data, sc, sc["jobs"][0]) == []
 
 
 def test_a_take_waits_no_more_once_a_later_take_of_another_job_shows_its_shots():
@@ -93,7 +95,7 @@ def test_a_take_waits_no_more_once_a_later_take_of_another_job_shows_its_shots()
 
 
 def test_the_record_of_a_failed_request_is_not_a_take_to_pick():
-    data, sc = one(("j1", ["a"], [take(1, path="jobs/j1/take_1.json"), take(2), take(3, "rejected")]))
+    data, sc = one(("j1", ["a"], [take(1, path="jobs/j1/take_1.json"), take(2), take(3, path="jobs/j1/take_3.json")]))
     assert [t["n"] for t in cut.to_pick(data, sc, sc["jobs"][0])] == [2]
 
 
@@ -126,7 +128,7 @@ def test_a_take_that_is_used_and_not_on_the_cut_has_its_reason():
     laid = {x["job"]["id"] for x in cut.lay(data, sc, sc["shots"])}
     assert laid == {"j2"}
     assert [cut.verdict(data, sc, jb, t) for jb in sc["jobs"] for t in jb["takes"]] == ["superseded", "superseded", "approved", "approved"]
-    assert cut.off_the_cut(data, sc, j3, j3["takes"][0], laid) == "its job names no shots"
+    assert cut.off_the_cut(data, sc, j3, j3["takes"][0], laid) == "its take names no shots"
     assert cut.off_the_cut(data, sc, j2, j2["takes"][1], laid) is None
     assert cut.off_the_cut(data, sc, j2, j2["takes"][1], set()) == "its shots have no times, or other shots lie over them"
     assert cut.takes_of(sc, "a") == [(j2, j2["takes"][1]), (j2, j2["takes"][0]), (j1, j1["takes"][0])]

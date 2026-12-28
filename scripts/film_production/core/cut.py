@@ -139,11 +139,12 @@ def videos(jb: dict) -> list[dict]:
 
 
 def to_pick(data: dict, sc: dict, jb: dict) -> list[dict]:
-    """The takes that wait for the director: those nothing was said about that came after the job's last pick, but for those
-    whose every shot a later take, of another job, already shows on the cut. One that was passed over can still be picked,
-    and waits no more. A rehearsal is watched, and nothing of it waits."""
-    return [] if jb.get("rehearses") else [t for t in since_picked(jb) if t.get("verdict") in (None, "pending") and not no_video(t)
-                                           and not is_picked(data, sc, jb, t) and not _passed_over(data, sc, jb, t)]
+    """The take that waits for the director, as a list of one or none: the job's newest video, while nothing was said about it, but for one whose
+    every shot a later take, of another job, already shows on the cut. A change of the job does not end the wait. An earlier one can still be
+    picked, and does not wait. A rehearsal is watched, and nothing of it waits, nor of a job that is archived."""
+    if jb.get("rehearses") or jb.get("archived"):
+        return []
+    return [t for t in videos(jb)[-1:] if t.get("verdict") in (None, "pending") and not _passed_over(data, sc, jb, t)]
 
 
 def _passed_over(data: dict, sc: dict, jb: dict, t: dict) -> bool:
@@ -165,7 +166,7 @@ def tally(data: dict, jobs) -> dict:
 
 def decide(data: dict, sc: dict, jb: dict, take: dict, said: str) -> list[dict]:
     """The director's word on a take. approved: every piece of a shot it shows plays it from now on, in the cut in use; no piece is made
-    but for a shot that never had one. Anything else takes it out of every cut: a piece that played it plays what it played before. Returns the job's
+    but for a shot that never had one. Anything else (rejected; pending, a draft again) takes it out of every cut: a piece that played it plays what it played before. Returns the job's
     other takes that left the cut in use."""
     before, me = all_picked(data, sc, jb), cuts.ref(jb, take)
     c, sid = cuts.to_change(data, sc), sc["id"]
@@ -180,15 +181,15 @@ def decide(data: dict, sc: dict, jb: dict, take: dict, said: str) -> list[dict]:
             for p in [*cuts.pieces(c, sid, x), *cuts.left(c, sid, x)] or [cuts.add(c, sid, f"{sid}_{short_id(sc, x)}")]:  # the plan's text alone has it
                 cuts.point(p, me)
     else:
-        cuts.set_aside(data, me)
+        cuts.set_aside(data, me, everywhere=said == "pending")
         c["left_out"] = [p for p in c["left_out"] if p["shot"] or p["takes"]]
     held = all_picked(data, sc, jb)
     return [t for t in before if t is not take and not any(t is x for x in held)]
 
 
 def takes_of(sc: dict, shot_id: str) -> list[tuple[dict, dict]]:
-    """(job, take) of every take of the scene whose file shows the shot, the newest job and take first."""
-    return [(jb, t) for jb in reversed(sc["jobs"]) for t in reversed(videos(jb)) if shows(sc, t, shot_id) and (filmed(t) or holds(sc, jb, shot_id))]
+    """(job, take) of every take of the scene whose file shows the shot, the newest job and take first; none of an archived job."""
+    return [(jb, t) for jb in reversed(sc["jobs"]) if not jb.get("archived") for t in reversed(videos(jb)) if shows(sc, t, shot_id) and (filmed(t) or holds(sc, jb, shot_id))]
 
 
 def choose(p: dict, jb: dict, take: dict) -> None:
@@ -316,7 +317,7 @@ def off_the_cut(data: dict, sc: dict, jb: dict, t: dict, laid: set[str]) -> str 
     """Why a picked take whose file plays is not on the cut; None: its job (laid: the jobs with a piece there) has another
     piece on it."""
     if not jb.get("shots"):
-        return "its job names no shots"
+        return "its take names no shots"
     if not any(p["take"] == cuts.ref(jb, t) for p in cuts.pieces(cuts.of(data, sc), sc["id"])):
         return "its shots are left out of the cut"
     return None if jb["id"] in laid else "its shots have no times, or other shots lie over them"
@@ -688,7 +689,7 @@ def heard(pieces: list[dict], length: float) -> list[dict]:
 def replacing(data: dict, sc: dict, jb: dict) -> list[str]:
     """The shots (short ids) an open replacement would take over: it is newer than the job that carries them, and no take
     of it is picked yet."""
-    if picked_take(data, sc, jb) or jb.get("rehearses"):
+    if jb.get("archived") or jb.get("rehearses") or picked_take(data, sc, jb):
         return []
     older = {x["id"] for x in sc["jobs"][:next(i for i, x in enumerate(sc["jobs"]) if x is jb)]}
     return [short_id(sc, s) for s in jb.get("shots") or [] if (on := on_the_cut(data, sc, s)) and on[0]["id"] in older]
@@ -701,14 +702,14 @@ def stands_on(data: dict, sc: dict) -> list[dict]:
     live = {jb["id"] for s in ids if (jb := shot_job(data, sc, s))}
     arts = sc.get("artifacts")
     bo = base.current(arts.get("blockout")) if isinstance(arts, dict) else None
-    unnamed = [jb for jb in sc["jobs"] if not jb.get("shots")]
+    unnamed = [jb for jb in sc["jobs"] if not jb.get("shots") and not jb.get("archived")]
     cut = [jb for jb in unnamed if bo and (jb.get("clip") or {}).get("blockout") == bo["v"]]
     return [jb for jb in sc["jobs"] if jb["id"] in live] or cut or unnamed
 
 
 def standing(data: dict, sc: dict) -> list[dict]:
     """What is out of date is asked of these, none of them history: the jobs the scene stands on, the open replacements,
-    those that name no shot, and the rehearsals of one the scene stands on."""
+    those that name no shot, and the rehearsals of one the scene stands on. None is archived."""
     live = {jb["id"] for jb in stands_on(data, sc)}
     live |= {jb["id"] for jb in sc["jobs"] if not jb.get("shots") or replacing(data, sc, jb)}
-    return [jb for jb in sc["jobs"] if jb["id"] in live or jb.get("rehearses") in live]
+    return [jb for jb in sc["jobs"] if not jb.get("archived") and (jb["id"] in live or jb.get("rehearses") in live)]

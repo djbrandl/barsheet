@@ -37,7 +37,7 @@ class Magi(PaidModel):
     def can(self):
         both = self.limits.clip_s[1]
         return {"Length": f"{self.durations[0]} to {self.durations[-1]} s, in whole seconds",
-                "A longer take": "no: one job is one take",
+                "A longer take": "no: one take is one video",
                 "Pictures": f"none, or up to {self.most['image']}, as references",
                 "First and last picture": "the model can, but not with references: not built here",
                 "Guide video": f"none, or up to {self.most['video']}, {both} s together, of any length beside the take's",

@@ -151,7 +151,7 @@ def migrate(data: dict) -> list[str]:
     if not moved:
         return []
     n, waits = sum(len(takes(x)) for x in moved), sum(to_make(x) for x in moved)
-    return [f"{len(moved)} ordered pictures are runs: {n} {'take' if n == 1 else 'takes'}, {waits} with none in use yet"]
+    return [f"{len(moved)} ordered pictures are takes: {n} {'version' if n == 1 else 'versions'}, {waits} with none in use yet"]
 
 
 def _to_run(x: dict) -> bool:

@@ -31,14 +31,14 @@ export const KINDS = {
   "of": "scene"
  },
  "job": {
-  "word": "Run",
-  "plural": "Runs",
+  "word": "Take",
+  "plural": "Takes",
   "icon": "run",
   "of": "scene"
  },
  "take": {
-  "word": "Take",
-  "plural": "Takes",
+  "word": "Version",
+  "plural": "Versions",
   "icon": "take",
   "of": "job"
  },
@@ -213,7 +213,7 @@ export const STATES = {
    "mark": "going"
   },
   "failed": {
-   "words": "a run failed",
+   "words": "a take failed",
    "mark": "failed"
   },
   "waits": {
@@ -249,7 +249,7 @@ export const STATES = {
  },
  "shot": {
   "waits": {
-   "words": "a take waits for you",
+   "words": "a video to review",
    "mark": "you"
   },
   "in_cut": {
@@ -261,17 +261,21 @@ export const STATES = {
    "mark": "off"
   },
   "has_run": {
-   "words": "has a run",
+   "words": "has a take",
    "mark": "ready"
   },
   "no_run": {
-   "words": "no run yet",
+   "words": "no take yet",
    "mark": "none"
   }
  },
  "job": {
+  "archived": {
+   "words": "Archived",
+   "mark": "off"
+  },
   "going": {
-   "words": "being made",
+   "words": "generating",
    "mark": "going"
   },
   "no_answer": {
@@ -287,11 +291,11 @@ export const STATES = {
    "mark": "failed"
   },
   "queued": {
-   "words": "lined up",
+   "words": "queued",
    "mark": "going"
   },
   "waits": {
-   "words": "a take waits for you",
+   "words": "Draft, a video to review",
    "mark": "you"
   },
   "replaced": {
@@ -299,15 +303,15 @@ export const STATES = {
    "mark": "off"
   },
   "in_cut": {
-   "words": "in the cut",
+   "words": "Final",
    "mark": "done"
   },
   "part": {
-   "words": "partly in the cut",
+   "words": "Final in part",
    "mark": "ready"
   },
   "none_picked": {
-   "words": "no take in the cut",
+   "words": "Draft",
    "mark": "ready"
   },
   "rehearsal": {
@@ -315,15 +319,15 @@ export const STATES = {
    "mark": "off"
   },
   "ready": {
-   "words": "ready to start",
+   "words": "Draft",
    "mark": "ready"
   },
   "no_prompt": {
-   "words": "no prompt yet",
+   "words": "Draft, no prompt yet",
    "mark": "none"
   },
   "no_video": {
-   "words": "no video yet",
+   "words": "Draft, no video yet",
    "mark": "none"
   }
  },
@@ -333,15 +337,15 @@ export const STATES = {
    "mark": "failed"
   },
   "in_cut": {
-   "words": "in the cut",
+   "words": "Final",
    "mark": "done"
   },
   "not_shown": {
-   "words": "used, but another shows",
+   "words": "Final, but another shows",
    "mark": "off"
   },
   "was_in_cut": {
-   "words": "was in the cut",
+   "words": "was final",
    "mark": "off"
   },
   "aside": {
@@ -349,11 +353,11 @@ export const STATES = {
    "mark": "off"
   },
   "waits": {
-   "words": "waits for you",
+   "words": "to review",
    "mark": "you"
   },
   "not_picked": {
-   "words": "not used",
+   "words": "previous",
    "mark": "off"
   },
   "rehearsal": {
@@ -523,7 +527,7 @@ export const LINKS = {
   "take": "Rehearsed in"
  },
  "take": {
-  "job": "Made by",
+  "job": "Version of",
   "shot": "Shows",
   "library": "Was sent",
   "cut": "Plays in"
@@ -715,7 +719,7 @@ export const ACTS = {
   "icon": "copy"
  },
  "choose_take": {
-  "words": "Choose take",
+  "words": "Choose Version",
   "icon": "take"
  },
  "cut_line": {
@@ -740,6 +744,10 @@ export const ACTS = {
  },
  "ask": {
   "words": "Ask {ai}",
+  "icon": "chat"
+ },
+ "ask_ai": {
+  "words": "Ask AI",
   "icon": "chat"
  },
  "check": {
@@ -898,6 +906,110 @@ export const ACTS = {
   "words": "Fit scene",
   "icon": "fit"
  },
+ "add_take": {
+  "words": "Add New Take",
+  "icon": "add"
+ },
+ "update_take": {
+  "words": "Update Take",
+  "icon": "check"
+ },
+ "generate": {
+  "words": "Generate Video",
+  "icon": "start"
+ },
+ "mark_final": {
+  "words": "Mark Final",
+  "icon": "finish"
+ },
+ "back_to_draft": {
+  "words": "Back to Draft",
+  "icon": "revert"
+ },
+ "archive_take": {
+  "words": "Archive Take",
+  "icon": "inbox"
+ },
+ "unarchive_take": {
+  "words": "Unarchive Take",
+  "icon": "backup"
+ },
+ "delete_take": {
+  "words": "Delete Take",
+  "icon": "remove"
+ },
+ "show_archived": {
+  "words": "Show archived takes",
+  "icon": "inbox"
+ },
+ "hide_archived": {
+  "words": "Hide archived takes",
+  "icon": "inbox"
+ },
+ "restore_version": {
+  "words": "Restore This Version",
+  "icon": "backup"
+ },
+ "download_workflow": {
+  "words": "Download Workflow",
+  "icon": "download"
+ },
+ "attach": {
+  "words": "Attach",
+  "icon": "add"
+ },
+ "detach": {
+  "words": "Remove",
+  "icon": "remove"
+ },
+ "add_shot": {
+  "words": "Add New Shot",
+  "icon": "add"
+ },
+ "update_shot": {
+  "words": "Update Shot",
+  "icon": "check"
+ },
+ "delete_shot": {
+  "words": "Delete Shot",
+  "icon": "remove"
+ },
+ "add_scene": {
+  "words": "Add New Scene",
+  "icon": "add"
+ },
+ "update_scene": {
+  "words": "Update Scene",
+  "icon": "check"
+ },
+ "delete_scene": {
+  "words": "Delete Scene",
+  "icon": "remove"
+ },
+ "add_beat": {
+  "words": "Add New Beat",
+  "icon": "add"
+ },
+ "update_beat": {
+  "words": "Update Beat",
+  "icon": "check"
+ },
+ "delete_beat": {
+  "words": "Delete Beat",
+  "icon": "remove"
+ },
+ "generate_picture": {
+  "words": "Generate Picture",
+  "icon": "picture"
+ },
+ "attach_picture": {
+  "words": "Attach Picture",
+  "icon": "add"
+ },
+ "remove_picture": {
+  "words": "Remove Picture",
+  "icon": "remove"
+ },
  "remove": {
   "words": "Remove",
   "icon": "remove"
@@ -994,11 +1106,11 @@ export const FIELDS = {
   },
   "arrivals": {
    "label": "Gemini checks",
-   "help": "Every new take is sent to Google and checked"
+   "help": "Every new version is sent to Google and checked"
   },
   "review_arrivals": {
    "label": "Gemini checks",
-   "help": "Every new take is sent to Google and checked"
+   "help": "Every new version is sent to Google and checked"
   },
   "order": {
    "label": "Order"
@@ -1183,7 +1295,7 @@ export const FIELDS = {
   },
   "keyframe": {
    "label": "Keyframe",
-   "help": "A picture of it can start or end a run"
+   "help": "A picture of it can start or end a take"
   },
   "notes": {
    "label": "Notes"
@@ -1250,11 +1362,11 @@ export const FIELDS = {
   },
   "carries": {
    "label": "Continues from",
-   "help": "The take it goes on from"
+   "help": "The version it goes on from"
   },
   "context_from": {
    "label": "Continues from",
-   "help": "The take it goes on from"
+   "help": "The version it goes on from"
   },
   "continuity": {
    "label": "Joins on"
@@ -1263,11 +1375,11 @@ export const FIELDS = {
    "label": "Frames per part"
   },
   "refs": {
-   "label": "Sent with it",
+   "label": "Attached",
    "help": "In the order the prompt names them"
   },
   "pictures": {
-   "label": "Sent with it",
+   "label": "Attached",
    "help": "In the order the prompt names them"
   },
   "images": {
@@ -1318,7 +1430,7 @@ export const FIELDS = {
    "label": "Shots"
   },
   "pictures": {
-   "label": "Sent with it",
+   "label": "Attached",
    "help": "In the order the prompt names them"
   }
  },
@@ -1343,7 +1455,7 @@ export const FIELDS = {
   },
   "clip": {
    "label": "Recording",
-   "help": "Its own sound, sent with the runs that film it"
+   "help": "Its own sound, sent with the takes that film it"
   },
   "pos": {
    "label": "Order"

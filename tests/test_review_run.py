@@ -315,7 +315,7 @@ def test_go_writes_the_report_registers_it_and_removes_the_temp_folder(env, caps
     assert re.fullmatch(r"take-j_a-1_\d{8}T\d{6}Z\.md", rep.name)
     assert rep.with_suffix(".log").is_file()
     text = rep.read_text(encoding="utf-8")
-    assert "- item: take:j_a/1 (take 1 of job j_a (scene s01))" in text
+    assert "- item: take:j_a/1 (version 1 of take j_a (scene s01))" in text
     assert "- reviewed: jobs/j_a/take_1.mp4" in text and "sent the file as it is" in text
     assert "- model: gemini-3-pro" in text and "- read check: matches ffprobe and the tool's own record of what it opened for every file" in text
     assert "## Brief" in text and brief.strip() in text
@@ -925,7 +925,7 @@ def test_a_prompt_that_no_gemini_turn_would_be_given_refuses_the_review(env, cap
         prompt(path)
         for more in ([], ["--go"]):
             code, out = run(env, "take:j_a/1", *more, capsys=capsys)
-            assert code == (3 if more else 0) and re.search(rf"blocked: the prompt of job j_a .*{why}", out), (path, out)
+            assert code == (3 if more else 0) and re.search(rf"blocked: the prompt of take j_a .*{why}", out), (path, out)
             assert KEY not in out and "quietly" not in out
     assert env.calls() == []
     prompt("jobs/j_a/prompt.txt")

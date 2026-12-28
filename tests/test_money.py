@@ -44,7 +44,7 @@ def test_a_request_counts_once_in_every_state(world, jd, lock, capsys, state, ro
     assert (outside(world), spent(world)) == (rows, total)
     capsys.readouterr()
     assert fp.main(["status", str(world)]) in (0, None)
-    assert ("cannot be read: take 1 of j" in capsys.readouterr().out) == (state in (store.HELD, store.DAMAGED))
+    assert ("cannot be read: version 1 of j" in capsys.readouterr().out) == (state in (store.HELD, store.DAMAGED))
     assert takes.main(["check", str(world), "--job", "j", "--seconds", "5", "--cap-usd", "3", "--price-usd", "1"]) == (total[0] > 0)
 
 
@@ -85,7 +85,7 @@ def test_the_cap_counts_what_was_paid_for_and_never_arrived(world, jd, lock, cap
     capsys.readouterr()
     assert takes.main(["check", str(world), "--job", "j", "--seconds", "5", "--cap-usd", "3", "--price-usd", "1"]) == 1
     said = capsys.readouterr().out
-    assert "0 take(s) on record (0 logged, 1 paid for and not in the ledger), $2.50 spent" in said
+    assert "0 version(s) on record (0 logged, 1 paid for and not in the ledger), $2.50 spent" in said
     assert "$2.50 spent + $1.00 is over the $3.00 cap" in said
 
 

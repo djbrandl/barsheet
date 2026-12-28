@@ -127,7 +127,7 @@ def test_a_going_render_leads_to_where_it_is_seen(page):
 
 @pytest.mark.parametrize("busy, said", [
     ({"kind": "still", "key": "library:r002", "project": "beta"}, "A picture is being made now; a start"),
-    ({"kind": "paid", "job": "j_a", "project": "alpha"}, "A paid take is going for the world alpha; a start"),
+    ({"kind": "paid", "job": "j_a", "project": "alpha"}, "A paid video is going for the world alpha; a start"),
     ({"kind": "local", "job": "j1", "project": "beta"}, "A local render is going now: j1; a start")])
 def test_the_busy_line_names_the_kind_of_run_that_is_going(page, busy, said):
     got = page("""
@@ -271,7 +271,7 @@ def chosen(entry: dict, stays=None) -> dict:
     return {**entry, "to_make": False, "path": "refs/c02.png", "file": picture("c02"), "takes": cs, "stays": stays}
 
 
-@pytest.mark.parametrize("stays, presses, said", [(None, 2, "2 others to choose from"), ("j_s01", 0, "A take of j_s01 was made with this picture")])
+@pytest.mark.parametrize("stays, presses, said", [(None, 2, "2 others to choose from"), ("j_s01", 0, "A version of j_s01 was made with this picture")])
 def test_the_picture_in_use_stands_first_and_one_a_take_used_has_no_press(pdesk, page, stays, presses, said):  # noqa: F811
     d = pdesk
     wanted(d, 1)
@@ -514,7 +514,7 @@ def test_a_sheet_written_by_hand_as_a_path_is_in_the_library_and_in_use_at_once(
       await page.mount(el, ctx('cast:Ana'));
       out(text(el));
     """, answers(d))
-    assert "No run sends it yet." in got  # said of the one in use alone
+    assert "No take sends it yet." in got  # said of the one in use alone
 
 
 def test_a_character_has_its_pictures_side_by_side_with_the_same_presses_on_each(pdesk, page):  # noqa: F811
@@ -629,7 +629,7 @@ def test_a_verdict_takes_the_one_note_and_keeps_it_when_it_did_not_go(page):
       const { note, presses } = verdictPresses((v, words) => { sent.push([v, words]); return ok; });
       const press = async (words) => { find(presses, words).click(); await settle(); };
       note.value = ' the walk ';
-      await press('Use this');
+      await press('Mark Final');
       const after = note.value;
       note.value = 'wrong coat';
       ok = null;

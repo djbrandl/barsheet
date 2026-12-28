@@ -6,7 +6,7 @@ import { whoSelect } from "./whopick.js";
 import { listPick } from "./picker.js";
 import { act } from "./icons.js";
 import { api } from "./api.js";
-import { h, add, clear, fmt, gradePill, button, modal, confirmDialog, spinner, errorText, mediaThumb, field, toast } from "./ui.js";
+import { h, add, clear, fmt, button, modal, confirmDialog, spinner, errorText, mediaThumb, field, toast } from "./ui.js";
 import { fieldForm, opAction, runOp, reviewButton, withoutReview } from "./form.js";
 import { afterSave, note, carryNote, fillMessage } from "./bar.js";
 import { fieldOf, flag } from "./kinds.js";
@@ -381,7 +381,7 @@ export function openLibraryForm(ctx, id) {
         el: h("div", {},
           h("div", { class: "row wrap fm-libhead" },
             e.to_make ? h("div", { class: "thumb placeholder" }, "not made yet") : mediaThumb({ exists: !!e.url || e.kind === "text", url: e.url, kind: e.kind, name: e.path }),
-            h("div", {}, h("div", { class: "mono small" }, e.to_make ? "no file yet" : e.path), h("div", { class: "small muted" }, [e.kind, arr(e.used_by).length ? `used by ${arr(e.used_by).map((x) => titleOf(`job:${x}`)).join(", ")}` : "in no run yet"].join(" · ")))),
+            h("div", {}, h("div", { class: "mono small" }, e.to_make ? "no file yet" : e.path), h("div", { class: "small muted" }, [e.kind, arr(e.used_by).length ? `used by ${arr(e.used_by).map((x) => titleOf(`job:${x}`)).join(", ")}` : "in no take yet"].join(" · ")))),
           form.el,
           h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this picture", { op: "ref.remove", id }, (res) => added(res, { said: "Removed. Its file stays on disk." })))),
         refresh: (d) => { const x = libEntry(d, id); if (x) form.refresh(x); },
@@ -597,29 +597,6 @@ function h3Values(jb) {
   };
 }
 
-function gradeBlock(ctx, data, sc, jb, again) {
-  const host = h("div", { class: "fm-block" });
-  const facts = h("div", {});
-  // the result line lives outside the repaint, so a save's lines stay after the re-read
-  const result = h("div", { class: "fm-out" });
-  const go = async (body) => {
-    const res = await runOp(ctx.project, body, { host: result, model: data.model });
-    if (res) await again();
-  };
-  add(host, h("h3", { class: "fm-title" }, fieldOf("job", "grade").label), facts, result);
-  const paint = (job) => {
-    clear(facts);
-    const grades = vocab(data, "grades");
-    add(facts,
-      h("div", { class: "row wrap" },
-        gradePill(job.grade),
-        grades.includes("draft") && job.grade !== "draft" ? button(act("settings", "Make it a draft"), { small: true, onClick: () => go({ op: "job.grade", scene: sc.sid, id: jb.id, grade: "draft" }) }) : null,
-        grades.includes("final") && job.grade !== "final" ? button(act("settings", "Make it final"), { small: true, onClick: () => go({ op: "job.grade", scene: sc.sid, id: jb.id, grade: "final" }) }) : null));
-  };
-  paint(jb);
-  return { el: host, refresh: (job) => paint(job) };
-}
-
 /** The entries of the library as lines to choose from: each with its picture, or the mark of what it is. */
 const ofLibrary = (entries, blank) => [{ value: "", words: blank }, ...entries.map((e) => ({ value: e.id, words: nameOf(`library:${e.id}`, e.path || e.id), ...(e.kind === "image" && e.url && !e.to_make ? { pic: e.url }
   : e.to_make ? { said: "not made yet", mark: () => flag("none", "Not made yet", { alone: false }) } : { said: e.kind, mark: () => flag("ready", e.kind, { drawn: { audio: "wave", video: "take" }[e.kind] || "script", alone: false }) }) }))];
@@ -664,7 +641,7 @@ function refsBlock(ctx, data, sc, jb, again) {
   const paint = () => {
     clear(list);
     const refs = arr(job.refs);
-    if (!refs.length) return add(list, h("p", { class: "small faint" }, "This run sends no pictures or sounds yet."));
+    if (!refs.length) return add(list, h("p", { class: "small faint" }, "This take sends no pictures or sounds yet."));
     const roles = (model.vocab.target_roles && model.vocab.target_roles[job.target]) || model.vocab.roles || [];
     // job.ref.set and job.ref.remove name the role, so one entry sent in two roles is changed one role at a time
     const setRef = async (r, extra) => {
@@ -705,7 +682,7 @@ function refsBlock(ctx, data, sc, jb, again) {
   fillPick();
   paint();
   add(host,
-    h("h3", { class: "fm-title" }, "Pictures and sounds it sends, in order"),
+    h("h3", { class: "fm-title" }, fieldOf("job", "refs").label),
     h("p", { class: "small faint" }, "Up and Down change the order they are sent in; the menu says what each one is for."),
     list,
     listOut,
@@ -778,18 +755,18 @@ function segmentsBlock(ctx, data, sc, jb, again) {
   return { el: host, refresh: (d, j) => { model = d.model; job = j; paint(); } };
 }
 
-/** Edit a job: basics (job.set), grade (job.grade), references (job.ref.*), H3 (job.set), segments (job.segment.*). */
+/** Edit a job: basics (job.set), references (job.ref.*), H3 (job.set), segments (job.segment.*). */
 export function openJobForm(ctx, jid) {
   return formDialog(ctx, `Every setting of ${titleOf(`job:${jid}`)}`, {
     build: (data, again) => {
       const found = findJob(data, jid);
-      if (!found) return { el: h("p", { class: "red" }, "This run is not in the world any more.") };
+      if (!found) return { el: h("p", { class: "red" }, "This take is not in the world any more.") };
       const { sc, jb } = found;
       const fixed = { scene: sc.sid, id: jid };
       const shotOpts = () => { const s = findJob(cur, jid); return arr(s && s.sc.shots).map((x) => [x.id, shortTitle(`shot:${x.id}`)]); };
       let cur = data;
       const basics = fieldForm({
-        project: ctx.project, op: "job.set", fixed, title: "The run", model: data.model, onSaved: again, values: jobBasics(jb),
+        project: ctx.project, op: "job.set", fixed, title: "The take", model: data.model, onSaved: again, values: jobBasics(jb),
         fields: [
           { key: "target", kind: "select", options: () => vocab(cur, "targets").map((t) => [t, (cur.model.vocab.target_labels || {})[t] || t]) },
           { key: "duration", kind: "num" },
@@ -810,7 +787,6 @@ export function openJobForm(ctx, jid) {
           { key: "frames_per_segment", kind: "int" },
         ],
       });
-      const grade = gradeBlock(ctx, data, sc, jb, again);
       const refs = refsBlock(ctx, data, sc, jb, again);
       const segs = segmentsBlock(ctx, data, sc, jb, again);
       const h3host = h("div", {}, h3form.el, segs.el);
@@ -818,15 +794,14 @@ export function openJobForm(ctx, jid) {
       showH3(jb);
       return {
         el: h("div", { class: "fm-job" },
-          h("p", { class: "small muted" }, `${titleOf(`scene:${sc.sid}`)}, ${arr(jb.takes).length} ${arr(jb.takes).length === 1 ? "take" : "takes"}`),
-          basics.el, grade.el, refs.el, h3host),
+          h("p", { class: "small muted" }, `${titleOf(`scene:${sc.sid}`)}, ${arr(jb.takes).length} ${arr(jb.takes).length === 1 ? "version" : "versions"}`),
+          basics.el, refs.el, h3host),
         refresh: (d) => {
           cur = d;
           const f = findJob(d, jid);
           if (!f) return;
           basics.refresh(jobBasics(f.jb));
           h3form.refresh(h3Values(f.jb));
-          grade.refresh(f.jb);
           refs.refresh(d, f.jb);
           segs.refresh(d, f.jb);
           showH3(f.jb);
@@ -853,12 +828,12 @@ function picturesOf(data, sc, shots) {
  */
 /** only: the shots it begins with; without it, every shot of the scene no job makes yet, or every shot if all have one. */
 export function openJobAdd(ctx, scene, onAdded, only) {
-  return formDialog(ctx, "Add a run", {
+  return formDialog(ctx, act("add_take").words, {
     build: (data, again, close, added) => {
       const at = { scene: scene || (arr(data.model.scenes)[0] || {}).sid || "", target: "", shots: [], out: new Set() };
       const sc = () => sceneOf(data, at.scene);
       const free = () => { const made = arr(sc() && sc().jobs).filter((j) => !j.rehearses).flatMap((j) => arr(j.shots)); const all = arr(sc() && sc().shots).map((x) => x.id), left = all.filter((x) => !made.includes(x)); return left.length ? left : all; };
-      // the model of the last run of this scene, or of the film; a film with no run yet begins with the free one
+      // the model of the last take of this scene, or of the film; a film with no take yet begins with the free one
       at.target = [...arr(data.model.scenes).flatMap((s) => arr(s.jobs)), ...arr(sc() && sc().jobs)].filter((j) => !j.rehearses).map((j) => j.target).filter((t) => t && t !== "own").pop() || "h3";
       const shotBox = h("div", { class: "fm-checks", attrs: { role: "group", "aria-label": "Shots" } });
       const pictureBox = h("div", { attrs: { role: "group", "aria-label": "Pictures it sends" } });
@@ -892,7 +867,7 @@ export function openJobAdd(ctx, scene, onAdded, only) {
             : h("span", { class: "small faint" }, !at.shots.length ? "Tick a shot: the pictures of its cast and places come with it." : inShots().length ? `${inShots().join(", ")}: no picture yet.` : "Nobody is set in these shots, and no place: say who is in each on its own page. Then their pictures come with it."),
           over.length ? h("div", { class: "small warn" }, limit() ? `The model takes ${limit()} ${limit() === 1 ? "picture" : "pictures"}, so these are not sent: ${over.map((p) => p.name).join(", ")}.` : `A chained take sends its own pictures only, so these are not sent: ${over.map((p) => p.name).join(", ")}.`) : null);
       };
-      const start = () => { const left = free(); at.shots = only && at.scene === scene && !only.some((id) => left.includes(id)) ? only : left; // every shot without a run yet, unless it was asked for ones that have one
+      const start = () => { const left = free(); at.shots = only && at.scene === scene && !only.some((id) => left.includes(id)) ? only : left; // every shot without a take yet, unless it was asked for ones that have one
         at.out = new Set(); paintShots(); paintPictures(); };
       start();
       const own = (el, send) => ({ kind: "own", always: true, control: () => ({ el, get: () => null, set: () => {}, focus: () => {} }), send: () => ({ value: send() }) });
@@ -904,22 +879,22 @@ export function openJobAdd(ctx, scene, onAdded, only) {
         { key: "name", kind: "text", hint: "Empty: it is called after its shots." },
         { key: "duration", kind: "num", always: true },
         { key: "target", kind: "select", always: true, options: () => vocab(data, "targets").map((t) => [t, (data.model.vocab.target_labels || {})[t] || t]), onPick: (v) => { at.target = v; paintPictures(); for (const x of [fillRow, pictureBox]) x.closest(".fm-row").hidden = v === "own"; } },
-        { key: "grade", kind: "select", options: () => [["", "Not said"], ...vocab(data, "grades").map((g) => [g, g === "draft" ? "A draft, to try things" : g === "final" ? "The final one" : g])] },
         { key: "shots", ...own(shotBox, () => at.shots) },
         { key: "pictures", ...own(pictureBox, () => sent().map((p) => ({ [p.what]: p.name }))) },
         { key: "fill", label: "Prompt and settings", ...own(fillRow, () => undefined) }, // the page's own: never sent
       ];
       form = fieldForm({
-        project: ctx.project, op: "job.add", fixed: { id: data.model.next.job }, fields, values: values(), saveLabel: "Add the run", review: false, model: data.model,
+        project: ctx.project, op: "job.add", fixed: { id: data.model.next.job }, fields, values: values(), saveLabel: act("add_take"), review: false, model: data.model,
         onSaved: async (res) => {
           const jid = res.change && typeof res.change.item === "string" ? res.change.item.replace(/^job:/, "") : null;
-          added(res, jid && onAdded ? { go: () => onAdded(jid) } : {});
+          added(res, { said: "The take is added.", ...(jid && onAdded ? { go: () => onAdded(jid) } : {}) });
           await refreshAll(ctx).catch(() => {});
           if (jid && fill.checked && at.target !== "own") {
             pressed(by.value(), () => ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: fillMessage(jid, at.target) }));
           }
         },
       });
+      form.el.querySelector(".fm-foot .btn").after(button(act("cancel"), { small: true, kind: "ghost", onClick: () => close() }));
       return form;
     },
   });
@@ -979,7 +954,7 @@ export function openProjectFacts(ctx) {
         ],
       });
       return {
-        el: h("div", {}, form.el, h("p", { class: "small muted" }, "What a run may cost is set on the run.")),
+        el: h("div", {}, form.el, h("p", { class: "small muted" }, "What a take may cost is set on the take.")),
         // the project's own read, not the shell's copy, which catches up only after the save
         refresh: () => api.project(ctx.project).then((pd) => form.refresh(projectValues(pd)), () => {}),
       };

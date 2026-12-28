@@ -85,7 +85,7 @@ def layout(L, film: dict, probe=None) -> dict:
         for jb in sc["jobs"]:
             for t in cut_.all_picked(data, sc, jb):
                 if not any(x["take"] is t for x in pieces) and (why := cut_.off_the_cut(data, sc, jb, t, on)):
-                    out["left_out"].append(f"{sid}: take {t.get('n')} of {jb['id']}: {why}")
+                    out["left_out"].append(f"{sid}: version {t.get('n')} of {jb['id']}: {why}")
         cur, laid = 0, []
 
         def black(a: int, b: int, why: str = "no approved take") -> None:

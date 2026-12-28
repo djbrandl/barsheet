@@ -68,13 +68,13 @@ class Seedance(PaidModel):
     def can(self):
         rate = self.ways[ROUTE].rates["720p"]
         return {"Length": f"{self.durations[0]} to {self.durations[-1]} s, in whole seconds",
-                "A longer take": "no: one job is one take",
+                "A longer take": "no: one take is one video",
                 "Pictures": f"1 to {self.most['image']}, as references; {self.limits.files} files in all",
                 "First and last picture": "no",
                 "Guide video": f"none, or up to {self.most['video']}",
                 "Sound sent with it": f"none, or up to {self.most['audio']} files: voice, music or sound",
                 "Picture size": f"720p, or a 480p preview; {', '.join(self.aspects)}",
-                "Cost": f"${rate:.4f} a second; with a guide video ${rate * WITH_VIDEO:.4f} a second of guide and take together"}
+                "Cost": f"${rate:.4f} a second; with a guide video ${rate * WITH_VIDEO:.4f} a second of guide and result together"}
 
 
 MODEL = Seedance()

@@ -403,7 +403,7 @@ def test_a_turn_does_not_change_a_finals_grade(world, monkeypatch):
     with monkeypatch.context() as m:                                                 # fp_mcp's own check
         m.setattr(mcp.subprocess, "run", lambda *a, **k: pytest.fail("nothing may run"))
         text = refused(cfg, "fp", ["job", "alpha", "s01", "grade", "j_a", "draft"])
-        assert text == "That is the director's to do on the desk: making final job j_a a draft.", text
+        assert text == "That is the director's to do on the desk: making final take j_a a draft.", text
     assert (alpha / "production.json").read_bytes() == before
     text, err = call(cfg, "fp", ["job", "alpha", "s01", "add", "j_a", "--grade", "draft"])  # add cannot change it
     assert err, text

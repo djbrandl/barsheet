@@ -19,4 +19,12 @@
 .st-lines { display: flex; flex-direction: column; min-width: 0; }
 .st-lines > .section:last-child { margin-bottom: 0; }
 .st-played { margin-top: 14px; gap: 4px 12px; align-items: center; }
-.st-played > h2 { margin: 0; }
+.col-p .st-played > h2 { margin: 0; }
+
+/* ---------------------------------------------------------------- a shot's picture, and the presses under a list */
+.st-pic > .row { margin-top: 8px; }
+.st-acts { margin: 6px 0 4px; }
+.st-beats .st-acts { gap: 4px; }
+.st-beats .st-acts .btn { padding-left: 8px; padding-right: 8px; }
+.st-by { margin: 6px 8px 0; font-size: 13px; }
+.st-len { white-space: nowrap; }

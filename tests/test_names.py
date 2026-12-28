@@ -33,8 +33,8 @@ def test_everything_has_its_place_and_a_name():
     assert said["shot:s01_sh010"] == "Shot 1. Let's begin"  # by its time, not where it stands in the ledger
     assert said["shot:s01_sh020"] == "Shot 2. Her gaze travels up to him"
     assert said["shot:s01_sh030"] == "Shot 3. The snap" and b["shot:s01_sh030"]["own"] and not b["shot:s01_sh010"]["own"]
-    assert [said[f"job:j{n}"] for n in (1, 2, 3, 4)] == ["Run 1. The whole scene", "Run 2. Shots 2 and 3", "Run 3. The snap", "Run 4. No shots yet"]
-    assert [said[f"take:j1/{n}"] for n in (1, 2, 3)] == ["Take 1 of Run 1. The whole scene", "Take 2 of Run 1. The whole scene", "Take 3 of Run 1. The one"]
+    assert [said[f"job:j{n}"] for n in (1, 2, 3, 4)] == ["Take 1. The whole scene", "Take 2. Shots 2 and 3", "Take 3. The snap", "Take 4. No shots yet"]
+    assert [said[f"take:j1/{n}"] for n in (1, 2, 3)] == ["Version 1 of Take 1. The whole scene", "Version 2 of Take 1. The whole scene", "Version 3 of Take 1. The one"]
     assert said["line:s01/l01"] == "Line 1. Let's begin"
     assert (said["audio:s01/a01"], said["audio:s01/a02"]) == ("hum_v2", "Voice: Let's begin")
     assert (said["library:r1"], said["library:r2"], said["library:r3"]) == ("Ann's picture 1", "Ann's picture 2", "the hall")
@@ -47,7 +47,7 @@ def test_a_take_is_called_after_the_shots_in_it_and_a_shots_picture_after_the_sh
     w["scenes"][0]["jobs"][0]["takes"][1]["made_with"] = {"shots": [{"id": "s01_sh030"}]}  # the run held one shot then
     w["library"].append({"id": "r4", "tags": ["storyboard", names.shot_mark("s01_sh030")], "about": "x"})
     b = names.book(w)
-    assert names.call(b, "take:j1/2") == "Take 2 of Run 1. The snap"
+    assert names.call(b, "take:j1/2") == "Version 2 of Take 1. The snap"
     assert names.call(b, "library:r4") == "Picture of The snap"
 
 
@@ -72,11 +72,11 @@ def test_a_name_is_kept_and_leaves_nothing_behind(tmp_path, monkeypatch):
     assert run("shot", p, "s01", "set", sid, "--name", "The sign") and run("job", p, "s01", "set", "j1", "--name", "The sign, once")
     L = fp.Ledger(p).load()
     b, job = names.book(L.data), model.World(fp, L).job("j1")
-    assert (names.call(b, f"shot:{sid}"), names.call(b, "job:j1")) == ("Shot 1. The sign", "Run 1. The sign, once")
+    assert (names.call(b, f"shot:{sid}"), names.call(b, "job:j1")) == ("Shot 1. The sign", "Take 1. The sign, once")
     assert job.to_brief().marks() == before and "The sign, once" in job.to_brief().text()  # said, and nothing is out of date for it
     assert job.by("name") == model.HAND
     assert run("job", p, "s01", "set", "j1", "--name", "")
-    assert names.call(names.book(fp.Ledger(p).load().data), "job:j1") == "Run 1. The sign"
+    assert names.call(names.book(fp.Ledger(p).load().data), "job:j1") == "Take 1. The sign"
 
 
 def test_shots_come_go_grow_and_change_places_and_the_rest_moves_along(tmp_path, monkeypatch):

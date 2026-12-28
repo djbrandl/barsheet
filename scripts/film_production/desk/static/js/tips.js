@@ -1,4 +1,4 @@
-// barsheet: what Claude suggests about a run's prompt, kept from the turn that ends in the conversation to the run's page.
+// barsheet: what Claude suggests about a take's prompt, kept from the turn that ends in the conversation to the take's page.
 
 const TIPS = new Map(); // "<project>\n<job>" -> {going, rows: [{why, old, new, done}]}
 const heard = new Set();

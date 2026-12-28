@@ -73,7 +73,7 @@ def copy_scene(sc: dict, sid: str, fid: str, jobs: list[dict], names: dict[str, 
 
 
 def copy_job(jb: dict, jid: str, shots: dict[str, str]) -> dict:
-    out = copy.deepcopy({k: v for k, v in jb.items() if k not in ("takes", "waiver")})
+    out = copy.deepcopy({k: v for k, v in jb.items() if k not in ("takes", "waiver", "archived")})
     out.update(id=jid, takes=[], grade="draft", shots=[shots.get(s, s) for s in jb.get("shots") or []])
     return out
 

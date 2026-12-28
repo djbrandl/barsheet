@@ -126,8 +126,8 @@ export function linesPart(ctx, title = "Lines", who = null) {
     const go = (item) => ctx.navigate(stepHref(ctx.project, ctx.film, "assets", item));
     return ln.recording ? [
       heard ? null : [act("add", "Put it on the cut too"), () => press(async () => { const at = await onCut(ln.id); toast(`It is on the cut at ${fmt.tc(at)}.`, "ok"); })],
-      [act("remove", "Take its recording off"), () => press(async () => afterSave(ctx, await api.set(ctx.project, { op: "line.set", scene: P.scene, id: ln.id, clip: "" }), "Saved. No run sends it any more."))]]
-      : [heard ? [act("use", "Send its sound with the runs"), () => press(async () => { const res = await api.set(ctx.project, { op: "line.set", scene: P.scene, id: ln.id, clip: heard.file.path }); afterSave(ctx, res, `Saved. ${sentWith(res)}`); })] : null,
+      [act("remove", "Take its recording off"), () => press(async () => afterSave(ctx, await api.set(ctx.project, { op: "line.set", scene: P.scene, id: ln.id, clip: "" }), "Saved. No take sends it any more."))]]
+      : [heard ? [act("use", "Send its sound with the takes"), () => press(async () => { const res = await api.set(ctx.project, { op: "line.set", scene: P.scene, id: ln.id, clip: heard.file.path }); afterSave(ctx, res, `Saved. ${sentWith(res)}`); })] : null,
         [act("cut_line", "Cut it from a recording"), () => { cutFor(`${P.scene}/${ln.id}`); go("recording"); }]];
   }
 

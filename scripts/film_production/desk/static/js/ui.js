@@ -112,8 +112,8 @@ export function pill(state, text) {
 }
 
 /**
- * What an item offers beside its named buttons, under one small "More", last in its row. `items`: [words, onClick] each,
- * or null for one that does not apply now; with none there is no More. `what` names the item for a screen reader.
+ * What an item offers beside its named buttons, under one small "More", last in its row. `items`: [words, onClick, off] each,
+ * off: why it cannot act now, or null for one that is not of this thing; with none there is no More. `what` names the item for a screen reader.
  */
 export function moreMenu(what, items) {
   const parts = [{ rows: [] }]; // {head} begins the rows of another thing: a run's under its take's
@@ -126,7 +126,7 @@ export function moreMenu(what, items) {
   const more = h("details", { class: "more" }, summary, list);
   const shut = () => { more.open = false; };
   const outside = (e) => { if (!more.contains(e.target)) shut(); };
-  add(list, filled.map((p) => [p.head && filled.length > 1 ? h("div", { class: "more-head" }, p.head) : null, p.rows.map(([words, onClick]) => button(words, { kind: `ghost${words && words.act === "remove" ? " last" : ""}`, small: true, onClick: (e) => { shut(); summary.focus(); return onClick(e); } }))]));
+  add(list, filled.map((p) => [p.head && filled.length > 1 ? h("div", { class: "more-head" }, p.head) : null, p.rows.map(([words, onClick, off]) => button(words, { disabled: Boolean(off), title: off || undefined, kind: `ghost${words && words.act === "remove" ? " last" : ""}`, small: true, onClick: (e) => { shut(); summary.focus(); return onClick(e); } }))]));
   more.addEventListener("toggle", () => {
     document[more.open ? "addEventListener" : "removeEventListener"]("mousedown", outside);
     list.classList.remove("end");
@@ -149,13 +149,6 @@ export function patch(box, sig, build) {
   clear(box);
   const content = build();
   if (content) add(box, content);
-}
-
-/** A job's grade. No stored grade reads as the model reads it: final, made before drafts existed. */
-export function gradePill(grade) {
-  const el = pill("none", grade || "final");
-  if (!grade) el.title = "made before drafts existed";
-  return el;
 }
 
 export function button(label, { kind = "", onClick, title, disabled, small } = {}) {

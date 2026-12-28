@@ -78,7 +78,7 @@ def test_a_short_take_ends_where_it_ends_and_a_shot_is_its_newest_jobs(env):
         d["scenes"].pop(1)
         d["scenes"][0]["cut_off"] = ["s01_01"]
     c = lay(*film_of(env.p, left_out))
-    assert [t["job"] for t in c["laid"]] == ["j_c", "j_b"] and c["left_out"] == ["s01: take 1 of j_a: its shots are left out of the cut"]
+    assert [t["job"] for t in c["laid"]] == ["j_c", "j_b"] and c["left_out"] == ["s01: version 1 of j_a: its shots are left out of the cut"]
 
 
 def test_the_review_shows_what_the_desks_edit_list_lays(env, tmp_path):
@@ -190,7 +190,7 @@ def test_a_long_cuts_read_is_shown_as_verified(env, capsys, monkeypatch):
 def test_more_shots_than_a_request_can_name_say_what_to_do(env, capsys, monkeypatch):
     many(env, 40)
     monkeypatch.setattr(review_run, "CMDLINE_MAX", 3000)
-    assert "blocked: the film has 40 shots, more than one request can name: review its takes one at a time" in run(env, "film:f01", capsys=capsys)[1]
+    assert "blocked: the film has 40 shots, more than one request can name: review its versions one at a time" in run(env, "film:f01", capsys=capsys)[1]
 
 
 def test_the_mark_follows_the_ledger_not_the_files_lengths(env):

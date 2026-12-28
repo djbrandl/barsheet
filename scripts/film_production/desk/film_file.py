@@ -91,7 +91,7 @@ class FilmFiles:
                 return got
             cut = cut_reel.layout(L, film, probe)
             if not cut["laid"]:
-                raise NoFilm("No take is in the cut yet. Pick one, then save the film.")
+                raise NoFilm("No version is in the cut yet. Pick one, then save the film.")
             size = size_of(sizes, film_format.of(L.data, film)["aspect"])
             threading.Thread(target=self._run, args=(world, film["id"], ffmpeg, cut, size, L.dir / FOLDER, mark(L, film, cut)), daemon=True).start()
         except BaseException:
@@ -125,7 +125,7 @@ class FilmFiles:
             p.kill()
 
     def _run(self, world: str, fid: str, ffmpeg: list[str], cut: dict, size: tuple[int, int], folder: Path, marked: str) -> None:
-        said = "The film could not be made. The files of its takes may have moved: play the cut through, then press again."
+        said = "The film could not be made. The files of its versions may have moved: play the cut through, then press again."
         try:
             with tempfile.TemporaryDirectory(prefix="barsheet-film-", ignore_cleanup_errors=True) as tmp:
                 made = Path(tmp) / "film.mp4"

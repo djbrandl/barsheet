@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import copy
 
-from film_production.core import idents, shelf
+from film_production.core import cuts, idents, shelf
 
 BOOK_KIND = {book: kind for kind, book in idents.KINDS.items()}
 MISSING = object()  # no value at all, which is not the value None
@@ -75,7 +75,7 @@ def diff(a, b, path: tuple = ()) -> list[dict]:
         return []
     if isinstance(a, dict) and isinstance(b, dict):
         return [c for k in dict.fromkeys([*a, *b]) if not _skipped(path, k)
-                for c in diff(a.get(k, MISSING), b.get(k, MISSING), (*path, k))]
+                for c in diff(a.get(k, MISSING), b.get(k, MISSING), (*path, k))] + (cuts.aside(a, b, path) if _in_cut(path) else [])
     if isinstance(a, list) and isinstance(b, list):
         key = id_key(a, b)
         if key:
@@ -124,7 +124,7 @@ LINKS = ("cast", "scenes", "locations", "props")  # what a library entry is of: 
 def _names(path: list) -> bool:
     """A list of names of which an undo takes back only its own: a library entry's links, the takes a piece was given, the scenes the director arranged."""
     k = path[-1]
-    return path[0] == "library" and k in LINKS or k == "takes" and path[-3:-2] in (["pieces"], ["left_out"]) or k == "arranged" and _in_cut(path[:-1])
+    return path[0] == "library" and k in LINKS or k == "takes" and path[-3:-2] in (["pieces"], ["left_out"], ["gone"]) or k == "arranged" and _in_cut(path[:-1])
 
 
 def put_back(data, changes: list[dict]) -> None:

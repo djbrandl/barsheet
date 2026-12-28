@@ -144,7 +144,7 @@ def test_undo_takes_it_away_whole_and_not_once_a_job_ran(p, capsys):
     touch(p / "jobs/f03_j1/take_1.json", "{}")
     capsys.readouterr()
     run(p, "revert", str(led["log"][-1]["n"]), code=1)
-    assert "Job f03_j1 was run or is running" in capsys.readouterr().err
+    assert "Take f03_j1 was run or is running" in capsys.readouterr().err
 
 
 def test_a_variant_of_a_variant_and_a_parent_that_is_gone(p):
@@ -277,7 +277,7 @@ def test_a_variant_goes_whole_and_comes_back(p, capsys):
         assert plain(back[k]) == plain(made[k]), k
 
 
-@pytest.mark.parametrize("what, says", [("going", "A run of film f02 is going (job f02_j1)"), ("carries", "names job f02_j1")])
+@pytest.mark.parametrize("what, says", [("going", "A run of film f02 is going (take f02_j1)"), ("carries", "names take f02_j1")])
 def test_a_variant_stays_while_a_run_of_it_goes_or_another_film_needs_it(p, capsys, what, says):
     run(p, "film", "fork", "f01")
     if what == "going":

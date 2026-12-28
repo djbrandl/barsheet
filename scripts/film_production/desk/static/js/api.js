@@ -215,6 +215,8 @@ export const api = {
   threads: (p) => request("GET", pUrl(p, "/threads")),
   /** -> {key, kind, id, label, exists, turns, earlier, proposal, contracts}. */
   thread: (p, key) => request("GET", pUrl(p, "/thread?" + query({ key }))),
+  /** The film as Ask AI hands it to the conversation about `about`: {text, chars, shortened}. Nothing is written and nothing leaves this PC. */
+  snapshot: (p, film, about) => request("GET", pUrl(p, "/snapshot?" + query({ film, about }))),
   threadReset: (p, key) => request("POST", pUrl(p, "/thread/reset"), { key }),
   /** "Do not apply" a waiting proposal. No Claude run: the server answers {ok: true} as plain JSON. */
   claudeDecline: (p, thread) => request("POST", "/api/claude", { project: p, thread, mode: "decline", message: "Do not apply the proposed change." }),

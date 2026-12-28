@@ -1,6 +1,7 @@
 """An H3 job rendered by hand: its graph taken into ComfyUI to change and run there, and the video brought back as a take.
 
     python scripts/film_production/comfy_hand.py <job folder> export          # its pictures and a workflow into ComfyUI
+    python scripts/film_production/comfy_hand.py <job folder> workflow FILE   # the same workflow into FILE alone, nothing into ComfyUI
     python scripts/film_production/comfy_hand.py <job folder> found           # the videos that workflow made, not brought in yet
     python scripts/film_production/comfy_hand.py <job folder> bring FILE [--move]   # a video as the job's next take
     add --comfy URL (env COMFY_URL), --output DIR (ComfyUI's output folder)
@@ -8,6 +9,9 @@
 export builds the graph h3_render.py itself would send for the job's package.json (its own code builds it; nothing is
 queued), uploads the files it names into ComfyUI's input folder, lays the graph out as a canvas and adds it to ComfyUI's
 workflow list under barsheet/<world>/, never over one that is there. The clip is saved under output/barsheet/<world>/<job>/.
+
+workflow reads from ComfyUI which nodes and models it has, and sends it nothing: its note lists the files the workflow loads, which
+export would have put there.
 
 bring copies a file into the job folder as take_N and registers it (pending, usd 0, route h3-local). ComfyUI writes the
 graph it ran into its files; when it reads, the take says what was set otherwise than in the job, and a prompt that was
@@ -37,6 +41,8 @@ from film_production.local_comfy import Comfy  # noqa: E402
 FOLDER = "barsheet"  # in ComfyUI's workflow list and in its output folder
 VIDEO = (".mp4", ".mov", ".webm", ".m4v")
 NOTE_TITLE = "From barsheet"
+NO_ANSWER = "ComfyUI does not answer. Start it, then press again"
+ODD_ANSWER = "ComfyUI is running but did not answer what the workflow needs. Check that it is the ComfyUI with the H3 nodes"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 PROMPT_NODES = ("MiniMaxH3ReferenceToVideo", "MiniMaxH3ImageToVideo")
 LINKS = {"MODEL", "CLIP", "VAE", "CONDITIONING", "LATENT", "IMAGE", "MASK", "AUDIO", "VIDEO", "NOISE", "GUIDER", "SAMPLER",
@@ -151,47 +157,90 @@ def plain(words: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r'[\x00-\x1f<>:"/\\|?*%]', " ", words)).strip(" .")[:90] or "run"
 
 
-def build(args: list[str], url: str) -> tuple[dict, str]:
+class Unsent(Comfy):
+    """A ComfyUI that is read and given nothing: a file has the name it would be kept by. files: {that name: the file}."""
+
+    def __init__(self, url: str):
+        super().__init__(url)
+        self.files: dict[str, Path] = {}
+
+    def upload(self, path, name: str | None = None) -> str:
+        name = name or self.kept_as(path, Path(path).read_bytes())
+        self.files[name] = Path(path)
+        return name
+
+
+def build(args: list[str], c: Comfy) -> tuple[dict, str]:
     """(the graph, the id of the node that saves the clip) as h3_render.py makes it for this job; its files are uploaded on the way."""
     try:
-        nodes, save, _ = h3_render.video_graph(Comfy(url), h3_render.arguments().parse_args(["video", *args, "--out", "-"]))
+        nodes, save, _ = h3_render.video_graph(c, h3_render.arguments().parse_args(["video", *args, "--out", "-"]))
     except h3_render.Refused as e:
         raise fp.UserError(str(e))
     except (OSError, ValueError, RuntimeError) as e:
         print(f"ComfyUI's own words: {type(e).__name__} {e}", file=sys.stderr)
-        raise fp.UserError("ComfyUI did not take this run's pictures or did not say what it has")
+        raise fp.UserError("ComfyUI did not take this take's pictures or did not say what it has")
     return nodes, save
+
+
+def drawing(L, sc: dict, job: dict, a, args: list[str], c: Comfy) -> tuple[dict, str, str]:
+    """(the canvas of what the desk would run, what the job is called, what its scene is). c: where its files go."""
+    if not h3_run.comfy_state(a.comfy)["reachable"]:
+        raise fp.UserError(NO_ANSWER)
+    try:
+        offers = comfy_.Comfy(a.comfy).offers()
+    except comfy_.Unreachable as e:
+        print(f"ComfyUI's own words: {e}", file=sys.stderr)
+        raise fp.UserError(ODD_ANSWER if isinstance(e, comfy_.Odd) else NO_ANSWER) from None
+    nodes, save = build(args, c)
+    nodes[save]["inputs"]["filename_prefix"] = f"{place(L, job)}/clip"
+    book = names.book(L.data)
+    run, scene = names.call(book, f"job:{job['id']}"), names.call(book, f"scene:{sc['id']}")
+    words = (f"**{run}**\n\n{scene}, in {L.data.get('title') or L.dir.name}\n\nThis is what the desk would run. Change what you like "
+             "and press Run. The seed is fixed: change it, or set it to randomize, for another version.\n\nThen, on the take's page in "
+             "barsheet, press **In ComfyUI** again: the videos made here are listed there, to bring in as versions.")
+    if isinstance(c, Unsent) and c.files:
+        words += "\n\nCopy these files into ComfyUI's input folder first, under the names it loads:\n\n" \
+            + "\n".join(f"- {name}: {fp.store_path(L, f)}" for name, f in c.files.items())
+    return canvas(nodes, offers, words), run, scene
+
+
+def workflow(L, sc: dict, job: dict, a) -> dict:
+    """The workflow export makes, of the job as it stands, into the file a.file alone: nothing goes into ComfyUI or the world, and nothing
+    is queued."""
+    if targets.job_target(job) != "h3":
+        raise fp.UserError("This take is not on H3, and only an H3 take has a ComfyUI workflow")
+    if targets.settings_view(L, job)["h3"]["chain"]:
+        raise fp.UserError("This take is a chain of parts, which only the desk can generate: there is no one workflow of it")
+    if not fp.has_words(job):
+        raise fp.UserError("This take has no prompt yet")
+    pkg, problems = targets.compile(L, sc, job)
+    if problems:
+        raise fp.UserError(targets.plain(L, problems[0]))
+    with tempfile.TemporaryDirectory(prefix="barsheet_hand_") as tmp:
+        drawn, _, _ = drawing(L, sc, job, a, targets.args_in_words(L, job, pkg["h3"]["args"], Path(tmp)), Unsent(a.comfy))
+    files.swap_in(Path(a.file), files.as_json(drawn))
+    return {"bytes": Path(a.file).stat().st_size}
 
 
 def export(L, sc: dict, job: dict, a) -> dict:
     pkg = package(L, sc, job)
     if (pkg.get("continuity") or {}).get("mode") == "chain":
-        raise fp.UserError("this run is a chain of parts, which only the desk can run: a single run can be taken into ComfyUI")
+        raise fp.UserError("this take is a chain of parts, which only the desk can generate: a take in one part can be taken into ComfyUI")
     c = comfy_.Comfy(a.comfy)
-    if not h3_run.comfy_state(a.comfy)["reachable"]:
-        raise fp.UserError("ComfyUI does not answer. Start it, then press again")
-    offers = c.offers()
-    nodes, save = build(targets.args_in_words(L, job, pkg["h3"]["args"]), a.comfy)
-    nodes[save]["inputs"]["filename_prefix"] = f"{place(L, job)}/clip"
-    book = names.book(L.data)
-    run, scene = names.call(book, f"job:{job['id']}"), names.call(book, f"scene:{sc['id']}")
-    words = (f"**{run}**\n\n{scene}, in {L.data.get('title') or L.dir.name}\n\nThis is what the desk would run. Change what you like "
-             "and press Run. The seed is fixed: change it, or set it to randomize, for another take.\n\nThen, on the run's page in "
-             "barsheet, press **In ComfyUI** again: the videos made here are listed there, to bring in as takes.")
-    drawn = canvas(nodes, offers, words)
+    drawn, run, scene = drawing(L, sc, job, a, targets.args_in_words(L, job, pkg["h3"]["args"]), Comfy(a.comfy))
     folder, stem = f"{FOLDER}/{plain(L.data.get('title') or L.dir.name)}", plain(f"{scene.split('. ')[0]}, {run}")
     for n in range(1, 1000):
         name = stem if n == 1 else f"{stem} ({n})"
         if c.save_workflow(f"{folder}/{name}", drawn):
             print(f"workflow: {folder}/{name}")
-            return {"folder": folder.split("/"), "name": name, "pictures": sum(n["class_type"] == "LoadImage" for n in nodes.values())}
-    raise fp.UserError("ComfyUI's list is full of this run's workflows: remove some there")
+            return {"folder": folder.split("/"), "name": name, "pictures": sum(n["type"] == "LoadImage" for n in drawn["nodes"])}
+    raise fp.UserError("ComfyUI's list is full of this take's workflows: remove some there")
 
 
 def package(L, sc: dict, job: dict) -> dict:
     """The job as it is now, compiled for H3; refused with its first problem."""
     if targets.job_target(job) != "h3":
-        raise fp.UserError("this run is not on H3: set its model to H3 first")
+        raise fp.UserError("this take is not on H3: set its model to H3 first")
     pkg, problems = targets.compile(L, sc, job)
     if problems:
         raise fp.UserError(targets.plain(L, problems[0]))
@@ -258,7 +307,7 @@ def bring_made(L, sc: dict, job: dict, a) -> dict:
         rows = [str(f) for f in made_there(L, job, a.output)] if a.output else [x["path"] for x in from_comfy(L, job, a.comfy, Path(tmp), a.made)]
         a.file = next((x for x in rows if Path(x).name == a.made), None)
         if a.file is None:
-            raise fp.UserError("that video is not there any more, or is a take already")
+            raise fp.UserError("that video is not there any more, or is a version already")
         return bring(L, sc, job, a)
 
 
@@ -316,7 +365,7 @@ def used(graph: dict) -> dict:
 def said(u: dict, h3: dict) -> str:
     """What a video made by hand was made with, and what of it is not as the job says."""
     def row(label, now_, was):
-        return "" if now_ is None else f"{label} {now_}" + (f" (the run says {was})" if was is not None and str(was) != str(now_) else "")
+        return "" if now_ is None else f"{label} {now_}" + (f" (the take says {was})" if was is not None and str(was) != str(now_) else "")
     rows = [row("seed", u["seed"], None), row("steps", u["steps"], h3.get("steps")),
             row("size", u["size"], f"{h3['width']}x{h3['height']}" if h3.get("width") else None),
             row("frames", u["frames"], h3.get("frames")), f"LoRAs {', '.join(u['loras'])}" if u["loras"] else ""]
@@ -339,9 +388,11 @@ def is_video(f: Path) -> bool:
 
 def bring(L, sc: dict, job: dict, a) -> dict:
     """A video as the job's next take: one made with its workflow, or with a.own the director's own file, for any job, whatever made it."""
+    if job.get("archived"):
+        raise fp.refusal(fp.ARCHIVED_FIRST)
     src = Path(a.file)
     if src.suffix.lower() not in VIDEO:
-        raise fp.UserError(f"a take is a video file ({', '.join(VIDEO)})")
+        raise fp.UserError(f"a version is a video file ({', '.join(VIDEO)})")
     if not src.is_file():
         raise fp.UserError("that video is not there any more")
     if not is_video(src):
@@ -349,12 +400,12 @@ def bring(L, sc: dict, job: dict, a) -> dict:
     if a.own and a.usd is not None and not (math.isfinite(a.usd) and 0 <= a.usd < 100000):
         raise fp.UserError("what it cost is a number of dollars from 0 up")
     if not a.own and targets.job_target(job) != "h3":
-        raise fp.UserError("this run is not on H3: set its model to H3 first")
+        raise fp.UserError("this take is not on H3: set its model to H3 first")
     sha = fp.file_sha1(src)
     if twin := cut.take_of_file(job, sha):
         if a.move:  # a second copy of what the take holds
             src.unlink(missing_ok=True)
-        raise fp.UserError(f"that video is Take {twin['n']} of this run already")
+        raise fp.UserError(f"that video is Version {twin['n']} of this take already")
     if a.own:
         return bring_own(L, job, src, a)
     # one dropped as a file is often still in ComfyUI's folder, where the graph it came from lies beside it
@@ -415,7 +466,7 @@ def bring_own(L, job: dict, src: Path, a) -> dict:
 def run(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="comfy_hand.py", description="An H3 job rendered by hand in ComfyUI.", allow_abbrev=False)
     ap.add_argument("job_dir")
-    ap.add_argument("act", choices=("export", "found", "bring"))
+    ap.add_argument("act", choices=("export", "workflow", "found", "bring"))
     ap.add_argument("file", nargs="?")
     ap.add_argument("--move", action="store_true", help="bring: the file given goes, once its copy is the take")
     ap.add_argument("--own", action="store_true", help="bring: the director's own file, for a job of any model; nothing of the job made it")
@@ -428,18 +479,20 @@ def run(argv=None) -> int:
     if a.act != "found" and "FILM_DESK_PANEL" in os.environ:
         print(h3_run.PANEL_REFUSAL)
         return 1
-    if (a.act == "bring") != bool(a.file or a.made):
-        raise fp.UserError("bring takes the video's file, or --made and its name; export and found take none")
+    if (a.act in ("bring", "workflow")) != bool(a.file or a.made) or a.act == "workflow" and not a.file:
+        raise fp.UserError("bring takes the video's file, or --made and its name; workflow the file to write; export and found take none")
     job_dir = Path(a.job_dir).resolve()
     L, job, sc = fp.job_ledger(job_dir)
     if job is None:
-        raise fp.UserError(f"there is no job {job_dir.name} here")
+        raise fp.UserError(f"there is no take {job_dir.name} here")
     if a.act == "bring":
         with fp.ledger_lock(L.dir):
             L, job, sc = fp.job_ledger(job_dir)  # again, now that nothing else writes it
             facts = (bring_made if a.made else bring)(L, sc, job, a)
     elif a.act == "export":
         facts = export(L, sc, job, a)
+    elif a.act == "workflow":
+        facts = workflow(L, sc, job, a)
     else:
         facts = {"videos": found(L, job, a)}
     print("facts: " + json.dumps(facts, ensure_ascii=False))

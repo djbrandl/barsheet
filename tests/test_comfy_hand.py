@@ -15,7 +15,9 @@ sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
 from film_production import comfy_hand, fp, targets  # noqa: E402
+from standin_comfy import StillComfy  # noqa: E402
 from standin_h3 import H3Comfy  # noqa: E402
+from test_film_desk import Desk  # noqa: E402
 from test_targets import add_chain, add_job, build, load, touch, wp  # noqa: E402
 
 @pytest.fixture
@@ -135,10 +137,10 @@ def test_a_video_made_there_becomes_the_next_take(env):
     t, = env.takes()
     assert (t["verdict"], t["usd"], t["target"], t["path"]) == ("pending", 0, "h3", "jobs/j1/take_1.mp4")
     assert t["made_with"]["by_hand"] and t["made_with"]["prompt"]["v"]
-    assert "seed 99" in t["notes"][0]["text"] and "frames 90 (the run says" in t["notes"][0]["text"]
+    assert "seed 99" in t["notes"][0]["text"] and "frames 90 (the take says" in t["notes"][0]["text"]
     assert env.go("found").facts["videos"] == [] and (env.made / "clip_00001-audio.mp4").is_file()  # ComfyUI's own file stays
-    assert "is Take 1 of this run already" in env.go("bring", env.made / rows[0]["name"]).said and len(env.takes()) == 1
-    assert "is a take already" in env.go("bring", "--made", rows[0]["name"]).said and "not there" in env.go("bring", "--made", "../j1/x.mp4").said
+    assert "is Version 1 of this take already" in env.go("bring", env.made / rows[0]["name"]).said and len(env.takes()) == 1
+    assert "is a version already" in env.go("bring", "--made", rows[0]["name"]).said and "not there" in env.go("bring", "--made", "../j1/x.mp4").said
 
 
 def test_without_comfyuis_folder_its_own_memory_lists_them(env, monkeypatch):
@@ -153,7 +155,7 @@ def test_without_comfyuis_folder_its_own_memory_lists_them(env, monkeypatch):
     r = env.go("bring", "--made", "clip_00001_.mp4", folder=False)
     assert r.facts == {"take": 1, "prompt": "Other words.", "known": True}, r.said
     assert [x["name"] for x in env.go("found", folder=False).facts["videos"]] == ["clip_00002_.mp4"]
-    assert "is a take already" in env.go("bring", "--made", "clip_00001_.mp4", folder=False).said and len(env.takes()) == 1
+    assert "is a version already" in env.go("bring", "--made", "clip_00001_.mp4", folder=False).said and len(env.takes()) == 1
     monkeypatch.setenv("COMFY_URL", "http://127.0.0.1:9")
     assert "error: ComfyUI does not answer" in env.go("found", folder=False).said
 
@@ -188,7 +190,56 @@ def test_what_is_no_video_is_refused_and_leaves_nothing(env):
     bad = env.tmp / "words.mp4"
     bad.write_bytes(b"words")
     before = sorted(x.name for x in (env.p / "jobs/j1").iterdir())
-    for f, why in ((bad, "does not read as a video"), (env.tmp / "gone.mp4", "not there any more"), (env.words, "a take is a video file")):
+    for f, why in ((bad, "does not read as a video"), (env.tmp / "gone.mp4", "not there any more"), (env.words, "a version is a video file")):
         r = env.go("bring", f)
         assert r.code == 1 and why in r.said
     assert env.takes() == [] and sorted(x.name for x in (env.p / "jobs/j1").iterdir()) == before
+
+
+def test_the_workflow_as_a_file_is_the_same_and_leaves_comfyui_and_the_world_as_they_were(env, monkeypatch):
+    led = load(env.p)
+    led["scenes"][0]["jobs"][0]["h3"]["seed"] = 5  # else another each time
+    (env.p / "production.json").write_text(json.dumps(led), encoding="utf-8")
+    there = {f: f.read_bytes() for f in env.p.rglob("*") if f.is_file()}
+    to = env.tmp / "w.json"
+    r = env.go("workflow", to)
+    assert r.code == 0, r.said
+    assert (env.comfy.uploads, env.comfy.saved, env.comfy.graphs) == ({}, {}, [])
+    assert {f: f.read_bytes() for f in env.p.rglob("*") if f.is_file()} == there
+    kept = json.loads(to.read_text(encoding="utf-8"))
+    assert wp(env.p, "j1")[1] == [] and env.go("export").code == 0
+    (put,), (picture,) = env.comfy.saved.values(), env.comfy.uploads
+    assert kept["nodes"][:-1] == put["nodes"][:-1] and kept["links"] == put["links"]  # the note alone differs: which files it loads
+    assert f"- {picture}: refs/first.png" in kept["nodes"][-1]["widgets_values"][0]
+    monkeypatch.setenv("COMFY_URL", "http://127.0.0.1:9")
+    assert "error: ComfyUI does not answer" in env.go("workflow", to).said
+
+
+def test_the_desk_gives_the_workflow_as_a_file_and_says_why_it_cannot(env, monkeypatch):
+    (env.tmp / "desk").mkdir()
+    d = Desk(env.tmp / "desk", run_options={"comfy": env.comfy.url})
+    try:
+        add_job(d.alpha, "h1", h3="t2v", clip=False)
+        add_job(d.alpha, "h2", h3="t2v", clip=False, prompt=False)
+        add_job(d.alpha, "h3", h3={"continuity": "chain"}, clip=False)
+        get = lambda job: d.get(f"/api/projects/alpha/jobs/{job}/workflow")  # noqa: E731
+        status, wf, headers = get("h1")
+        assert status == 200 and headers["content-disposition"] == 'attachment; filename="alpha_h1_h3_workflow.json"'
+        assert "Prompt" in str(wf["nodes"]) and wf["nodes"][-1]["title"] == comfy_hand.NOTE_TITLE
+        assert (env.comfy.saved, env.comfy.graphs) == ({}, []) and not (d.alpha / "jobs/h1/package.json").exists()
+        for job, why in (("j_a", "This take is not on H3, and only an H3 take has a ComfyUI workflow."), ("h2", "This take has no prompt yet."),
+                         ("h3", "This take is a chain of parts, which only the desk can generate: there is no one workflow of it.")):
+            status, out, _ = get(job)
+            assert (status, out["error"]) == (409, why)
+        assert get("none")[0] == 404 and get("%681")[0] == 404 and d.get("/api/projects/nowhere/jobs/h1/workflow")[0] == 404
+        assert d.get("/api/projects/alpha/jobs/h1/workflow", headers={"Host": "evil.example"})[0] in (400, 403, 421)
+        env.comfy.offers["UNETLoader"]["input"]["required"]["unet_name"] = [["other.safetensors"]]
+        status, out, _ = get("h1")
+        assert status == 409 and out["error"].startswith("ComfyUI has no ") and "Traceback" not in out["error"]
+        other = StillComfy()  # it runs, and answers 404 to what the workflow asks first
+        d.app.paid.comfy = other.url
+        status, out, _ = get("h1")
+        other.close()
+        assert (status, out["error"]) == (409, "ComfyUI is running but did not answer what the workflow needs. Check that it is the ComfyUI with the H3 nodes.")
+    finally:
+        d.close()

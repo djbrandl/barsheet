@@ -89,7 +89,7 @@ def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:
             settle.append(x)
         elif act == "take":
             jid = x["item"].partition(":")[2].partition("/")[0]
-            hold(f"job:{jid}", act, f"a new take of {jid}", x["text"], jid)
+            hold(f"job:{jid}", act, f"a new version of {jid}", x["text"], jid)
         elif act == "package":
             hold(x["item"], act, f"the package of {x['item'].partition(':')[2]}", x["text"])
         elif act == "guide":
@@ -108,7 +108,7 @@ def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:
                     hold(f"rung:{sid}/{kind}", "guide", f"the {word} of {sid}", f"{c.get('v')} was made from the plan as it is now")
         for jb in cut.standing(data, sc):
             if ("prompt", jb["id"]) in by and jb["takes"] and ("take", jb["id"]) not in held:
-                hold(f"job:{jb['id']}", "take", f"a new take of {jb['id']}", "its takes were made with the prompt as it is now",
+                hold(f"job:{jb['id']}", "take", f"a new version of {jb['id']}", "its versions were made with the prompt as it is now",
                      jb["id"])
             if ("prompt", jb["id"]) in by and (L.dir / "jobs" / jb["id"] / "package.json").is_file():
                 hold(f"job:{jb['id']}", "package", f"the package of {jb['id']}", "it was written from the prompt as it is now")
@@ -136,7 +136,7 @@ def words(film: dict, taken: list[dict], folder: str) -> str:
             "done: art, the project, the scope and kind named with it, add, -, and its whole words as the call's text. This turn "
             "writes no file. Each is then the one in use, and the next "
             "one follows from it. Beside reading, the fp tool takes those registrations and nothing else in this "
-            "turn: leave out a routine's other steps (a cast entry, a job's fields, its package), notes, flags and "
+            "turn: leave out a routine's other steps (a cast entry, a take's fields, its package), notes, flags and "
             "learnings, and name in the report what they would have been. When one cannot be written, say why and "
             "leave out what follows from it. Start no run. End with the new versions, and what only the director can make "
             "again now.")

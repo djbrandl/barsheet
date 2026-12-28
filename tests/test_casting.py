@@ -180,10 +180,10 @@ def test_a_job_that_starts_from_a_frame_or_was_written_by_hand_is_not_asked_for_
     assert gaps(p, "j9")["lines"] == []
 
 
-def test_a_run_puts_the_mending_press_before_start():
+def test_a_take_attaches_what_its_shots_have_and_it_does_not():
     shots = (ROOT / "scripts/film_production/desk/static/js/views/run.js").read_text(encoding="utf-8")
-    assert 'op: "job.ref.fill"' in shots and 'label: unsent.length ? (has ? byAi : (x) => x)(act("add", "Send what is missing"))' in shots
-    assert "first: !!(unsent.length || unnamed.length)" in shots  # then it is the main press, and Start stands beside it
+    assert 'op: "job.ref.fill"' in shots and 'label: unsent.length ? (has ? byAi : (x) => x)(act("attach", "Attach what is missing"))' in shots
+    assert "const mend = unsent ? mendOf(job) : null;" in shots  # it stands beside Attach, under the list it adds to
 
 
 def test_a_scene_sends_the_picture_of_the_look_chosen_for_it(made):

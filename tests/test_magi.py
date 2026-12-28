@@ -54,7 +54,7 @@ def test_the_form_its_guide_shows_is_the_form_the_check_reads():
 @pytest.mark.parametrize("old, new, key, says", [
     ("Image 2 is the shop: keep its layout and light; take nothing else from it.", "", "files", "Image 2 is sent and the prompt never names it"),
     ("4-8 seconds", "5-8 seconds", "times", "shot 2 begins at 5 s and the one before it ends at 4 s"),
-    ("8-12 seconds", "8-10 seconds", "times", "the last shot ends at 10 s and the job is 12 s long"),
+    ("8-12 seconds", "8-10 seconds", "times", "the last shot ends at 10 s and the take is 12 s long"),
     (" No music.", "", "sound", "it does not say “No music”"),
     ("Locks: the same faces, clothes, counter and lamp in every shot; the Baker stays on the left.", "", "rules", "no Locks line"),
 ])
@@ -91,7 +91,7 @@ def test_what_magi_takes_and_refuses(tmp_path):
     add_job(p, "many", clip=False, refs=[("r002", "character")] * 11, **MG)
     assert held(p, "bare")["magi"]["cannot"] == []  # words alone are enough for it
     assert has(held(p, "long")["magi"]["cannot"], "a MAGI-2 take is 4 to 30 seconds") or has(held(p, "long")["magi"]["cannot"], "A MAGI-2 take is 4 to 30 seconds")
-    assert has(held(p, "many")["magi"]["cannot"], "MAGI-2 takes at most 10 pictures: this job has 11")
+    assert has(held(p, "many")["magi"]["cannot"], "MAGI-2 takes at most 10 pictures: this take has 11")
 
 
 # --------------------------------------------------------------------------- the paid runner, with fal replaced

@@ -1,0 +1,32 @@
+/* barsheet: a take on Shoot: the form on the left (its settings in a compact grid, what is attached to it) and, on the right, the
+   version that is shown, what changed since the last video, and that version as it was sent. */
+
+/* the settings of its model: two to a row where there is room */
+.tk-settings { container-type: inline-size; }
+.tk-settings .props { margin-top: 0; }
+@container (min-width: 560px) {
+  .tk-settings .props { grid-template-columns: 92px minmax(0, 1fr) 92px minmax(0, 1fr); }
+}
+.run-left .props { margin-top: 0; }
+.tk-next { margin: 0; }
+
+/* what is attached, in the order it is sent */
+.tk-refs { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
+.tk-refs > li { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 40px; }
+.tk-refs > li:has(> audio) { grid-template-columns: minmax(120px, 200px) minmax(0, 1fr) auto; }
+.tk-refs audio { width: 100%; height: 32px; }
+.tk-thumb { display: block; padding: 0; border: 0; background: none; cursor: pointer; }
+.tk-thumb img { display: block; width: 64px; height: 40px; object-fit: cover; border-radius: var(--radius-s); }
+.tk-ref { display: grid; min-width: 0; overflow-wrap: anywhere; }
+
+/* the version that is shown */
+.tk-version { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.tk-version label { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; color: var(--muted); }
+.tk-version .select { flex: 1; min-width: 0; max-width: 420px; }
+.tk-since ul { margin: 6px 0 0; padding-left: 20px; }
+.tk-files { margin: 0; padding: 6px 8px 6px 26px; }
+.tk-sent-prompt { padding: 6px 8px; max-height: 320px; overflow: auto; }
+.tk-sent-prompt .rev-text { margin: 0; white-space: pre-wrap; }
+
+/* the confirm before a paid video */
+.tk-cost { font-size: 18px; font-weight: 600; margin: 12px 0 4px; }

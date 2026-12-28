@@ -1,5 +1,5 @@
-// barsheet: the director's own video as a take of a run, whatever model the run is for. One drop box and, if it cost anything,
-// what it cost; the file is copied into the world and is the run's next take, to watch and use like any other.
+// barsheet: the director's own video as a version of a take, whatever model the take is for. One drop box and, if it cost anything,
+// what it cost; the file is copied into the world and is the take's next version, to watch and use like any other.
 
 import { h, add, clear, modal, spinner, refusalWords } from "./ui.js";
 import { api } from "./api.js";
@@ -23,7 +23,7 @@ export function ownVideo(ctx, job, came, go) {
       const path = (await api.uploadBeside(p, file)).file.path;
       const r = await api.ownBring(p, { job: job.id, file: path, ...(usd ? { usd } : {}) });
       cost.value = "";
-      add(clear(out), h("div", { class: "bh-row" }, h("b", {}, `It is Take ${r.take} of this run.`), h("a", { class: "btn small primary", href: jobHref(ctx, job, r.take), on: { click: () => go && go() } }, `Watch Take ${r.take}`)));
+      add(clear(out), h("div", { class: "bh-row" }, h("b", {}, `It is Version ${r.take} of this take.`), h("a", { class: "btn small primary", href: jobHref(ctx, job, r.take), on: { click: () => go && go() } }, `Watch Version ${r.take}`)));
       if (came) came();
     } catch (e) {
       add(clear(out), h("div", { class: "red", attrs: { role: "alert" } }, refusalWords(e)));
@@ -41,7 +41,7 @@ export function ownVideo(ctx, job, came, go) {
 export function openOwnVideo(ctx, job, came) {
   const box = modal({
     title: `Your own video for ${titleOf(`job:${job.id}`)}`,
-    body: h("div", { class: "bh" }, h("p", { class: "muted" }, "Made anywhere: another site, another program, a camera. It becomes this run's next take, to watch and use like any other."),
+    body: h("div", { class: "bh" }, h("p", { class: "muted" }, "Made anywhere: another site, another program, a camera. It becomes this take's next version, to watch and use like any other."),
       ownVideo(ctx, job, came, () => box.close()).el),
   });
   box.el?.querySelector(".own-video .btn")?.focus();

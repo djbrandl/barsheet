@@ -1,14 +1,14 @@
 // barsheet: the Storyboard step (#/p/<world>/f/<film>/storyboard[/<scene>[/<shot>|/rehearse]|/reel]). The scene's rows above choose; the
-// page under them is the one thing chosen: a shot (its picture, what it is made from and used in, its properties), or the
-// scene itself (its beats and which shot shows each, its properties, its texts). Nothing is read in one place and
-// changed in another.
+// page under them is the one thing chosen, a shot or the scene itself: at the left its properties, one form with one Update and
+// one Cancel in the bar; at the right what belongs to it (a shot's links, picture and notes; a scene's beats and shots). The
+// presses in the bar are the same ones, in the same words, whatever state the thing is in.
 
 import { LINKS } from "../schema.js";
 import { held, hold, letGo } from "../kept.js";
-import { act, sign, wordsOf, byAi } from "../icons.js";
+import { act, sign, byAi } from "../icons.js";
 import { lookedUp } from "../lookedup.js";
 import { api } from "../api.js";
-import { h, clear, fmt, button, errorText, attempt, openFile, lightbox, spinner, moreMenu } from "../ui.js";
+import { h, clear, fmt, button, errorText, attempt, openFile, lightbox, spinner, moreMenu, toast } from "../ui.js";
 import { activityItem, undoItem } from "../activity.js";
 import { assumedCard } from "../assumed.js";
 import { versionMenu } from "../verdicts.js";
@@ -19,9 +19,9 @@ import { askDraft, boardPress } from "../routines.js";
 import { stepHref } from "../nav.js";
 import { continuityBlock } from "../continuity.js";
 import { sceneLooks } from "../guises.js";
-import { setBar, afterSave, note } from "../bar.js";
-import { redraw, control, props, whoKey, nameHead, links, refList, columns } from "../thing.js";
-import { ref } from "../kinds.js";
+import { setBar, press, afterSave, note } from "../bar.js";
+import { redraw, control, formOf, props, whoKey, plainHead, links, refList, columns, chooseFirst } from "../thing.js";
+import { ref, fieldOf } from "../kinds.js";
 import { titleOf, inWords, known, numberOf } from "../names.js";
 import { addBeat, moveBeat, removeBeat, copyItem, removeItem, spentStays, rehearseRun } from "../things.js";
 import { addShot, makePicture, ownPicture, chooseFile, PICTURES } from "../newshot.js";
@@ -69,8 +69,69 @@ function paint(L, fresh = false) {
   const shot = sc && id ? sc.shots.find((s) => s.id === id) || sc.history.find((s) => s.id === id) : null;
   if (!sc) return paintNone(L);
   if (shot) return paintShot(L, sc, shot);
-  if (id && !fresh) return undefined; // a shot added a moment ago: the read that is on its way has it
+  if (id && !fresh) return paintWait(L); // a shot added a moment ago: the read that is on its way has it
   return paintScene(L, sc);
+}
+
+/** Until the thing at this address is read: never the one before it, whose presses would act on what is no longer open. */
+function paintWait(L) {
+  L.shown = null;
+  redraw(L.box, ["wait", L.ctx.params], () => h("div", { class: "muted st-wait" }, spinner(), " Loading the storyboard..."));
+  setBar(null);
+}
+
+// ----------------------------------------------------------------------------- the form of the thing that is open
+const FORMS = new Map(); // "<world>|<thing>" -> {F, paint}: what is changed and not saved is there again when its thing is opened again
+
+/** The form a thing's properties are saved with. paint: set by the page that shows it, called when it is changed, saved or taken back. */
+function formFor(L, key, said) {
+  const id = `${L.project}|${key}`;
+  if (!FORMS.has(id)) {
+    const x = { F: formOf(L.ctx, { said }), paint: null };
+    x.F.onChange(() => x.paint && x.paint());
+    FORMS.set(id, x);
+  }
+  return FORMS.get(id);
+}
+
+/** Save it; where a value was refused, that field comes into view. */
+async function saveForm(L, F) {
+  if (await F.save()) return;
+  const said = [...L.box.querySelectorAll(".props-v .hint.red")].find((x) => x.textContent);
+  if (said) said.parentElement.scrollIntoView({ block: "center" });
+}
+
+/** The two presses a form has, both off while nothing is changed: {all: [update, cancel], sync}. */
+function formPresses(L, F, name, { small = false, find = null } = {}) {
+  const kind = small ? "small" : "";
+  const all = [press({ label: act(name), key: "update", kind, onClick: () => saveForm(L, F) }, !small), press({ label: act("cancel"), key: "cancel", kind, onClick: () => F.cancel() })];
+  const sync = () => {
+    const busy = F.busy();
+    const none = !F.dirty();
+    const wait = none || F.ready() ? "" : chooseFirst(F.clashes()); // all that is left to save waits for a choice at its field
+    for (const b of new Set([...all, ...(find ? find() : [])])) { // those of a bar that is drawn later too
+      const update = b.dataset.key.endsWith(":update");
+      b.disabled = busy || none || Boolean(update && wait);
+      b.title = busy ? "" : none ? "Nothing is changed" : update ? wait : "";
+    }
+  };
+  return { all, sync };
+}
+
+/** The bar of a thing with a form: Update, Cancel, then the presses it always has, then More. */
+function setFormBar(L, x, name, { others, ...spec }) {
+  const inBar = () => [...document.getElementById("bar").querySelectorAll("[data-key]")].filter((b) => ["bar:update", "bar:cancel"].includes(b.dataset.key));
+  const { all, sync } = formPresses(L, x.F, name, { find: inBar });
+  L.shown = x;
+  x.paint = () => { if (live === L && L.shown === x) sync(); };
+  setBar({ ...spec, others: [...all, ...others] });
+  x.paint();
+}
+
+/** The name of a thing as a row of its form: the desk's own name for it stands there, faint, until it has one. */
+function nameRow(key, body) {
+  const x = known(key) || {};
+  return { key: "name", kind: "text", value: x.own ? x.name : "", placeholder: x.name || "Give it a name", body, parse: (v) => { if (v.length > 80) throw new Error("A name has at most 80 characters."); return v; } };
 }
 
 // ----------------------------------------------------------------------------- no scene yet
@@ -79,8 +140,8 @@ function paintNone(L) {
   const from = f.has_script ? "script" : null;
   L.ctx.setFocus({ view: "story", label: "the storyboard" });
   redraw(L.box, ["none", from], () => columns(h("div", {}, h("h1", { class: "th-name plain" }, "No scenes yet"),
-    h("p", { class: "muted" }, from ? `A scene holds the beats, the shots that show them, and the runs that make them. ${ai()} can cut the script into scenes, or you add one.` : "A scene holds the beats and the shots that show them. Write the script first, or add a scene and begin there."))));
-  const add = { label: act("new", "New scene"), onClick: () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(at(L, sid))) };
+    h("p", { class: "muted" }, from ? `A scene holds the beats, the shots that show them, and the takes that film them. ${ai()} can cut the script into scenes, or you add one.` : "A scene holds the beats and the shots that show them. Write the script first, or add a scene and begin there."))));
+  const add = { label: act("add_scene"), onClick: () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(at(L, sid))) };
   const draft = { label: act("write_ai", `Have ${ai()} draft the scenes`), onClick: () => askDraft(L.ctx, "script-to-scenes", L.film) };
   const all = boardPress(L.ctx, `Have ${ai()} write the storyboard`);
   setBar(from || all ? { main: all || draft, others: [add], more: all && from ? [[act("write_ai", "Draft only the scenes"), draft.onClick]] : [] } : { main: add, others: [{ label: act("open", "Go to the script"), href: go(L, "script") }] });
@@ -100,24 +161,44 @@ function filmed(L, sc, shot) {
   return f && { ...f, job: job.id };
 }
 
+/** The picture shown for a shot, and under it which one it is: its own, else as it came in the newest version, else what the scene has. */
 function pictureOf(L, sc, shot) {
-  const all = filesOf(shot);
-  const files = all.map(([, f]) => f);
-  if (!all.length) {
-    const f = filmed(L, sc, shot);
-    if (f) return [h("video", { class: "pic-big", src: `${f.file.url}#t=${num(f.at)}`, preload: "metadata", muted: true, title: "Watch this take", on: { click: () => L.ctx.navigate(`${go(L, "shoot", f.job)}/${f.n}`) } }),
-      h("p", { class: "pic-say" }, `As it came in ${inWords(`take:${f.job}/${f.n}`)}. This shot has no picture of its own.`)];
-    return h("div", { class: "pic-none" }, h("div", {}, "No picture yet"), h("div", { class: "small faint" }, "Drop one here, or make it with the buttons below."));
-  }
-  const i = Math.min(L.pic.get(shot.id) || 0, all.length - 1);
+  const files = filesOf(shot);
+  const f = filmed(L, sc, shot);
+  const own = files.filter(([k]) => k === "board");
+  const all = [...own, ...(f ? [["filmed", f.file]] : []), ...files.filter(([k]) => k !== "board")];
+  if (!all.length) return h("div", { class: "pic-none" }, h("div", {}, "No picture yet"), h("div", { class: "small faint" }, "You can drop one here."));
+  const i = Math.max(0, all.findIndex(([k, x]) => `${k} ${x.url}` === L.pic.get(shot.id)));
   const [kind, file] = all[i];
-  return [file.kind === "video" ? h("video", { class: "pic-big", src: file.url, controls: true, preload: "metadata" })
-    : h("img", { class: "pic-big", src: file.url, alt: `The picture of ${titleOf(`shot:${shot.id}`)}`, on: { click: () => (files.every((f) => f.kind === "image") ? lightbox(files, i) : openFile(file, L.project, files)) } }),
-  h("div", { class: "row wrap pic-say" }, all.length === 1 ? PIC_WORDS[kind] : all.map(([k, f], n) => {
-    const b = button(PIC_WORDS[k], { small: true, kind: n === i ? "on" : "ghost", title: f.name, onClick: () => { L.pic.set(shot.id, n); L.box.dataset.sig = ""; paint(L); } });
+  const looked = all.filter(([k]) => k !== "filmed").map(([, x]) => x);
+  const words = (k) => (k === "filmed" ? `As it came in ${inWords(`take:${f.job}/${f.n}`)}` : PIC_WORDS[k]);
+  return [kind === "filmed" ? h("video", { class: "pic-big", src: `${file.url}#t=${num(f.at)}`, preload: "metadata", muted: true, title: `Open ${inWords(`take:${f.job}/${f.n}`)}`, on: { click: () => L.ctx.navigate(`${go(L, "shoot", f.job)}/${f.n}`) } })
+    : file.kind === "video" ? h("video", { class: "pic-big", src: file.url, controls: true, preload: "metadata" })
+      : h("img", { class: "pic-big", src: file.url, alt: `The picture of ${titleOf(`shot:${shot.id}`)}`, on: { click: () => (looked.every((x) => x.kind === "image") ? lightbox(looked, looked.indexOf(file)) : openFile(file, L.project, looked)) } }),
+  h("div", { class: "row wrap pic-say" }, all.length === 1 ? words(kind) : all.map(([k, x], n) => {
+    const b = button(words(k), { small: true, kind: n === i ? "on" : "ghost", title: x.name, onClick: () => { L.pic.set(shot.id, `${k} ${x.url}`); L.box.dataset.sig = ""; paint(L); } });
     b.setAttribute("aria-pressed", String(n === i));
     return b;
-  }), kind === "board" && shot.pictures.board ? versionMenu(L.project, { scope: shot.id, kind: "board", what: "its picture" }, shot.pictures.board, () => again(L)) : null)];
+  }), kind === "board" ? versionMenu(L.project, { scope: shot.id, kind: "board", what: "its picture" }, shot.pictures.board, () => again(L)) : null),
+  own.length ? null : h("p", { class: "pic-say" }, "This shot has no picture of its own.")];
+}
+
+/** Takes the shot's own picture off; the file and what Assets holds stay. */
+function removePicture(L, sc, shot) {
+  const off = !(shot.pictures && shot.pictures.board && shot.pictures.board.file);
+  return button(act("remove_picture"), { small: true, disabled: off, title: off ? "This shot has no picture of its own." : "The shot has no picture of its own after it. The file is kept.",
+    onClick: () => write(L, { op: "shot.picture.remove", scene: sc.id, id: shot.id }, "Picture removed.") });
+}
+
+/** A shot's picture and the presses on it. Nothing a take sends is ever read from here (casting.py, targets.py): a take sends the library's
+    pictures that stand in its own list, and only a picture made here is one of the library's. */
+function pictureBlock(L, sc, shot, old) {
+  return h("section", { class: "st-pic" }, h("h2", {}, "Picture"), pictureOf(L, sc, shot),
+    old ? null : [h("p", { class: "pic-say" }, `Optional. A storyboard frame for you: no take sends it by itself. A generated one goes with a take only when you attach it there, under "${fieldOf("job", "refs").label}".`),
+      h("div", { class: "row wrap" },
+        button(act("generate_picture"), { small: true, title: "Opens its prompt first. Nothing starts yet.", onClick: () => makePicture(L.ctx, sc, shot) }),
+        button(act("attach_picture"), { small: true, title: "A picture file of yours", onClick: () => chooseFile(PICTURES, (f) => ownPicture(L.ctx, shot, f)) }),
+        removePicture(L, sc, shot))]);
 }
 
 function notesOf(L, shot) {
@@ -158,12 +239,19 @@ const actingRows = (shot, row) => ({
 });
 const playedHead = (L, sc, shot) => h("div", { class: "row wrap st-played" }, h("h2", {}, "How it is played"), button(act("write_ai", `Have ${ai()} work it out`), { small: true, title: `${ai()} fills in what is empty here, from the script and the shots around it. What you wrote stays.`, onClick: () => askActing(L, sc, [shot]) }));
 
-function shotProps(L, sc, shot) {
+function shotProps(L, sc, shot, F) {
   const item = `shot:${shot.id}`;
   const row = rowOf(sc, shot);
   const places = [["", sc.location ? `As the scene: ${sc.location}` : "None"], ...arr(L.model && L.model.locations).map((x) => [x.name, x.name])];
   const { action, length, played } = actingRows(shot, row);
   const first = [
+    nameRow(item, (name) => ({ op: "shot.set", scene: sc.id, id: shot.id, name })),
+    action,
+    length,
+    shot.range_s ? { key: "range_s", node: h("div", { class: "props-say muted" }, `${num(shot.range_s[0])} to ${num(shot.range_s[1])} s`) } : null,
+    row("beats", "text", { placeholder: "Like 3, 4", value: arr(shot.beats).join(", ") }),
+  ];
+  const frame = [
     row("cast", "checks", { options: arr(L.model && L.model.cast).map((c) => c.name), empty: "No characters in this world yet: add one on Assets" }),
     row("location", "select", { options: places }),
     row("props", "checks", { options: arr(L.model && L.model.props).map((p) => p.name), empty: "No props in this world yet: add one on Assets" }),
@@ -171,22 +259,12 @@ function shotProps(L, sc, shot) {
     row("lens", "pick", { options: LENSES, show: (v) => `${v} mm`, parse: number("The lens") }),
     row("height", "pick", { options: HEIGHTS }),
     row("move", "pick", { options: MOVES }),
-    length,
   ];
-  const rest = [
-    row("staging", "area"),
-    row("why", "area"),
-    row("intent", "area"),
-    row("cut_out", "area"),
-    row("beats", "text", { placeholder: "Like 3, 4", value: arr(shot.beats).join(", ") }),
-    row("angle", "text"),
-  ];
-  const key = `more:${shot.id}`;
-  return [props(L.ctx, item, [action]), whoKey([action, ...first, ...played, ...rest].some((r) => r.by === "ai")),
-    playedHead(L, sc, shot),
-    props(L.ctx, item, played),
-    h("h2", {}, "In the frame"), props(L.ctx, item, first),
-    h("details", { class: "fold-p", open: L.open.has("more"), dataset: { key }, on: { toggle: (e) => L.open[e.currentTarget.open ? "add" : "delete"]("more") } }, h("summary", {}, "More about this shot"), props(L.ctx, item, rest))];
+  const rest = [row("staging", "area"), row("why", "area"), row("intent", "area"), row("cut_out", "area"), row("angle", "text")];
+  return [props(L.ctx, item, first, F), whoKey([...first, ...played, ...frame, ...rest].some((r) => r && r.by === "ai")),
+    playedHead(L, sc, shot), props(L.ctx, item, played, F),
+    h("h2", {}, "In the frame"), props(L.ctx, item, frame, F),
+    h("h2", {}, "More about this shot"), props(L.ctx, item, rest, F)];
 }
 
 /** Claude works the acting of these shots out, in the chat: what is empty is filled in, the director's own words stay. */
@@ -201,43 +279,43 @@ function paintShot(L, sc, shot) {
   const row = sc.shots.filter((s) => s.range_s);
   const i = row.indexOf(shot);
   const takes = arr(shot.job && shot.job.takes);
+  const x = old ? null : formFor(L, key, "Shot updated.");
   L.ctx.setFocus({ view: "story", label: `shot ${shot.short} of ${sc.id}`, thread: key });
-  redraw(L.box, [shot, sc.location, sc.beats, sc.name, arr(L.model && L.model.cast).map((c) => c.name), arr(L.model && L.model.locations).map((c) => c.name), arr(L.model && L.model.props).map((c) => c.name), known(key), arr(shot.beats).map((n) => known(`beat:${sc.id}/${n}`)), shot.job && known(`job:${shot.job.id}`), takes.map((t) => known(`take:${shot.job.id}/${t.n}`)), !!filmed(L, sc, shot)], () => {
+  redraw(L.box, [shot, old, sc.location, sc.beats, sc.name, arr(L.model && L.model.cast).map((c) => c.name), arr(L.model && L.model.locations).map((c) => c.name), arr(L.model && L.model.props).map((c) => c.name), known(key), arr(shot.beats).map((n) => known(`beat:${sc.id}/${n}`)), shot.job && known(`job:${shot.job.id}`), takes.map((t) => known(`take:${shot.job.id}/${t.n}`)), filmed(L, sc, shot)], () => {
     L.reports = reportsBlock(L.ctx, key);
-    const left = h("div", {}, pictureOf(L, sc, shot), L.reports.el, notesOf(L, shot));
-    dropsPicture(L, left, shot);
-    return columns(left, h("div", {},
-      nameHead(L.ctx, key, (name) => ({ op: "shot.set", scene: sc.id, id: shot.id, name })),
+    const right = h("div", {},
       links([LINKS.shot.beat, [arr(shot.beats).map((n) => ref(`beat:${sc.id}/${n}`, at(L, sc.id))),
         arr(shot.cast).map((n) => ref(`cast:${n}`, go(L, "assets", `cast:${n}`))), shot.place ? ref(`location:${shot.place}`, go(L, "assets", `place:${shot.place}`)) : null, arr(shot.props).map((n) => ref(`prop:${n}`, go(L, "assets", `prop:${n}`)))], "nobody and no beat yet"],
-      old ? null : [LINKS.shot.job, shot.job ? [ref(`job:${shot.job.id}`, go(L, "shoot", shot.job.id))] : [], "no run yet"],
+      old ? null : [LINKS.shot.job, [shot.job ? ref(`job:${shot.job.id}`, go(L, "shoot", shot.job.id)) : addTake(L, sc, [shot])]],
       [LINKS.shot.take, refList(takes.map((t) => `take:${shot.job.id}/${t.n}`), (k) => `${go(L, "shoot", shot.job.id)}/${k.split("/").pop()}`)]),
-      old ? h("p", { class: "muted" }, "An earlier shot: the plan in use does not have it any more.") : shotProps(L, sc, shot)));
+      pictureBlock(L, sc, shot, old), L.reports.el, notesOf(L, shot));
+    if (!old) dropsPicture(L, right, shot);
+    return columns(h("div", {}, plainHead(old ? titleOf(key) : numberOf(key), key),
+      old ? h("p", { class: "muted" }, "An earlier shot: the plan in use does not have it any more.") : shotProps(L, sc, shot, x.F)), right);
   });
   L.reports.reload();
+  const state = [sc.name || sc.id, shot.range_s ? `, ${num(shot.range_s[0])} to ${num(shot.range_s[1])} s` : ""];
+  if (old) return setBar({ state, main: { label: act("open", "Back to the scene"), href: at(L, sc.id) }, what: titleOf(key), more: [activityItem(L.ctx, key, titleOf(key))] });
   const has = filesOf(shot).some(([k]) => k === "board");
-  const own = { label: act("upload", "Use my own picture"), onClick: () => chooseFile(PICTURES, (f) => ownPicture(L.ctx, shot, f)) };
-  const make = { label: act("start", has ? "Make another picture" : "Make its picture"), title: "On this PC, from what this shot says. You can stop it while it runs.", onClick: () => makePicture(L.ctx, sc, shot) };
-  const run = shot.job ? { label: act("open", "Open its run"), href: go(L, "shoot", shot.job.id) } : { label: act("new", "New run for it"), onClick: () => openJobAdd(L.ctx, sc.id, (jid) => L.ctx.navigate(go(L, "shoot", jid)), [shot.id]) };
   const step = (way) => () => write(L, { op: "shot.set", scene: sc.id, id: shot.id, step: way }, `Moved ${way}.`);
-  setBar({
-    state: [sc.name || sc.id, shot.range_s ? `, ${num(shot.range_s[0])} to ${num(shot.range_s[1])} s` : ""],
-    others: old ? [] : [{ label: act("new", "New shot after it"), onClick: () => addShot(L.ctx, sc, { after: shot.id }) }, has ? make : own],
-    main: old ? { label: act("open", "Back to the scene"), href: at(L, sc.id) } : has ? run : make,
-    what: titleOf(key),
-    more: old ? [activityItem(L.ctx, key, titleOf(key))] : [
-      has ? [act("upload", "Use my own picture"), own.onClick] : [run.label, () => (run.href ? L.ctx.navigate(run.href) : run.onClick())],
+  return setFormBar(L, x, "update_shot", {
+    state, what: titleOf(key),
+    others: [{ label: act("add_shot"), title: "Adds a shot after this one", onClick: () => addShot(L.ctx, sc, { after: shot.id }) },
+      { label: act("delete_shot"), onClick: removeItem(L.ctx, "shot", key, { op: "shot.remove", scene: sc.id, id: shot.id }, at(L, sc.id))[1] }],
+    ask: () => L.ctx.askAi(key, titleOf(key), { fields: x.F.fields(), title: "this shot" }),
+    more: [
       i > 0 ? [act("move_earlier"), step("earlier")] : null,
       i >= 0 && i < row.length - 1 ? [act("move_later"), step("later")] : null,
-      [act("ask"), () => L.ctx.discuss(key, titleOf(key), { mode: "do", text: `Change this shot: ` })],
       [byAi(act("check", "Check what it needs"), { reads: true }), () => L.ctx.discuss(key, titleOf(key), { mode: "review", send: true, text: `List what shot ${shot.short} of ${sc.id} still needs before its take: facts only.` })],
       has ? reviewItem(L.ctx, key, `the picture of ${titleOf(key)}`) : null,
       undoItem(L.ctx, key, titleOf(key)),
       activityItem(L.ctx, key, titleOf(key)),
-      copyItem(L.ctx, { op: "shot.copy", scene: sc.id, id: shot.id }, (id) => at(L, sc.id, id)),
-      removeItem(L.ctx, "shot", key, { op: "shot.remove", scene: sc.id, id: shot.id }, at(L, sc.id))],
+      copyItem(L.ctx, { op: "shot.copy", scene: sc.id, id: shot.id }, (id) => at(L, sc.id, id))],
   });
 }
+
+/** Where no take films a shot yet: the press that adds one, with these shots in it. Nothing starts. */
+const addTake = (L, sc, shots) => button(act("add_take"), { small: true, onClick: () => openJobAdd(L.ctx, sc.id, (jid) => L.ctx.navigate(go(L, "shoot", jid)), shots.map((s) => s.id)) });
 
 async function write(L, body, said) {
   const res = await attempt(() => api.set(L.project, body));
@@ -296,7 +374,7 @@ function endRehearsal(L) {
   L.box.hidden = false;
 }
 
-/** The scene's runs that cost money: each can be seen first in H3, on this PC. */
+/** The scene's takes that cost money: each can be seen first in H3, on this PC. */
 const paidRuns = (L, sc) => arr((arr(L.ctx.data && L.ctx.data.scenes).find((s) => s.id === sc.id) || {}).jobs).filter((j) => j.on_ladder && !["h3", "own"].includes(j.target) && arr(j.shots).length);
 
 const actingItem = (L, sc) => (sc.shots.length ? [act("write_ai", `Have ${ai()} work out the acting`), () => askActing(L, sc, sc.shots)] : null);
@@ -304,23 +382,77 @@ const actingItem = (L, sc) => (sc.shots.length ? [act("write_ai", `Have ${ai()} 
 // ----------------------------------------------------------------------------- the scene itself
 const addedIn = (L, sc) => ({ scope: sc.id, kind: "beats", v: sc.rungs.beats.v, seen: sc.rungs.beats.seen, items: arr(sc.assumed), marked: sc.beats.filter((b) => b.added).length, what: "the beats", onDone: () => again(L) });
 
-function beatsTable(L, sc) {
-  const shotsOf = (n) => sc.shots.filter((s) => arr(s.beats).includes(n));
-  const link = (s) => h("div", {}, ref(`shot:${s.id}`, at(L, sc.id, s.id)));
-  const loose = sc.shots.filter((s) => !arr(s.beats).some((n) => sc.beats.some((b) => b.n === n)));
-  if (!sc.beats.length && !sc.shots.length) return h("p", { class: "muted" }, "No beats yet. A beat is one thing the audience learns; each shot shows one or more of them.");
-  return [sc.beats.length ? h("h2", {}, "Its beats, and the shot that shows each") : null,
-    sc.beats.length ? h("table", { class: "rows st-beats" }, h("tbody", {}, sc.beats.map((b) => {
-      const s = shotsOf(b.n);
-      const v = sc.rungs.beats;
-      const words = v ? control(L.ctx, { key: `beat${b.n}`, item: `scene:${sc.id}`, label: `Beat ${b.n}`, kind: "area", value: b.text || "", said: `Beat ${b.n} is changed.`,
-        body: (text) => ({ op: "beat.set", scope: sc.id, kind: "beats", v: v.v, base: v.seen, n: b.n, text }) }) : b.text || "";
-      return h("tr", {}, h("td", { class: "st-n" }, `${b.n}.`), h("td", {}, words, b.added ? h("div", { class: "asm-mark" }, "AI added this.") : null), h("td", {}, s.length ? s.map(link)
-        : button(act("new", "New shot for it"), { small: true, onClick: () => addShot(L.ctx, sc, {}, b.n) })),
-        h("td", {}, sc.rungs.beats ? moreMenu(`beat ${b.n}`, [[act("new", "New beat after it"), () => addBeat(L.ctx, sc, b.n)], s.length ? [act("new", "New shot for it"), () => addShot(L.ctx, sc, { after: s[s.length - 1].id }, b.n)] : null,
-          b.n > sc.beats[0].n ? [act("move_earlier"), () => moveBeat(L.ctx, sc, b.n, "earlier")] : null, b.n < sc.beats[sc.beats.length - 1].n ? [act("move_later"), () => moveBeat(L.ctx, sc, b.n, "later")] : null, [act("remove", "Remove this beat"), () => removeBeat(L.ctx, sc, b.n)]]) : null));
-    }))) : null,
-    loose.length ? [h("h2", {}, sc.beats.length ? "Shots that show no beat" : "Its shots"), h("table", { class: "rows" }, h("tbody", {}, loose.map((s) => h("tr", {}, h("td", {}, link(s)), h("td", { class: "muted" }, s.action || "")))))] : null];
+// What is typed in a beat is kept by its number, and a number passes to another beat when one is removed, moved or put in before it.
+const BEATS = new Map(); // "<world>|<scene>" -> the words of its beats as they were last shown
+const beatForm = (L, sc, n) => formFor(L, `beat:${sc.id}/${n}`, "Beat updated.").F;
+const beatWords = (L, sc, n) => `${L.project}|scene:${sc.id}|beat${n}`; // as control() keeps them
+
+/** What is typed and not saved goes to where its beat stands now: the one that says what it was typed over. A beat changed in place keeps it,
+    and says so at the field; that of a beat that is gone is let go. -> {number before: number now} of those that went elsewhere. */
+function followBeats(L, sc) {
+  const id = `${L.project}|${sc.id}`;
+  const was = BEATS.get(id);
+  const now = sc.beats.map((b) => String(b.text || ""));
+  const nums = sc.beats.map((b) => b.n);
+  BEATS.set(id, new Map(sc.beats.map((b, i) => [b.n, now[i]])));
+  const went = {};
+  const found = [];
+  const taken = new Set();
+  for (const n of new Set([...(was ? was.keys() : []), ...nums])) {
+    const kept = held(beatWords(L, sc, n));
+    const x = beatForm(L, sc, n).drafts.get(beatWords(L, sc, n)) || (kept && { value: kept.text, over: kept.over });
+    if (!x) continue;
+    const over = typeof x.over === "string" ? x.over : was && was.get(n);
+    const same = (i) => now[i] === over && !taken.has(nums[i]);
+    const at = nums.indexOf(n);
+    const to = at >= 0 && same(at) ? n : nums.filter((_, i) => same(i)).sort((a, b) => Math.abs(a - n) - Math.abs(b - n))[0]
+      ?? (at >= 0 && (!was || was.size === now.length) ? n : null);
+    if (to !== null) taken.add(to);
+    if (to !== n) found.push([n, to, x]);
+  }
+  for (const [n] of found) { beatForm(L, sc, n).drafts.delete(beatWords(L, sc, n)); letGo(beatWords(L, sc, n)); }
+  for (const [n, to, x] of found) {
+    if (to === null) { toast(`What you had typed in beat ${n} and not saved is let go: that beat is gone.`); continue; }
+    went[n] = to;
+    beatForm(L, sc, to).drafts.set(beatWords(L, sc, to), x);
+    hold(beatWords(L, sc, to), { text: x.value.trim(), over: x.over });
+  }
+  return went;
+}
+
+function beatRow(L, sc, b, made) {
+  const v = sc.rungs.beats;
+  const shots = h("div", { class: "row wrap st-by" }, made.length ? made.map((s) => ref(`shot:${s.id}`, at(L, sc.id, s.id))) : [h("span", { class: "faint" }, "No shot shows it yet"), button(act("add_shot"), { small: true, onClick: () => addShot(L.ctx, sc, {}, b.n) })]);
+  const mark = b.added ? h("div", { class: "asm-mark" }, "AI added this.") : null;
+  if (!v) return h("tr", {}, h("td", { class: "st-n" }, `${b.n}.`), h("td", {}, b.text || "", mark, shots));
+  const x = formFor(L, `beat:${sc.id}/${b.n}`, "Beat updated.");
+  const words = control(L.ctx, { key: `beat${b.n}`, item: `scene:${sc.id}`, label: `Beat ${b.n}`, kind: "area", value: b.text || "", form: x.F,
+    body: (text) => ({ op: "beat.set", scope: sc.id, kind: "beats", v: v.v, base: v.seen, n: b.n, text }) });
+  const { all, sync } = formPresses(L, x.F, "update_beat", { small: true });
+  for (const [i, el] of all.entries()) el.dataset.key = `beat:${b.n}:${i ? "cancel" : "update"}`;
+  x.paint = sync;
+  return h("tr", {}, h("td", { class: "st-n" }, `${b.n}.`), h("td", {}, words, mark, shots, h("div", { class: "row wrap st-acts" }, all,
+    button(act("delete_beat"), { small: true, onClick: () => removeBeat(L.ctx, sc, b.n) }),
+    moreMenu(`beat ${b.n}`, [b.n > sc.beats[0].n ? [act("move_earlier"), () => moveBeat(L.ctx, sc, b.n, "earlier")] : null,
+      b.n < sc.beats[sc.beats.length - 1].n ? [act("move_later"), () => moveBeat(L.ctx, sc, b.n, "later")] : null,
+      made.length ? [act("add_shot"), () => addShot(L.ctx, sc, { after: made[made.length - 1].id }, b.n)] : null]))));
+}
+
+function beatsAndShots(L, sc) {
+  const shows = (s, n) => arr(s.beats).includes(n);
+  const secs = (s) => (s.range_s ? `${num(s.range_s[1] - s.range_s[0])} s` : "");
+  return [h("h2", {}, "Beats"),
+    sc.beats.length ? h("table", { class: "rows st-beats" }, h("tbody", {}, sc.beats.map((b) => beatRow(L, sc, b, sc.shots.filter((s) => shows(s, b.n))))))
+      : h("p", { class: "muted" }, "No beats yet. A beat is one thing the audience learns; each shot shows one or more of them."),
+    h("div", { class: "row wrap st-acts" }, button(act("add_beat"), { small: true, onClick: () => addBeat(L.ctx, sc) })),
+    sc.beats_problem ? h("p", { class: "small muted" }, `The beats could not be read: ${sc.beats_problem}`) : null,
+    sc.rungs.beats ? assumedCard(L.ctx, addedIn(L, sc)) : null,
+    h("h2", {}, "Shots"),
+    sc.shots.length ? h("table", { class: "rows" }, h("tbody", {}, sc.shots.map((s) => h("tr", {}, h("td", {}, ref(`shot:${s.id}`, at(L, sc.id, s.id))), h("td", { class: "muted st-len" }, secs(s)),
+      h("td", { class: "faint" }, sc.beats.length && !sc.beats.some((b) => shows(s, b.n)) ? "shows no beat" : "")))))
+      : h("p", { class: "muted" }, "No shots yet."),
+    h("div", { class: "row wrap st-acts" }, button(act("add_shot"), { small: true, onClick: () => addShot(L.ctx, sc) })),
+    sc.plan_problem ? h("p", { class: "small muted" }, `The plan could not be read: ${sc.plan_problem}`) : null];
 }
 
 function fold(L, key, words, inside) {
@@ -350,54 +482,43 @@ function paintScene(L, sc) {
   const f = filmFacts(L);
   const jobs = arr((arr(L.ctx.data && L.ctx.data.scenes).find((s) => s.id === sc.id) || {}).jobs).filter((j) => j.on_ladder !== false);
   const bare = sc.shots.filter((s) => !s.job);
+  const x = formFor(L, key, "Scene updated.");
   L.ctx.setFocus({ view: "story", label: `the scene ${sc.id}`, thread: key });
-  const places = arr(L.model && L.model.locations).map((x) => x.name);
+  const places = arr(L.model && L.model.locations).map((p) => p.name);
+  const fact = (p) => ({ key: p.key, label: p.label, ...(p.key === "location" ? { kind: "select", options: [["", "None"], ...places.map((n) => [n, n])] } : { kind: "area" }), value: p.value, by: p.by, body: (v) => ({ op: "scene.set", sid: sc.id, [p.key]: v }) });
+  const went = followBeats(L, sc);
+  const field = (n) => `f:scene:${sc.id}:beat${n}`; // as control() names it
   redraw(L.box, [sc, places, f.has_script, f.has_story, known(key), jobs.map((j) => known(`job:${j.id}`)), sc.shots.map((s) => known(`shot:${s.id}`)), sc.beats.map((b) => known(`beat:${sc.id}/${b.n}`))], () => columns(
-    h("div", {}, beatsTable(L, sc),
-      sc.beats_problem ? h("p", { class: "small muted" }, `The beats could not be read: ${sc.beats_problem}`) : null,
-      sc.plan_problem ? h("p", { class: "small muted" }, `The plan could not be read: ${sc.plan_problem}`) : null,
-      sc.rungs.beats ? assumedCard(L.ctx, addedIn(L, sc)) : null,
-      sc.history.length ? fold(L, `old:${sc.id}`, `${sc.history.length} earlier ${sc.history.length === 1 ? "shot" : "shots"}`, h("div", { class: "row wrap" }, sc.history.map((s) => h("a", { class: "chip", href: at(L, sc.id, s.id) }, s.name || numberOf(`shot:${s.id}`) || "A shot", s.action ? `: ${s.action.slice(0, 50)}` : "")))) : null),
-    h("div", {},
-      nameHead(L.ctx, key, (name) => ({ op: "scene.set", sid: sc.id, name })),
+    h("div", {}, plainHead(numberOf(key), key),
+      props(L.ctx, key, [nameRow(key, (name) => ({ op: "scene.set", sid: sc.id, name })),
+        ...[...sc.facts].sort((a, b) => (b.key === "location") - (a.key === "location")).flatMap((p) => [fact(p), ...(p.key === "location" ? sceneLooks(sc) : [])])], x.F),
+      whoKey(sc.facts.some((p) => p.value && p.by === "ai")),
+      continuityBlock(L.ctx, sc, { open: L.open, film: L.film, hasText: !!f.has_script })),
+    h("div", {}, beatsAndShots(L, sc),
+      sc.history.length ? fold(L, `old:${sc.id}`, `${sc.history.length} earlier ${sc.history.length === 1 ? "shot" : "shots"}`, h("div", { class: "row wrap" }, sc.history.map((s) => h("a", { class: "chip", href: at(L, sc.id, s.id) }, s.name || numberOf(`shot:${s.id}`) || "A shot", s.action ? `: ${s.action.slice(0, 50)}` : "")))) : null,
       links([LINKS.scene.script, [f.has_script ? [sign("script", "The script"), go(L, "script")] : f.has_story ? [sign("idea", "The idea"), go(L, "idea")] : null]],
-        [LINKS.scene.shot, [refList(sc.shots.map((s) => `shot:${s.id}`), (k) => at(L, sc.id, k.slice(5)))], "no shots yet"],
-        [LINKS.scene.job, refList(jobs.map((j) => `job:${j.id}`), (k) => go(L, "shoot", k.slice(4))), sc.shots.length ? "no run yet" : ""],
+        [LINKS.scene.job, [...refList(jobs.map((j) => `job:${j.id}`), (k) => go(L, "shoot", k.slice(4))), bare.length ? addTake(L, sc, bare) : null]],
         [LINKS.scene.cut, [sc.shots.length ? [sign("cut", "The cut"), go(L, "cut", sc.id)] : null]]),
-      props(L.ctx, key, [...sc.facts].sort((a, b) => (b.key === "location") - (a.key === "location")).flatMap((x) => [{ key: x.key, label: x.label, ...(x.key === "location" ? { kind: "select", options: [["", "None"], ...places.map((p) => [p, p])] } : { kind: "area" }), value: x.value, by: x.by, body: (v) => ({ op: "scene.set", sid: sc.id, [x.key]: v }) }, ...(x.key === "location" ? sceneLooks(sc) : [])])),
-      whoKey(sc.facts.some((x) => x.value && x.by === "ai")),
-      continuityBlock(L.ctx, sc, { open: L.open, film: L.film, hasText: !!f.has_script }),
-      fold(L, "texts", "Its texts and guides", textsOf(L, sc)))));
+      fold(L, "texts", "Its texts and guides", textsOf(L, sc)))), (key) => { const n = Object.keys(went).find((x) => field(x) === key); return n ? field(went[n]) : key; });
   const span = sc.shots.reduce((m, s) => Math.max(m, s.range_s ? s.range_s[1] : 0), 0);
-  const draft = (label, name) => ({ label: act("write_ai", label), title: `${ai()} writes a first draft; you change what you like. Nothing is started.`, onClick: () => askDraft(L.ctx, name, sc.id) });
-  const byHand = (label, kind) => ({ label: act("write", label), onClick: () => openTextForm(L.ctx, sc.id, kind, { start: (sc.starts || {})[kind] }) });
-  const add = { label: act("new", "New shot"), onClick: () => addShot(L.ctx, sc) };
-  let main, others = [add];
-  if (!sc.beats.length && !sc.shots.length) {
-    main = f.has_script || f.has_story ? draft(`Have ${ai()} write the beats`, "beats-from-script") : { label: act("write_ai", `Have ${ai()} write the beats`), onClick: () => L.ctx.discuss(`rung:${sc.id}/beats`, "the beats", { mode: "revise", send: true, text: `Write the purpose card and the beats list for ${sc.id}.` }) };
-    others = [byHand("Write them myself", "beats"), add];
-  } else if (!sc.shots.length) main = draft(`Have ${ai()} plan the shots`, "plan-from-beats");
-  else if (bare.length === sc.shots.length) {
-    main = draft(`Have ${ai()} draft the run`, "scenes-to-prompt");
-    others = [add, { label: act("new", "New run"), onClick: () => openJobAdd(L.ctx, sc.id, (jid) => L.ctx.navigate(go(L, "shoot", jid)), bare.map((s) => s.id)) }];
-  } else main = { label: act("open", "Next: Shoot"), href: go(L, "shoot", `scene:${sc.id}`) };
-  if (span > 0) others = [...others, { label: act("rehearse"), title: "Watch the scene's pictures at their lengths, with the lines read out, and change the timing. Nothing is rendered.", href: at(L, sc.id, "rehearse") }].slice(-2);
-  const all = main.label.icon === "claude" && !sc.shots.length ? boardPress(L.ctx, `Have ${ai()} finish the storyboard`) : null;
-  const only = all && [act("write_ai", wordsOf(main.label).replace(`Have ${ai()}`, `Have ${ai()} only`)), main.onClick];
-  if (all) main = all;
+  const all = sc.shots.length ? null : boardPress(L.ctx, `Have ${ai()} finish the storyboard`);
+  const draft = !sc.beats.length && !sc.shots.length ? [act("write_ai", `Have ${ai()} write its beats`), () => (f.has_script || f.has_story ? askDraft(L.ctx, "beats-from-script", sc.id)
+    : L.ctx.discuss(`rung:${sc.id}/beats`, "the beats", { mode: "revise", send: true, text: `Write the purpose card and the beats list for ${sc.id}.` }))]
+    : !sc.shots.length ? [act("write_ai", `Have ${ai()} write its shots`), () => askDraft(L.ctx, "plan-from-beats", sc.id)] : null;
   const place = L.scenes.indexOf(sc);
   const order = (to) => () => write(L, { op: "scene.set", sid: sc.id, order: to.order }, "Moved."); // the tool puts the others behind it
-  setBar({
-    state: sc.shots.length ? `${sc.shots.length} ${sc.shots.length === 1 ? "shot" : "shots"}, ${num(span)} s` : "", main, others, what: titleOf(key),
-    more: [only, actingItem(L, sc), reelItem(L),
-      others.includes(add) || !sc.shots.length ? null : [add.label, add.onClick],
-      [act("ask"), () => L.ctx.discuss(key, titleOf(key), { mode: "do", text: "Change this scene: " })],
+  setFormBar(L, x, "update_scene", {
+    state: sc.shots.length ? `${sc.shots.length} ${sc.shots.length === 1 ? "shot" : "shots"}, ${num(span)} s` : "", what: titleOf(key),
+    others: [{ label: act("add_shot"), onClick: () => addShot(L.ctx, sc) }, { label: act("add_beat"), onClick: () => addBeat(L.ctx, sc) }],
+    ask: () => L.ctx.askAi(key, titleOf(key), { title: "this scene", fields: [...x.F.fields(), ...sc.beats.flatMap((b) => formFor(L, `beat:${sc.id}/${b.n}`, "Beat updated.").F.fields())] }),
+    more: [span > 0 ? [act("rehearse"), () => L.ctx.navigate(at(L, sc.id, "rehearse"))] : null, reelItem(L), draft,
+      all && !all.disabled ? [all.label, () => all.onClick()] : null, actingItem(L, sc),
       sc.contact && sc.contact.exists ? [act("open", "Open the contact sheet"), () => openFile(sc.contact, L.project)] : null,
       [act("remind"), () => openFlagAdd(L.ctx, key)],
       place > 0 && L.scenes[place - 1].order !== undefined ? [act("move_earlier"), order(L.scenes[place - 1])] : null,
       undoItem(L.ctx, key, titleOf(key)), activityItem(L.ctx, key, titleOf(key)),
       copyItem(L.ctx, { op: "scene.copy", sid: sc.id }, (sid) => at(L, sid)),
-      removeItem(L.ctx, "scene", key, { op: "scene.remove", sid: sc.id }, go(L, "storyboard"), spentStays(jobs.flatMap((j) => arr(j.takes))))],
+      [act("delete_scene"), removeItem(L.ctx, "scene", key, { op: "scene.remove", sid: sc.id }, go(L, "storyboard"), spentStays(jobs.flatMap((j) => arr(j.takes))))[1]]],
   });
 }
 

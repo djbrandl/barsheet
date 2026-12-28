@@ -269,20 +269,43 @@ def everything(c: dict) -> list[dict]:
 
 def play(data: dict) -> None:
     """What each piece plays: the take used last that is there and was not set aside. A take that some cut plays was used, whatever an Undo
-    in another cut left it as."""
-    said = {ref(jb, t): t for sc in data["scenes"] for jb in sc["jobs"] for t in jb["takes"]}
+    in another cut left it as. Nothing of an archived job plays. What a cut keeps aside says the same, and makes no take a used one."""
+    said = {ref(jb, t): t for sc in data["scenes"] for jb in sc["jobs"] if not jb.get("archived") for t in jb["takes"]}
     for c, _ in every(data):
-        for p in (*c["pieces"], *c["left_out"]):
+        for p in everything(c):
             p["take"] = next((x for x in reversed(p["takes"]) if x in said and said[x].get("verdict") != "rejected"), None)
+        for p in (*c["pieces"], *c["left_out"]):
             if p["take"]:
                 said[p["take"]]["verdict"] = USED
 
 
-def set_aside(data: dict, ref_: str) -> None:
-    """The take plays in no cut any more; a piece that played it plays the one it played before. What a cut keeps aside of a shot or a scene that is
-    gone is left as it is: play passes a take over while it is set aside, and an Undo finds it there."""
+def put_away(data: dict, jobs: set[str]) -> None:
+    """No piece of any cut has a take of these jobs to fall back to, also of what a cut keeps aside: an archived job comes back into none by itself."""
     for c, _ in every(data):
-        for p in (*c["pieces"], *c["left_out"]):
+        for p in everything(c):
+            if any(x.rpartition("/")[0] in jobs for x in p["takes"]):
+                p["takes"] = [x for x in p["takes"] if x.rpartition("/")[0] not in jobs]
+
+
+def archived_final(was: dict, data: dict) -> bool:
+    """Whether an Undo (was: the ledger before it) makes a take of a job that is archived, and stays so, the director's choice again: by its verdict,
+    or as what a piece would play."""
+    away = [{jb["id"] for sc in d["scenes"] for jb in sc["jobs"] if jb.get("archived")} for d in (was, data)]
+    jobs = away[0] & away[1]
+
+    def chosen(d: dict) -> set[tuple]:
+        said = {ref(jb, t): t.get("verdict") for sc in d["scenes"] for jb in sc["jobs"] for t in jb["takes"]}
+        plays = {next((x for x in reversed(p["takes"]) if x in said and said[x] != "rejected"), "") for c, _ in every(d) for p in everything(c)}
+        return {(k, x) for k, xs in (("said", [x for x, v in said.items() if v == USED]), ("plays", plays)) for x in xs if x.rpartition("/")[0] in jobs}
+    return bool(jobs) and bool(chosen(data) - chosen(was))
+
+
+def set_aside(data: dict, ref_: str, everywhere: bool = False) -> None:
+    """The take plays in no cut any more; a piece that played it plays the one it played before. What a cut keeps aside of a shot or a scene that is
+    gone is left as it is: play passes a take over while it is set aside, and an Undo finds it there. everywhere: there too, for a take that is a draft again: play passes over only
+    what is set aside, and it would be final again when they come back."""
+    for c, _ in every(data):
+        for p in everything(c) if everywhere else (*c["pieces"], *c["left_out"]):
             if ref_ in p["takes"]:
                 p["takes"] = [x for x in p["takes"] if x != ref_]
     play(data)
@@ -472,6 +495,7 @@ def keep(data: dict, was: dict | None = None) -> None:
     before = {sc["id"]: sc for sc in (was or {}).get("scenes") or []}
     for sc in data["scenes"]:
         _settle(data, sc)
+    put_away(data, {jb["id"] for sc in data["scenes"] for jb in sc["jobs"] if jb.get("archived")})
     there, used = {sc["id"] for sc in data["scenes"]}, [in_use(f) for f in data.get("films") or []]
     for c, scenes in every(data):
         ids = {sc["id"] for sc in scenes}
@@ -676,7 +700,7 @@ def before_cuts(change: dict) -> str | None:
     if len(p) > 6 and p[4] == "takes" and p[6] == "trim":
         return BEFORE + "Trim the shot on Cut instead."
     if len(p) > 6 and p[4] == "takes" and p[6] == "verdict" and {change.get("before"), change.get("after")} & set(WAS):
-        return BEFORE + "Use the take you want, or set this one aside, on Shoot instead."
+        return BEFORE + "Use the version you want, or set this one aside, on Shoot instead."
     return None
 
 
@@ -736,6 +760,16 @@ def free_then(data: dict, changes: list[dict], later: list[dict]) -> dict[tuple,
     return out
 
 
+def aside(a: dict, b: dict, path: tuple) -> list[dict]:
+    """Of what a cut keeps of what is not there, the one change that does not follow from what goes and comes: a take that left a piece kept there
+    before and after, because it is a draft again or its job was archived. a, b: the cut before and after; path: its own."""
+    def held(c: dict) -> dict[tuple, list]:
+        boxes = [(("gone",), c.get("gone") or []), *((("away", x["id"], k), x[k]) for x in c.get("away") or [] for k in ("pieces", "left_out", "gone"))]
+        return {(*at, p["id"]): p["takes"] for at, ps in boxes for p in ps}
+    was, now = held(a), held(b)
+    return [{"path": [*path, *at, "takes"], "before": xs, "after": now[at]} for at, xs in was.items() if at in now and now[at] != xs]
+
+
 def to_undo(data: dict, changes: list[dict], saves: list[list[dict]] = ()) -> list[dict]:
     """The changes of a save that are put back as they are. What a cut does by itself is not among them, for keep does it again: what a piece plays
     follows from its takes, and its pieces and sounds from the scenes and shots that are there. A piece that was left out, or put back, is as it is
@@ -753,6 +787,10 @@ def to_undo(data: dict, changes: list[dict], saves: list[list[dict]] = ()) -> li
         if at:
             path = p[:len(p) - len(at)]
             home = _at(data, path)
+            if at[0] in ("gone", "away"):  # the takes of a piece kept aside: it is back since, or still there
+                if box := None if follows or not home else _box(home, at[-2]):
+                    out.append({**c, "path": [*path, *box, *at[-2:]]})
+                continue
             row = next((x for x in (home or {}).get(at[0]) or [] if isinstance(x, dict) and x["id"] == at[1]), None) if len(at) > 2 else None
             if at[0] in ("pieces", "left_out"):
                 if follows or at[2:] == ["take"] or tuple(path) in stand and (at[1:] == [ORDER] or at[2:] == ["after"]):
@@ -778,6 +816,12 @@ def to_undo(data: dict, changes: list[dict], saves: list[list[dict]] = ()) -> li
                 if i in aside and aside[i].get("after") != to and not any(c["path"] == [*path, "left_out", i] for c in changes)]
         out.append({"path": [*path, "pieces", ORDER], "before": x["order"], "after": []})
     return out
+
+
+def _box(c: dict, ident: str) -> list | None:
+    """Where in a cut a piece is now, as a change's path says it."""
+    boxes = [([k], c[k]) for k in ("pieces", "left_out", "gone")] + [(["away", x["id"], k], x[k]) for x in c["away"] for k in ("pieces", "left_out", "gone")]
+    return next((at for at, ps in boxes if any(p["id"] == ident for p in ps)), None)
 
 
 def _moved_between(home: dict, changes: list[dict], c: dict, other: str) -> dict:
@@ -1025,7 +1069,7 @@ def change_row(data: dict, c: dict) -> dict | None:
     elif p[4] in ("pieces", "left_out") and len(p) > 5:
         rows = {x["id"]: x for x in (*(here or new_cut())["pieces"], *(here or new_cut())["left_out"])}
         row = next((x for x in (was, now) if isinstance(x, dict) and "shot" in x), None) or rows.get(p[5]) or {}
-        shot = short(row.get("scene") or "", row.get("shot")) if row.get("shot") else "a run that names no shots"
+        shot = short(row.get("scene") or "", row.get("shot")) if row.get("shot") else "a take that names no shots"
         field = f"{shot} in {name}"
         if p[5] == "(order)":
             order = side(lambda ids: ", ".join(short(rows[i]["scene"], rows[i]["shot"]) for i in ids or [] if i in rows and rows[i]["shot"]))

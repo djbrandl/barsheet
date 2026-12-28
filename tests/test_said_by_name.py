@@ -2,13 +2,14 @@
 sound's Undo puts back."""
 from __future__ import annotations
 
-from test_film_desk import beta, desk, server  # noqa: F401  (desk and beta are fixtures)
+from test_film_desk import beta, desk, server, one_waits  # noqa: F401  (desk and beta are fixtures)
 
 
 def test_what_waits_carries_its_name_its_place_and_no_reason_of_a_take(desk):  # noqa: F811
+    one_waits(desk)
     (w,) = [x for x in desk.get("/api/waiting")[1]["worlds"] if x["name"] == "alpha"]
     (take,) = w["items"]
-    assert take["title"].startswith("Take 1") and take["place"] == "Scene 1. One" and take["said"] == ""
+    assert take["title"].startswith("Version 1") and take["place"] == "Scene 1. One" and take["said"] == ""
     assert "j_a" not in take["title"]
 
 

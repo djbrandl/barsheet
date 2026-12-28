@@ -184,7 +184,7 @@ def run(argv=None) -> int:
     if L is None:
         blockers.append(f"no {fp.LEDGER} above {fp.posix(job_dir)}")
     elif job is None:
-        blockers.append(f"{L.data.get('project')} has no job {job_dir.name}")
+        blockers.append(f"{L.data.get('project')} has no take {job_dir.name}")
     else:
         changed = changed_files(L, pkg)
         blockers += [f"changed since the package was written: {c}" for c in changed]
@@ -266,7 +266,7 @@ def run(argv=None) -> int:
     if a.stop_file and a.stop_file.exists() and code != 0:  # a render that had ended by itself is a take all the same
         gone = end_job(a.comfy, next((x[len(h3_render.JOB):].strip() for x in reversed(lines) if x.startswith(h3_render.JOB)), None))
         a.stop_file.unlink(missing_ok=True)
-        why = "the render was stopped; no take was made" + (
+        why = "the render was stopped; no video was made" + (
             "" if gone else ". ComfyUI may still be working on it: look at its queue")
         log.add(f"{fp.now()} stopped: {why}")
         print(f"stopped: {why}")
@@ -279,7 +279,7 @@ def run(argv=None) -> int:
         return EXIT_FAILED
     if code != 0 or not take.is_file():
         said = next((x[len("no take: "):] for x in reversed(lines) if x.startswith("no take: ")), None)
-        why = said or (f"the renderer ended with {code}" if code != 0 else "the renderer wrote no take")
+        why = said or (f"the renderer ended with {code}" if code != 0 else "the renderer wrote no video")
         log.add(f"{fp.now()} failed: {why}")
         print(f"failed: {why}; log {fp.posix(log.path)}")
         return EXIT_FAILED

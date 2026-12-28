@@ -194,7 +194,7 @@ def test_quote_fields(desk):
     q = ready(desk.mgr)
     assert set(q) == {"id", "job", "usd", "usd_source", "take", "seconds", "res", "expires_s", "first_take",
                       "check_lines", "dry_lines", "route", "prompt", "files", "bytes", "size", "uploads", "sends",
-                      "gate_line", "notices", "lock_notices", "budget", "time"}
+                      "gate_line", "notices", "lock_notices", "budget", "time", "target", "by_hand"}
     assert q["time"] == "no run yet" and q["lock_notices"] == []
     assert (q["route"], q["prompt"], q["files"], q["bytes"]) == ("fal-seedance", {"v": "v1"}, 1, 200)
     assert q["uploads"] == [{"kind": "video", "path": "jobs/j_a/clip.mp4", "bytes": 200, "size": "200 bytes",
@@ -326,7 +326,7 @@ def test_a_job_edited_after_prepare_is_refused(desk):
     q = ready(desk.mgr)
     touch(desk.alpha / "jobs/j_a/prompt.txt", "A door slams.\n")
     e = refused(409, desk.mgr.start, "alpha", q["id"], 1.32, "test", None)
-    assert e.message == "the job changed after the check: prepare again"
+    assert e.message == "the take changed after the check: prepare again"
     assert any("was edited after it was saved as v1" in x for x in ready(desk.mgr)["notices"])  # said; it can run
     touch(desk.alpha / "jobs/j_a/prompt.txt", "A door opens.\n")
     q = ready(desk.mgr)
@@ -355,7 +355,7 @@ def test_the_cap_is_checked_against_the_quoted_price(desk):
     assert any("$2.00" in ln and "REFUSED" in ln for ln in r["lines"])
     assert takes.main(["log", str(desk.alpha), "cap", "--job", "j_a", "--usd", "10"]) == 0
     q = ready(desk.mgr)
-    assert q["usd"] == 2.0 and any("the next take is $2.00" in ln for ln in q["check_lines"])
+    assert q["usd"] == 2.0 and any("the next version is $2.00" in ln for ln in q["check_lines"])
     # a cap lowered after the quote: $1.32 at the rates would pass, the quoted $2.00 does not
     assert takes.main(["log", str(desk.alpha), "cap", "--job", "j_a", "--usd", "1.5"]) == 0
     e = refused(409, desk.mgr.start, "alpha", q["id"], 2.0, "test", None)
@@ -650,7 +650,7 @@ def test_a_request_that_went_out_through_comfyui_is_not_the_desks_to_fetch(desk)
 def test_a_damaged_record_is_named_and_set_aside_by_one_press(desk, monkeypatch):
     f = touch(desk.alpha / "jobs/j_a/take_1.json", '{"route": "fal-se')
     [u] = desk.mgr.status("alpha")["unanswered"]
-    assert u["unread"] == "damaged" and u["said"].startswith("The record of take 1 cannot be read")
+    assert u["unread"] == "damaged" and u["said"].startswith("The record of version 1 cannot be read")
     assert refused(409, desk.mgr.prepare, "alpha", "j_a").message == f"{u['said']} {runs.NOT_MADE}"
     assert refused(409, desk.mgr.resume, "alpha", "j_a", "found-one", 1).message == u["said"]
     assert desk.mgr.not_made("alpha", "j_a", 1) == {"ok": True}
@@ -1170,7 +1170,7 @@ def test_a_swapped_input_file_refuses_the_start(desk):
     q = ready(desk.mgr)
     touch(desk.alpha / "jobs/j_a/clip.mp4", bytes(range(199)))  # the guide clip job.json sends
     e = refused(409, desk.mgr.start, "alpha", q["id"], 1.32, "test", None)
-    assert e.message == "the job changed after the check: prepare again"
+    assert e.message == "the take changed after the check: prepare again"
     assert desk.calls("--go") == []
 
 
@@ -1279,14 +1279,14 @@ def test_a_package_with_problems_is_refused_with_them(lw):
     assert any("22 s is too long for one H3 take" in ln for ln in e.lines)
     refused(409, lw.mgr.local_prepare, "alpha", "nope")
     e = refused(409, lw.mgr.local_prepare, "alpha", "../x")
-    assert e.message == "that is not a job of this project"
+    assert e.message == "that is not a take of this project"
 
 
 def test_local_start_renders_once_and_ends_done(lw):
     q = lw.mgr.local_prepare("alpha", "j1")
     refused(410, lw.mgr.local_start, "alpha", "wrong", "j1")
     e = refused(400, lw.mgr.local_start, "alpha", q["quote"], "j2")  # the confirm is the job id
-    assert e.message == "confirm with the job id, j1"
+    assert e.message == "confirm with the take id, j1"
     r = lw.mgr.local_start("alpha", q["quote"], "j1")["run"]
     assert (r["kind"], r["job"], r["state"], r["found"]) == ("local", "j1", "running", False)
     refused(410, lw.mgr.local_start, "alpha", q["quote"], "j1")  # used once
@@ -1367,7 +1367,7 @@ def test_a_video_made_by_hand_is_brought_in_through_the_desk(lw, tmp_path, monke
     refused(409, lw.mgr.comfy_bring, "alpha", "j1", "../j1/clip_00001.mp4")
     assert lw.mgr.comfy_bring("alpha", "j1", made.name)["take"] == 1 and len(h3_takes(lw.alpha)) == 1
     e = refused(409, lw.mgr.comfy_bring, "alpha", "j1", None, str(made))
-    assert e.message == "That video is Take 1 of this run already."
+    assert e.message == "That video is Version 1 of this take already."
     refused(409, lw.mgr.comfy_export, "alpha", "../x")
 
 
@@ -1868,7 +1868,8 @@ def edit_job(p: Path, jid: str, **fields) -> None:
 def test_check_facts_say_what_the_paid_check_uploads_without_running_it(desk):
     f = desk.mgr.check_facts("alpha", "j_a")
     assert set(f) == {"job", "route", "grade", "uploads", "upload_count", "upload_bytes", "upload_size", "sends",
-                      "mark", "gate", "notices", "lock_notices", "usd", "usd_source", "budget", "time", "check_time"}
+                      "mark", "gate", "notices", "lock_notices", "usd", "usd_source", "budget", "time", "check_time",
+                      "target", "seconds", "res", "by_hand"}
     assert (f["usd"], f["usd_source"], f["time"], f["check_time"]) == (1.32, "job", "no run yet", "no run yet")
     assert (f["job"], f["route"], f["upload_count"], f["upload_bytes"]) == ("j_a", "fal-seedance", 1, 200)
     assert (f["grade"], f["lock_notices"]) == ("final", [])
@@ -1878,8 +1879,8 @@ def test_check_facts_say_what_the_paid_check_uploads_without_running_it(desk):
     found = [x.startswith("prompt v1, ") for x in f["notices"]]  # what the prompt check finds stands first
     assert found[0] and found == sorted(found, reverse=True)
     assert [x for x in f["notices"] if not x.startswith("prompt v1, ")] == [
-        "this job names no shots, so its take has no place in the cut",
-        "the scene One has no beats list, plan, stills, pre-vis or reference pictures yet: a run starts without them too"]
+        "this take names no shots, so its video has no place in the cut",
+        "the scene One has no beats list, plan, stills, pre-vis or reference pictures yet: a video is generated without them too"]
     assert desk.calls("") == []  # nothing ran: not the runner, not its check
     refused(409, desk.mgr.check_facts, "alpha", "nope")
     refused(404, desk.mgr.check_facts, "nobody", "j_a")
@@ -1890,7 +1891,7 @@ def test_a_run_that_cannot_be_made_uploads_nothing_and_never_starts(desk):
     edit_job(desk.alpha, "j_a", prompt={"current": None, "versions": []})
     refused(409, desk.mgr.start, "alpha", q["id"], 1.32, "test", None)
     r = desk.mgr.prepare("alpha", "j_a")
-    assert (r["ok"], r["stage"]) == (False, "gate") and "cannot run: job j_a has no prompt" in r["lines"][0]
+    assert (r["ok"], r["stage"]) == (False, "gate") and "cannot run: take j_a has no prompt" in r["lines"][0]
     assert str(desk.tmp) not in r["lines"][0] and r["sends"]["job"] == "j_a"
     assert len(desk.calls("")) == 1  # the first check only: the second (which would upload) never ran
     assert not desk.mgr.check_facts("alpha", "j_a")["gate"]["ok"]
@@ -2200,7 +2201,7 @@ def test_how_a_job_runs_is_read_with_the_prepares_own_checks(desk):
     assert view("j_d") == {"kind": "paid", "route": "fal-seedance", "why_not": None}
     assert view("j_g") == {"kind": "paid", "route": "fal-seedance", "why_not": None}
     assert view("j_h3") == {"kind": "local", "route": "h3-local", "why_not": None}
-    assert view("j_h3b") == {"kind": "local", "route": None, "why_not": "job j_h3b has no prompt yet: write it first"}
+    assert view("j_h3b") == {"kind": "local", "route": None, "why_not": "take j_h3b has no prompt yet: write it first"}
     assert view("j_old") == {"kind": "paid", "route": "fal-seedance", "why_not": None}        # a final with no guide clip
     job_json(p / "jobs/j_g", route="fal-kling")                            # the prepare's sentence, word for word
     e = refused(409, desk.mgr.prepare, "alpha", "j_g")

@@ -1,7 +1,7 @@
-// barsheet: what the director says of a version and of a take, one way for every page. A version: "Keep this one" (a mark
+// barsheet: what the director says of a version of a text or picture, and of a video. A version: "Keep this one" (a mark
 // nothing waits for) and "Use this version" (going back to an earlier one), one press each, in the version menu or beside
-// the version dropdown. A take: Approve and Reject with one note (verdictPresses), the dialog in which a rejection can name
-// what went wrong, and what the verdict answers (a repeated failure, where the work goes back to).
+// the version dropdown. A video: Mark Final and Set aside with one note (verdictPresses), and what the verdict answers (a
+// repeated failure, where the work goes back to).
 
 import { act } from "./icons.js";
 import { api } from "./api.js";
@@ -40,6 +40,9 @@ export function keepItem(project, at, x, done) {
     : [act("lock", `Protect this version from ${ai()}`), sender(project, at, x, done)("keep")];
 }
 export const useButton = (project, at, x, done) => button(act("use"), { small: true, onClick: sender(project, at, x, done)("use") });
+
+/** An earlier version of a text back in use. -> whether it is. */
+export const useVersion = (project, at, v) => attempt(() => api.review(project, { scope: at.scope, kind: at.kind, v, act: "use" }), `${v} of ${at.what} ${DONE.use}`);
 
 /**
  * The presses on version `x` ({v, mark}) of `at` ({scope, kind, what}): keep it or not, a note of one line on it, and, on
@@ -80,10 +83,10 @@ export function versionMenu(project, at, slot, done) {
   return btn;
 }
 
-// ----------------------------------------------------------------------------- a take
+// ----------------------------------------------------------------------------- a video
 /**
- * The verdict of one take where it is watched: {note, presses}: one note, which may stay empty, and the two presses it goes
- * with. The server puts it on the take and in the take log. rule(verdict, note) resolves the answer, or null: then the note
+ * The verdict of one video where it is watched: {note, presses}: one note, which may stay empty, and the two presses it goes
+ * with. The server puts it on the video and in the take log. rule(verdict, note) resolves the answer, or null: then the note
  * stays in its box.
  */
 export function verdictPresses(rule) {
@@ -100,16 +103,16 @@ export function verdictPresses(rule) {
     }
   };
   return { note, presses: h("div", { class: "row rev-verdict" },
-    ruleKey(button(act("use"), { small: true, onClick: press("approve") }), "approve"),
+    ruleKey(button(act("mark_final"), { small: true, onClick: press("approve") }), "approve"),
     ruleKey(button(act("aside"), { small: true, onClick: press("reject") }), "reject")) };
 }
 
-/** Approve a take: one press, and Undo beside what it answers (undoVerdict). Resolves the server's answer, or null. */
+/** Mark a video final: one press, and Undo beside what it answers (undoVerdict). Resolves the server's answer, or null. */
 export function approveTake(project, jobId, n, note = "") {
   return attempt(() => api.takeVerdict(project, { job: jobId, take: n, verdict: "approve", ...(note ? { note } : {}) }));
 }
 
-/** Set a take aside: one press, with the note typed beside it and what is wrong, both optional. Resolves the server's answer, or null. */
+/** Set a video aside: one press, with the note typed beside it and what is wrong, both optional. Resolves the server's answer, or null. */
 export function setTakeAside(project, jobId, n, note = "", symptoms = []) {
   return attempt(() => api.takeVerdict(project, { job: jobId, take: n, verdict: "reject", ...(note ? { note } : {}), ...(symptoms.length ? { symptoms } : {}) }));
 }
@@ -125,7 +128,7 @@ function itemWords(key) {
 }
 
 /**
- * The address of one place a symptom points at, else the symptom's step, in the take's own film: the page this is read
+ * The address of one place a symptom points at, else the symptom's step, in the video's own film: the page this is read
  * on may belong to no film. A place is a thread key, or a lock's bare id.
  */
 export function routeHref(project, film, r, place) {

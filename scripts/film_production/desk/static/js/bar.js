@@ -15,6 +15,8 @@ const strip = () => document.getElementById("note");
 const arr = (x) => (Array.isArray(x) ? x : []);
 
 // ----------------------------------------------------------------------------- the bar
+let shownFor = ""; // the thing whose presses stand there
+let waits = null; // what the bar is to show once the menu that is being read closes
 /** A press for the bar: {label (act() or words), onClick or href, disabled, title, kind, key}. A node is taken as it is. */
 export function press(x, main = false) {
   if (!x || x.nodeType) return x || null;
@@ -27,18 +29,28 @@ export function press(x, main = false) {
   return el;
 }
 
-/** What the bar shows: {state (words or nodes), main, others: [...], more: [[words, onClick]...], what (More's name)}; null: no bar. */
+/** What the bar shows: {state (words or nodes), main, others: [...], ask (Ask AI about what is open: its press), more: [[words, onClick]...], what (More's name)};
+    null: no bar. of: which thing it is for, where neither the address nor `what` says it. */
 export function setBar(spec) {
   const el = bar();
+  const of = spec ? [location.hash, spec.what || "", spec.of || ""].join("\n") : "";
   const held = el.contains(document.activeElement) ? document.activeElement.dataset.key : null;
-  const open = el.querySelector("details.more[open]");
-  if (open && spec && open.contains(document.activeElement)) return; // a menu being read is not pulled away by a refresh
+  const menu = el.querySelector("details.more");
+  waits = null;
+  if (spec && menu && menu.open && of === shownFor && menu.contains(document.activeElement)) return void (waits = spec); // a menu being read is not pulled away by a refresh of the same thing: it is drawn when the menu closes
+  shownFor = of;
   clear(el);
   el.hidden = !spec;
   if (!spec) return;
   const more = moreMenu(spec.what || "this", arr(spec.more));
-  if (more) more.querySelector(".btn.small").classList.remove("small");
-  add(el, h("div", { class: "bar-state", attrs: { role: "status" } }, spec.state || ""), arr(spec.others).map((x) => press(x)), press(spec.main, true), more);
+  if (more) {
+    const head = more.querySelector(".btn.small");
+    head.classList.remove("small");
+    head.dataset.key = "bar:more";
+    more.addEventListener("toggle", () => { if (!more.open && waits && more.isConnected) setBar(waits); });
+  }
+  add(el, h("div", { class: "bar-state", attrs: { role: "status" } }, spec.state || ""), arr(spec.others).map((x) => press(x)), press(spec.main, true),
+    spec.ask ? press({ label: act("ask_ai"), title: "A new conversation that has read this page as it stands, and the whole film", onClick: spec.ask }) : null, more);
   const again = held && [...el.querySelectorAll("[data-key]")].find((x) => x.dataset.key === held);
   if (again) again.focus({ preventScroll: true });
 }
@@ -76,30 +88,45 @@ export async function catchUp(ctx, runs) {
 export const briefMessage = (id, target) => `Write a new version of the prompt of job ${id}, by the guide of its model (${MODELS[target] || "its own"}) and with nothing left that fp package finds in it, that holds everything in its brief (fp brief): every shot, every picture by its label and what it is for, every spoken word, how each shot is played (what they want, what changes, the reaction, every pause with its seconds), and the art style's words. Keep what already does. Start nothing.`;
 
 /** For a run with no prompt: its prompt from the brief, and the settings the director has not set. */
-export const fillMessage = (id, target) => `${briefMessage(id, target)}\nIt has no prompt in use: write it from the brief alone, not from an earlier version. Then choose the ${MODELS[target] || "model"} settings that suit these shots with fp job set (${target === "h3" ? "--h3-size, --h3-final, --steps, --h3-loras" : "--quality, --aspect, --sound"}): leave what I set by hand and what is right already, keep it a draft, and say in one line each what you chose and why.`;
+export const fillMessage = (id, target) => `${briefMessage(id, target)}\nIt has no prompt in use: write it from the brief alone, not from an earlier version. Then choose the ${MODELS[target] || "model"} settings that suit these shots with fp job set (${target === "h3" ? "--h3-size, --h3-final, --steps, --h3-loras" : "--quality, --aspect, --sound"}): leave what I set by hand and what is right already, and say in one line each what you chose and why.`;
 
 /** For a rehearsal: the run's own words and timing, told to H3, so that what is seen here says how they are read. */
 export const rehearseMessage = (id, of, bare = false) => `${briefMessage(id, "h3")}${bare ? "\nIt has no prompt in use yet." : ""}\nJob ${id} is a rehearsal of job ${of}: a quick look, on this PC, at how the action, the acting and the timing come out before ${of} is paid for. Where ${of} has a prompt in use, say what happens, when, and how it is played in its words as closely as H3's form allows, so that what is seen here says how those words are read. Leave the settings and job ${of} as they are.`;
 
-/** Take back one change by its number. -> whether it went back. */
-async function undo(ctx, n) {
+/** Take back what one press changed: a change by its number, or every one of them, newest first. Nothing goes back unless each of them can;
+    one that is stopped halfway all the same says so, with the Undo of what is left. -> whether all went back. */
+async function undo(ctx, changes) {
+  const left = [changes].flat().sort((a, b) => b - a);
+  const all = left.length;
+  const stopped = (why) => {
+    if (left.length === all) return void toast(why, "error");
+    note([h("b", {}, `Undone in part: ${all - left.length} of ${all} changes went back. `), why], [undoButton(ctx, [...left])]);
+    if (ctx.refreshAll) ctx.refreshAll().catch(() => {});
+  };
   try {
-    const p = await api.revertPreview(ctx.project, n);
-    if (p.refused) return void toast(p.refused[0], "error");
-    const res = await api.set(ctx.project, { op: "change.revert", n: p.n, seen: p.seen });
-    setNames(res.names);
+    const looks = [];
+    for (const n of left) looks.push(await api.revertPreview(ctx.project, n));
+    const no = looks.find((p) => p.refused);
+    if (no) return void stopped(no.refused[0]);
+    while (left.length) {
+      const p = left.length === all ? looks[0] : await api.revertPreview(ctx.project, left[0]); // as the world is after the one before
+      if (p.refused) return void stopped(p.refused[0]);
+      const res = await api.set(ctx.project, { op: "change.revert", n: p.n, seen: p.seen });
+      setNames(res.names);
+      left.shift();
+    }
     note("Undone.");
     const said = strip().firstChild;
     setTimeout(() => { if (said && said.isConnected) note(null); }, 6000); // nothing is left to do with it
     if (ctx.refreshAll) ctx.refreshAll().catch(() => {});
     return true;
   } catch (e) {
-    toast(errorText(e), "error");
+    stopped(errorText(e));
     return false;
   }
 }
 
-/** The Undo of change `n`; done() once it went back. */
+/** The Undo of change `n`, or of the changes of one press; done() once it went back. */
 export function undoButton(ctx, n, done) {
   const b = button(act("undo"), { small: true, onClick: async () => {
     b.disabled = true;
@@ -127,8 +154,10 @@ export function note(words, acts = []) {
   add(el, h("div", { class: "note-words" }, words), acts, button(act("cancel", "Close"), { kind: "ghost small note-close", onClick: () => note(null) }));
 }
 
-/** After a save: `said` ("Saved."), what it caused, Undo, and Claude's look at what else follows. `review`: that look begins at once. */
-export function afterSave(ctx, res, said = "Saved.", { review = false, after } = {}) {
+/** After a save: `said` ("Saved."), what it caused, Undo, and Claude's look at what else follows. `review`: that look begins at once.
+    res.undo: the numbers of every change of a press of several saves, null when they cannot all go back; res.no_undo: why not, where that is
+    known. acts: further buttons. */
+export function afterSave(ctx, res, said = "Saved.", { review = false, after, acts: more = [] } = {}) {
   if (!res) return;
   setNames(res.names);
   const { runs, rest } = sort(res.caused);
@@ -137,9 +166,10 @@ export function afterSave(ctx, res, said = "Saved.", { review = false, after } =
   if (runs.length) words.push(` The ${runs.length === 1 ? "prompt" : "prompts"} of ${list(runs.map((r) => inWords(r.key)))} ${runs.length === 1 ? "says" : "say"} it the old way.`);
   else if (rest.length) words.push(` ${rest.length === 1 ? cap(say(rest[0].text)) : `${rest.length} other things were made before this change.`}`.replace(/([^.])$/, "$1."));
   else if (first) words.push(` ${cap(say(first[1]))}`.replace(/([^.])$/, "$1."));
-  const n = res.change && res.change.n;
+  const n = "undo" in res ? res.undo : res.change && res.change.n;
+  if (!n && res.no_undo) words.push(` No undo for this: ${res.no_undo}.`);
   const busy = (fn) => async (e) => { const b = e.currentTarget; b.disabled = true; try { await fn(); } catch (err) { toast(errorText(err), "error"); } b.disabled = false; };
-  const acts = [];
+  const acts = [...more];
   if (runs.length) acts.push(button(act("write_ai", `Have ${ai()} rewrite ${runs.length === 1 ? "it" : "them"}`), { small: true, onClick: busy(async () => { note(null); await catchUp(ctx, runs); }) }));
   else if (rest.length && ctx.project) acts.push(h("a", { class: "btn small", href: `#/p/${encodeURIComponent(ctx.project)}/out-of-date` }, "See them"));
   if (n) acts.push(button(act("undo"), { small: true, onClick: busy(async () => { if (await undo(ctx, n) && after) after(); }) }));

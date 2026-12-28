@@ -26,6 +26,16 @@ def test_the_takes_of_a_shot_are_those_of_every_job_that_covers_it_in_their_orde
 
 
 @NODE
+def test_an_archived_take_is_left_out_unless_it_is_the_one_that_is_open(tmp_path):
+    jobs = [job("j_a", ["s1"], [None]), {**job("j_b", ["s1"], [None]), "archived": True}, job("j_c", ["s1"], [None])]
+    code = """
+      const { takesOfShots } = await import('./js/views/compare.js');
+      out(DATA.map((j) => takesOfShots(DATA, j).map((x) => x.job.id)));
+    """
+    assert page_code(tmp_path, code, jobs) == [["j_a", "j_c"], ["j_a", "j_b", "j_c"], ["j_a", "j_c"]]
+
+
+@NODE
 def test_takes_of_two_jobs_line_up_where_the_shot_they_share_starts(tmp_path):
     a, b = {"shot_at": {"s2": 0}}, {"shot_at": {"s1": 0, "s2": 2, "s3": 10}}
     pairs = [[a, b], [b, a], [a], [a, {"shot_at": {}}], [a, {"shot_at": {"s9": 0}}], [{"n": 1}, a]]

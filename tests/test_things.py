@@ -82,7 +82,7 @@ def test_nothing_goes_while_a_run_of_it_is_going(full, capsys):
     touch(p / "takes/runs/going.json", json.dumps({"job": "j1"}).encode())
     for what in (("job", "s01", "remove", "j1"), ("scene", "remove", "s01")):
         run(p, *what, code=1)
-        assert "A run is going (job j1)" in capsys.readouterr().err
+        assert "A run is going (take j1)" in capsys.readouterr().err
     assert len(load(p)["scenes"][0]["jobs"]) == 1
 
 

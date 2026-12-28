@@ -24,6 +24,10 @@ class Unreachable(base.UserError):
     """ComfyUI gave no answer, or not one that reads."""
 
 
+class Odd(Unreachable):
+    """Something answered at ComfyUI's address, and not with what was asked for."""
+
+
 class _Stays(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **k):
         return None
@@ -64,11 +68,13 @@ class Comfy:
             with self._ask(*a, **k) as r:
                 got = json.loads(r.read())
         except urllib.error.HTTPError as e:
-            raise Unreachable(f"ComfyUI answered HTTP {e.code}") from None
+            raise Odd(f"ComfyUI answered HTTP {e.code}") from None
+        except json.JSONDecodeError:
+            raise Odd("ComfyUI gave an answer that does not read") from None
         except (OSError, http.client.HTTPException, ValueError) as e:
             raise Unreachable(f"ComfyUI at {self.url} gave no answer ({type(e).__name__})") from None
         if not isinstance(got, dict):
-            raise Unreachable("ComfyUI gave an answer that does not read")
+            raise Odd("ComfyUI gave an answer that does not read")
         return got
 
     def upload(self, name: str, data: bytes) -> str:

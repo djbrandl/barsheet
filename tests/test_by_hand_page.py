@@ -42,6 +42,6 @@ def test_a_found_video_comes_in_with_one_press_and_its_changed_prompt_is_offered
   const refused = page();
   box.close(); out([listed, after, came, brought, refused, Object.keys(heard)]);""")
     assert "clip_00001-audio.mp4" in listed
-    assert "It is Take 2 of this run." in after and "Use the changed prompt" in after and "Other words." in after
+    assert "It is Version 2 of this take." in after and "Use the changed prompt" in after and "Other words." in after
     assert came == 1 and brought == [["/comfy/bring", {"job": "j1", "name": "clip_00001-audio.mp4"}]]
     assert "is a take already" in refused and seen == []

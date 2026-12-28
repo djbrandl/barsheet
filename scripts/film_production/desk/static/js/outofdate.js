@@ -71,7 +71,7 @@ function filmRows(L, f, again) {
     if (voice) voices.set(voice[1], (voices.get(voice[1]) || 0) + 1);
     else if (x.kind === "length" && x.item.startsWith("job:")) {
       const n = /runs ([\d.]+) s; its shots span ([\d.]+) s/.exec(x.text || "");
-      out.push(row(cap(inWords(x.item)), n ? `It makes ${n[1]} s, and its shots last ${n[2]} s now.` : dot(cap(told(x.text))), open("Open the run", x.item)));
+      out.push(row(cap(inWords(x.item)), n ? `It makes ${n[1]} s, and its shots last ${n[2]} s now.` : dot(cap(told(x.text))), open("Open the take", x.item)));
     } else out.push(row(dot(cap(told(x.text))), "", open("Open it", x.item)));
   }
   for (const [who, n] of voices) out.push(row(`${who} has no voice`, `${n} spoken ${n === 1 ? "line waits" : "lines wait"} for it.`, h("a", { class: "btn small", href: stepHref(L.project, f.id, "assets", `voice:${who}`) }, face(act("add", "Add it"))), "", flag("none", "No voice yet")));

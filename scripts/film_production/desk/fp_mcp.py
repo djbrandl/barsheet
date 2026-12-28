@@ -16,7 +16,7 @@ candidates nNNN -). beats_check takes it as well, to check words before they are
 Each runs one program, as an argument list (never a shell), with FILM_DESK_PANEL=1 in its environment, the turn's
 project folder as its folder (the projects folder for the platform turn, so a relative path means what it says there),
 a time limit and its output capped. Before anything runs, a call is refused, in one sentence, when it is the director's
-act (picking a take, keeping a version or going back to one, removing a version, changing a job's grade, a ruling, keeping or dropping a learning, marking a flag
+act (picking a take, keeping a version or going back to one, removing a version, changing a job's grade, archiving a job, a ruling, keeping or dropping a learning, marking a flag
 addressed or ignored, setting a gate, speaking as the director, locking an asset or a lock, changing the state of one
 that is locked), writes anything but its own new versions, one of each (a redraft turn: --new-versions), names another project (a project turn), names a path
 outside the project (outside the projects folder for the platform turn), or is not one of the program's own commands.
@@ -266,7 +266,7 @@ def director_act(a) -> str | None:
         return "going back to a version" if a.act == "use" else "marking a version kept or not"
     if a.cmd == "take":
         rest = list(a.args)
-        if len(rest) >= 2 and rest[1] in ("approve", "reject"):
+        if len(rest) >= 2 and rest[1] in ("approve", "reject", "draft"):
             return "recording a take's verdict"
         if len(rest) >= 2 and rest[1] == "remove":
             return "removing a take"
@@ -280,9 +280,11 @@ def director_act(a) -> str | None:
         # either direction, whatever the job is now (fp's panel refusal words, read without the ledger): what its takes
         # are meant for is the director's. A grade change through add is fp's own refusal.
         if a.op == "grade" and a.rest == ["draft"]:
-            return f"making final job {a.jid} a draft"
+            return f"making final take {a.jid} a draft"
         if a.op == "grade" or a.grade == "final":
-            return f"making job {a.jid} final"
+            return f"making take {a.jid} final"
+        if a.op in ("archive", "unarchive"):  # fp's panel refusal words
+            return f"archiving take {a.jid}" if a.op == "archive" else f"taking take {a.jid} out of the archive"
     if a.cmd == "learn" and a.op == "set" and a.state is not None:
         return "keeping or dropping a learning"
     if a.cmd == "flag" and a.op == "set" and a.state in ("addressed", "ignored"):

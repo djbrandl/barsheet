@@ -753,7 +753,7 @@ def test_a_take_whose_prompt_holds_a_key_is_not_sent_and_the_page_says_why_once(
     new = w.take()
     st = w.look(3)["films"]["f01"]
     assert w.sent() == [] and st["waiting"] == [] and [x["key"] for x in st["left"]] == [new]
-    assert "prompt of job j_a holds what reads as a key" in st["left"][0]["said"] and KEY not in json.dumps(st)
+    assert "prompt of take j_a holds what reads as a key" in st["left"][0]["said"] and KEY not in json.dumps(st)
 
 
 def test_it_waits_while_the_tool_has_a_hooks_file(w, monkeypatch, tmp_path):

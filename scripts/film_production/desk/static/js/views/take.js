@@ -1,27 +1,29 @@
-// barsheet: the take, the right half of Shoot (shoot.js): the player, what it was made from, the director's notes and Gemini's
-// facts; also the takes side by side (compare.js) and a logged test. Say what is wrong stands under the player, and "Have
-// Claude fix the prompt" carries it into the prompt beside it. The player is never built again while the take is the same.
+// barsheet: a version of a take, the right half of Shoot (shoot.js): which one is shown (the select at its head), the player, the
+// director's notes and Gemini's facts, and as it was sent; for the version nothing was made of yet, what would make it and what
+// changed since the last video. Also versions side by side (compare.js) and a logged test. "Say what is wrong" stands under the
+// player, and "Have Claude fix the prompt" carries it into the prompt beside it. The player is never built again while the
+// version is the same.
 
-import { LINKS } from "../schema.js";
+import { LINKS, KINDS, STATES } from "../schema.js";
 import { held, hold, letGo } from "../kept.js";
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, field, toast, attempt, modal, promptDialog, isTyping, lightbox, openFile } from "../ui.js";
-import { act, sign, relabel, byAi, face } from "../icons.js";
+import { h, add, clear, fmt, button, field, toast, attempt, modal, promptDialog, isTyping, lightbox, moreMenu, openFile, errorText } from "../ui.js";
+import { act, sign, relabel, byAi } from "../icons.js";
 import { activityItem } from "../activity.js";
 import { reportsBlock } from "../panels.js";
 import { openRun } from "../runs.js";
 import { GOES_ON } from "../arrivals.js";
 import { jobHref } from "../place.js";
 import { S, afterWrite, redrawPage, hrefOf, modelJob, entryOf } from "../shootstate.js";
-import { approveTake, setTakeAside, routeHref, routeWords } from "../verdicts.js";
+import { approveTake, setTakeAside, useVersion, routeHref, routeWords } from "../verdicts.js";
 import { setBar, note, undoButton, briefMessage } from "../bar.js";
 import { redraw, props, nameHead, links, refList, plainHead, columns } from "../thing.js";
-import { isIn, stateOf } from "../kinds.js";
-import { titleOf, numberOf, nameOf, inWords, known, say } from "../names.js";
+import { isIn, stateWords } from "../kinds.js";
+import { titleOf, inWords, numberOf, nameOf, known, say } from "../names.js";
 import { MODELS } from "../words.js";
 import { removeItem, spentStays } from "../things.js";
 import { compareView, compareHref, takesOfShots } from "./compare.js";
-import { awaitRewrite } from "./run.js";
+import { awaitRewrite, costWords, formDirty, promptMoved, loraWords, ROLE_WORDS } from "./run.js";
 import { ai, isWriter, writerOf } from "../models.js";
 
 const SPEEDS = [0.25, 0.5, 1];
@@ -42,21 +44,22 @@ function bullets(items) {
   return h("ul", { class: "rev-bullets" }, items.map((i) => h("li", {}, asText(i))));
 }
 
-// ----------------------------------------------------------------------------- the take's part of the page's state
+// ----------------------------------------------------------------------------- the version's part of the page's state
 export const takeState = () => ({
   symptoms: [],
   noting: null, // {t}: a note being written, at that moment
-  turning: null, // {key, why, text}: the take being turned down, and what for
+  turning: null, // {key, why, text}: the version being set aside, and what for
   openLog: false,
-  compare: null, // {key, view}: the takes side by side, while they are what is shown
-  compared: new Map(), // job id -> the takes last chosen there
-  cameFrom: null, // the take last looked at: the one the comparison begins with
+  openSent: false,
+  compare: null, // {key, view}: the versions side by side, while they are what is shown
+  compared: new Map(), // job id -> the versions last chosen there
+  cameFrom: null, // the version last looked at: the one the comparison begins with
   reviewKey: null,
   rev: null,
   player: null,
 });
 
-/** Another take, or none, is shown. */
+/** Another version, or none, is shown. */
 export function closeTakePart() {
   destroyPlayer();
   S.compare = null;
@@ -64,7 +67,7 @@ export function closeTakePart() {
   S.rev = null;
 }
 
-/** Words begun on this take and left there are open again. */
+/** Words begun on this version and left there are open again. */
 export function takeUp(job, take) {
   if (S.noting || S.turning) return;
   const left = held(typedKey("note", job, take));
@@ -73,12 +76,12 @@ export function takeUp(job, take) {
   if (wrong) S.turning = { key: takeKey(job, take), why: new Set(arr(wrong.why)), text: wrong.text || "" };
 }
 
-/** A and R: the take on the page is used, or set aside. false: the takes side by side have their own. */
+/** A and R: the version on the page is marked final, or set aside. false: versions side by side have their own. */
 export function rule(verdict) {
   if (!S || !S.sel || S.sel.kind === "compare") return false;
   const { job, take } = S.sel;
-  if (S.sel.kind !== "job" || !take || take.failed) return "There is no take to choose here.";
-  if (verdict === "approve") approve(job, take);
+  if (S.sel.kind !== "job" || !take || take.failed) return "There is no video here to choose.";
+  if (verdict === "approve") { const { off } = finalPress(job, take); if (off) return off; approve(job, take); }
   else if (!isTurned(takeKey(job, take))) asideNow(job, take);
   return null;
 }
@@ -90,37 +93,63 @@ const takeKey = (job, take) => `take:${job.id}/${take.n}`;
 const typedKey = (what, job, take) => `${S.project}|${what}:${job.id}/${take.n}`;
 const isTurned = (take) => S.turning && S.turning.key === take;
 
-/** A take of the log that belongs to no run of the film. */
+/** A test of the log that belongs to no take of the film. */
 export function showTest(log, tests) {
-  redraw(S.detail, ["test", log, S.data.tests.length], () => columns(h("div", {}, plainHead(`Test ${log.job}, take ${log.take}`),
-    h("p", { class: "muted" }, "It was logged outside the film's runs, so there is no video here and nothing to choose."), loggedView(log), recordedView(log), tests)));
+  redraw(S.detail, ["test", log, S.data.tests.length], () => columns(h("div", {}, plainHead(`Test ${log.job}, ${log.take}`),
+    h("p", { class: "muted" }, "It was logged outside the film's takes, so there is no video here and nothing to choose."), loggedView(log), recordedView(log), tests)));
   setBar(null);
 }
 
-/** The run has given nothing back yet. */
-export function showNoTake(job) {
-  if (S.reviewKey !== null) closeTakePart();
-  redraw(S.takeHost, ["none", job.id, job.target], () => h("div", { class: "pic-none" }, h("p", {}, "No take yet"), h("p", { class: "muted small" }, job.target === "own" ? "Your video is watched here." : "What the run makes is watched here.")));
+// ----------------------------------------------------------------------------- which version
+/** Where a version stands: "current, no video yet", "video, previous". */
+function versionWords(job, v) {
+  const key = `take:${job.id}/${v.take}`;
+  const state = v.take === null ? "" : stateWords(key);
+  return [v.current ? "current" : "", v.video ? "video" : isIn(key, "failed") ? "" : "no video yet", state].filter(Boolean).join(", ");
 }
 
-/** The takes of these shots side by side, over the whole page. */
+/** The select that chooses the version, and what can be done with that one alone. */
+export function paintVersions(job, take) {
+  const rows = [...arr(job.versions)].reverse();
+  const now = take ? take.n : null;
+  redraw(S.versionHost, [job.id, now, rows, take && known(takeKey(job, take)), take && take.file && take.file.exists], () => {
+    const sel = h("select", { class: "select", dataset: { key: "version" }, attrs: { "aria-label": KINDS.take.word } },
+      rows.map((v) => h("option", { value: v.take === null ? "" : String(v.take) }, `${KINDS.take.word} ${v.n}, ${versionWords(job, v)}`)));
+    sel.value = now === null ? "" : String(now);
+    sel.addEventListener("change", () => S.ctx.navigate(jobHref(S.ctx, job, sel.value === "" ? rows.find((v) => v.take === null).n : Number(sel.value))));
+    return h("div", { class: "tk-version" }, h("label", {}, KINDS.take.word, sel), moreMenu("this version", versionMore(job, take)));
+  });
+}
+
+/** The version nothing was made of yet: what would make it, and what changed since the last video. */
+export function showNoTake(job) {
+  if (S.reviewKey !== null) closeTakePart();
+  const own = job.target === "own";
+  const made = arr(job.versions).findLast((v) => v.video);
+  const since = arr(job.changed_since);
+  redraw(S.takeHost, ["none", job.id, job.target, costWords(job), since, made && made.n], () => h("div", {},
+    h("div", { class: "pic-none" }, h("p", {}, "This version has no video yet"), h("p", { class: "muted small" }, own ? "Your video is watched here." : `${costWords(job)}.`)),
+    made && since.length ? h("div", { class: "tk-since" }, h("h2", {}, `Changed since ${KINDS.take.word} ${made.n}:`), h("ul", {}, since.map((x) => h("li", {}, x)))) : null));
+}
+
+/** The versions of these shots side by side, over the whole page. */
 export function showCompare(job) {
-  setBar({ state: "Space plays them together.", main: { label: act("open", "One take at a time"), href: jobHref(S.ctx, job) } });
+  setBar({ state: "Space plays them together.", main: { label: act("open", "One version at a time"), href: jobHref(S.ctx, job) } });
   if (S.compare && S.compare.key === job.id) return S.compare.view.update(S.data.jobs, job);
   closeTakePart();
   const view = compareView({
     ctx: S.ctx, jobs: S.data.jobs, job, fps: S.fps,
     chosen: S.compared.get(job.id) || (S.cameFrom && S.cameFrom.job === job.id ? [`${job.id}/${S.cameFrom.n}`] : null),
     onChoose: (ids) => S.compared.set(job.id, ids),
-    rule: (verdict, j, take, note) => (verdict === "approve" ? approve(j, take, note) : decide(j, take, (project) => setTakeAside(project, j.id, take.n, note), "is set aside")),
+    rule: (verdict, j, take, note) => (verdict === "approve" ? approve(j, take, note) : decide(j, take, (project) => setTakeAside(project, j.id, take.n, note), `is ${ASIDE()}`)),
   });
   S.compare = { key: job.id, view };
   S.player = view.player;
   return add(clear(S.detail), view.el);
 }
 
-// ----------------------------------------------------------------------------- one take
-/** What the page shows of the take is patched around the player, which is never built again while the take is the same. */
+// ----------------------------------------------------------------------------- one version
+/** What the page shows of the version is patched around the player, which is never built again while the version is the same. */
 export function showTake(job, take) {
   const key = [job.id, take.n, take.file && take.file.url, job.guide && job.guide.url, S.fps, take.failed ? `failed:${take.error}` : ""].join("|");
   if (S.reviewKey !== key) {
@@ -130,7 +159,7 @@ export function showTake(job, take) {
   }
   const m = modelJob(job);
   const turned = isTurned(takeKey(job, take));
-  redraw(S.rev.right, [known(takeKey(job, take)), known(`job:${job.id}`), take, turned, turned && [...S.turning.why], S.noting, m && m.refs, job.prompt && job.prompt.v, arr(job.shots).map((id) => known(`shot:${id}`))], () => factsView(job, take, m));
+  redraw(S.rev.right, [known(takeKey(job, take)), known(`job:${job.id}`), take, newsOf(job, take), turned, turned && [...S.turning.why], S.noting, m && m.refs, job.target, job.prompt && [job.prompt.v, job.prompt.versions.length], arr(job.shots).map((id) => known(`shot:${id}`))], () => factsView(job, take, m));
   redraw(S.rev.name, [known(takeKey(job, take))], () => h("div", {}, nameHead(S.ctx, takeKey(job, take), (name) => ({ op: "take.name", id: job.id, n: take.n, name }))));
   S.rev.gemini.hidden = turned;
 }
@@ -143,10 +172,10 @@ function buildReview(job, take) {
   const playable = !take.failed && playableVideo(take.file);
   const film = arr(S.ctx.data && S.ctx.data.films).find((f) => f.id === S.film);
   const goes = film && film.review_arrivals && isIn(takeKey(job, take), "waits");
-  R.reports = reportsBlock(S.ctx, takeKey(job, take), { title: "What Gemini sees", seek: playable ? (t) => S && S.player && S.player.seek(t) : null, none: goes ? `${GOES_ON}: a take you add or run is uploaded to Google for Gemini's facts by itself.` : "" });
+  R.reports = reportsBlock(S.ctx, takeKey(job, take), { title: "What Gemini sees", seek: playable ? (t) => S && S.player && S.player.seek(t) : null, none: goes ? `${GOES_ON}: a version you add or make is uploaded to Google for Gemini's facts by itself.` : "" });
   add(R.gemini, R.reports.el);
   let watch;
-  if (take.failed) watch = h("div", { class: "pic-none" }, h("p", { class: "red" }, take.error || "This take failed.")); // the desk's one sentence, nothing of the provider's reply
+  if (take.failed) watch = h("div", { class: "pic-none" }, h("p", { class: "red" }, take.error || "Nothing was made: it failed.")); // the desk's one sentence, nothing of the provider's reply
   else if (playable) {
     const guide = playableVideo(job.guide) ? job.guide : null;
     S.player = buildPlayer({ takeUrl: take.file.url, guideUrl: guide ? guide.url : null, fps: S.fps, onTick: (t) => {
@@ -155,45 +184,125 @@ function buildReview(job, take) {
       if (R.noteBtn) relabel(R.noteBtn, act("note", `Note at ${mmss(t)}`));
     } });
     watch = S.player.el;
-  } else watch = h("div", { class: "pic-none" }, h("p", {}, "This take has no video on disk."), take.file && take.file.name ? h("p", { class: "faint small" }, take.file.name) : null);
+  } else watch = h("div", { class: "pic-none" }, h("p", {}, "This version has no video on disk."), take.file && take.file.name ? h("p", { class: "faint small" }, take.file.name) : null);
   add(clear(S.takeHost), R.name, watch, R.right, R.gemini);
 }
 
 const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 
-/** What the take was made from, and what was said about it. */
+/** What was changed on the take since its newest video was made; "" at any other version. */
+function newsOf(job, take) {
+  const made = arr(job.versions).findLast((v) => v.video);
+  const since = arr(job.changed_since);
+  return made && made.take === take.n && since.length ? `Changed since this was made: ${since.join(", ")}.` : "";
+}
+
+/** What was said about the version, and what it was made from. */
 function factsView(job, take, m) {
   const key = takeKey(job, take);
   const w = take.made_with;
-  const now = new Set(arr(m && m.refs).map((r) => r.ref));
-  const pictures = arr(w && w.refs).map((r) => {
-    const e = entryOf(r.id);
-    const f = e && e.file;
-    return f && f.exists ? [sign(f.kind === "audio" ? "wave" : "picture", `${nameOf(`library:${r.id}`)}${now.has(r.id) ? "" : f.kind === "audio" ? ", an earlier recording" : ", an earlier picture"}`), () => (f.kind === "image" ? lightbox([f], 0) : openFile(f, S.project)), "As this take was given it"] : null;
-  });
-  const prompt = w && w.prompt && arr(job.prompt ? job.prompt.versions : job.earlier).find((x) => x.v === w.prompt);
+  const run = job.rehearses && S.data.jobs.find((j) => j.id === job.rehearses);
+  const news = newsOf(job, take);
   const head = [
+    news ? h("p", { class: "tk-news" }, news) : null,
     links([LINKS.take.shot, refList(arr(w ? w.shots : job.shots).map((id) => `shot:${id}`), (k) => `${hrefOf("storyboard", job.scene)}/${enc(k.slice(5))}`)],
-      [LINKS.take.library, [pictures, prompt && prompt.file ? [sign("prompt", w.prompt === (job.prompt || {}).v ? "The run's prompt" : "An earlier prompt"), () => openFile(w.then ? { ...prompt.file, text_url: `${prompt.file.text_url}&take=${enc(`${job.id}/${take.n}`)}` } : prompt.file, S.project), !job.prompt ? "The run has none in use now" : w.prompt === job.prompt.v ? "The prompt the run has now" : `The run has ${job.prompt.v} now`]
-        : take.own_prompt ? [sign("prompt", "Its own prompt"), () => openFile(take.own_prompt, S.project), "As it was changed in ComfyUI"] : null]],
       [LINKS.take.cut, isIn(key, "in_cut") ? [[sign("cut", "The cut"), hrefOf("cut", job.scene)]] : []]),
-    takesOfShots(S.data.jobs, job).length > 1 ? h("p", {}, h("a", { class: "btn small", href: compareHref(S.ctx, job) }, face(act("compare", "Compare it with the other takes")))) : null];
+    run && !take.failed ? h("div", { class: "row wrap" },
+      button(byAi(act("ask", "Say what to change")), { small: true, title: `${ai()} changes the shots, their acting or the wording. You start the next one.`, onClick: () => tellRehearsal(job, take, run) }),
+      button(byAi(act("open", `Take it to ${numberOf(`job:${run.id}`)}`)), { small: true, title: `${ai()} brings that take's prompt up to what the rehearsal settled. You start it there.`, onClick: () => carryOver(job, take, run) })) : null];
   if (isTurned(key)) return h("div", {}, head, wrongView(job, take));
   const mine = arr(take.notes).filter((n) => !isWriter(n.by));
   const theirs = arr(take.notes).filter((n) => isWriter(n.by));
-  const target = w && w.target ? w.target : job.target;
   const f = take.file;
+  S.rev.noteBtn = S.noting || take.failed ? null : button(act("note", S.player ? `Note at ${mmss(S.rev.t)}` : "Write a note"), { small: true, onClick: () => startNote(job, take) });
   return h("div", {}, head,
-    props(S.ctx, key, [
-      { key: "model", node: h("div", { class: "props-say" }, w && w.own ? ["Your own video", fmt.date(take.date), take.usd ? fmt.money(take.usd) : ""].filter(Boolean).join(", ") : [MODELS[target] || target, w && w.by_hand ? "by hand in ComfyUI" : "", fmt.date(take.date), take.usd ? fmt.money(take.usd) : "free"].filter(Boolean).join(", ")) },
+    arr(take.symptoms).length || routes(job, take).length ? props(S.ctx, key, [
       arr(take.symptoms).length ? { key: "wrong", node: h("div", { class: "props-say" }, take.symptoms.map(wrongWords).join(", ")) } : null,
-      routes(job, take).length ? { key: "route", node: h("div", { class: "row wrap" }, routes(job, take)) } : null]),
-    h("h2", {}, "Your notes"),
+      routes(job, take).length ? { key: "route", node: h("div", { class: "row wrap" }, routes(job, take)) } : null]) : null,
+    h("div", { class: "row" }, h("h2", {}, "Your notes"), h("span", { class: "spacer" }), S.rev.noteBtn),
     S.noting ? noteBox(job, take) : null,
     mine.length ? mine.map(noteRow) : S.noting ? null : h("p", { class: "muted" }, S.player ? "None yet. Pause where something happens and press Note: it is pinned to that moment." : "None yet."),
+    sentView(job, take, m),
     theirs.length || (take.log && take.log.logged !== false) || (f && f.name) ? h("details", { class: "fold-p", open: S.openLog, on: { toggle: (e) => { if (e.target === e.currentTarget && S) S.openLog = e.currentTarget.open; } } }, h("summary", {}, "Everything logged"),
       f && f.name ? h("p", { class: "small muted" }, `${f.path || f.name}${f.bytes ? `, ${fmt.bytes(f.bytes)}` : ""}${take.request_id ? `, request ${take.request_id}` : ""}`) : null,
       theirs.map(noteRow), take.log ? [loggedView(take.log), recordedView(take.log)] : null) : null);
+}
+
+/** The prompt a version was made with, among those the take has; null when it is not one of them. */
+const promptOf = (job, take) => { const w = take.made_with; return (w && w.prompt && arr(job.prompt ? job.prompt.versions : job.earlier).find((x) => x.v === w.prompt)) || null; };
+
+/** Why a version's prompt cannot be put back in use; "" when it can. */
+function restoreOff(job, take) {
+  const w = take.made_with;
+  if (w && w.own) return "It is your own video: no prompt made it.";
+  if (take.own_prompt) return "Its prompt was changed in ComfyUI. Read it here, and copy what you want into the prompt.";
+  if (!w || !w.prompt) return "It does not say which prompt it was made with.";
+  if (job.prompt && job.prompt.v === w.prompt) return "Its prompt is in use already.";
+  if (w.target && job.target && w.target !== job.target) return `It was made with ${MODELS[w.target] || w.target}. Choose that model first.`;
+  return promptOf(job, take) ? "" : "Its prompt is not among the versions any more.";
+}
+
+async function restore(job, take) {
+  if (formDirty()) return void note(`${act("update_take").words} first, or ${act("cancel").words}.`);
+  const res = await useVersion(S.project, { scope: job.id, kind: "prompt", what: `the prompt of ${titleOf(`job:${job.id}`)}` }, take.made_with.prompt);
+  if (res && S) await promptMoved();
+}
+
+/** The settings a version recorded, in the order the take's form shows them: [field of the take, its value in words]. */
+const SETTING_WORDS = {
+  h3_mode: (v) => v,
+  h3_size: (v) => v.replace("x", " x "),
+  h3_final: (v) => (v ? "Final, slower" : "Draft, quicker"),
+  steps: (v) => String(v),
+  h3_seed: (v) => String(v),
+  h3_loras: (v) => v.map((x) => `${loraWords(x.lora)}, ${x.strength}`).join("; "),
+  frames_per_segment: (v) => String(v),
+  quality: (v) => v,
+  aspect: (v) => v,
+  sound: (v) => (v ? "The model makes it" : "Silent"),
+};
+export const sentSettings = (settings) => Object.entries(SETTING_WORDS).flatMap(([key, words]) => {
+  const v = settings ? settings[key] : null;
+  return v === null || v === undefined || (Array.isArray(v) && !v.length) ? [] : [[key, words(v)]];
+});
+
+/** The version as it was sent: its model, settings, files and prompt, folded, and the press that puts its prompt back in use. */
+function sentView(job, take, m) {
+  const w = take.made_with;
+  const now = new Set(arr(m && m.refs).map((r) => r.ref));
+  const files = arr(w && w.refs).map((r) => {
+    const e = entryOf(r.id);
+    const f = e && e.file;
+    const words = [nameOf(`library:${r.id}`), ROLE_WORDS[r.role], now.has(r.id) ? "" : "not attached now"].filter(Boolean).join(", ");
+    return h("li", {}, f && f.exists ? h("button", { type: "button", class: "linkish", on: { click: () => (f.kind === "image" ? lightbox([f], 0) : openFile(f, S.project)) } }, words) : words);
+  });
+  const target = w && w.target;
+  const set = sentSettings(w && w.settings);
+  const v = promptOf(job, take);
+  const file = take.own_prompt || (v && v.file ? (w.then ? { ...v.file, text_url: `${v.file.text_url}&take=${enc(`${job.id}/${take.n}`)}` } : v.file) : null);
+  const words = h("div", { class: "tk-sent-prompt" }, file ? "" : h("p", { class: "muted small" }, w && w.own ? "No prompt: it is your own video." : "It does not say which prompt it was made with."));
+  let read = false;
+  const load = async () => {
+    if (read || !file || !file.text_url) return;
+    read = true;
+    try {
+      const got = await api.text(file.text_url);
+      add(clear(words), h("p", { class: "rev-text" }, got.text));
+    } catch (e) { read = false; add(clear(words), h("p", { class: "red small" }, errorText(e))); }
+  };
+  if (S.openSent) load();
+  const off = restoreOff(job, take);
+  const said = (x) => h("div", { class: "props-say" }, x);
+  return h("div", { class: "tk-sent" },
+    h("details", { class: "fold-p", open: S.openSent, on: { toggle: (e) => { if (e.target !== e.currentTarget || !S) return; S.openSent = e.currentTarget.open; if (S.openSent) load(); } } }, h("summary", {}, "As it was sent"),
+      props(S.ctx, takeKey(job, take), [
+        { key: "model", node: said([w && w.own ? "Your own video" : MODELS[target] || target, w && w.by_hand ? "by hand in ComfyUI" : "", fmt.date(take.date), take.usd ? fmt.money(take.usd) : w && w.own ? "" : "free"].filter(Boolean).join(", ")) },
+        w && w.duration_s ? { key: "duration", of: "job", node: said(`${w.duration_s} s`) } : null,
+        ...set.map(([k, x]) => ({ key: k, of: "job", node: said(x) })),
+        set.length || (w && w.own) ? null : { key: "settings", label: "Settings", node: said("Its settings were not recorded.") },
+        { key: "refs", of: "job", node: files.length ? h("ol", { class: "tk-files" }, files) : said("No files") },
+        { key: "prompt", of: "job", node: words }])),
+    h("div", { class: "row" }, button(act("restore_version"), { small: true, disabled: Boolean(off), title: off || "Puts the prompt of this version back in use. The prompt in use now stays among its versions.", onClick: () => restore(job, take) })));
 }
 
 /** Where what was wrong is mended, each place once. */
@@ -229,7 +338,7 @@ function noteBox(job, take) {
     if (!res || !S) return undefined;
     letGo(typed);
     S.noting = null;
-    note("Your note is on the take.");
+    note("Your note is saved.");
     return afterWrite(S.project);
   };
   area.addEventListener("keydown", (e) => {
@@ -250,7 +359,7 @@ function startNote(job, take) {
   if (area) area.focus();
 }
 
-/** Why the take is not the one: what is wrong with it, by one press each, and in the director's words. */
+/** Why the version is not the one: what is wrong with it, by one press each, and in the director's words. */
 function wrongView(job, take) {
   const T = S.turning;
   const area = h("textarea", { class: "textarea", rows: 5, placeholder: "What should be different. It is carried into the next prompt.", dataset: { key: `wrong:${T.key}`, kept: "" }, attrs: { "aria-label": "In your words" } });
@@ -260,10 +369,13 @@ function wrongView(job, take) {
   return [h("h2", {}, "What is wrong with it?"),
     h("div", { class: "wrong", attrs: { role: "group", "aria-label": "What is wrong with it" } }, S.symptoms.map((x) => h("button", { type: "button", title: x.label, dataset: { key: `w:${x.key}` }, attrs: { "aria-pressed": T.why.has(x.key) ? "true" : "false" },
       on: { click: (e) => { if (T.why.has(x.key)) T.why.delete(x.key); else T.why.add(x.key); e.currentTarget.setAttribute("aria-pressed", String(T.why.has(x.key))); keep(); } } }, wrongWords(x.key)))),
-    h("h2", {}, "In your words"), area];
+    h("h2", {}, "In your words"), area,
+    h("div", { class: "row wrap" }, button(act("save", "Save what is wrong"), { small: true, onClick: () => setAside(job, take, false) }),
+      button(act("write_ai", `Have ${ai()} fix the prompt`), { small: true, title: `Saves it, and ${ai()} rewrites the prompt with what you say here. You start the next video.`, onClick: () => setAside(job, take, true) }),
+      button(act("cancel"), { small: true, kind: "ghost", onClick: () => { letGo(typedKey("wrong", job, take)); S.turning = null; redrawPage(); } }))];
 }
 
-function turnDown(job, take) {
+export function turnDown(job, take) {
   if (S.player) S.player.pause();
   S.noting = null;
   const mine = arr(take.notes).filter((n) => !isWriter(n.by)).map((n) => `${typeof n.t === "number" ? `${mmss(n.t)} ` : ""}${n.text}`);
@@ -271,17 +383,18 @@ function turnDown(job, take) {
   redrawPage();
 }
 
+const ASIDE = () => STATES.take.aside.words;
 /** One press sets it aside; what is wrong with it can be said after. */
-const asideNow = (job, take) => decide(job, take, (project) => setTakeAside(project, job.id, take.n), "is set aside", [button(act("note", "Say what is wrong"), { small: true, onClick: () => { note(null); if (S) turnDown(job, take); } })]);
+const asideNow = (job, take) => decide(job, take, (project) => setTakeAside(project, job.id, take.n), `is ${ASIDE()}`, [button(act("note", "Say what is wrong"), { small: true, onClick: () => { note(null); if (S) turnDown(job, take); } })]);
 
-/** Set aside with its reasons; `again`: Claude rewrites the prompt with them, shown on the run when it is done. */
+/** Set aside with its reasons; `again`: Claude rewrites the prompt with them, shown on the take when it is done. */
 async function setAside(job, take, again) {
   const T = S.turning;
   const text = T.text.trim();
   const why = [...T.why];
   if (again && !text && !why.length) return void toast("Say what is wrong first: press what it is, or write it.", "error");
   const had = arr(take.notes).some((n) => !isWriter(n.by) && text.includes(n.text)) && text.split("\n").length === arr(take.notes).filter((n) => !isWriter(n.by)).length;
-  const done = await decide(job, take, (project) => setTakeAside(project, job.id, take.n, had ? "" : text, why), "is set aside");
+  const done = await decide(job, take, (project) => setTakeAside(project, job.id, take.n, had ? "" : text, why), `is ${ASIDE()}`);
   if (!done || !S) return undefined;
   letGo(typedKey("wrong", job, take));
   S.turning = null;
@@ -295,32 +408,29 @@ async function setAside(job, take, again) {
   return redrawPage(); // the prompt is beside it, and says that Claude is writing
 }
 
-/**
- * What the page's one bar (barFor in shoot.js) offers for the take: {is (its state), use, aside, pin, next (another that waits),
- * cut}, or {only, state, main, others} while it is being turned down; sig: what of it changes the bar.
- */
-export function takeBar(job, take) {
-  const key = takeKey(job, take);
-  const is = stateOf(key);
-  if (isTurned(key)) {
-    return { only: true, is, sig: "turned", state: is === "aside" ? "Set aside already." : "", main: { label: act("write_ai", `Have ${ai()} fix the prompt`), title: `${ai()} rewrites the prompt with what you say here. You start the run.`, onClick: () => setAside(job, take, true) },
-      others: [{ label: act("cancel", "Back"), kind: "ghost", onClick: () => { letGo(typedKey("wrong", job, take)); S.turning = null; redrawPage(); } }, { label: act("save", "Save what is wrong"), onClick: () => setAside(job, take, false) }] };
-  }
-  const rest = S.data.jobs.filter((j) => j.on_ladder || j.id === job.id).flatMap((j) => j.takes.map((t) => ({ job: j, take: t })))
-    .filter((x) => isIn(takeKey(x.job, x.take), "waits") && takeKey(x.job, x.take) !== key);
-  const of = "take";
-  const run = job.rehearses && S.data.jobs.find((j) => j.id === job.rehearses);
-  if (run) return { is, sig: JSON.stringify([known(key), run.id]), rehearsal: true,
-    tell: { of, label: byAi(act("ask", "Say what to change")), title: `${ai()} changes the shots, their acting or the wording. You start the next take.`, onClick: () => tellRehearsal(job, take, run) },
-    carry: { of, label: byAi(act("open", `Take it to ${numberOf(`job:${run.id}`)}`)), title: `${ai()} brings that run's prompt up to what the rehearsal settled. You start it there.`, onClick: () => carryOver(job, take, run) },
-    use: { of, label: act("use"), title: "This take goes into the film, and the rehearsal is a run like any other from then on", onClick: () => approve(job, take) },
-    pin: { of, label: act("note", S.player ? `Note at ${mmss(S.rev.t)}` : "Write a note"), key: "note", onClick: () => startNote(job, take) } };
-  return { is, sig: JSON.stringify(known(key)),
-    use: { of, label: act("use"), title: "Key: A", onClick: () => approve(job, take) },
-    aside: { of, label: act("aside"), title: "Key: R", onClick: () => asideNow(job, take) },
-    pin: { of, label: act("note", S.player ? `Note at ${mmss(S.rev.t)}` : "Write a note"), key: "note", onClick: () => startNote(job, take) },
-    next: rest[0] ? { of, label: act("watch", "Next one that waits"), href: jobHref(S.ctx, rest[0].job, rest[0].take.n), title: inWords(takeKey(rest[0].job, rest[0].take)) } : null,
-    cut: { of, label: act("open", "Open the cut"), href: hrefOf("cut", job.scene) } };
+const NO_VIDEO = "This version has no video yet.";
+/** Why nothing can be said of the version's video; "" when something can. */
+const notMade = (take) => (!take ? NO_VIDEO : take.failed ? "Nothing was made: this version failed." : "");
+
+/** Mark Final, on the version shown: why it cannot be pressed now ("" when it can), and the press. */
+export function finalPress(job, take) {
+  const f = take && take.file;
+  const off = notMade(take) || (!f || !f.exists || f.kind !== "video" ? "This version has no video on disk."
+    : job.archived ? `This take is archived: ${act("unarchive_take").words} first.` : isIn(takeKey(job, take), "in_cut") ? "It is final already." : "");
+  return { off, onClick: () => approve(job, take) };
+}
+
+/** What a video already made still asks of the director, for the bar's state line; "" when nothing. */
+export const asksWords = (job, take) => (take && isIn(takeKey(job, take), "waits") ? `${numberOf(takeKey(job, take))}: ${stateWords(takeKey(job, take))}.` : "");
+
+/** What can be done with the version shown, for More: {what: [words, press, why it is off]}. */
+export function versionActs(job, take) {
+  const off = notMade(take);
+  return {
+    compare: [act("compare", "Compare versions"), () => S.ctx.navigate(compareHref(S.ctx, job)), takesOfShots(S.data.jobs, job).length > 1 ? "" : "There are no two videos of these shots to compare yet."],
+    wrong: [act("write_ai", "Say what is wrong"), () => turnDown(S.sel.job, S.sel.take), off],
+    back: [act("back_to_draft"), () => decide(job, take, (project) => attempt(() => api.set(project, { op: "take.draft", job: job.id, n: take.n })), "is back to draft"), off || (isIn(takeKey(job, take), "in_cut", "not_shown") ? "" : "This version is not final.")],
+  };
 }
 
 /** What the director saw in a rehearsal goes where it belongs: the shots first, when it is they that do not play, else the words. */
@@ -333,7 +443,7 @@ async function tellRehearsal(job, take, run) {
   ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: `I watched take ${take.n} of job ${job.id}, the H3 rehearsal of job ${run.id}. ${said.trim()}${notes.length ? `\nMy notes on it:\n${notes.join("\n")}` : ""}\n\nDecide which it is: the scene itself (a beat, a shot's action, length, want, change, reaction or pause), or only how the prompt says it. Change the shots first where it is the scene (fp shot set, fp beat), then write a new version of the prompt of job ${job.id} from its brief. Leave job ${run.id} and its own prompt as they are for now. Say in one line each what you changed and why. Start nothing.` });
 }
 
-/** The run that is paid for gets what the rehearsal settled. */
+/** The take that is paid for gets what the rehearsal settled. */
 function carryOver(job, take, run) {
   const ctx = S.ctx;
   awaitRewrite(S.project, run);
@@ -341,17 +451,18 @@ function carryOver(job, take, run) {
   ctx.navigate(jobHref(ctx, run));
 }
 
-/** The rest that can be done with a take, for More. */
-export function takeMore(job, take) {
-  const key = takeKey(job, take);
-  const f = take.file;
+/** The rest that can be done with one version, beside the select that chooses it. */
+function versionMore(job, take) {
+  const key = take ? takeKey(job, take) : "";
+  const f = take && take.file;
+  const none = take ? "" : NO_VIDEO;
+  const noFile = none || (f && f.exists && f.url ? "" : "This version has no file on disk.");
   return [
-    f && f.exists ? [act("check_gemini"), () => openRun(S.ctx, { kind: "review", item: key, label: titleOf(key) })] : null,
-    take.failed ? null : [act("write_ai", "Say what is wrong"), () => turnDown(job, take)],
-    f && f.exists && f.url ? [act("export", "Save the file"), () => { const a = h("a", { href: f.url, download: f.name }); document.body.appendChild(a); a.click(); a.remove(); }] : null,
-    [act("note", "Write what worked in the take log"), () => openCall(job, take)],
-    activityItem(S.ctx, key, titleOf(key)),
-    removeItem(S.ctx, "take", key, { op: "take.remove", id: job.id, n: take.n }, jobHref(S.ctx, job), spentStays([take]))];
+    [act("check_gemini"), () => openRun(S.ctx, { kind: "review", item: key, label: titleOf(key) }), noFile],
+    [act("export", "Save the file"), () => { const a = h("a", { href: f.url, download: f.name }); document.body.appendChild(a); a.click(); a.remove(); }, noFile],
+    [act("note", "Write what worked in the take log"), () => openCall(job, take), none],
+    [...activityItem(S.ctx, key, titleOf(key)), none],
+    [...removeItem(S.ctx, KINDS.take.word.toLowerCase(), key, { op: "take.remove", id: job.id, n: take && take.n }, jobHref(S.ctx, job), spentStays(take ? [take] : [])), none]];
 }
 
 function loggedView(log) {
@@ -391,14 +502,14 @@ function recordedView(log) {
 }
 
 // ----------------------------------------------------------------------------- the director's writes
-/** WIN and FAIL apart from a verdict: what worked in a take that is rejected, or the other way round. */
+/** WIN and FAIL apart from a verdict: what worked in a video that is set aside, or the other way round. */
 function openCall(job, take) {
   const project = S.project;
   const win = h("textarea", { class: "textarea", rows: 3 });
   const fail = h("textarea", { class: "textarea", rows: 3 });
   let busy = false;
   modal({
-    title: `The take log: ${titleOf(takeKey(job, take))}`,
+    title: `What worked: ${titleOf(takeKey(job, take))}`,
     body: [
       h("p", { class: "muted" }, `${ai()} reads it before it writes the next prompt. It picks nothing.`),
       field("What worked", win), field("What did not", fail)],
@@ -432,12 +543,13 @@ async function decide(job, take, ask, words, acts = []) {
   }
   if (!res) return null;
   await afterWrite(project);
+  const n = res.change && typeof res.change === "object" ? res.change.n : res.change; // a verdict answers with the number, a save with the change
   const said = arr(res.notices).filter((x) => typeof x === "string" && x.trim()).map((x) => say(x, job.scene));
-  note([h("b", {}, `${titleOf(takeKey(job, take))} ${words}.`), said.length ? ` ${said.join(" ")}` : ""], [...acts, undoButton(ctx, res.change, () => afterWrite(project))]);
+  note([h("b", {}, `${inWords(takeKey(job, take))} ${words}.`), said.length ? ` ${said.join(" ")}` : ""], [...acts, n ? undoButton(ctx, n, () => afterWrite(project)) : null]);
   return res;
 }
 
-const approve = (job, take, words) => decide(job, take, (project) => approveTake(project, job.id, take.n, words), "is in the cut");
+const approve = (job, take, words) => decide(job, take, (project) => approveTake(project, job.id, take.n, words), `is ${STATES.take.in_cut.words.toLowerCase()} and in the cut`);
 
 // ----------------------------------------------------------------------------- keys
 function overlayOpen() {
@@ -495,7 +607,7 @@ function destroyPlayer() {
 }
 
 /**
- * The take is the master clock; the guide follows. One scrub bar over the take's duration.
+ * The video is the master clock; the guide follows. One scrub bar over its duration.
  * onTick(seconds) is called as the position moves.
  */
 function buildPlayer({ takeUrl, guideUrl, fps, onTick }) {
@@ -508,7 +620,7 @@ function buildPlayer({ takeUrl, guideUrl, fps, onTick }) {
   let destroyed = false;
 
   const status = h("div", { class: "rev-vstatus red small" });
-  const takeCap = guide ? h("div", { class: "rev-vcap" }, "The take") : null;
+  const takeCap = guide ? h("div", { class: "rev-vcap" }, "The video") : null;
   const guideCap = guide ? h("div", { class: "rev-vcap" }, "The guide") : null;
 
   const duration = () => (Number.isFinite(take.duration) ? take.duration : 0);
@@ -517,11 +629,11 @@ function buildPlayer({ takeUrl, guideUrl, fps, onTick }) {
   const playBtn = button(act("play"), { small: true, onClick: () => toggle() });
   const backBtn = button(act("frame_back"), { small: true, onClick: () => step(-1) });
   const fwdBtn = button(act("frame_forward"), { small: true, onClick: () => step(1) });
-  const range = h("input", { class: "rev-scrub", type: "range", min: 0, max: 0, step: "any", value: 0, attrs: { "aria-label": "Position in the take" } });
+  const range = h("input", { class: "rev-scrub", type: "range", min: 0, max: 0, step: "any", value: 0, attrs: { "aria-label": "Position in the video" } });
   const timeEl = h("span", { class: "rev-time mono" }, `${fmt.tc(0)} / ${fmt.tc(0)}`);
   const speedBtns = SPEEDS.map((r) => button(`${r}x`, { small: true, onClick: () => setRate(r) }));
   const loopBtn = button(act("loop", "Loop: off"), { small: true, onClick: () => setLoop(!take.loop) });
-  const soundOptions = guide ? [["take", "The take"], ["guide", "The guide"], ["none", "None"]] : [["take", "The take"], ["none", "None"]];
+  const soundOptions = guide ? [["take", "The video"], ["guide", "The guide"], ["none", "None"]] : [["take", "The video"], ["none", "None"]];
   const soundBtns = soundOptions.map(([id, label]) => button(label, { small: true, onClick: () => setSound(id) }));
 
   const reflect = () => {
@@ -575,7 +687,7 @@ function buildPlayer({ takeUrl, guideUrl, fps, onTick }) {
     if (take.paused) {
       const p = take.play();
       if (p && p.catch) p.catch((e) => {
-        if (e && e.name !== "AbortError") status.textContent = "The take would not play: this browser could not decode it.";
+        if (e && e.name !== "AbortError") status.textContent = "The video would not play: this browser could not decode it.";
       });
     } else {
       take.pause();
@@ -641,7 +753,7 @@ function buildPlayer({ takeUrl, guideUrl, fps, onTick }) {
   });
   take.addEventListener("loadedmetadata", () => {
     const size = take.videoWidth ? `, ${take.videoWidth} by ${take.videoHeight}` : "";
-    if (takeCap) takeCap.textContent = `The take, ${fmt.tc(duration())}${size}`;
+    if (takeCap) takeCap.textContent = `The video, ${fmt.tc(duration())}${size}`;
     tick();
   });
   take.addEventListener("durationchange", tick);
@@ -654,7 +766,7 @@ function buildPlayer({ takeUrl, guideUrl, fps, onTick }) {
   };
   take.addEventListener("error", () => {
     placeholder(take);
-    status.textContent = "The take could not be loaded. The file may be missing or in a format this browser cannot play.";
+    status.textContent = "The video could not be loaded. The file may be missing or in a format this browser cannot play.";
   });
   if (guide) {
     guide.addEventListener("loadedmetadata", () => {
@@ -692,7 +804,7 @@ function buildPlayer({ takeUrl, guideUrl, fps, onTick }) {
     status,
     h("div", { class: "rev-controls" },
       h("div", { class: "row rev-scrubrow" }, playBtn, range, timeEl),
-      h("div", { class: "row wrap rev-opts", title: "Space plays, left and right step a frame, comma and full stop change speed. A uses the take, R turns it down, N and P go to the next and previous one" },
+      h("div", { class: "row wrap rev-opts", title: "Space plays, left and right step a frame, comma and full stop change speed. A marks it final, R sets it aside, N and P go to the next and previous one" },
         h("div", { class: "rev-opt rev-seg" }, backBtn, fwdBtn),
         h("div", { class: "rev-opt" }, h("span", { class: "faint small" }, "Speed"), h("div", { class: "rev-seg", attrs: { role: "group", "aria-label": "Speed" } }, speedBtns)),
         h("div", { class: "rev-opt" }, loopBtn),

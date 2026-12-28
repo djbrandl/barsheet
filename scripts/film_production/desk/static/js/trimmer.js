@@ -74,7 +74,7 @@ export function trimmer(opts) {
       const s = clamp(spot(v, k), 0, now.len);
       parts[k].style.left = pos(s);
       parts[k].setAttribute("aria-valuenow", String(tidy(s)));
-      parts[k].setAttribute("aria-valuetext", `${tidy(s)} seconds into the take`);
+      parts[k].setAttribute("aria-valuetext", `${tidy(s)} seconds into the version`);
     }
     parts.says.textContent = said();
     cursor(at);
@@ -176,7 +176,7 @@ export function trimmer(opts) {
     now = { ...next, url: next.trim.url, next: null, trim: { in: next.trim.in, out: Math.min(next.trim.out, next.len), lead: next.trim.lead, tail: next.trim.tail } };
     v = { ...now.trim };
     const line = (cls, ...kids) => h("div", { class: `tl-trimtrack ${cls}` }, kids);
-    parts.picture = h("div", { class: "tl-kept", title: "Drag it to play another part of the take, as long as this one" });
+    parts.picture = h("div", { class: "tl-kept", title: "Drag it to play another part of the version, as long as this one" });
     parts.picture.addEventListener("pointerdown", (e) => hold(e, parts.picture, (s, from, was) => set(slid(was, snap(s - from), now.len), "slide")));
     parts.sound = h("div", { class: "tl-kept sound" });
     parts.line = h("div", { class: "tl-trimline", attrs: { "aria-hidden": "true" } });

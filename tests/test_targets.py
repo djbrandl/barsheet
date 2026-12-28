@@ -230,7 +230,7 @@ def test_an_h3_job_without_settings_runs_in_the_mode_its_pictures_need(proj, ref
     (dict(h3={"mode": "warp"}), "warp is none of them"),
     (dict(h3={"mode": "t2v", "width": 16, "height": 16}), "the H3 size 16x16 is too small: at least 32 px a side"),
     (dict(refs=[("r001", "first")], duration=22), "22 s is too long for one H3 take, which is 15 s at most"),
-    (dict(refs=[("r001", "first")], duration=None), "this job has no length yet"),
+    (dict(refs=[("r001", "first")], duration=None), "this take has no length yet"),
     (dict(refs=[("r001", "first"), ("r002", "anchor")]), "r002 is held at a set time, and no time is set"),
     (dict(refs=[("r001", "first"), ("r002", "anchor", 9)]), "r002 is held at 9 s, past the end of the take (frame 216 of 0..123"),
     (dict(refs=[("r001", "first"), ("r004", "music"), ("r008", "sound")]), "H3 takes one soundtrack: r004 and r008 are all sound"),
@@ -242,7 +242,7 @@ def test_an_h3_job_without_settings_runs_in_the_mode_its_pictures_need(proj, ref
     (dict(refs=[("r001", "first"), ("r002", "hero")]), "unknown role 'hero'"),
     (dict(refs=[("r999", "first")]), "r999 is not in the project library"),
     (dict(refs=[("r007", "first")]), "H3 would stretch the picture"),
-    (dict(target=None, route="fal-kling"), "this job is aimed at no model"),
+    (dict(target=None, route="fal-kling"), "this take is aimed at no model"),
 ])
 def test_h3_problem_sentences(proj, kw, text):
     add_job(proj, "j1", **kw)
@@ -266,7 +266,7 @@ def test_h3_refuses_more_sound_than_it_takes(proj):
         e["seconds"] = {"r004": 16, "r008": 1}.get(e["id"], 3)
     save(proj, led)
     got = comp(proj, "j1")[1]
-    for text in ("H3 takes at most 3 sounds: this job sends 4", "r004 lasts 16 s: H3 takes sounds of 2 to 15 s", "r008 lasts 1 s", "H3 takes 15 s of sound together"):
+    for text in ("H3 takes at most 3 sounds: this take sends 4", "r004 lasts 16 s: H3 takes sounds of 2 to 15 s", "r008 lasts 1 s", "H3 takes 15 s of sound together"):
         assert has(got, text), got
 
 
@@ -288,9 +288,9 @@ def test_continuity_context_is_reported_not_built(proj):
     add_job(proj, "j1", refs=[("r001", "first")],
             h3={"mode": "i2v", "continuity": "context", "context_from": "j0/1"})
     pkg, problems = comp(proj, "j1")
-    assert has(problems, "the take this job carries on from does not exist: j0/1")
-    assert has(problems, "carrying on from an earlier take's frames is not built: H3 takes stills only")
-    assert has(problems, "make it one chained job") and has(problems, "--continuity chain")
+    assert has(problems, "the version this take carries on from does not exist: j0/1")
+    assert has(problems, "carrying on from an earlier version's frames is not built: H3 takes stills only")
+    assert has(problems, "make it one chained take") and has(problems, "--continuity chain")
     assert pkg["continuity"]["built"] is False
 
 
@@ -371,9 +371,9 @@ def test_seedance_with_no_guide_video_compiles_at_the_runners_no_video_price(pro
 
 @pytest.mark.parametrize("kw, text", [
     (dict(refs=[("r002", "character"), ("r001", "first")]), "Seedance does not take a first picture"),
-    (dict(duration=3.5), "a Seedance take is 4 to 30 seconds long, in whole seconds: this job is"),
-    (dict(duration=31), "a Seedance take is 4 to 30 seconds long, in whole seconds: this job is"),
-    (dict(route="fal-kling", target="seedance"), "Seedance runs over the route fal-seedance: this job's route is fal-kling"),
+    (dict(duration=3.5), "a Seedance take is 4 to 30 seconds long, in whole seconds: this take is"),
+    (dict(duration=31), "a Seedance take is 4 to 30 seconds long, in whole seconds: this take is"),
+    (dict(route="fal-kling", target="seedance"), "Seedance runs over the route fal-seedance: this take's route is fal-kling"),
     (dict(refs=[]), "needs at least one reference picture"),
     (dict(refs=[("r004", "guide")]), "role guide needs a video"),
     (dict(prompt=False), "no prompt version yet"),
@@ -390,7 +390,7 @@ def test_seedance_changed_clip(proj):
     add_job(proj, "j1", target="seedance", route="fal-seedance", h3=None, refs=[("r002", "character")])
     touch(proj / "jobs/j1/clip.mp4", b"other")
     _, problems = comp(proj, "j1")
-    assert has(problems, "the job clip jobs/j1/clip.mp4 changed since the job was added")
+    assert has(problems, "the take's clip jobs/j1/clip.mp4 changed since the take was added")
 
 
 def test_seedance_hand_written_job_json_with_refs_is_a_problem(proj):
@@ -398,7 +398,7 @@ def test_seedance_hand_written_job_json_with_refs_is_a_problem(proj):
     touch(proj / "jobs/j1/job.json", json.dumps({"route": "fal-seedance", "inputs": {}}))
     pkg, problems = comp(proj, "j1")
     assert pkg["job_json"]["by"] == "hand"
-    assert has(problems, "a paid take sends the files that jobs/j1/job.json, written by hand, names")
+    assert has(problems, "a paid generation sends the files that jobs/j1/job.json, written by hand, names")
 
 
 # --------------------------------------------------------------------------- write_package
@@ -540,7 +540,7 @@ def test_chain_jpeg_panel_and_custom_size(proj):
     (dict(text=CHAIN_TEXT.split("[segment 3]")[0]), "the prompt has no text for segment 3"),
     (dict(text=CHAIN_TEXT.replace("turns to the window", "turns to @panel1")), "segment 2 names @panel1"),
     (dict(text=CHAIN_TEXT.replace("turns to the window", "turns to #panel2")), "segment 2 writes #panel"),
-    (dict(text=CHAIN_TEXT + "[segment 4]\nMore.\n"), "text for segment 4, which the job does not have"),
+    (dict(text=CHAIN_TEXT + "[segment 4]\nMore.\n"), "text for segment 4, which the take does not have"),
     (dict(text=CHAIN_TEXT + "[segment 2]\nAgain.\n"), "the block [segment 2] twice"),
     (dict(text=CHAIN_TEXT.replace("At 00:01.000", "REPLACE: at")), "REPLACE: placeholders"),
 ])
@@ -571,7 +571,7 @@ def test_chain_without_a_prompt_or_h3(proj):
     led["scenes"][0]["jobs"][0]["h3"] = None
     save(proj, led)
     pkg, problems = comp(proj, "c1")  # no settings: the runner's defaults, and only the segments are asked for
-    assert not has(problems, "H3 settings") and has(problems, "each with a panel and a seed: this job has 0")
+    assert not has(problems, "H3 settings") and has(problems, "each with a panel and a seed: this take has 0")
     assert (pkg["h3"]["width"], pkg["h3"]["height"], pkg["h3"]["frames"], pkg["h3"]["steps"]) == (512, 1024, 209, 20)
 
 
@@ -765,12 +765,12 @@ def test_a_hand_written_job_json_is_what_the_paid_card_describes(tmp_path):
     hand_job(p, files=("hero.png", "coat.png"), reference_videos=["clip.mp4"], reference_audios=["voice.wav"])
     got = held(p, "j")
     m = got["seedance"]
-    assert m["note"] == "This job's job.json was written by hand: a take sends what that file says (12 s, 480p)."
+    assert m["note"] == "This take's job.json was written by hand: a generation sends what that file says (12 s, 480p)."
     assert m["usd"] == fp.sibling("takes").price_on_file(json.loads((p / "jobs/j/job.json").read_text()))[0]
     assert 0 < m["usd"] < PAID["seedance"].price("fal-seedance", "720p", 12, 12)["usd"]  # 480p for 12 s, not the job's 30 s at 720p
     assert m["cannot"][0] == "jobs/j/voice.wav is missing on disk, and jobs/j/job.json sends it"
     leaves = got["h3"]["leaves"]
-    assert got["h3"]["note"] is None and "what the job.json written by hand asks for (12 s, 480p): H3 works from the job's own length and references" in leaves
+    assert got["h3"]["note"] is None and "what the job.json written by hand asks for (12 s, 480p): H3 works from the take's own length and references" in leaves
     assert [x for x in leaves if "only that file names" in x] == [
         f"the {x}, which only that file names" for x in ("picture jobs/j/hero.png", "picture jobs/j/coat.png", "sound jobs/j/voice.wav")]  # the clip is the job's own guide video, named once
     hand_job(p, price=2.5)
@@ -779,13 +779,13 @@ def test_a_hand_written_job_json_is_what_the_paid_card_describes(tmp_path):
 
 
 @pytest.mark.parametrize("change, says", [
-    (dict(route="wavespeed"), "jobs/j/job.json names the route wavespeed, which makes the take with Kling 4.0, not Seedance"),
-    (dict(route="replicate"), "names the route replicate, which makes the take with Kling 4.0, not Seedance"),
+    (dict(route="wavespeed"), "jobs/j/job.json names the route wavespeed, which makes the video with Kling 4.0, not Seedance"),
+    (dict(route="replicate"), "names the route replicate, which makes the video with Kling 4.0, not Seedance"),
     (dict(route="nowhere"), "jobs/j/job.json names the route nowhere: Seedance runs over fal-seedance"),
     (dict(route=None), "names no route"), (dict(route=["fal-seedance"]), "names the route"),
     (dict(files=()), "jobs/j/job.json names no picture: Seedance needs at least one"),
     (dict(files=[f"p{i}.png" for i in range(31)]), "at most 30 pictures: jobs/j/job.json names 31"),
-    (dict(duration=3), "in whole seconds: this job is 3 s"), (dict(duration="long"), "this job has no length yet"),
+    (dict(duration=3), "in whole seconds: this take is 3 s"), (dict(duration="long"), "this take has no length yet"),
 ])
 def test_what_a_run_refuses_in_a_hand_written_job_json_is_said_on_the_card(tmp_path, change, says):
     p = build(tmp_path)
@@ -821,7 +821,7 @@ def test_every_problem_is_counted_once_and_the_common_ones_are_said(tmp_path, ca
     out = capsys.readouterr().out
     assert "all refuse: r099 is not in the project library" in out and "2 problems, on every model." in out and "3 problems, 2 of them on every model." in out and "Nothing" not in out
     add_job(p, "k", clip=False, refs=[("r002", "character")], **SD)
-    assert held(p, "k")["seedance"]["said"] == held(p, "k")["h3"]["said"] == "No problem found in this job for it."
+    assert held(p, "k")["seedance"]["said"] == held(p, "k")["h3"]["said"] == "No problem found in this take for it."
     assert [targets.count_said(*n) for n in ((1, 0), (2, 2), (3, 1))] == \
         ["1 problem.", "2 problems, on every model.", "3 problems, 1 of them on every model."]
 
@@ -836,7 +836,7 @@ def test_the_card_says_when_a_take_passes_the_cap_or_the_films_budget(tmp_path):
     assert log.main(["log", str(p), "cap", "--job", "j", "--usd", "2.36"]) == 0
     assert money() == []  # on the cap is not above it
     assert log.main(["log", str(p), "cap", "--job", "j", "--usd", "2"]) == 0
-    assert money() == ["A Seedance 2.5 take goes $0.36 above the job's cap of $2.00 ($0.00 spent)."] and money("h3") == []
+    assert money() == ["A Seedance 2.5 version goes $0.36 above the take's cap of $2.00 ($0.00 spent)."] and money("h3") == []
     fid = load(p)["films"][0]["id"]
     assert do(p, "film", "set", fid, "--budget", "1") == 0
     assert any("$1.36 over its budget of $1.00" in x for x in money())
@@ -847,7 +847,7 @@ def test_the_card_says_when_a_take_passes_the_cap_or_the_films_budget(tmp_path):
     assert any("is $3.00 over its budget of $1.00" in x for x in money())
     with open(p / "takes/log.jsonl", "a", encoding="utf-8") as f:
         f.write("not json\n")
-    assert money()[0] == "The take log does not read, so the job's cap could not be checked."
+    assert money()[0] == "The log of versions does not read, so the take's cap could not be checked."
 
 
 def test_the_cards_read_no_file_the_jobs_package_was_compiled_from(tmp_path, monkeypatch):
@@ -872,7 +872,7 @@ def test_a_take_of_the_other_model_is_listed_once_the_job_is_aimed_away(tmp_path
     texts = lambda: [x["text"] for x in fp.affected(fp.Ledger(str(p)).load()) if x["kind"] == "stale-take"]
     assert texts() == []
     assert do(p, "job", "s01", "set", "j", "--target", "seedance") == 0
-    assert texts() == ["take 1 of j was made with MiniMax H3 (local ComfyUI); the job is aimed at Seedance 2.5 (fal, paid) now"]
+    assert texts() == ["version 1 of j was made with MiniMax H3 (local ComfyUI); the take is aimed at Seedance 2.5 (fal, paid) now"]
 
 
 def test_the_other_routes_are_the_paid_runners_own():

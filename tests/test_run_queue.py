@@ -99,8 +99,8 @@ def test_jobs_of_every_world_wait_in_the_directors_order_with_their_cost_and_tim
 
 def test_what_cannot_be_queued_is_refused_with_the_reason(q):
     q.add("alpha", "j_a")
-    assert refused(409, q.add, "alpha", "j_a").message == "job j_a is in the run queue already"
-    assert "there is no job nope" in refused(409, q.add, "alpha", "nope").message
+    assert refused(409, q.add, "alpha", "j_a").message == "take j_a is in the run queue already"
+    assert "there is no take nope" in refused(409, q.add, "alpha", "nope").message
     (q.beta / "jobs/j_a/job.json").unlink()
     with pytest.raises(server.HttpError) as e:
         q.add("beta", "j_a")
@@ -150,7 +150,7 @@ def test_one_odd_ledger_value_stays_with_its_row(q):
     led["films"][0]["budget_usd"] = "ten"
     (q.alpha / "production.json").write_text(json.dumps(led), encoding="utf-8")
     a, b = q.view()["rows"]
-    assert a["cannot"] == "the desk could not read this run, or its film's money"
+    assert a["cannot"] == "the desk could not read this take, or its film's money"
     assert (b["cannot"], b["usd"]) == (None, 1.32)
 
 
@@ -200,7 +200,7 @@ def test_a_row_leaves_when_its_take_arrives_wherever_the_run_was_pressed(q):
     v = q.view()
     if v["rows"][0]["world"] == "alpha":  # it may have ended already
         assert v["rows"][0]["state"] == "going" and v["going"][0]["run"] == run["id"]
-        assert "is going: one paid take" in v["rows"][1]["blocked"]
+        assert "is going: one paid video" in v["rows"][1]["blocked"]
         assert "is going" in refused(409, lambda: q.app.queue_remove({"id": v["rows"][0]["id"]})).message
     until(lambda: not q.app.paid.busy())
     v = q.view()
@@ -227,7 +227,7 @@ def test_a_failed_run_keeps_its_row_when_the_queue_is_full(q, monkeypatch):
     q.app.paid.local_start("h3", q.app.paid.local_prepare("h3", "j1")["quote"], "j1")
     until(lambda: not q.app.paid.busy())
     assert [x["job"] for x in q.app.queue.failed("h3")] == ["j1"]
-    assert "holds 1 jobs at most" in refused(409, q.add, "beta", "j_a").message
+    assert "holds 1 takes at most" in refused(409, q.add, "beta", "j_a").message
 
 
 def test_a_paid_take_that_was_sent_and_not_fetched_says_so_and_leaves_when_it_is_fetched(q, monkeypatch):
@@ -293,7 +293,7 @@ def test_a_job_or_a_world_that_is_gone_is_said_on_its_row(q):
     (q.alpha / "production.json").write_text(json.dumps(led), encoding="utf-8")
     (q.beta / "production.json").unlink()
     a, b = q.view()["rows"]
-    assert "there is no job j_a" in a["cannot"] and "cannot be read, or is gone" in b["cannot"]
+    assert "there is no take j_a" in a["cannot"] and "cannot be read, or is gone" in b["cannot"]
     assert q.app.queue_remove({"id": b["id"]})["rows"][0]["id"] == a["id"]
 
 
@@ -370,4 +370,4 @@ def test_the_top_bar_has_no_queue_link_and_the_world_menu_has_its_count():
     main = (server.STATIC / "js" / "main.js").read_text(encoding="utf-8")
     top, menu = main.split("function renderTop()")[1].split("\nfunction ")[0], main.split("function renderTop()")[0]
     assert "QUEUE_HREF" not in top and "queueLink" not in main
-    assert 'menuItem("Runs waiting to start"' in menu and "state.projects.queued" in menu and "String(queued)" in menu
+    assert 'menuItem("Waiting to generate"' in menu and "state.projects.queued" in menu and "String(queued)" in menu

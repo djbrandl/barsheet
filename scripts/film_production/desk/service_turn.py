@@ -152,14 +152,18 @@ def model_words(c: assistants.Choice) -> tuple[str, str]:
     return (model_names.together(model, effort) if model else "", "") if c.assistant.agy else (model, effort)
 
 
+def room(turn) -> int:
+    """The tokens the model of a turn has to work in, as far as that is known; 0: nobody says."""
+    # a model of this PC gets the room the setting says, since more of it costs memory; another all it has, as far as that is known
+    return assistants.setting(turn.choice.id).get("context") or turn.choice.assistant.context or (turn.facts.context if turn.facts else 0) or 0
+
+
 def job(app, name: str, turn, system: str, said: list[dict], tools: str, only: list | None = None) -> dict:
     """What agent_turn is given: the same folders, files and tools a Claude turn has (App.turn_settings)."""
     c, platform = turn.choice, name == PLATFORM
     model, effort = model_words(c)
-    own = assistants.setting(c.id)
     writes = tools == agent_turn.ALL and only is None
-    # a model of this PC gets the room the setting says, since more of it costs memory; another all it has, as far as that is known
-    return {"who": c.id, "model": model, "effort": effort, "context": own.get("context") or c.assistant.context or turn.facts.context or 0, "system": system, "talk": said, "tools": tools, "sees": bool(turn.facts.sees),
+    return {"who": c.id, "model": model, "effort": effort, "context": room(turn), "system": system, "talk": said, "tools": tools, "sees": bool(turn.facts.sees),
             "home": str(app.turn_cwd(name)), "docs": [str(d) for d in app.turn_dirs(name)],
             "edits": list(("**/*.md",) if platform else fp.TURN_FILES) if writes else [],
             "closed": ["discussions/**"] if platform else app.texts_in_notes(name) if writes else [],

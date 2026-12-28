@@ -18,7 +18,7 @@ import { h, add, clear, fmt, button, field, emptyState, spinner, toast, attempt,
 import { act, sign, face, relabel, icon } from "../icons.js";
 import { activityItem } from "../activity.js";
 import { setBar, afterSave, note } from "../bar.js";
-import { redraw, props, links, refList, plainHead } from "../thing.js";
+import { redraw, props, links, refList, plainHead, shownFields } from "../thing.js";
 import { ref, isIn, mark, stateSays, fieldOf } from "../kinds.js";
 import { titleOf, shortTitle, known, say } from "../names.js";
 import { sizeWords } from "../words.js";
@@ -43,7 +43,7 @@ const AT_MAX = 36000;
 const AUDIO_EXT = [".wav", ".mp3", ".flac", ".ogg", ".m4a"];
 const KIND_ORDER = { song: 0, voice: 1, sfx: 2 };
 const KINDS = [["song", "Song"], ["voice", "Voice line"], ["sfx", "Sound effect"]];
-const SOURCES = [["cut", "The takes in the cut"], ["newest", "The newest takes"], ["guide", "The guide"], ["animatic", "The animatic"]];
+const SOURCES = [["cut", "The versions in the cut"], ["newest", "The newest versions"], ["guide", "The guide"], ["animatic", "The animatic"]];
 const NOT_PLAYED = "this file could not be played";
 const NOTHING = "Nothing here yet";
 const SHORT_S = 0.1; // a file that ends this much before its place does leaves a gap that is shown
@@ -170,13 +170,13 @@ function normalize(raw) {
       const c = j.counts && typeof j.counts === "object" ? j.counts : {};
       return sp && {
         id: str(j.id), key: `${str(j.id)}:${i}`, ...sp, take: takeOf(j.take), newest: takeOf(j.newest),
-        counts: { total: num(c.total), pending: num(c.waits), approved: num(c.approved), rejected: num(c.rejected) },
+        counts: { total: num(c.total), waits: num(c.waits), approved: num(c.approved), rejected: num(c.rejected) },
       };
     }).filter(Boolean),
     cut,
     heard,
     newest: pieces(d.newest),
-    cuts: objs(d.cuts).map((c) => ({ id: str(c.id), name: str(c.name), own: c.own === true, inUse: c.in_use === true })),
+    cuts: objs(d.cuts).map((c) => ({ id: str(c.id), name: str(c.name), own: c.own === true, note: str(c.note), inUse: c.in_use === true })),
     audio: objs(d.audio).map((a) => ({
       id: str(a.id), kind: str(a.kind), label: str(a.label), at: num(a.at_s), in: Math.max(0, num(a.in_s)),
       gainDb: num(a.gain_db), mute: a.mute === true, ofFilm: a.film_song === true, file: a.file && typeof a.file === "object" ? a.file : null,
@@ -365,7 +365,7 @@ function sync(mine, force) {
   const L = D.length;
   const t = Math.min(clockNow(E), L);
   const playing = E.playing;
-  const look = !playing && E.look; // a frame of a take looked at while it is trimmed, wherever the playhead is
+  const look = !playing && E.look; // a frame of a version looked at while it is trimmed, wherever the playhead is
   const seg = look ? { start: t, end: t, kind: "video", url: look.url, mediaAt: look.at, label: look.label } : segmentAt(E.segs, t, L);
   const [va, vb] = E.vids;
   let shown = null;
@@ -663,7 +663,7 @@ function reflect(mine) {
     els.source.options[i].disabled = (id === "guide" && !(D.guide && playable(D.guide.file, "video"))) || (id === "animatic" && !(D.animatic && playable(D.animatic.file, "video")));
   });
   els.soundBtn.setAttribute("aria-pressed", String(E.ownSound));
-  relabel(els.soundBtn, sign(E.ownSound ? "speaker" : "mute", E.ownSound ? "The takes' own sound is on" : "The takes' own sound is off"));
+  relabel(els.soundBtn, sign(E.ownSound ? "speaker" : "mute", E.ownSound ? "The versions' own sound is on" : "The versions' own sound is off"));
 }
 
 function announceFocus(mine) {
@@ -999,7 +999,7 @@ function build(mine) {
     els.tc, els.length, els.barBeat);
 
   els.source = h("select", { class: "select", attrs: { "aria-label": "What the picture shows" }, on: { change: () => setSource(mine, els.source.value) } }, SOURCES.map(([id, label]) => h("option", { value: id }, label)));
-  els.soundBtn = button(act("mute", "Takes' own sound: on"), {
+  els.soundBtn = button(act("mute", "Versions' own sound: on"), {
     small: true,
     onClick: () => {
       E.ownSound = !E.ownSound;
@@ -1032,7 +1032,7 @@ function build(mine) {
       const s = chosen(mine);
       const x = s && mine.D.trims.get(s.id);
       pause(mine);
-      E.look = at === null || !x ? null : { url: x.url, at, label: `${titleOf(`shot:${s.x.shot}`)}, ${round(at, 2)} s into its take` };
+      E.look = at === null || !x ? null : { url: x.url, at, label: `${titleOf(`shot:${s.x.shot}`)}, ${round(at, 2)} s into its version` };
       sync(mine, true);
       paint(mine);
     },
@@ -1145,16 +1145,16 @@ function renderFacts(mine) {
   });
 }
 
-/** The scene: the takes that make its picture, the sounds under it, what is noted on it, and the film's cut. */
+/** The scene: the versions that make its picture, the sounds under it, what is noted on it, and the film's cut. */
 function sceneFacts(mine) {
   const D = mine.D;
   const takes = [...new Map(D.cut.filter((p) => p.take).map((p) => [`take:${p.job}/${p.take.n}`, `${hashTo(mine.project, "shoot", p.job)}/${enc(p.take.n)}`]))];
   const without = D.jobs.filter((j) => !j.take);
   const sounds = D.audio.map((a) => ref(`audio:${D.scene.id}/${a.id}`, () => select(mine, `audio:${a.id}`), a.ofFilm ? { words: "The film's song" } : {}));
   return [
-    links([LINKS.scene.take, takes.map(([key, to]) => ref(key, to)), "no take yet"], [LINKS.scene.audio, sounds, "none yet"]),
+    links([LINKS.scene.take, takes.map(([key, to]) => ref(key, to)), "no version yet"], [LINKS.scene.audio, sounds, "none yet"]),
     D.shots.length ? null : h("p", { class: "muted" }, "This scene has no shots yet. The cut starts from them."),
-    without.length ? h("p", {}, `${without.length === 1 ? `${titleOf(`job:${without[0].id}`)} has` : `${without.length} runs have`} no take in the cut yet. `, without.some((j) => j.counts.pending) ? h("a", { class: "chip", href: hashTo(mine.project, "shoot", without.find((j) => j.counts.pending).id) }, "Choose one") : null) : null,
+    without.length ? h("p", {}, `${without.length === 1 ? `${titleOf(`job:${without[0].id}`)} has` : `${without.length} takes have`} no version in the cut yet. `, without.some((j) => j.counts.waits) ? h("a", { class: "chip", href: hashTo(mine.project, "shoot", without.find((j) => j.counts.waits).id) }, "Choose one") : null) : null,
     gapsOf(D, mine.source, mine.lens).map((g) => h("p", {}, `${titleOf(`take:${g.job}/${g.n}`)} ends ${round(g.end - g.start, 1)} s before its shots do. The picture is empty from ${fmt.tc(g.start)}.`)),
     !D.byHand.moved && !D.byHand.trimmed.length ? null : h("p", {}, D.byHand.trimmed.length ? `You trimmed ${D.byHand.trimmed.length === 1 ? titleOf(`shot:${(D.shots.find((x) => x.id === D.byHand.trimmed[0]) || {}).shot}`) : `${D.byHand.trimmed.length} shots`}${D.byHand.moved ? ", and changed which shots play or their order" : ""}. ` : "You changed which shots play here, or their order. ", button(act("put_back", "Put back as planned"), { small: true, onClick: () => arrange(mine, { step: "planned" }, "It plays as planned.") })),
     D.byHand.off.map((id) => h("p", {}, `${titleOf(`shot:${id}`)} is left out. `, button(act("put_back", "Put it back"), { small: true, onClick: () => arrange(mine, { step: "on", shot: id }, "It is back in the cut.") }))),
@@ -1173,15 +1173,15 @@ function takeFacts(mine, j) {
     props(mine.ctx, `job:${j.id}`, [
       sayRow("In the cut", p ? span(p) : "Not yet."),
       p && p.in ? sayRow(fieldOf("audio", "in").label, `${round(p.in, 2)} s`) : null,
-      sayRow("Takes", [`${c.total}${c.pending ? `, ${c.pending} ${c.pending === 1 ? "waits" : "wait"} for you` : ""} `, j.newest && !(j.take && j.take.n === j.newest.n) ? ref(`take:${j.id}/${j.newest.n}`, to(j.newest)) : null]),
+      sayRow("Versions", [`${c.total}${c.waits ? `, ${c.waits} ${c.waits === 1 ? "waits" : "wait"} for you` : ""} `, j.newest && !(j.take && j.take.n === j.newest.n) ? ref(`take:${j.id}/${j.newest.n}`, to(j.newest)) : null]),
     ])];
 }
 
 function shotFacts(mine, s) {
   const on = mine.D.jobs.filter((j) => (s.plays ? s.plays.startsWith(`${j.id}/`) : s.start < j.end && s.end > j.start));
-  return [mine.D.trims.has(s.id) ? h("p", { class: "muted" }, "Trim it above the timeline: drag its ends, or play and press Start it here and End it here.") : h("p", { class: "muted" }, "Once a take of it is used, it can be trimmed here."),
-    links([LINKS.shot.scene, [ref(`scene:${mine.D.scene.id}`, hashTo(mine.project, "storyboard", mine.D.scene.id))]], [LINKS.shot.job, refList([...new Set(on.map((j) => `job:${j.id}`))], (k) => hashTo(mine.project, "shoot", k.slice(4))), "no run yet"]),
-    props(mine.ctx, `shot:${s.shot}`, [sayRow("Plays", s.plays ? ref(`take:${s.plays}`, takeHref(mine, s.plays)) : "No take yet."), sayRow(fieldOf("shot", "range_s").label, span(s)), s.size ? sayRow(fieldOf("shot", "size").label, sizeWords(s.size)) : null, s.lens ? sayRow("Lens", lensWords(s.lens)) : null, s.move ? sayRow(fieldOf("shot", "move").label, s.move === "HOLD" ? "Holds still" : s.move) : null])];
+  return [mine.D.trims.has(s.id) ? h("p", { class: "muted" }, "Trim it above the timeline: drag its ends, or play and press Start it here and End it here.") : h("p", { class: "muted" }, "Once a version of it is in use, it can be trimmed here."),
+    links([LINKS.shot.scene, [ref(`scene:${mine.D.scene.id}`, hashTo(mine.project, "storyboard", mine.D.scene.id))]], [LINKS.shot.job, refList([...new Set(on.map((j) => `job:${j.id}`))], (k) => hashTo(mine.project, "shoot", k.slice(4))), "no take yet"]),
+    props(mine.ctx, `shot:${s.shot}`, [sayRow("Plays", s.plays ? ref(`take:${s.plays}`, takeHref(mine, s.plays)) : "No version yet."), sayRow(fieldOf("shot", "range_s").label, span(s)), s.size ? sayRow(fieldOf("shot", "size").label, sizeWords(s.size)) : null, s.lens ? sayRow("Lens", lensWords(s.lens)) : null, s.move ? sayRow(fieldOf("shot", "move").label, s.move === "HOLD" ? "Holds still" : s.move) : null])];
 }
 
 /** "j1/2": its page on Shoot. */
@@ -1189,9 +1189,9 @@ const takeHref = (mine, key) => `${hashTo(mine.project, "shoot", key.slice(0, ke
 
 /** Any take whose file shows the shot, for this place in the cut alone. The one that plays is marked. */
 function chooseTake(mine, s) {
-  const m = modal({ title: `Which take plays for ${shotName(mine.D, s)}?`, body: h("div", { class: "col" }, s.takes.map((key) => h("div", { class: "row wrap tl-choice" },
+  const m = modal({ title: `Which version plays for ${shotName(mine.D, s)}?`, body: h("div", { class: "col" }, s.takes.map((key) => h("div", { class: "row wrap tl-choice" },
     h("span", {}, ref(`take:${key}`, takeHref(mine, key))),
-    key === s.plays ? h("span", { class: "muted" }, "Plays here now.") : button(act("use"), { small: true, onClick: async () => { m.close(); await arrange(mine, { step: "take", ...pieceOf(s), take: key }, `${titleOf(`take:${key}`)} plays here now.`, true); } })))) });
+    key === s.plays ? h("span", { class: "muted" }, "Plays here now.") : button(act("use", "Use this version"), { small: true, onClick: async () => { m.close(); await arrange(mine, { step: "take", ...pieceOf(s), take: key }, `${titleOf(`take:${key}`)} plays here now.`, true); } })))) });
 }
 
 /** One sound: each of its values is changed here and saved by itself; its start also by dragging it. */
@@ -1275,7 +1275,7 @@ function renderCuts(mine) {
     return [icon("cut"), cuts.length > 1 ? list : h("b", {}, now.name),
       button(act("new", "New cut"), { small: true, title: "A copy of this one. It is the one in use from then on; this one stays as it is.", onClick: () => cutOp(mine, { op: "cut.new" }, "A copy of the cut is in use now. The one before stays as it is.") }),
       moreMenu(now.name, [[act("write", "Rename this cut"), () => renameCut(mine, now)], activityItem(mine.ctx, `cut:${mine.film}/${now.id}`, now.name),
-        cuts.length > 1 ? removeItem(mine.ctx, "cut", `cut:${mine.film}/${now.id}`, { op: "cut.remove", fid: mine.film, id: now.id }, null, " Its takes stay.") : null])];
+        cuts.length > 1 ? removeItem(mine.ctx, "cut", `cut:${mine.film}/${now.id}`, { op: "cut.remove", fid: mine.film, id: now.id }, null, " Its versions stay.") : null])];
   });
 }
 
@@ -1300,34 +1300,47 @@ async function renameCut(mine, c) {
 }
 
 // ----------------------------------------------------------------------------- the bar
+/** Ask AI about the scene's cut: the cut in use, what is pressed on the lanes, and what the page says of it. */
+function askCut(mine) {
+  const { D } = mine;
+  const key = `timeline:${D.scene.id}`;
+  const now = chosen(mine);
+  const c = D.cuts.find((x) => x.inUse);
+  const stated = (label, value) => ({ key: label, label, value, saved: value, changed: false });
+  const name = !now ? "Nothing" : now.kind === "audio" ? now.x.label || "A sound" : now.kind === "shot" ? shotName(D, now.x) : titleOf(now.x.take ? `take:${now.id}/${now.x.take.n}` : `job:${now.id}`);
+  mine.ctx.askAi(key, `The cut of ${titleOf(`scene:${D.scene.id}`)}`, { title: "this scene's cut", fields: [
+    ...(c ? [stated("Cut in use", c.name), stated(fieldOf("cut", "note").label, c.note)] : []), stated("Pressed on the lanes", name), ...(now ? shownFields(mine.els.facts) : [])] });
+}
+
 function renderBar(mine) {
   if (!mine.built || !mine.D) return;
   const D = mine.D;
   const now = chosen(mine);
+  const ask = () => askCut(mine);
   const scene = titleOf(`scene:${D.scene.id}`);
   const moment = [act("note", "Write a note at this moment"), () => addNote(mine)];
   if (now && now.kind === "audio") {
     const a = now.x;
     const mute = { label: act(a.mute ? "unmute" : "mute"), onClick: () => pressSound(mine, a.id, { mute: !a.mute }, a.mute ? "It is heard again." : "It is muted in the cut.") };
     return setBar(a.ofFilm
-      ? { state: "The film's song.", what: "the song", main: { label: act("open", "Change it on Idea"), href: hashTo(mine.project, "idea") }, others: [a.file && a.file.exists ? { label: act("write", "Place it by hand in this scene"), onClick: () => ownSong(mine, a) } : null] }
-      : { state: a.mute ? "Muted in the cut." : `Starts at ${fmt.tc(Math.max(0, a.at))}.`, what: "this sound", others: [mute],
+      ? { ask, state: "The film's song.", what: "the song", main: { label: act("open", "Change it on Idea"), href: hashTo(mine.project, "idea") }, others: [a.file && a.file.exists ? { label: act("write", "Place it by hand in this scene"), onClick: () => ownSong(mine, a) } : null] }
+      : { ask, of: a.id, state: a.mute ? "Muted in the cut." : `Starts at ${fmt.tc(Math.max(0, a.at))}.`, what: "this sound", others: [mute],
           more: [activityItem(mine.ctx, `audio:${D.scene.id}/${a.id}`, a.label || "this sound"), [act("remove", "Remove this sound"), () => dropSound(mine, a)]] });
   }
   if (now && now.kind === "shot") {
     const i = D.shots.findIndex((s) => s.id === now.id);
     const move = (step, said) => () => arrange(mine, { step, ...pieceOf(now.x) }, said);
-    return setBar({ state: span(now.x), what: "this shot", main: { label: act("open", "Open it on Storyboard"), href: hashTo(mine.project, "storyboard", D.scene.id, now.x.shot) },
-      others: [{ label: act("move_earlier"), disabled: i <= 0, title: "On the cut alone: the storyboard and the runs keep their order", onClick: move("earlier", "It plays earlier.") },
-        { label: act("move_later"), disabled: i < 0 || i === D.shots.length - 1, title: "On the cut alone: the storyboard and the runs keep their order", onClick: move("later", "It plays later.") },
-        { label: act("leave_out"), disabled: D.shots.length < 2, title: "Out of the cut. Its takes stay.", onClick: move("off", "It is left out of the cut. Its takes stay.") }],
+    return setBar({ ask, of: now.id, state: span(now.x), what: "this shot", main: { label: act("open", "Open it on Storyboard"), href: hashTo(mine.project, "storyboard", D.scene.id, now.x.shot) },
+      others: [{ label: act("move_earlier"), disabled: i <= 0, title: "On the cut alone: the storyboard and the takes keep their order", onClick: move("earlier", "It plays earlier.") },
+        { label: act("move_later"), disabled: i < 0 || i === D.shots.length - 1, title: "On the cut alone: the storyboard and the takes keep their order", onClick: move("later", "It plays later.") },
+        { label: act("leave_out"), disabled: D.shots.length < 2, title: "Out of the cut. Its versions stay.", onClick: move("off", "It is left out of the cut. Its versions stay.") }],
       more: [[act("again"), move("again", "It plays a second time, right after.")], now.x.takes.length > 1 || now.x.takes.length && !now.x.plays ? [act("choose_take"), () => chooseTake(mine, now.x)] : null, moment] });
   }
   if (now) {
     const t = now.x.take || now.x.newest;
-    const run = { label: act("open", "Open the run"), href: hashTo(mine.project, "shoot", now.id) };
-    return setBar({ state: t ? stateSays(`take:${now.id}/${t.n}`) : "No take yet.", what: "this take",
-      main: t ? { label: act("open", "Open the take"), href: `${hashTo(mine.project, "shoot", now.id)}/${enc(t.n)}` } : run, others: t ? [run] : [], more: [moment] });
+    const run = { label: act("open", "Open the take"), href: hashTo(mine.project, "shoot", now.id) };
+    return setBar({ ask, of: now.id, state: t ? stateSays(`take:${now.id}/${t.n}`) : "No version yet.", what: "this take",
+      main: t ? { label: act("open", "Open the version"), href: `${hashTo(mine.project, "shoot", now.id)}/${enc(t.n)}` } : run, others: t ? [run] : [], more: [moment] });
   }
   const f = objs((mine.ctx.data || {}).films).find((x) => x.id === mine.film) || {};
   const done = !!f.finish && f.finish.state === "passed";
@@ -1340,7 +1353,8 @@ function renderBar(mine) {
     await mine.ctx.refreshAll().catch(() => {});
   };
   setBar({
-    state: done ? `The film is finished${f.finish.date ? `, ${fmt.date(f.finish.date)}` : ""}.` : `Scene ${at} of ${D.scenes.length}, ${round(D.length, 1)} s${picked ? "" : D.newest.some((p) => p.take) ? ". Its newest take plays; none is picked yet" : ", no take yet"}`,
+    ask,
+    state: done ? `The film is finished${f.finish.date ? `, ${fmt.date(f.finish.date)}` : ""}.` : `Scene ${at} of ${D.scenes.length}, ${round(D.length, 1)} s${picked ? "" : D.newest.some((p) => p.take) ? ". Its newest version plays; none is marked final yet" : ", no version yet"}`,
     main: mine.making ? { label: act("export", "Making the film..."), disabled: true } : { label: act("export", "Save the film"), title: "Every scene with its sound as one video, made on this PC", disabled: !picked, onClick: () => saveFilm(mine) },
     others: [{ label: act("upload", "Add a sound"), onClick: () => mine.els.pickSound.click() }, done ? null : { label: act("finish", "Finish the film"), onClick: finish("pass", "The film is finished.") }], what: "the cut",
     more: [moment, [act("export", "Save an edit list for an editing program"), () => saveEditList(mine)], mine.watch.item, done ? [act("reopen", "Reopen the film"), finish("pending", "The film is open again.")] : null, activityItem(mine.ctx, `timeline:${D.scene.id}`, `the cut of ${scene}`)],
@@ -1399,12 +1413,12 @@ async function saveEditList(mine) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
   const list = (title, rows) => (rows.length ? [h("p", {}, title), h("ul", { class: "muted" }, rows.map((x) => h("li", {}, say(x))))] : null);
   add(clear(out),
-    h("p", {}, h("b", {}, `${r.name} is saved. `), `${r.takes} ${r.takes === 1 ? "take" : "takes"} and ${r.sounds} ${r.sounds === 1 ? "sound" : "sounds"} over ${fmt.tc(r.length_s)}.`),
-    list("Empty in the picture, no take in the cut:", texts(r.gaps)), list("Left out:", texts(r.left_out)));
+    h("p", {}, h("b", {}, `${r.name} is saved. `), `${r.takes} ${r.takes === 1 ? "version" : "versions"} and ${r.sounds} ${r.sounds === 1 ? "sound" : "sounds"} over ${fmt.tc(r.length_s)}.`),
+    list("Empty in the picture, no version in the cut:", texts(r.gaps)), list("Left out:", texts(r.left_out)));
   out.scrollIntoView({ block: "nearest" });
 }
 
-const FILM_WORDS = "Save the film makes one video of every scene in order, with its takes and its sound. To go on in an editing program, save an edit list instead: it is under More.";
+const FILM_WORDS = "Save the film makes one video of every scene in order, with its versions and its sound. To go on in an editing program, save an edit list instead: it is under More.";
 const texts = (x) => (Array.isArray(x) ? x.map(String) : []);
 
 function renderHead(mine) {
@@ -1539,10 +1553,10 @@ function rowsView(mine) {
   rows.push(laneRow(h("span", {}, "Takes"), D.jobs.length
     ? track(D.jobs.map((j) => {
         const shown = j.take || j.newest;
-        const counts = [`${j.counts.total} ${j.counts.total === 1 ? "take" : "takes"}`, j.counts.pending ? `${j.counts.pending} ${j.counts.pending === 1 ? "waits" : "wait"}` : null].filter(Boolean).join(", ");
+        const counts = [`${j.counts.total} ${j.counts.total === 1 ? "version" : "versions"}`, j.counts.waits ? `${j.counts.waits} ${j.counts.waits === 1 ? "waits" : "wait"}` : null].filter(Boolean).join(", ");
         const key = `job:${j.key}`;
         const at = shown ? `take:${j.id}/${shown.n}` : `job:${j.id}`;
-        const name = shown ? titleOf(at) : "No take yet";
+        const name = shown ? titleOf(at) : "No version yet";
         return h("button", {
           class: `tl-block tl-take ${j.take ? "picked" : "none"}${mine.selected === key ? " selected" : ""}`, type: "button", style: place(j.start, j.end), dataset: { key },
           title: name,
@@ -1551,7 +1565,7 @@ function rowsView(mine) {
           h("span", { class: "truncate" }, mark(at), " ", name),
           h("span", { class: "faint truncate" }, shown ? counts : titleOf(at)));
       }), gapsOf(D, mine.source, mine.lens).map((g) => h("div", { class: "tl-block tl-gap", style: place(g.start, g.end), title: `${titleOf(`take:${g.job}/${g.n}`)} ends here, ${round(g.end - g.start, 1)} s before its shots do` }, h("span", { class: "truncate" }, `${round(g.end - g.start, 1)} s short`))))
-    : track(h("span", { class: "tl-lane-empty" }, "No runs yet")), "tl-takes"));
+    : track(h("span", { class: "tl-lane-empty" }, "No takes yet")), "tl-takes"));
 
   // sound, song first, then voice, then sfx
   const entries = [...D.audio]

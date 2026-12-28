@@ -22,7 +22,7 @@ import { ai, setDoer, isWriter, CLAUDE, READS, assistantOf, whyNot, destination,
 import { nextMessages, WHY } from "./nextmessage.js";
 import { lookedUp } from "./lookedup.js";
 import { renderRich } from "./markdown.js";
-import { known, named, titleOf, told } from "./names.js";
+import { inWords, known, named, titleOf, told } from "./names.js";
 import { showWork, askedFor, writesPrompt, changeRows, doneWords } from "./work.js";
 
 const FOLLOW_KEY = "film-desk.follow";
@@ -42,8 +42,8 @@ const CARRY_KEY = "film-desk.review-carry"; // "1": what a review suggests is ca
 const REVIEW_MOST = 20; // saves one review takes in, as on the server
 const QUICK_PROMPTS = ["Where are we?", "What is the next step?"]; // each is a question, ready to send
 // the one line of standing copy, in an empty conversation only
-const hintProject = () => `${ai()} fills in the world and its films and hands you the button for any run. It never starts one.`;
-const HINT_PLATFORM = "Ask the platform specialist about the inbox, the capability list or a rule. It never starts a run.";
+const hintProject = () => `${ai()} fills in the world and its films and hands you the button for anything that makes a video or a picture. It never starts one.`;
+const HINT_PLATFORM = "Ask the platform specialist about the inbox, the capability list or a rule. It never starts anything.";
 const STICK_PX = 40;
 const OPINION = "opinion"; // a second opinion on one reply, drawn under it
 const CHECK = "check"; // the world consistency read, pressed on the world page
@@ -256,6 +256,8 @@ export function mountPanel(el, shell) {
   const box = h("textarea", { class: "textarea rev-cl-box", rows: 3, attrs: { "aria-label": "Message" } });
   const about = h("div", { class: "rev-cl-about", hidden: true }); // what "this" means in a message: the thing open on the page
 
+  const loadedLine = h("div", { class: "rev-cl-about", hidden: true, attrs: { role: "status" } }); // what Ask AI read, until it is sent
+
   // the overflow menu: the other conversations, Routines, Note a learning, Hide
   const moreSummary = h("summary", { class: "btn small ghost", attrs: { "aria-label": "More: other conversations, routines, note a learning, hide" } }, [icon("more"), "More"]);
   const more = h("details", { class: "rev-cl-more" }, moreSummary,
@@ -388,6 +390,7 @@ export function mountPanel(el, shell) {
     nextBar,
     switchLine,
     about,
+    loadedLine,
     h("div", { class: "rev-cl-input" }, box, h("div", { class: "rev-cl-look" }, onlineBtn, onlineSays), h("div", { class: "rev-cl-by" }, modelSel.el, sendBtn)),
     h("details", { class: "rev-cl-modes" }, setWords,
       h("div", { class: "rev-cl-chips", attrs: { role: "group", "aria-label": "What it may do" } }, modeBtns),
@@ -434,6 +437,7 @@ export function mountPanel(el, shell) {
       stick: true,
       top: 0,
       draft: "",
+      ask: null, // {fields, title, film}: the page Ask AI was pressed on, which goes with the first message
       proposal: false,
       learning: null, // the waiting PROPOSED LEARNING's text
       times: null, // what the last turns in each mode took, from the server
@@ -506,14 +510,19 @@ export function mountPanel(el, shell) {
   }
 
   /** A conversation in words; a world's general one is stored under the world's name. */
-  const threadName = (t) => (t.key === GENERAL ? GENERAL_LABEL : t.label);
+  const threadName = (t) => (t.key === GENERAL ? GENERAL_LABEL : labelOf(t));
+  /** What a conversation is about, by the name the pages give it now: the server's label and those kept with a thread hold its code. */
+  function labelOf(t) {
+    if (t.project === project && known(t.key)) t.named = t.key.startsWith("take:") ? inWords(t.key) : titleOf(t.key);
+    return t.named || t.label;
+  }
 
   /** Where `t`'s turn runs, seen from the shown conversation; "" when it is this one. */
   function whereabouts(t) {
     if (t === cur()) return "";
     if (isPlat(t.project)) return PLATFORM_LABEL;
     if (t.project === project) return threadName(t);
-    return t.key === GENERAL ? worldTitle(t.project) : `${worldTitle(t.project)}, ${t.label}`;
+    return t.key === GENERAL ? worldTitle(t.project) : `${worldTitle(t.project)}, ${labelOf(t)}`;
   }
 
   /** Open `t`'s conversation, in its world, with the panel on screen. */
@@ -699,8 +708,8 @@ export function mountPanel(el, shell) {
     // the project's own conversation is named by the project's title; its id stays in the title attribute
     const v = shell.viewCtx ? shell.viewCtx() : null;
     const title = general && !plat && v && v.project === t.project && v.data && v.data.title ? v.data.title : null;
-    threadLabel.textContent = title || t.label;
-    threadLabel.title = title ? `project ${t.project}` : general ? t.label : `${t.label} (${t.key})`;
+    threadLabel.textContent = title || labelOf(t);
+    threadLabel.title = title ? `project ${t.project}` : general ? t.label : `${labelOf(t)} (${t.key})`;
     threadsBtn.hidden = plat;
     // a change Claude proposed in another conversation waits there for an answer
     const waits = plat || !shell.threads ? 0 : shell.threads().filter((x) => x.proposal && x.key !== t.key).length;
@@ -719,7 +728,13 @@ export function mountPanel(el, shell) {
       about.dataset.said = open;
       add(clear(about), "About: ", h("b", {}, open));
     }
-    box.placeholder = `${plat ? "Ask the platform specialist" : open ? "Say what to change, or ask" : general ? `Ask ${who} about this world` : `Ask ${who} about ${t.label}`}  ( / to write here)`;
+    const loaded = t.ask ? loadedWords(t) : "";
+    loadedLine.hidden = !loaded;
+    if (loadedLine.dataset.said !== loaded) {
+      loadedLine.dataset.said = loaded;
+      add(clear(loadedLine), loaded, " ", button(act("open", "Read it"), { kind: "small ghost", onClick: () => readLoaded(cur()) }));
+    }
+    box.placeholder = `${plat ? "Ask the platform specialist" : open ? "Say what to change, or ask" : general ? `Ask ${who} about this world` : `Ask ${who} about ${labelOf(t)}`}  ( / to write here)`;
     const r = runningT(t.project);
     const full = going || (!!r && !!next.of(t.project));
     relabel(sendBtn, act("send", r || going ? "Send next" : "Send"));
@@ -879,7 +894,7 @@ export function mountPanel(el, shell) {
     const vctx = shell.viewCtx();
     const btns = ready.map((r) => readyButton(vctx, r)).filter(Boolean);
     if (btns.length) {
-      t.msgs.appendChild(h("div", { class: "rev-cl-ready", attrs: { role: "group", "aria-label": `Runs ${ai()} handed you` } },
+      t.msgs.appendChild(h("div", { class: "rev-cl-ready", attrs: { role: "group", "aria-label": `What ${ai()} handed you to start` } },
         h("div", { class: "row wrap" }, btns),
         h("div", { class: "small muted" }, "Each opens its check first. Nothing starts until you confirm there.")));
     }
@@ -953,6 +968,24 @@ export function mountPanel(el, shell) {
     if (!destroyed) updateControls();
   }
 
+  // ---- what Ask AI read
+  function loadedWords({ ask, mode }) {
+    const n = ask.fields.length;
+    const open = ask.fields.filter((x) => x.changed).length;
+    return `Loaded: ${n} ${n === 1 ? "field" : "fields"} of ${ask.title}${open ? ` (${open} not saved yet)` : ""} and the film as it stands now.${mode === "review" ? " Check does not take it along: choose Ask, Revise or Do." : ""}`;
+  }
+
+  /** Exactly what goes with the first message: the fields as they stood, and the film as the desk puts it together. */
+  function readLoaded(t) {
+    if (!t || !t.ask) return;
+    const { fields, title, film } = t.ask;
+    const text = h("pre", { class: "rev-cl-loaded" }, "Reading...");
+    modal({ title: "What is loaded", wide: true, body: [h("h3", {}, `The fields of ${title}`),
+      h("ul", {}, fields.map((x) => h("li", {}, h("b", {}, `${x.label}: `), x.value || "(empty)", x.changed ? ` (not saved yet; saved: ${x.saved || "(empty)"})` : ""))),
+      h("h3", {}, "The film as it stands"), text] });
+    api.snapshot(t.project, film, t.key).then((x) => { text.textContent = x.text; }, (e) => { text.textContent = errorText(e); });
+  }
+
   // ---- one turn
   async function send(textOverride, who = null) {
     const t = cur();
@@ -963,12 +996,15 @@ export function mountPanel(el, shell) {
     if (!canAnswer(how.model)) return;
     const message = (typed ? box.value : textOverride).trim();
     if (!message) return;
+    const ask = t.mode === "review" ? null : t.ask;
+    if (ask) Object.assign(how, { ask, focus: { ...how.focus, film: ask.film, snapshot: true, fields: ask.fields } });
     const r = runningT(t.project);
     if (goingNext(t.project)) return; // it stays in the box: the held one goes first
     // while a turn runs, what he typed is held; a full hold or a turn on its way out leaves it in the box
     if (r && (!typed || r.stopping || !holdNext(t, message, true, how))) return;
     if (typed) box.value = "";
     t.draft = "";
+    if (ask) t.ask = null;
     if (typed) {
       t.typedFor = t.once = null;
       t.online = false;
@@ -1008,6 +1044,7 @@ export function mountPanel(el, shell) {
     setPick(m.t.project, m.choice);
     m.t.once = m.once;
     m.t.online = m.online;
+    if (m.ask) m.t.ask = m.ask;
     meant(m.t, m.model, () => putText(m.text));
     updateControls();
   }
@@ -1016,11 +1053,12 @@ export function mountPanel(el, shell) {
    * A typed message whose turn never started goes back into its box with its mode. When he is writing something else
    * there, that is left as it is and the message is held, for his press.
    */
-  function giveBack(t, text, mode, { model, picked = null, choice, once = null, online = false, focus: page }) {
+  function giveBack(t, text, mode, { model, picked = null, choice, once = null, online = false, focus: page, ask = null }) {
     const here = t === cur();
     const old = here ? box.value : t.draft;
     if (old.trim()) {
-      if (next.hold(t.project, { t, text, typed: true, mode, model, picked, choice, once, online, focus: page }, "refused")) return;
+      if (next.hold(t.project, { t, text, typed: true, mode, model, picked, choice, once, online, focus: page, ask }, "refused")) return;
+      if (ask) t.ask = ask;
       const at = [box.selectionStart, box.selectionEnd];
       if (here) {
         meant(t, model, () => { box.value = `${old}\n${text}`; }); // another is held already: after his words, the cursor where it was
@@ -1028,6 +1066,7 @@ export function mountPanel(el, shell) {
       } else t.draft = `${old}\n${text}`;
       return;
     }
+    if (ask) t.ask = ask;
     if (here) box.value = text;
     else t.draft = text;
     t.mode = mode;
@@ -1371,7 +1410,7 @@ export function mountPanel(el, shell) {
       endBuild(p);
       if (stuck) ends.set(p, { t, bad: true, words: `${whoOf(how.model)} did not write ${d.next.what}, so it stopped there.`, read: "See why" });
       else if (d && !d.next) ends.set(p, d.cannot ? { bad: true, words: d.cannot } : b.to === "storyboard" ? { words: "The storyboard is written. Change what you like, then go on to the pictures.", href: stepHref(p, b.film, "storyboard"), go: "Open the storyboard" }
-        : { words: `${b.title} is written up to its prompts. Nothing is started.`, href: stepHref(p, b.film, "shoot"), go: "Open the runs" });
+        : { words: `${b.title} is written up to its prompts. Nothing is started.`, href: stepHref(p, b.film, "shoot"), go: "Open the takes" });
       if (d && ends.has(p)) notice(`${whoOf(how.model)} ${stuck || d.cannot ? "stopped" : "is done"}`, ends.get(p).words, ends.get(p).href || location.hash);
       updateControls();
       return;
@@ -1621,7 +1660,7 @@ export function mountPanel(el, shell) {
       }
     };
     modal({
-      title: `Note a learning (${t.label})`,
+      title: `Note a learning (${labelOf(t)})`,
       body: [area, h("label", { class: "small row" }, plat, " Also send it to the platform's inbox"), problem],
       actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("remind", "Note it"), kind: "primary", onClick: (close) => save(close) }],
     });
@@ -1660,11 +1699,13 @@ export function mountPanel(el, shell) {
   }
 
   // ---- the thread's head
+  /** -> whether it began. */
   async function newConversation() {
     const t = cur();
-    if (!t || t.busy || nobody() || projectRunning(t.project)) return;
+    if (!t || t.busy || nobody() || projectRunning(t.project)) return false;
     t.busy = true;
     t.notice = null;
+    t.ask = null;
     updateControls();
     try {
       await io.reset(t);
@@ -1673,9 +1714,28 @@ export function mountPanel(el, shell) {
       t.notice = errorText(e);
     }
     t.busy = false;
-    if (destroyed) return;
+    if (destroyed) return false;
+    const began = !t.notice;
     t.stick = true;
     afterHeadWrite(t, await load(t));
+    return began;
+  }
+
+  /** Ask AI: a new conversation about `key` whose first message takes along the page (fields, as they stood at the press) and the film. */
+  async function askAi(key, label, { fields, title, film }) {
+    if (!project || isPlat(project)) return;
+    if (key !== (openKey.get(project) || GENERAL) || !cur()) {
+      leave();
+      show(key, label || undefined);
+    }
+    const t = cur();
+    focusBox();
+    if (projectRunning(t.project)) return void toast(t.running ? `${t.status.who} is answering in this conversation.` : BUSY_OTHER, "info");
+    if (!await newConversation()) return;
+    t.ask = { fields, title, film };
+    if (destroyed || t !== cur()) return;
+    updateControls();
+    focusBox();
   }
 
   function refreshThreads() {
@@ -1718,7 +1778,7 @@ export function mountPanel(el, shell) {
           },
         },
       },
-        h("span", { class: "rev-cl-thread-label truncate", title: x.key === GENERAL ? "" : x.key }, x.label || (x.key === GENERAL ? GENERAL_LABEL : x.key)),
+        h("span", { class: "rev-cl-thread-label truncate", title: x.key === GENERAL ? "" : x.key }, x.key === GENERAL ? x.label || GENERAL_LABEL : labelOf({ project: p, key: x.key, label: x.label || x.key })),
         h("span", { class: "rev-cl-thread-facts" },
           h("span", { class: "small muted nowrap" }, facts),
           x.proposal ? h("span", { class: "pill pending" }, "change proposed") : null,
@@ -1825,6 +1885,7 @@ export function mountPanel(el, shell) {
       if (cur()) updateControls(); // the general conversation is answered by the step on screen
     },
     discuss,
+    askAi,
     review,
     reviewPrompt,
     checkWorld,

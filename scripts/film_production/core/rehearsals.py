@@ -15,8 +15,8 @@ def of(sc: dict, jid: str) -> list[dict]:
 
 
 def runs(sc: dict) -> list[dict]:
-    """The scene's runs without its rehearsals: what the film can be made of."""
-    return [jb for jb in sc["jobs"] if not jb.get("rehearses")]
+    """The scene's runs without its rehearsals and those that are archived: what the film can be made of."""
+    return [jb for jb in sc["jobs"] if not jb.get("rehearses") and not jb.get("archived")]
 
 
 def size(aspect: str | None) -> tuple[int, int]:

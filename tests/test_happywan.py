@@ -47,10 +47,10 @@ def test_a_prompt_written_by_the_guide_has_nothing_to_mend():
 
 @pytest.mark.parametrize("old, new, key, says", [
     ("Image 2 is the shop: keep its layout and light.", "", "files", "Image 2 is sent and the prompt never names it"),
-    ("Image 2 is the shop", "Image 3 is the shop", "files", "Image 3 is named, and the job sends 2 images"),
+    ("Image 2 is the shop", "Image 3 is the shop", "files", "Image 3 is named, and the take sends 2 images"),
     ("Image 2 is the shop: keep its layout and light.", "Image 2 beside her.", "jobs", "nothing says what Image 2 is for"),
     ("4-8s:", "5-8s:", "times", "shot 2 begins at 5 s and the one before it ends at 4 s"),
-    ("8-12s:", "8-10s:", "times", "the last shot ends at 10 s and the job is 12 s long"),
+    ("8-12s:", "8-10s:", "times", "the last shot ends at 10 s and the take is 12 s long"),
     ('"Right on time," he answers, warm and slow.', '"Right on time."', "speech", "nothing says who speaks it"),
     ("No music.", "", "sound", "it does not say “No music”"),
     ("Sound: the scale's tick, a clock, rain on the window. No music.\n", "", "sound", "no Sound line"),

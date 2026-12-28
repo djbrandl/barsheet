@@ -29,7 +29,7 @@ def _trim(fp, L, a, sc: dict, shots: list[dict], p: dict) -> bool:
     given stays as it is. `whole`: as planned again."""
     now_ = cut.source_of(L.data, sc, shots, p)
     if not now_:
-        raise fp.refusal("No take of this shot is in the cut yet, so there is nothing to trim.", f"fp take {L.cli} JOB TAKE approve")
+        raise fp.refusal("No version of this shot is in the cut yet, so there is nothing to trim.", f"fp take {L.cli} JOB TAKE approve")
     if a.value_ == "whole":
         return cuts.set_trim(p, None)
     was = cuts.trim(p)
@@ -37,7 +37,7 @@ def _trim(fp, L, a, sc: dict, shots: list[dict], p: dict) -> bool:
     lo, hi = pick(a.from_, now_[0]), pick(a.to, now_[1])
     lead, tail = pick(a.lead, was.get("lead_s") or 0), pick(a.tail, was.get("tail_s") or 0)
     if lo < 0 or hi - lo < cut.TRIM_LEAST_S - 1e-6:
-        raise fp.refusal(f"A shot starts at 0 s of its take or later, and plays at least {cut.TRIM_LEAST_S} s.")
+        raise fp.refusal(f"A shot starts at 0 s of its version or later, and plays at least {cut.TRIM_LEAST_S} s.")
     lead = min(lead, lo)  # there is no sound before the file starts
     if -lead - tail > hi - lo - 1e-6:
         raise fp.refusal("Its sound would end before it starts.")
@@ -49,9 +49,9 @@ def _choose(fp, L, a, sc: dict, p: dict) -> bool:
     found = cut.takes_of(sc, p["shot"])
     at = next(((jb, t) for jb, t in found if cuts.ref(jb, t) == a.take), None)
     if at is None:
-        raise fp.refusal(f"There is no take {a.take} that shows {p['shot']}.", ", ".join(cuts.ref(*x) for x in found) or "no take shows it yet")
+        raise fp.refusal(f"{a.take} is not a version that shows {p['shot']}.", ", ".join(cuts.ref(*x) for x in found) or "no version shows it yet")
     if at[1].get("verdict") == "rejected":
-        raise fp.refusal("This take is set aside. Use it on Shoot first.", f"fp take {L.cli} {at[0]['id']} {at[1]['n']} approve")
+        raise fp.refusal("This version is set aside. Use it on Shoot first.", f"fp take {L.cli} {at[0]['id']} {at[1]['n']} approve")
     if p["take"] == a.take:
         return False
     cut.choose(p, *at)
@@ -68,10 +68,10 @@ def arrange(fp, L, a) -> int:
                          f"--take JOB/N | fp scene {L.cli} cut SID trim --shot SHOT --from S --to S --lead S --tail S | fp scene {L.cli} cut SID planned")
     given = [x for x in (a.from_, a.to, a.lead, a.tail) if x is not None]
     if bool(given) != (a.value_ == "trim"):
-        raise fp.refusal("A trim says where the shot starts and ends in its take, in seconds, or where its sound does.",
+        raise fp.refusal("A trim says where the shot starts and ends in its version, in seconds, or where its sound does.",
                          f"fp scene {L.cli} cut SID trim --shot SHOT --from S --to S --lead S --tail S")
     if bool(a.take) != (a.value_ == "take"):
-        raise fp.refusal("Say which take plays.", f"fp scene {L.cli} cut SID take --shot SHOT --take JOB/N")
+        raise fp.refusal("Say which version plays.", f"fp scene {L.cli} cut SID take --shot SHOT --take JOB/N")
     data, sc = L.data, fp.find_scene(L.data, a.sid)
     shots = fp.sibling("cut_reel").shots_of(L, sc)[0]
     cut.settle(data, sc, shots)

@@ -113,7 +113,7 @@ def test_a_video_prompt_without_the_styles_words_is_a_notice(pdesk):  # noqa: F8
     (film or L.data)["style"] = "ST001"
     L.data["styles"] = [{"id": "ST001", "title": "Ink", "words": INK}]
     assert [x for x in fp.lock_notices(L, job) if x not in was] == [
-        f"The style Ink is in use and its words are not in job {job['id']}'s prompt {fp.prompt_text(L, job)[1]}."]
+        f"The style Ink is in use and its words are not in take {job['id']}'s prompt {fp.prompt_text(L, job)[1]}."]
     (film or L.data)["style"] = "none"
     assert fp.lock_notices(L, job) == was
 

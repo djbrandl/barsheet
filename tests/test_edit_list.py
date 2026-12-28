@@ -50,7 +50,7 @@ def test_the_scenes_follow_one_another_and_an_empty_span_is_named():
                            (3, "T003", "B", 0, 96, 240, 336)]
     assert (out["takes"], out["sounds"], out["length_s"]) == (3, 0, 14)
     assert out["gaps"] == ["s01, 5 to 7 s"] and out["left_out"] == []
-    assert "* FROM CLIP NAME: j1.mp4\n* SOURCE FILE: C:/w/j1.mp4\n* COMMENT: s01, take 1 of j1" in out["text"]
+    assert "* FROM CLIP NAME: j1.mp4\n* SOURCE FILE: C:/w/j1.mp4\n* COMMENT: s01, version 1 of j1" in out["text"]
 
 
 def test_a_take_in_two_pieces_keeps_its_place_in_its_file_and_counts_once():
@@ -58,7 +58,7 @@ def test_a_take_in_two_pieces_keeps_its_place_in_its_file_and_counts_once():
     assert events(out) == [(1, "T001", "B", 0, 72, 0, 72), (2, "T002", "B", 0, 72, 72, 144), (3, "T001", "B", 144, 192, 144, 192)]
     assert out["takes"] == 2 and out["gaps"] == ["s01, 8 to 9 s"]
     gone = edit_list.build("F", 24, [scene("s01", 9, [{**take("j1", a, a + 3), "file": None} for a in (0, 6)])])
-    assert gone["left_out"] == ["s01: take 1 of j1: its file is not there."]
+    assert gone["left_out"] == ["s01: version 1 of j1: its file is not there."]
 
 
 def test_an_overlap_goes_to_the_earlier_piece_and_a_short_take_ends_where_it_ends():
@@ -67,8 +67,8 @@ def test_an_overlap_goes_to_the_earlier_piece_and_a_short_take_ends_where_it_end
     assert out["gaps"] == ["s01, 9 to 10 s"]
     out = edit_list.build("F", 24, [scene("s01", 10, [take("j1", 0, 6), take("j2", 1, 5), take("j3", 6, 10, file=None)])])
     out2 = edit_list.build("F", 24, [scene("s01", 5, [{**take("j1", 0, 5), "file": None}])])
-    assert out["left_out"] == ["s01, sh_j2: take 1 of j2 has nothing to show there."]
-    assert out2["left_out"] == ["s01: take 1 of j1: its file is not there."] and out2["gaps"] == ["s01, 0 to 5 s"]
+    assert out["left_out"] == ["s01, sh_j2: version 1 of j2 has nothing to show there."]
+    assert out2["left_out"] == ["s01: version 1 of j1: its file is not there."] and out2["gaps"] == ["s01, 0 to 5 s"]
 
 
 def test_frames_are_whole_and_never_drift_over_a_long_film():
@@ -100,5 +100,5 @@ def test_sounds_are_cut_to_the_scene_and_go_on_the_next_free_track():
 def test_a_scene_without_a_length_is_said_and_text_cannot_break_a_line():
     out = edit_list.build("One\n002  X", 24, [scene("s01", 0, [], []), scene("s02", 1, [take("j1", 0, 1, file="C:/w/a b.mp4")],
                                                                            [sound("a01", 0, label="x\n003  Y")])])
-    assert out["left_out"] == ["s01: it has no length yet (no shot with times and no job)."]
+    assert out["left_out"] == ["s01: it has no length yet (no shot with times and no take)."]
     assert len(events(out)) == 2 and out["text"].splitlines()[0] == "TITLE: One 002 X"

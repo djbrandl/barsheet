@@ -158,7 +158,7 @@ class log_lock:
     def __enter__(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         if not self.lock.acquire():
-            raise UserError("the take log is in use by another command; try again")
+            raise UserError("the log of versions is in use by another command; try again")
         return self
 
     def __exit__(self, *exc):
@@ -288,9 +288,9 @@ def _log_add(a, proj: Path) -> int:
     mine = job_entries(logged(merged(read_log(proj))), a.job)
     take = a.take if a.take is not None else len(mine) + 1
     if any(e.get("take") == take for e in mine):
-        raise UserError(f"{a.job} take {take} is already logged; the log is never rewritten")
+        raise UserError(f"{a.job} version {take} is already logged; the log is never rewritten")
     if mine and not a.changed:
-        raise UserError('--changed is required after the first take: the one variable changed, or "none" for a rerun')
+        raise UserError('--changed is required after the first version: the one variable changed, or "none" for a rerun')
     if a.passed and not (a.asset and a.verdict):
         raise UserError("--passed records the director's pass of an asset test: it needs --asset and --verdict")
     if a.asset and a.label != "test":
@@ -379,7 +379,7 @@ def cmd_log_judge(a) -> int:
             raise UserError("--passed records the director's pass of an asset test: it needs --verdict")
         entry = next((e for e in logged(merged(read_log(proj))) if e["job"] == a.job and e["take"] == a.take), None)
         if entry is None or not entry.get("assets"):
-            raise UserError(f"{a.job} take {a.take} is not logged with an asset: --passed belongs to a logged "
+            raise UserError(f"{a.job} version {a.take} is not logged with an asset: --passed belongs to a logged "
                             "asset test")
     record = {"kind": "judge", "job": a.job, "take": a.take, **text, "passed": bool(a.passed), "date": now(),
               **({"change": a.change} if a.change else {})}
@@ -486,7 +486,7 @@ def cmd_check(a) -> int:
         try:
             nxt = price(a.seconds, a.res, a.guide, a.route)
         except UserError as e:
-            print(f"REFUSED: the rates on file cannot price this take ({e}); give the runner's price with "
+            print(f"REFUSED: the rates on file cannot price this version ({e}); give the runner's price with "
                   "--price-usd X.")
             return 1
     ledger = ledger_of(proj)
@@ -499,14 +499,14 @@ def cmd_check(a) -> int:
     where = (f"{sum(r['where'] == 'log' for r in rows)} logged" + (f", {only_ledger} in the ledger only" if only_ledger else "")
              + (f", {len(sent)} paid for and not in the ledger" if sent else ""))
     nxt_text = "not priced here" if unrated else money(nxt)
-    print(f"{a.job}: {count} take(s) on record ({where}), {money(done)} spent; the next take is {nxt_text} "
+    print(f"{a.job}: {count} version(s) on record ({where}), {money(done)} spent; the next version is {nxt_text} "
           f"({a.seconds:g} s {a.res}" + (f", {a.guide:g} s guide" if a.guide else "")
           + (", the runner's figure" if quoted else "") + f"); cap {money(cap)}")
     if unpriced:
-        notes.append(f"take(s) {', '.join(map(str, unpriced))} have no charge on record: the true spend is higher "
+        notes.append(f"version(s) {', '.join(map(str, unpriced))} have no charge on record: the true spend is higher "
                      f"than {money(done)}.")
     if unrated:
-        notes.append("cap and spend only: the next take is not priced here; check again with the runner's figure "
+        notes.append("cap and spend only: the next version is not priced here; check again with the runner's figure "
                      "(--price-usd) before the go.")
         if done >= cap - 1e-9:
             refusals.append(f"{money(done)} spent has reached the {money(cap)} cap. Raising a cap is the director's "
@@ -515,10 +515,10 @@ def cmd_check(a) -> int:
         refusals.append(f"{money(done)} spent + {money(nxt)} is over the {money(cap)} cap. "
                         "Raising a cap is the director's call.")
     if count >= a.cap_takes:
-        refusals.append(f"{count} takes are on record: stop and splice the best parts of the takes in hand "
+        refusals.append(f"{count} versions are on record: stop and splice the best parts of the versions in hand "
                         f"(--cap-takes on the director's word).")
     elif count >= NOTE_AT_TAKES:
-        notes.append(f"{count} takes on record; the method's cap is about {NOTE_AT_TAKES} per usable clip.")
+        notes.append(f"{count} versions on record; the method's cap is about {NOTE_AT_TAKES} per usable clip.")
 
     for asset in [s.strip() for s in (a.assets or "").split(",") if s.strip()]:
         tests = [e for e in entries if asset in (e.get("assets") or []) and e.get("passed")]
@@ -541,19 +541,19 @@ def cmd_check(a) -> int:
             for flag in e.get("flags") or []:
                 if flag.lower() in text:
                     notes.append(f"the prompt holds wording that tripped a filter before: \"{flag}\" "
-                                 f"({e['job']} take {e['take']}).")
+                                 f"({e['job']} version {e['take']}).")
 
     fails = [e for e in job_entries(entries, a.job) if e.get("fail")][-3:]
     if fails:
-        print("read before writing (the director's FAIL notes on this job):")
+        print("read before writing (the director's FAIL notes on this take):")
         for e in fails:
-            print(f"  take {e['take']}: {e['fail']}  [changed: {e.get('changed') or 'not logged'}]")
+            print(f"  version {e['take']}: {e['fail']}  [changed: {e.get('changed') or 'not logged'}]")
     for n in notes:
         print(f"note: {n}")
     for r in refusals:
         print(f"REFUSED: {r}")
     if not refusals:
-        print("cap and spend are within limits; the take itself is not priced yet. This check is not the go."
+        print("cap and spend are within limits; the version itself is not priced yet. This check is not the go."
               if unrated else "clear to ask the director for the go. This check is not the go.")
     return 1 if refusals else 0
 
@@ -653,16 +653,16 @@ def panel_refusal(a) -> str | None:
         return None
     if a.cmd == "check":
         if a.cap_usd is not None:
-            return f"setting the dollar cap for job {a.job} (--cap-usd)"
+            return f"setting the dollar cap for take {a.job} (--cap-usd)"
         if a.cap_takes > CAP_TAKES:
-            return f"raising the take cap for job {a.job} to {a.cap_takes}"
+            return f"raising the version cap for take {a.job} to {a.cap_takes}"
         return None
     if a.log_cmd == "judge":
-        return f"recording a verdict for take {a.take} of job {a.job}"
+        return f"recording a verdict for version {a.take} of take {a.job}"
     if a.log_cmd == "cap":
-        return f"setting the dollar cap for job {a.job}"
+        return f"setting the dollar cap for take {a.job}"
     if a.log_cmd == "add" and (a.win or a.fail or a.verdict or a.passed):
-        return f"recording a verdict with a take of job {a.job} (--win, --fail, --verdict or --passed)"
+        return f"recording a verdict with a version of take {a.job} (--win, --fail, --verdict or --passed)"
     return None
 
 

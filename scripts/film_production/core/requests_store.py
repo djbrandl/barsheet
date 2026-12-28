@@ -166,13 +166,13 @@ class PaidRequest:
     @property
     def said(self) -> str:
         """An open request, in words for the director."""
-        n, one = self.take, "Picture" if self.of != self.folder.name else "Take"
+        n, one = self.take, "Picture" if self.of != self.folder.name else "Version"
         if self.state in (HELD, DAMAGED):
             return (f"The record of {one.lower()} {n} cannot be " + ("opened at this moment. " if self.state == HELD else "read: it is damaged. ")
                     + "Its request may have been charged: look at the provider's own page.")
         if self.state == WHOSE:
             return (f"{one} {n} was paid for, and it cannot be told whether another world sent it: takes/runs/{ELSEWHERE} does not "
-                    "read. No paid run of this job starts until it does.")
+                    "read. No paid run of this take starts until it does.")
         a, usd = self.asked, base.dollars(self.asked.get("usd"))
         at = _when(a.get("at"))
         told = ", ".join(x for x in (str(a["what"]) if a.get("what") else "", "" if usd is None else base.money(usd),
@@ -279,7 +279,7 @@ def leave_behind(world: Path, name: str, came_from: str) -> None:
     away = {}
     for r in of_world(world, away={}):
         if r.state == HELD:
-            raise base.Unreadable(f"the record of take {r.take} of {r.folder.name} cannot be opened at this moment")
+            raise base.Unreadable(f"the record of version {r.take} of {r.folder.name} cannot be opened at this moment")
         rid = r.id or _word(r.asked.get("id"))
         if rid and r.state in (ASKED, UNCLEAR, ANSWERED, FAILED):
             away[rid] = came_from
@@ -317,7 +317,7 @@ def sending(folder: Path) -> bool:
 
 def _write_lock(folder: Path) -> base.FileLock:
     """Held for the moment of one read, check and write. Not the send lock, which a run holds for minutes."""
-    return base.FileLock(Path(folder) / "requests.lock", busy="the paid requests of this job are in use; try again")
+    return base.FileLock(Path(folder) / "requests.lock", busy="the paid requests of this take are in use; try again")
 
 
 # --------------------------------------------------------------------------- reading
@@ -443,7 +443,7 @@ def by_id(requests: Iterable[PaidRequest], rid: str) -> PaidRequest | None:
             return r
         held = held or (r if r.unread == "held" else None)
     if held:
-        raise base.Unreadable(f"the record of take {held.take} of {held.folder.name} cannot be opened at this moment; try again")
+        raise base.Unreadable(f"the record of version {held.take} of {held.folder.name} cannot be opened at this moment; try again")
     return None
 
 
@@ -455,7 +455,7 @@ def of_take(folder: Path, file: Path, rid: str | None) -> PaidRequest | None:
         return by_id(rows, rid) or next((r for r in rows if r.unread and Path(file).stem == r.file.stem), None)
     r = next((r for r in rows if _norm(file) == _norm(r.file.with_suffix(Path(file).suffix))), None)
     if r and r.unread == "held":
-        raise base.Unreadable(f"the record of take {r.take} cannot be opened at this moment; try again")
+        raise base.Unreadable(f"the record of version {r.take} cannot be opened at this moment; try again")
     return r
 
 
@@ -475,7 +475,7 @@ def ask(folder: Path, route: str, what: str, usd: float | None, sent: dict | Non
                                           **({"comfy_prompt_id": comfy} if comfy else {})},
                "price_estimate_usd": usd, "sent": sent}
         if not files.swap_in(r.file, files.as_json(rec), None):
-            raise StepRefused(f"take {r.take} was asked for by another run")
+            raise StepRefused(f"version {r.take} was asked for by another run")
         return replace(r, state=to, record=rec, raw=files.as_json(rec))
 
 
@@ -500,7 +500,7 @@ def _go_on(r: PaidRequest, name: str, change: Callable[[dict], object]) -> PaidR
             r = replace(r, take=next_take(r.folder, known), raw=None)
             written = files.swap_in(r.file, files.as_json(rec), None)
         if not written:
-            raise base.Unreadable(f"the record of take {r.take} was changed by another program at this moment")
+            raise base.Unreadable(f"the record of version {r.take} was changed by another program at this moment")
         r = replace(r, state=to, record=rec, raw=files.as_json(rec), unread=None)
         return replace(r, state=REGISTERED) if known.holds(r) else r
 
@@ -532,7 +532,7 @@ def adopt(folder: Path, rec: dict) -> PaidRequest:
         r = PaidRequest(Path(folder), next_take(folder), NOTHING)
         to = step(r.state, "adopt")
         if not files.swap_in(r.file, files.as_json(rec), None):
-            raise StepRefused(f"take {r.take} was asked for by another run")
+            raise StepRefused(f"version {r.take} was asked for by another run")
         return replace(r, state=to, record=rec, raw=files.as_json(rec))
 
 
@@ -577,7 +577,7 @@ def _close(folder: Path, n: int, name: str, change: Callable[[dict], object]) ->
         raise StepRefused(was.said)
     lock = send_lock(folder)
     if not got(lock, 1):
-        raise StepRefused("A run of this job still waits for the provider's answer. Look again when it has ended.")
+        raise StepRefused("A run of this take still waits for the provider's answer. Look again when it has ended.")
     try:
         with _write_lock(folder):
             r = next((r for r in open_of(folder, waits=False) if r.take == n), None)
@@ -611,9 +611,9 @@ def which_open(folder: Path, n: int | None = None) -> int | None:
     none is. Raises when several are and which one was not said, when `n` is not one, when its run still waits."""
     rows = [r for r in open_of(folder) if not r.unread and n in (None, r.take)]
     if not rows and n is not None:
-        raise base.UserError(f"take {n} has no open request")
+        raise base.UserError(f"version {n} has no open request")
     if len(rows) > 1:
-        raise base.UserError(f"takes {', '.join(str(r.take) for r in rows)} got no answer: say which of them this is, --asked N")
+        raise base.UserError(f"versions {', '.join(str(r.take) for r in rows)} got no answer: say which of them this is, --asked N")
     if rows and rows[0].state in (ASKED, WHOSE):
         raise base.UserError(rows[0].said)
     return rows[0].take if rows else None

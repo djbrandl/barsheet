@@ -15,6 +15,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 from film_production import fp, takes, targets  # noqa: E402
 from film_production.core import guides, paid, sends  # noqa: E402
 from film_production.core.paid_model import KINDS, PaidModel  # noqa: E402
+from test_film_desk_runs import desk, edit_job, ready, runs  # noqa: E402,F401  (desk is a fixture)
 
 FP = REPO / "scripts/film_production"
 
@@ -102,3 +103,18 @@ def test_a_model_made_up_here_over_two_providers_works_from_its_class_alone(tmp_
     assert json.loads(r.stdout.split("SAID")[1]) == {
         "problems": [], "route": "fal-toy", "usd": 0.1, "label": "Toy 1 (fal or Replicate, paid)", "rep": "replicate-toy", "host": "Replicate",
         "log": 0.15, "card": 0.15, "grammar": "Toy's guide", "body": {"words": "x", "pics": ["u"]}}
+
+
+def test_the_price_check_names_the_model_and_what_a_hand_written_file_asks_for(desk):  # noqa: F811
+    led = json.loads((desk.alpha / "production.json").read_text(encoding="utf-8"))
+    assert led["scenes"][0]["jobs"][0].get("target") is None  # the route it has says which model makes it
+    edit_job(desk.alpha, "j_a", duration_s=6)
+    f, q = desk.mgr.check_facts("alpha", "j_a"), ready(desk.mgr)
+    for x in (f, q):
+        assert (x["target"], x["seconds"], x["res"], x["by_hand"], x["usd"]) == ("seedance", 5, "480p", True, 1.32)
+    with pytest.raises(runs.RunError):  # the price that was shown is the one that is held to
+        desk.mgr.start("alpha", q["id"], 1.31, "performance", None)
+    assert desk.calls() == []
+    L = fp.Ledger(str(desk.alpha)).load()
+    job = L.data["scenes"][0]["jobs"][0]
+    assert targets.sends_hand(L, job) and not targets.sends_hand(L, {**job, "target": "h3"})

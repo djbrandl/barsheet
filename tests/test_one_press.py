@@ -261,7 +261,7 @@ def test_what_the_model_does_not_take_is_left_out_and_said(drawn, capsys, monkey
     capsys.readouterr()
     run(p, "job", "s01", "add", "j2", "--duration", "5", "--shots", "s01_sh010")
     assert named(p, "j2") == [("refs/ann.png", "character")]
-    assert "notice: The model takes 1 reference picture for this job, so these are not sent: Yard." in capsys.readouterr().out
+    assert "notice: The model takes 1 reference picture for this take, so these are not sent: Yard." in capsys.readouterr().out
     run(p, "scene", "set", "s01", "--motion", "chain")
     run(p, "job", "s01", "add", "j3", "--duration", "5", "--shots", "s01_sh010", "--target", "h3")
     assert job(p, "j3")["refs"] == [] and "not sent: Ann, Yard." in capsys.readouterr().out

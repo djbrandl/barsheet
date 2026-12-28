@@ -5,13 +5,14 @@
 import { writerOf } from "./models.js";
 import { act } from "./icons.js";
 import { api } from "./api.js";
-import { h, add, clear, fmt, pill, gradePill, button, spinner, errorText, reader, mediaThumb, openFile } from "./ui.js";
+import { h, add, clear, fmt, pill, button, spinner, errorText, reader, mediaThumb, openFile } from "./ui.js";
 import { opAction, runOp } from "./form.js";
 import { modelCards, shortName, h3Works } from "./jobmodels.js";
 import { answerWords, factRows, withFacts, withoutWords } from "./facts.js";
 import { stepHref } from "./nav.js";
 import { promptCheck } from "./promptcheck.js";
 import { told, titleOf, inWords } from "./names.js";
+import { fieldOf } from "./kinds.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 
@@ -20,7 +21,7 @@ const refreshAll = (ctx) => (ctx.refreshAll ? ctx.refreshAll() : ctx.refreshProj
 
 // ----------------------------------------------------------------------------- the package
 /**
- * The package panel of a job: target, grade, the job against each model, prompt version and text, references with
+ * The package panel of a job: target, the job against each model, prompt version and text, references with
  * roles, length, problems, whether the written package is out of date, Write package. out: where the answer to aiming
  * the job at another model goes; it outlives this panel, which another target rebuilds. counted(n): how many problems it has,
  * after each read (the page folds the panel). -> {el, reload()}.
@@ -78,21 +79,20 @@ export function packagePanel(ctx, jid, out, counted = () => {}) {
       d.package_error ? h("div", { class: "hint red" }, d.package_error) : null,
       facts([
         ["Model", (arr(d.models).find((m) => m.now) || {}).label || job.target || "not set"],
-        ["Meant as", gradePill(job.grade)], // a job with no stored grade was made before drafts existed: final
         ["Length", pkg && pkg.duration_s !== undefined && pkg.duration_s !== null ? `${pkg.duration_s} s` : job.duration_s ? `${job.duration_s} s` : "not set"],
         ["H3", job.h3 ? [job.h3.mode, job.h3.width && job.h3.height ? `${job.h3.width}x${job.h3.height}` : "", job.h3.final ? "final" : "", job.h3.continuity ? `continuity ${job.h3.continuity}` : ""].filter(Boolean).join(" · ") : null],
         ["What it would send", writtenText],
       ]),
       modelCards(d.models, modelOpen, (m) => aim(d.scene, m)),
       promptBox,
-      h("div", { class: "fm-sub" }, `References (${arr(d.refs).length})`),
+      h("div", { class: "fm-sub" }, `${fieldOf("job", "refs").label} (${arr(d.refs).length})`),
       arr(d.refs).length
         ? h("div", { class: "pk-refs" }, arr(d.refs).map((r) =>
             h("div", { class: "pk-ref" },
               r.url ? mediaThumb({ exists: true, url: r.url, kind: r.kind, name: r.path, path: r.path }, { onClick: () => openFile({ exists: true, url: r.url, kind: r.kind, name: r.path, path: r.path }, ctx.project) }) : h("div", { class: "thumb placeholder" }, r.kind || "file"),
               h("div", { class: "row wrap" }, h("span", { class: "small", title: r.id }, titleOf(`library:${r.id}`)), pill("none", r.role), r.at_s !== null && r.at_s !== undefined ? h("span", { class: "small muted" }, `at ${r.at_s} s`) : null),
               r.about ? h("div", { class: "small muted" }, r.about) : null)))
-        : h("p", { class: "small faint" }, "This run sends no pictures or sounds."),
+        : h("p", { class: "small faint" }, "This take sends no pictures or sounds."),
       h("div", { class: "fm-sub" }, `Problems (${problems.length})`),
       problems.length ? h("ul", { class: "pk-problems" }, problems.map((p) => h("li", { class: "small" }, told(p)))) : h("p", { class: "small muted" }, "Nothing stands in its way."),
       promptCheck(d.prompt_check, checkOpen));
@@ -144,7 +144,7 @@ export function reportsBlock(ctx, key, { title = "Reports", seek = null, none = 
     clear(host);
     if (here.length) {
       add(host,
-        h("div", { class: "fm-sub" }, `What Gemini lists in reviews of its takes, guides and cut (${here.length})`),
+        h("div", { class: "fm-sub" }, `What Gemini lists in reviews of its versions, guides and cut (${here.length})`),
         factRows(here, { lead: (f) => {
           const m = /^take:([^/]+)\/(\d+)$/.exec(f.of || "");
           if (/^film:/.test(f.of || "")) return h("a", { class: "small", href: stepHref(ctx.project, f.of.slice(5), "cut") }, "the whole cut");

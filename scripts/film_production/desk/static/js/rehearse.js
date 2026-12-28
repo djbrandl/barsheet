@@ -78,7 +78,7 @@ export function rehearsal(host) {
   /** A scene's place on this clock: {start_s, length_s}. */
   const sceneAt = (id) => arr(R.D && R.D.scenes).find((x) => x.id === id) || { start_s: 0, length_s: length() };
 
-  /** The rehearsal take that shows a shot, when that is what is asked for. */
+  /** The version of the rehearsal that shows a shot, when that is what is asked for. */
   const acting = (s) => (R.acted && s && s.played && s.played.file && s.played.file.exists ? s.played : null);
 
   // ------------------------------------------------------------------- what is said
@@ -165,7 +165,7 @@ export function rehearsal(host) {
       const key = ln.at_s + ln.text;
       if (R.fired.has(key) || t < ln.at_s || t >= ln.at_s + lasts(ln)) continue;
       R.fired.add(key);
-      if (!acting(shotAt(t))) speak(ln, t - ln.at_s); // a take says its own lines
+      if (!acting(shotAt(t))) speak(ln, t - ln.at_s); // a version says its own lines
     }
     under(t);
     paint();
@@ -196,7 +196,7 @@ export function rehearsal(host) {
     aloudBtn.title = voicesHere().length ? "A recorded line is played; the others are read by a voice of this PC" : "This PC has no voice to read with: only recorded lines are heard";
   }
 
-  /** The take stands where the clock is: from the shot's start in its file, and on its last frame when the shot lasts longer now. */
+  /** The version stands where the clock is: from the shot's start in its file, and on its last frame when the shot lasts longer now. */
   function playAlong(on, s, t) {
     if (R.src !== on.file.url) { R.src = on.file.url; film.src = on.file.url; }
     const next = Math.min(...R.D.shots.filter((x) => acting(x) && x.played.file.url === on.file.url && x.played.in_s > on.in_s + 0.01).map((x) => x.played.in_s), film.duration || Infinity);
@@ -407,7 +407,7 @@ export function rehearsal(host) {
   function tell() {
     if (R.playing) pause();
     const s = shotAt(R.t);
-    if (s) host.ctx().discuss(`shot:${s.id}`, titleOf(`shot:${s.id}`), { mode: "do", text: `Seen in the rehearsal${acting(s) ? ` (take ${s.played.n} of job ${s.played.job}, by H3)` : ""}, ${secs(tenth(R.t - s.start_s))} into this shot: ` });
+    if (s) host.ctx().discuss(`shot:${s.id}`, titleOf(`shot:${s.id}`), { mode: "do", text: `Seen in the rehearsal${acting(s) ? ` (${titleOf(`take:${s.played.job}/${s.played.n}`)}, by H3)` : ""}, ${secs(tenth(R.t - s.start_s))} into this shot: ` });
   }
 
   /** The request to mend the timing: what the clock says, scene by scene. */

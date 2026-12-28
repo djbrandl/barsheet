@@ -28,8 +28,8 @@ export function stand(project, film, at) {
   here = { key: keyOf(project, film), ...NOWHERE, ...at };
 }
 
-/** The job that carries a shot now, of jobs as the desk lists them ({shots, on_ladder, replaces}); the newest one wins. */
-export const carrierOf = (jobs, shot) => arr(jobs).filter((j) => j.on_ladder && !j.replaces && arr(j.shots).includes(shot)).pop() || null;
+/** The job that carries a shot now, of jobs as the desk lists them ({shots, on_ladder, replaces, archived}); the newest one wins. */
+export const carrierOf = (jobs, shot) => arr(jobs).filter((j) => j.on_ladder && !j.archived && !j.replaces && arr(j.shots).includes(shot)).pop() || null;
 
 const sceneOfJob = (scenes, jid) => arr(scenes).find((s) => arr(s.jobs).some((j) => j.id === jid)) || null;
 
@@ -88,17 +88,17 @@ export function parseItem(ctx) {
   return { job: job || undefined, n: n !== undefined && n !== "" && Number.isFinite(Number(n)) ? Number(n) : undefined };
 }
 
-/** The address of a run (and a take of it), in the film on screen, else the run's own film. */
+/** The address of a take (and a version of it), in the film on screen, else the take's own film. */
 export function jobHref(ctx, job, n) {
   const base = stepHref(ctx.project, ctx.film || (job && job.film) || null, "shoot", job ? job.id : null);
   return n !== undefined && n !== null ? `${base}/${encodeURIComponent(n)}` : base;
 }
 
 /** The jobs of the film scene by scene: those that carry its shots and the open replacements, and `on` (the one on
- * screen) even when a newer one took over from it: what N and P go through. */
+ * screen) even when a newer one took over from it or it is archived: what N and P go through. */
 export function listedJobs(jobs, on) {
   const order = [...new Set(jobs.map((j) => j.scene))];
-  return order.flatMap((sid) => jobs.filter((j) => j.scene === sid && (j.on_ladder || j.id === on)));
+  return order.flatMap((sid) => jobs.filter((j) => j.scene === sid && ((j.on_ladder && !j.archived) || j.id === on)));
 }
 
 /** The job an address stands for: the one it names, the one that carries its shot, or its scene's first (`first`: which
@@ -106,7 +106,7 @@ export function listedJobs(jobs, on) {
 export function jobAt(jobs, want, first = () => true) {
   if (want.shot) return carrierOf(jobs, want.shot);
   if (want.scene) {
-    const mine = jobs.filter((j) => j.scene === want.scene && j.on_ladder);
+    const mine = jobs.filter((j) => j.scene === want.scene && j.on_ladder && !j.archived);
     return mine.find((j) => !j.replaces && first(j)) || mine.find(first) || mine[0] || null;
   }
   return want.job ? jobs.find((j) => j.id === want.job) : undefined;

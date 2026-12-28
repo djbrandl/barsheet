@@ -243,7 +243,7 @@ def test_a_pick_goes_to_every_piece_it_shows_and_leaves_the_others_theirs(full):
 
 def test_only_a_take_that_shows_the_shot_and_is_not_set_aside_can_be_chosen(full, capsys):
     p = full
-    assert "no take" in will_not(p, capsys, "scene", "cut", "s01", "take", "--shot", "sh020", "--take", f"{other(p)}/1")
+    assert "is not a version" in will_not(p, capsys, "scene", "cut", "s01", "take", "--shot", "sh020", "--take", f"{other(p)}/1")
     run(p, "take", "j1", "2", "reject")
     assert "set aside" in will_not(p, capsys, "scene", "cut", "s01", "take", "--shot", "sh020", "--take", "j1/2")
 
