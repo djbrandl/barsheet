@@ -125,6 +125,9 @@ export function act(name, words = ACTS[name].words.replace("{ai}", ai())) {
 /** Words with an icon that is no act's: a title, a place to go to. */
 export const sign = (name, words) => ({ icon: name, words });
 
+/** Words that came with no icon get the one their place gives them (a dialog's yes, a form's save); a label with its own keeps it. */
+export const withIcon = (x, name) => (x && typeof x === "object" && "words" in x ? (x.icon ? x : { ...x, icon: name }) : sign(name, x));
+
 /** A label whose press hands work to an AI: it gets the arrow that lists who can do it. asks: {reads: it changes nothing, not: an
  *  assistant that cannot take it}. act("write_ai") is one by itself. */
 export const byAi = (label, asks = {}) => ({ ...(label && typeof label === "object" ? label : { words: label }), asks });

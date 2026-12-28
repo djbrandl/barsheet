@@ -1,7 +1,8 @@
 /* barsheet: tokens, shell and shared components. Views add their own files (library.css: lib-*, review.css: rev-*,
    film.css: a film's strip, its home and the world page; story.css: the storyboard; timeline.css: the cut).
    The ground is true neutral (chroma 0): the director judges colour in takes on this screen. Colour only where it
-   needs someone: amber (--you) = it waits on the director, filled; a hollow amber ring = worth a look, not blocking;
+   needs someone: amber (--you) = it is the director's: what waits on them, and the one press that moves a page on, both
+   filled; an amber edge = a press that costs money; a hollow amber ring = worth a look, not blocking;
    cyan (--machine) = the machine is running something now; red (--stop) = refused, failed, or over a limit.
    Approved work is unlit: "approved" is a word in ink.
    Depth tells the parts of a page apart, never colour: the ground (--bg), the bars and the conversation (--side), a
@@ -9,8 +10,9 @@
    well, back at the ground.
    Sizes: 13 for what stands beside something, 15 for the page, 16 for text to be read, 18 for a heading, 22 for the name of the
    thing the page is of. Distances: 4, 8, 12, 16, 24, 32.
-   Contrast (on a section #1e1e1e / raised #2c2c2c / hover #383838): --text 14.9 / 12.5 / 10.5, --muted #b0b0b0 7.7 / 6.4 / 5.4,
-   --faint #9c9c9c 6.1 / 5.1 / 4.3, --you 9.1 / 7.6. */
+   Contrast (on a section #1e1e1e / raised #343434 / hover #454545): --text 14.9 / 11.1 / 8.6, --muted #bababa 8.6 / 6.4 / 4.9,
+   --faint #a8a8a8 7.0 / 5.2 / 4.0, --you 9.1 / 6.8. The edge of a press or a field (--edge) is 3.7 on a section: it is seen
+   without its words. --line parts things that are not pressed. */
 
 :root {
   color-scheme: dark;
@@ -18,13 +20,14 @@
   --side: #0b0b0b;
   --panel: #1e1e1e;
   --head: #1e1e1e;
-  --raised: #2c2c2c;
-  --hover: #383838;
+  --raised: #343434;
+  --hover: #454545;
   --line: #4a4a4a;
-  --line-soft: #2c2c2c;
+  --edge: #777777;
+  --line-soft: #333333;
   --text: #f2f2f2;
-  --muted: #b0b0b0;
-  --faint: #9c9c9c;
+  --muted: #bababa;
+  --faint: #a8a8a8;
   --you: #ffb020;
   --you-ink: #1a1100;
   --machine: #38c6f4;
@@ -37,8 +40,8 @@
   /* green has left the palette: approved and met read in ink */
   --green: var(--text);
   --green-bg: transparent;
-  --grey: #9c9c9c;
-  --grey-bg: #383838;
+  --grey: #a8a8a8;
+  --grey-bg: var(--hover);
   --focus: var(--text);
   /* state borders: a full 1px border carries a state, never a stripe */
   --amber-line: rgba(255, 176, 32, .55);
@@ -67,7 +70,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 img, video { display: block; max-width: 100%; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 ::placeholder { color: var(--faint); opacity: 1; }
-::selection { background: #3d3d3d; }
+::selection { background: #5a4310; color: var(--text); }
 * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 
 /* ---------------------------------------------------------------- shell
@@ -209,14 +212,17 @@ details.section:not([open]) > summary { margin-bottom: 0; border-bottom: 0; bord
 .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
 /* ---------------------------------------------------------------- controls */
-.btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: var(--radius-s); border: 1px solid var(--line); background: var(--raised); cursor: pointer; white-space: nowrap; transition: background-color var(--t) var(--ease), border-color var(--t) var(--ease), color var(--t) var(--ease); }
-.btn:hover { background: var(--hover); border-color: var(--grey); }
+.btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: var(--radius-s); border: 1px solid var(--edge); background: var(--raised); cursor: pointer; white-space: nowrap; transition: background-color var(--t) var(--ease), border-color var(--t) var(--ease), color var(--t) var(--ease); }
+.btn:hover { background: var(--hover); border-color: var(--muted); }
 .btn:disabled { opacity: .45; cursor: default; }
-/* primary: the step's own action, in ink; approve: the director's yes, filled amber with dark ink; reject is plain */
-.btn.primary { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 600; }
-.btn.primary:hover { background: #ffffff; border-color: #ffffff; }
-.btn.approve { background: var(--you); border-color: var(--you); color: var(--you-ink); font-weight: 600; }
-.btn.approve:hover { background: #ffc04d; border-color: #ffc04d; }
+/* primary: the page's own next press; approve: the director's yes. Both are theirs: filled amber with dark ink. pays: a press
+   that costs money has an amber edge and amber words wherever it stands, so it is never taken for a free one. reject is plain */
+.btn.primary, .btn.approve { background: var(--you); border-color: var(--you); color: var(--you-ink); font-weight: 600; }
+.btn.primary:hover, .btn.approve:hover { background: #ffc04d; border-color: #ffc04d; }
+.btn.primary:active, .btn.approve:active { background: #e69a14; border-color: #e69a14; }
+.btn.primary:disabled, .btn.approve:disabled { background: var(--raised); border-color: var(--edge); color: var(--muted); opacity: .7; }
+.btn.pays:not(.primary) { border-color: var(--you); color: var(--you); }
+.btn.pays:not(.primary):hover { background: var(--amber-bg); border-color: var(--you); }
 .btn.danger { border-color: var(--red-line); color: var(--red); }
 .btn.danger:hover { background: var(--red-bg); }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
@@ -227,8 +233,8 @@ details.section:not([open]) > summary { margin-bottom: 0; border-bottom: 0; bord
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field > label, .field > .label { font-size: 13px; color: var(--muted); }
 .field .hint { font-size: 13px; color: var(--faint); }
-.input, .select, .textarea { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-s); padding: 6px 9px; width: 100%; }
-.input:focus, .select:focus, .textarea:focus { border-color: var(--grey); }
+.input, .select, .textarea { background: var(--bg); border: 1px solid var(--edge); border-radius: var(--radius-s); padding: 6px 9px; width: 100%; }
+.input:focus, .select:focus, .textarea:focus { border-color: var(--text); }
 .textarea { resize: vertical; min-height: 64px; line-height: 1.45; }
 .input.narrow { width: 96px; }
 .more { position: relative; flex: none; }
@@ -381,6 +387,9 @@ h5.md-h { font-size: 15px; color: var(--muted); }
 .jump-name { font-weight: 600; overflow-wrap: anywhere; }
 
 #toasts { position: fixed; left: 16px; bottom: 16px; z-index: 70; display: flex; flex-direction: column; gap: 8px; max-width: 460px; }
+/* what a press or a mark says of itself (tooltip.js): one box over everything, never pressed */
+.hint-box { position: fixed; z-index: 95; max-width: min(340px, calc(100vw - 16px)); padding: 6px 10px; border: 1px solid var(--edge); border-radius: var(--radius-s); background: var(--hover); color: var(--text); font-size: 13px; font-weight: 400; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; pointer-events: none; box-shadow: 0 6px 18px rgba(0, 0, 0, .55); }
+.hint-box[hidden] { display: none; }
 .toast { background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-s); padding: 9px 12px; box-shadow: 0 6px 20px rgba(0, 0, 0, .4); overflow-wrap: anywhere; }
 .toast { animation: rise var(--t) var(--ease); }
 .toast.ok { border-color: var(--line); }

@@ -43,6 +43,7 @@ import { openJobAdd, openSceneAdd } from "./forms.js";
 import { addShot } from "./newshot.js";
 import { addBeat, newTake } from "./things.js";
 import { ai, setAssistants, whyNot, modelName, onChosenGone } from "./models.js";
+import { startTooltips } from "./tooltip.js";
 
 // a film's pages: "" is its strip (Film); the rest are the steps in order
 const PAGES = {
@@ -1071,4 +1072,5 @@ window.addEventListener("unhandledrejection", (e) => {
   toast(errorText(e.reason), "error");
 });
 
+startTooltips();
 start();

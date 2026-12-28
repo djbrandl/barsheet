@@ -1,7 +1,7 @@
 // A world as one archive, and what was kept before each removal: the Backup section of the world page, and the dialog
 // that opens an archive as a new world (from there and from the list of worlds).
 
-import { act } from "./icons.js";
+import { act, sign } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, button, field, modal, spinner, emptyState, errorText, toast } from "./ui.js";
 import { refusalView } from "./form.js";
@@ -59,7 +59,7 @@ export function backupBody(ctx) {
         : "Nothing that was removed is kept here."} ${keptWords(d.days)}`),
       d.edits && d.edits.count ? h("p", { class: "small muted wd-note" }, `Also kept: the words before ${d.edits.count} ${d.edits.count === 1 ? "edit" : "edits"} in place, ${fmt.bytes(d.edits.bytes)}. Undo in the text's Activity puts them back.`) : null,
       (all ? removed : removed.slice(0, SHOWN)).map((r) => removedRow(ctx, r)),
-      removed.length > SHOWN && !all ? button(`Show all ${removed.length}`, { small: true, onClick: () => { all = true; paint(d); } }) : null);
+      removed.length > SHOWN && !all ? button(sign("all", `Show all ${removed.length}`), { small: true, onClick: () => { all = true; paint(d); } }) : null);
   }
 
   async function run(d) {

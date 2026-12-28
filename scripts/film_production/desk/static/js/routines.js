@@ -16,7 +16,7 @@ export const routineMessage = (name) => `Run the routine ${name}.`;
  * A press while a turn runs is held as the world's next message; when one is held already it waits in the box.
  */
 export function draftButton(ctx, name, id, words, small = true) {
-  return button(byAi(words), {
+  return button(byAi(act("write_ai", words)), {
     kind: "primary", small, title: `${ai()} writes a first draft without asking first; what it writes is then the version in use`,
     onClick: () => askDraft(ctx, name, id),
   });

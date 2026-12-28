@@ -663,7 +663,7 @@ function reflect(mine) {
     els.source.options[i].disabled = (id === "guide" && !(D.guide && playable(D.guide.file, "video"))) || (id === "animatic" && !(D.animatic && playable(D.animatic.file, "video")));
   });
   els.soundBtn.setAttribute("aria-pressed", String(E.ownSound));
-  setText(els.soundBtn, E.ownSound ? "The takes' own sound is on" : "The takes' own sound is off");
+  relabel(els.soundBtn, sign(E.ownSound ? "speaker" : "mute", E.ownSound ? "The takes' own sound is on" : "The takes' own sound is off"));
 }
 
 function announceFocus(mine) {

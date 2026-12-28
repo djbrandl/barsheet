@@ -3,7 +3,7 @@
 import { hold, plainly } from "./models.js";
 import { richText } from "./markdown.js";
 import { api, ApiError } from "./api.js";
-import { act, sign, face, orderOf } from "./icons.js";
+import { act, sign, face, orderOf, withIcon } from "./icons.js";
 import { told } from "./names.js";
 
 /**
@@ -353,7 +353,7 @@ export function confirmDialog({ title = "Confirm", text = "", confirmLabel = "Co
       onClose: () => resolve(answer),
       actions: [
         { label: act("cancel"), kind: "ghost" },
-        { label: confirmLabel, kind, onClick: (close) => { answer = true; close(); } },
+        { label: withIcon(confirmLabel, "check"), kind, onClick: (close) => { answer = true; close(); } },
       ],
     });
   });
@@ -411,7 +411,7 @@ export function promptDialog({ title = "", text = "", label = "", required = fal
         closed = true;
         if (!busy) resolve(answer); // closed while the write is on its way: its answer still comes
       },
-      actions: [{ label: act("cancel"), kind: "ghost" }, { label: confirmLabel, kind, onClick: submit }],
+      actions: [{ label: act("cancel"), kind: "ghost" }, { label: withIcon(confirmLabel, "check"), kind, onClick: submit }],
     });
     // preventDefault: without it the same key press goes on to press whatever takes focus next (a following dialog's button)
     if (!multiline) control.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.repeat) { e.preventDefault(); submit(m.close); } });

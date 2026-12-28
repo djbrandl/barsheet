@@ -212,8 +212,8 @@ function readBar(L, kind, version) {
       kind === "story" ? clipItem(L.ctx, "Start again from a clip") : null,
       undoItem(L.ctx, threadOf(L, kind), words), activityItem(L.ctx, threadOf(L, kind), words),
       !inUse ? [act("remove", "Remove this version"), () => removeVersions(L, kind, version.v, [version.v])]
-        : olderOf(block).length ? [`Remove the older versions (${olderOf(block).length})`, () => removeVersions(L, kind, "older", olderOf(block).map((x) => x.v))] : null,
-      inUse ? [`Wipe ${words}`, () => wipe(L, kind, versions.map((x) => x.v))] : null],
+        : olderOf(block).length ? [act("remove", `Remove the older versions (${olderOf(block).length})`), () => removeVersions(L, kind, "older", olderOf(block).map((x) => x.v))] : null,
+      inUse ? [act("clear", `Wipe ${words}`), () => wipe(L, kind, versions.map((x) => x.v))] : null],
   });
 }
 
@@ -371,7 +371,7 @@ function paintSong(L) {
   const busy = L.songBusy;
   const picker = h("input", { type: "file", accept: ".wav,.mp3,.flac,.ogg,.m4a", class: "lib-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" },
     on: { change: () => { const files = [...picker.files]; picker.value = ""; takeSong(L, files); } } });
-  const choose = (label) => button(label, { small: true, onClick: () => picker.click() });
+  const choose = (label) => button(act("upload", label), { small: true, onClick: () => picker.click() });
   clear(box);
   L.songState = null;
   if (busy) {

@@ -3,7 +3,7 @@
 // and one button that sends exactly that. A list that no longer holds is made again and shown again; the press is always on
 // a list that was seen. Then the running state with Stop, how it ended, and the way to the report.
 
-import { act } from "./icons.js";
+import { act, face } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, button, spinner, errorText, fmt } from "./ui.js";
 import { itemHref, itemLabel } from "./form.js";
@@ -82,7 +82,7 @@ export function reviewPanel(ctx, it) {
       h("div", { class: `rn-end ${endLook(r.state)}`, attrs: { role: "status" } }, r.outcome || r.state),
       r.state === "refused" && r.said ? h("p", { class: "small" }, r.said.replace(/^refused: ./, (m) => m.slice(-1).toUpperCase())) : null,
       r.state === "turned" && toolWords(r.said) ? h("p", { class: "small" }, `Its words for it: "${toolWords(r.said)}".`) : null,
-      r.state === "done" && where ? h("div", {}, h("a", { class: "btn small", href: where }, "Go to the report")) : null,
+      r.state === "done" && where ? h("div", {}, h("a", { class: "btn small", href: where }, face(act("open", "Go to the report")))) : null,
       log.length ? h("details", { class: "rn-tool" }, h("summary", {}, "Details of the run"), h("pre", { class: "rn-lines" }, log.join("\n"))) : null,
     ];
   }

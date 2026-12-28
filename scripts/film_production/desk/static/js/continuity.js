@@ -2,7 +2,7 @@
 // it, wardrobe, props and injuries, held against the film's earlier scenes by the ledger. A clash names both scenes;
 // the director corrects a value or says why it changes there. The same, to read beside a job's prompt, on Shoot.
 
-import { act } from "./icons.js";
+import { act, sign } from "./icons.js";
 import { h, button, modal } from "./ui.js";
 import { fieldForm } from "./form.js";
 import { draftButton } from "./routines.js";
@@ -53,7 +53,7 @@ const editPerson = (ctx, sc, e) => edit(ctx, `${e.name} in ${sc.name || sc.id}`,
 function addPerson(ctx, sc, c) {
   const m = modal({ title: `Add someone to ${sc.name || sc.id}`, body: h("div", { class: "fm-dialog" },
     h("p", { class: "small muted" }, "The rest of this world's cast. Pick who is in the scene, then say what they wear, carry or suffer there."),
-    h("div", { class: "row wrap" }, c.others.map((e) => button(e.name, { small: true, onClick: () => { m.close(); editPerson(ctx, sc, e); } })))) });
+    h("div", { class: "row wrap" }, c.others.map((e) => button(sign("person", e.name), { small: true, onClick: () => { m.close(); editPerson(ctx, sc, e); } })))) });
 }
 
 /** What a scene says, a line each, to read beside a prompt (the server's lines). where: a link to where it is edited. */

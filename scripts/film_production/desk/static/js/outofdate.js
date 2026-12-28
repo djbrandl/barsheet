@@ -3,7 +3,7 @@
 // missing. Claude rewrites the texts in one turn; the server reads the list again when that turn begins. A take that was
 // made before a change is never in it: it says on its own page what it was made from.
 
-import { act, byAi } from "./icons.js";
+import { act, byAi, face } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, button, spinner, attempt } from "./ui.js";
 import { itemHref } from "./form.js";
@@ -39,14 +39,14 @@ const leave = (L, items, again) => button(act("dismiss", "Leave it"), {
 
 const ask = (L, label, text, title) => {
   const why = whyNot("");
-  return button(byAi(label), { small: true, disabled: !!why, title: why || title, onClick: () => L.ctx.discuss("project", "The world's conversation", { mode: "do", text, send: true }) });
+  return button(byAi(act("write_ai", label)), { small: true, disabled: !!why, title: why || title, onClick: () => L.ctx.discuss("project", "The world's conversation", { mode: "do", text, send: true }) });
 };
 
 /** The rows of an out-of-date answer `d`. L: {project, ctx, film: {model}}; again(): read it anew after a press. */
 export const behindRows = (L, d, again) => withNames(d.names, () => arr(d.films).flatMap((f) => filmRows(L, f, again)).concat(pictureRows(L, arr(d.pictures), again)));
 
 function filmRows(L, f, again) {
-  const open = (label, key) => h("a", { class: "btn small", href: itemHref(L.project, key, L.film.model, f.id) }, label);
+  const open = (label, key) => h("a", { class: "btn small", href: itemHref(L.project, key, L.film.model, f.id) }, face(act("open", label)));
   const out = [];
   const steps = arr(f.steps);
   if (steps.length) {
@@ -74,14 +74,14 @@ function filmRows(L, f, again) {
       out.push(row(cap(inWords(x.item)), n ? `It makes ${n[1]} s, and its shots last ${n[2]} s now.` : dot(cap(told(x.text))), open("Open the run", x.item)));
     } else out.push(row(dot(cap(told(x.text))), "", open("Open it", x.item)));
   }
-  for (const [who, n] of voices) out.push(row(`${who} has no voice`, `${n} spoken ${n === 1 ? "line waits" : "lines wait"} for it.`, h("a", { class: "btn small", href: stepHref(L.project, f.id, "assets", `voice:${who}`) }, "Add it"), "", flag("none", "No voice yet")));
+  for (const [who, n] of voices) out.push(row(`${who} has no voice`, `${n} spoken ${n === 1 ? "line waits" : "lines wait"} for it.`, h("a", { class: "btn small", href: stepHref(L.project, f.id, "assets", `voice:${who}`) }, face(act("add", "Add it"))), "", flag("none", "No voice yet")));
   const guides = arr(f.held).filter((x) => x.act === "guide");
   if (guides.length) out.push(row(`${cap(list(guides.map((x) => say(x.label))))} ${guides.length === 1 ? "is" : "are"} from before a change`, "It is made again in a session with Claude Code.", leave(L, guides.map((x) => x.key), again)));
   return out;
 }
 
 const pictureRows = (L, pictures, again) => pictures.map((x) => row(dot(cap(told(x.text))), "Most still fit.",
-  [leave(L, [x.item], again), h("a", { class: "btn small", href: itemHref(L.project, x.item, L.film.model) }, "Open it")]));
+  [leave(L, [x.item], again), h("a", { class: "btn small", href: itemHref(L.project, x.item, L.film.model) }, face(act("open", "Open it")))]));
 
 /** The section of a film's page (`fid`) or the world's; nothing while everything agrees. */
 export function outOfDateSec(L, fid = null) {

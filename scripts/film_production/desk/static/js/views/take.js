@@ -6,7 +6,7 @@ import { LINKS } from "../schema.js";
 import { held, hold, letGo } from "../kept.js";
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, field, toast, attempt, modal, promptDialog, isTyping, lightbox, openFile } from "../ui.js";
-import { act, sign, relabel, byAi } from "../icons.js";
+import { act, sign, relabel, byAi, face } from "../icons.js";
 import { activityItem } from "../activity.js";
 import { reportsBlock } from "../panels.js";
 import { openRun } from "../runs.js";
@@ -177,7 +177,7 @@ function factsView(job, take, m) {
       [LINKS.take.library, [pictures, prompt && prompt.file ? [sign("prompt", w.prompt === (job.prompt || {}).v ? "The run's prompt" : "An earlier prompt"), () => openFile(w.then ? { ...prompt.file, text_url: `${prompt.file.text_url}&take=${enc(`${job.id}/${take.n}`)}` } : prompt.file, S.project), !job.prompt ? "The run has none in use now" : w.prompt === job.prompt.v ? "The prompt the run has now" : `The run has ${job.prompt.v} now`]
         : take.own_prompt ? [sign("prompt", "Its own prompt"), () => openFile(take.own_prompt, S.project), "As it was changed in ComfyUI"] : null]],
       [LINKS.take.cut, isIn(key, "in_cut") ? [[sign("cut", "The cut"), hrefOf("cut", job.scene)]] : []]),
-    takesOfShots(S.data.jobs, job).length > 1 ? h("p", {}, h("a", { class: "btn small", href: compareHref(S.ctx, job) }, "Compare it with the other takes")) : null];
+    takesOfShots(S.data.jobs, job).length > 1 ? h("p", {}, h("a", { class: "btn small", href: compareHref(S.ctx, job) }, face(act("compare", "Compare it with the other takes")))) : null];
   if (isTurned(key)) return h("div", {}, head, wrongView(job, take));
   const mine = arr(take.notes).filter((n) => !isWriter(n.by));
   const theirs = arr(take.notes).filter((n) => isWriter(n.by));
@@ -326,7 +326,7 @@ export function takeBar(job, take) {
 /** What the director saw in a rehearsal goes where it belongs: the shots first, when it is they that do not play, else the words. */
 async function tellRehearsal(job, take, run) {
   const ctx = S.ctx;
-  const said = await promptDialog({ title: "What should change?", label: "What you saw, and what you want instead", multiline: true, required: true, confirmLabel: byAi(`Send to ${ai()}`) });
+  const said = await promptDialog({ title: "What should change?", label: "What you saw, and what you want instead", multiline: true, required: true, confirmLabel: byAi(act("send", `Send to ${ai()}`)) });
   if (typeof said !== "string") return;
   const notes = arr(take.notes).filter((n) => n.by === "director").map((n) => `- ${typeof n.t === "number" ? `at ${n.t} s: ` : ""}${n.text}`);
   awaitRewrite(S.project, job);
@@ -528,7 +528,7 @@ function buildPlayer({ takeUrl, guideUrl, fps, onTick }) {
     SPEEDS.forEach((r, i) => speedBtns[i].setAttribute("aria-pressed", String(r === rate)));
     soundOptions.forEach(([id], i) => soundBtns[i].setAttribute("aria-pressed", String(id === sound)));
     loopBtn.setAttribute("aria-pressed", String(take.loop));
-    loopBtn.textContent = take.loop ? "Loop: on" : "Loop: off";
+    relabel(loopBtn, act("loop", take.loop ? "Loop: on" : "Loop: off"));
     relabel(playBtn, act(take.paused ? "play" : "pause"));
   };
 

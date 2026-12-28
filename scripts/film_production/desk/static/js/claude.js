@@ -40,7 +40,7 @@ const isPlat = (p) => p === PLATFORM_SPACE;
 const generalKey = (p) => (isPlat(p) ? PLATFORM_KEY : GENERAL);
 const CARRY_KEY = "film-desk.review-carry"; // "1": what a review suggests is carried out by itself
 const REVIEW_MOST = 20; // saves one review takes in, as on the server
-const QUICK_PROMPTS = ["Where are we?", "What is the next step?"];
+const QUICK_PROMPTS = ["Where are we?", "What is the next step?"]; // each is a question, ready to send
 // the one line of standing copy, in an empty conversation only
 const hintProject = () => `${ai()} fills in the world and its films and hands you the button for any run. It never starts one.`;
 const HINT_PLATFORM = "Ask the platform specialist about the inbox, the capability list or a rule. It never starts a run.";
@@ -59,7 +59,7 @@ const MODES = [
   ["do", "Do", "May take the free steps."],
 ];
 const MODE_TAG = { ask: "Ask", review: "Check", revise: "Revise", apply: "Apply", decline: "Do not apply", ramify: "Agent review", polish: "Prompt review", check: "Contradictions" };
-const LEARN_ACTIONS = [["keep", "Keep for this world"], ["platform", "Send to the platform"], ["drop", "Drop"]];
+const LEARN_ACTIONS = [["keep", act("accept", "Keep for this world")], ["platform", act("send", "Send to the platform")], ["drop", act("dismiss", "Drop")]];
 const APPLY_TEXT = "Apply the proposed change.";
 
 const BUILD_KEY = "film-desk.builds";
@@ -257,7 +257,7 @@ export function mountPanel(el, shell) {
   const about = h("div", { class: "rev-cl-about", hidden: true }); // what "this" means in a message: the thing open on the page
 
   // the overflow menu: the other conversations, Routines, Note a learning, Hide
-  const moreSummary = h("summary", { class: "btn small ghost", attrs: { "aria-label": "More: other conversations, routines, note a learning, hide" } }, "More");
+  const moreSummary = h("summary", { class: "btn small ghost", attrs: { "aria-label": "More: other conversations, routines, note a learning, hide" } }, [icon("more"), "More"]);
   const more = h("details", { class: "rev-cl-more" }, moreSummary,
     h("div", { class: "rev-cl-menu", attrs: { role: "group", "aria-label": "More" } },
       threadsBtn, routinesBtn, noteBtn, hideBtn));
@@ -369,7 +369,7 @@ export function mountPanel(el, shell) {
   const switchLine = h("div", { class: "rev-cl-switched warn", hidden: true, attrs: { role: "status" } }); // who answers changed under typed words
 
 
-  const quickBtns = QUICK_PROMPTS.map((q) => button(q, { kind: "small", onClick: () => prefill(q) }));
+  const quickBtns = QUICK_PROMPTS.map((q) => button(act("ask", q), { kind: "small", onClick: () => prefill(q) }));
   const quick = h("div", { class: "rev-cl-quick" }, quickBtns);
   const missing = h("div", { class: "rev-cl-missing banner warn" });
   const root = h("div", { class: "rev-cl", hidden: true },

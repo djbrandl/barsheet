@@ -35,7 +35,7 @@
 .rev-unfinished { display: flex; flex-direction: column; gap: 6px; }
 .rev-unf-row { padding: 4px 0; border-top: 1px solid var(--line-soft); }
 .btn.run-go { margin-top: 8px; padding: 8px 18px; }
-.btn.rev-spend { padding: 10px 20px; font-size: 15px; border-color: var(--red-line); }
+.btn.rev-spend { padding: 10px 20px; font-size: 15px; }
 
 /* ---------------------------------------------------------------- takes side by side */
 /* a take's four parts share the row's lines, so a name on two lines moves every picture down alike */

@@ -375,7 +375,7 @@ export function runPanel(ctx, it) {
     if (open.length) return h("div", { class: "rn-confirm" }, open.map((r) => h("div", { class: "rn-line warn" }, h("div", {}, r.said),
       r.running ? null : h("div", { class: "row" }, button(act("accept", "It was not made"), { small: true, title: "Closes this request, so the picture can be asked for again. Look at the provider's own page first.", onClick: () => notMade(r.take) })))));
     const fix = it.fix ? it.fix() : null; // what mends a notice comes first, and the start stands behind it
-    const go = button(act("start", fix ? `${K.go(S.quote)} as it is` : K.go(S.quote)), { kind: fix ? "run-go" : "primary run-go", onClick: () => start() });
+    const go = button(act("start", fix ? `${K.go(S.quote)} as it is` : K.go(S.quote)), { kind: `${fix ? "run-go" : "primary run-go"}${S.quote.paid && S.quote.usd > 0 ? " pays" : ""}`, onClick: () => start() });
     go.dataset.rn = "start";
     const moved = arr(S.quote.changed);
     return h("div", { class: "rn-confirm" },

@@ -4,7 +4,7 @@
 // wrote it: a star for Claude, a pencil for the director, and one press hands it over.
 
 import { h, add, clear, errorText } from "./ui.js";
-import { icon, face } from "./icons.js";
+import { icon, face, act } from "./icons.js";
 import { api } from "./api.js";
 import { afterSave, note } from "./bar.js";
 import { held, hold, letGo } from "./kept.js";
@@ -70,7 +70,7 @@ export function control(ctx, spec) {
   const refuse = (words) => {
     problem.textContent = words;
     const from = location.hash;
-    setTimeout(() => { if (!problem.isConnected) note([h("b", {}, `${spec.label} was not saved. `), words], [h("a", { class: "btn small", href: from }, "Go back to it")]); }, 500);
+    setTimeout(() => { if (!problem.isConnected) note([h("b", {}, `${spec.label} was not saved. `), words], [h("a", { class: "btn small", href: from }, face(act("open", "Go back to it")))]); }, 500);
   };
   const send = async (value, el) => {
     if (quiet) return;

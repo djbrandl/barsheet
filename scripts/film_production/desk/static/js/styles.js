@@ -2,7 +2,7 @@
 // A style starts from a show or an idea (Claude writes the words), from a picture (Gemini reads them off it) or is typed.
 // The words are added to a picture's prompt by the server when it is sent or copied (styles.py); nothing here writes a prompt.
 
-import { act, byAi } from "./icons.js";
+import { act, byAi, withIcon } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, button, moreMenu, field, errorText, modal, mediaThumb } from "./ui.js";
 import { activityItem } from "./activity.js";
@@ -81,7 +81,7 @@ export function styleInstead(ctx, e, { styles, out, model }) {
 
 // ----------------------------------------------------------------------------- a new style
 const kinds = () => ({
-  show: { title: "A style from a show or an idea", save: byAi(`Have ${ai()} write it`),
+  show: { title: "A style from a show or an idea", save: byAi(act("write_ai", `Have ${ai()} write it`)),
     lede: `Name a show, a film or an artist, or say what you have in mind. ${ai()} writes what the look consists of; the name itself stays out of the prompts.` },
   picture: { title: "A style from a picture", save: "Add it and read its style",
     lede: "Gemini puts the picture's art style into words and leaves out what it shows. You see what would go to Google first. The picture then goes along with every picture made in Gemini, as the style only." },
@@ -133,7 +133,7 @@ export function openNewStyle(ctx, how, { model, dropBox }) {
     go.removeAttribute("aria-disabled");
   }
 
-  const go = button(K.save, { kind: "primary", onClick: save });
+  const go = button(withIcon(K.save, "add"), { kind: "primary", onClick: save });
   if (ctx.dialogOpened) ctx.dialogOpened();
   const m = modal({
     title: K.title, onClose: () => { if (ctx.dialogClosed) ctx.dialogClosed(); },

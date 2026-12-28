@@ -701,7 +701,7 @@ function paidBar(job) {
   const f = tk.facts && tk.facts.data;
   const again = { label: act("refresh", "Check again"), key: "again", onClick: () => { tk.refused = null; tk.facts = null; paintGoing(); } };
   const setIt = { label: act("budget"), onClick: () => setCap(job) };
-  const start = (usd, onClick, off = false) => ({ label: act("start", startWords(job, money(usd))), disabled: off, onClick });
+  const start = (usd, onClick, off = false) => ({ label: act("start", startWords(job, money(usd))), kind: usd > 0 ? "pays" : "", disabled: off, onClick });
   const over = (b) => (b && b.over ? [budgetOver(b)] : []);
   if (phase === "loading") return { state: "Reading what it would send..." };
   if (phase === "error") return { state: h("span", { class: "red" }, S.runError), sig: S.runError, main: { label: act("refresh", "Check again"), onClick: () => loadRun() } };
@@ -1238,7 +1238,7 @@ function renderEarlier() {
 function notMadeButton(jobId, u, again, rs) {
   if (S.clearing && again && again.usd !== null) return h("span", { class: "muted" }, spinner(), " Starting...");
   const label = u.unread ? "It was not made: set the record aside" : !again ? "It was not made" : again.usd === null ? "It was not made: run again" : `It was not made: run again for ${money(again.usd)}`;
-  return button(label, { kind: again && again.usd !== null ? "primary danger rev-spend" : "", disabled: rs.elsewhere || S.clearing, onClick: () => notMade(jobId, u, again) });
+  return button(act("accept", label), { kind: again && again.usd !== null ? "pays rev-spend" : "", disabled: rs.elsewhere || S.clearing, onClick: () => notMade(jobId, u, again) });
 }
 
 /** The director looked at the provider's page: the request was not made. It is closed, and the take goes on as from Start. */

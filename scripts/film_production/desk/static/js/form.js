@@ -6,7 +6,7 @@
 
 import { ai } from "./models.js";
 import { fieldOf } from "./kinds.js";
-import { sign, wordsOf, byAi } from "./icons.js";
+import { sign, wordsOf, byAi, withIcon } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, button, field, errorText } from "./ui.js";
 import { stepHref } from "./nav.js";
@@ -472,7 +472,7 @@ export function fieldForm({ project, op, fixed = {}, fields: given, values = {},
     sync();
   }
 
-  const saveBtn = button(saveLabel, { kind: "primary small", onClick: () => save() });
+  const saveBtn = button(withIcon(saveLabel, /\.(add|want|samelook|fork)$/.test(op) ? "add" : "check"), { kind: "primary small", onClick: () => save() });
   const reviewBtn = review ? reviewButton(saveLabel, () => save(true)) : null;
 
   /** Take the server's values; a field the director has changed and not saved keeps what was typed. */

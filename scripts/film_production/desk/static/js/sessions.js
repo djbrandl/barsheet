@@ -3,7 +3,7 @@
 // the file and written only on their press.
 
 import { whoSelect } from "./whopick.js";
-import { act, byAi } from "./icons.js";
+import { act, byAi, sign } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, button, field, modal, moreMenu, promptDialog, spinner, errorText, reader, toast } from "./ui.js";
 import { runOp, refusalView } from "./form.js";
@@ -29,7 +29,7 @@ function notesAsk(ctx, s, what, sessions) {
   ctx.discuss("project", "The world's conversation", { mode: "do", text, send: true });
 }
 
-const askButton = (ctx, s, what, sessions, words, first = true) => button(byAi(words), { kind: first ? "primary" : "", small: true,
+const askButton = (ctx, s, what, sessions, words, first = true) => button(byAi(act("write_ai", words)), { kind: first ? "primary" : "", small: true,
   title: `${ai()} drafts it without asking first; nothing is made or written until you press`, onClick: () => notesAsk(ctx(), s, what, sessions) });
 
 /** The world's campaign file, in one field: the same setting as under Name, shape and tools. */
@@ -73,7 +73,7 @@ export function sessionsBody(ctx) {
     add(clear(el), cutShort(ctx, d, reload),
       list.length ? null : h("p", { class: "muted" }, `No session notes yet. Paste what happened at the table: ${ai()} looks for films and scenes in it and drafts the change to your campaign file. Nothing is made or written until you press.`),
       (all ? list : list.slice(0, SHOWN)).map((s) => session(ctx, d, s, reload)),
-      list.length > SHOWN && !all ? button(`Show all ${list.length}`, { small: true, onClick: () => { all = true; paint(d); } }) : null);
+      list.length > SHOWN && !all ? button(sign("all", `Show all ${list.length}`), { small: true, onClick: () => { all = true; paint(d); } }) : null);
   }
 
   reload();

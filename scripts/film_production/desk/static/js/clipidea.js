@@ -124,7 +124,7 @@ export function clipLine(ctx, versions) {
       sig = now;
       clear(el);
       if (w) {
-        const go = (words) => button(byAi(words), { small: true, kind: "primary", onClick: () => ask(ctx, title, film, w.id) });
+        const go = (words) => button(byAi(act("write_ai", words)), { small: true, kind: "primary", onClick: () => ask(ctx, title, film, w.id) });
         add(el, h("div", { class: "row wrap small", attrs: { role: "status" } },
           h("span", {}, waits ? `Gemini is reading the clip ${w.id}. ${by ? `${typeof w.who === "string" ? whoOf(w.who) : ai()} writes the idea when it has.` : "The idea is not written by itself; the button comes here."}`
             : w.failed ? `No idea was written from the clip ${w.id}. ${w.failed}`

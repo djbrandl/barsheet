@@ -36,8 +36,8 @@ function sender(project, at, x, done) {
 
 /** The mark as a row of a More menu, and going back to an earlier version as a button: a text's page. */
 export function keepItem(project, at, x, done) {
-  return isKept(x) ? [`Let ${ai()} write over this version again`, sender(project, at, x, done)("unkeep")]
-    : [`Protect this version from ${ai()}`, sender(project, at, x, done)("keep")];
+  return isKept(x) ? [act("unlock", `Let ${ai()} write over this version again`), sender(project, at, x, done)("unkeep")]
+    : [act("lock", `Protect this version from ${ai()}`), sender(project, at, x, done)("keep")];
 }
 export const useButton = (project, at, x, done) => button(act("use"), { small: true, onClick: sender(project, at, x, done)("use") });
 
