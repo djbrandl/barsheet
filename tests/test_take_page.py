@@ -13,7 +13,7 @@ BAR = """
   const { barFor } = await import('./js/views/shoot.js');
   const { act } = await import('./js/icons.js');
   const READY = { gen: { off: '', state: 'On this PC, free.', go() {} }, fin: { off: '', onClick() {} } };
-  const FIVE = ['update_take', 'cancel', 'generate', 'mark_final'].map((k) => act(k).words);
+  const FIVE = ['update_take', 'cancel', 'generate', 'queue_take', 'mark_final', 'aside'].map((k) => act(k).words);
   const bar = (x) => { const b = barFor({ ...READY, ...x }); return { state: b.state, words: b.buttons.map((y) => y.label.words), off: b.buttons.map((y) => y.disabled), why: b.buttons.map((y) => y.title), more: b.more.map((y) => y[0]), main: b.buttons.map((y) => !!y.main) }; };
 """
 
@@ -33,14 +33,14 @@ def test_the_presses_stay_the_same_whatever_the_state(page):
       out({ FIVE, all: [bar({}), bar({ dirty: true }), bar({ busy: true }), bar({ gen: { off: 'x', state: 'x' } }), bar({ gen: { off: 'y', going: true, state: 'y' } }),
         bar({ fin: { off: 'z' } }), bar({ asks: 'Version 2: to review.' })] });
     """)
-    assert all(b["words"] == got["FIVE"] and b["main"] == [False, False, True, False] for b in got["all"])
+    assert all(b["words"] == got["FIVE"] and b["main"] == [False, False, True, False, False, False] for b in got["all"])
     assert all(why for b in got["all"] for off, why in zip(b["off"], b["why"]) if off)  # one that is off says why
 
 
 def test_what_is_not_saved_is_saved_or_taken_back_before_a_video_is_made(page):
     got = page(BAR + "out({ clean: bar({}), dirty: bar({ dirty: true }), going: bar({ dirty: true, gen: { off: 'One is being made now.', going: true, state: 'Being made.' } }) });")
-    assert got["clean"]["off"] == [True, True, False, False]
-    assert got["dirty"]["off"] == [False, False, True, False] and got["dirty"]["why"][2] == "Update Take first, or Cancel."
+    assert got["clean"]["off"] == [True, True, False, False, False, False]
+    assert got["dirty"]["off"] == [False, False, True, True, False, False] and got["dirty"]["why"][2] == got["dirty"]["why"][3] == "Update Take first, or Cancel."
     assert got["going"]["off"][2] and got["going"]["state"] == "Being made."
 
 
@@ -100,7 +100,7 @@ SHOOT = r"""
   const asked = [];
   let now = [], rev = 1;
   const at = (...params) => ({ project: 'beta', film: 'f01', params: now = params, item: params.join('/'), data: { ...DATA.project, rev }, refreshAll: async () => { rev += 1; await view.update(at(...now)); }, refreshProject: async () => ({ ...DATA.project, rev: ++rev }),
-    refreshProjects: async () => {}, navigate(to) { asked.push(['go', to]); }, askAi(...x) { asked.push(x); }, discuss() {}, setFocus() {}, builds: () => false, writesPrompt: () => false });
+    refreshProjects: async () => {}, navigate(to) { asked.push(['go', to]); }, askAi(...x) { asked.push(x); }, discuss(...x) { asked.push(['discuss', ...x]); }, setFocus() {}, builds: () => false, writesPrompt: () => false });
   const go = async (...params) => { rev += 1; location.hash = `#/p/beta/f/f01/shoot/${params.join('/')}`; const wait = view.update(at(...params)); await wait; await settle(); };
   const open = async (...params) => { location.hash = `#/p/beta/f/f01/shoot/${params.join('/')}`; await view.mount(el, at(...params)); await settle(); };
   const bar = document.getElementById('bar');
@@ -447,7 +447,7 @@ def test_what_a_version_cannot_do_now_stays_in_its_place_with_the_reason(desk, b
       await go('j_h');
       out({ final, draft, none: said(versionActs(job('j_h'), null)), paid: said(takeActs(job('j_h'))), h3: said(takeActs({ ...job('j_h'), target: 'h3' })), menus: menus() });
     """, takes(desk))
-    assert got["final"]["back"] == ["Back to Draft", ""] and got["draft"] == [True, "This version is not final."]
+    assert got["final"]["back"] == ["Back to Draft", ""] and got["draft"] == [True, "Nothing was said of this version yet: it is a draft."]
     none = "This version has no video yet."
     assert got["none"]["back"] == ["Back to Draft", none] and got["none"]["wrong"] == ["Say what is wrong", none] and got["none"]["compare"][1]
     assert got["h3"]["workflow"][1] == "" and got["h3"]["rehearse"][1]
@@ -510,3 +510,29 @@ def test_a_conversation_has_the_name_its_thing_has_on_the_pages(desk, beta, page
       out({ said, want: DATA.keys.map((k) => (k.startsWith('take:') ? inWords(k) : titleOf(k))) });
     """, {"names": takes(desk)["project"]["names"], "keys": keys})
     assert got["said"] == [[w, True] for w in got["want"]] and got["want"][0].startswith("Take 1. ")
+
+
+def test_build_prompt_stands_by_the_prompt_and_asks_only_for_what_is_saved(desk, beta, page):  # noqa: F811
+    """One fixed press by the box has the assistant write the prompt of the model that is saved; over unsaved fields it asks nothing."""
+    got = page(SHOOT + """
+      await open('j_b');
+      const build = () => el.all.find((x) => x.tagName === 'BUTTON' && text(x).includes('Build Prompt'));
+      const said = () => asked.filter((x) => x[0] === 'discuss').map((x) => x[3].text);
+      const first = text(build());
+      build().click();
+      await settle();
+      const one = said();
+      put('f:job:j_b:target', 'h3');
+      build().click();
+      await settle();
+      const held = said().length;
+      press('cancel').click();
+      await settle();
+      build().click();
+      await settle();
+      out({ first, same: text(build()) === first, one, held, after: said().length });
+    """, takes(desk))
+    assert "Build Prompt" in got["first"] and got["same"]
+    assert len(got["one"]) == 1 and "job j_b" in got["one"][0]
+    assert got["held"] == 1 and got["after"] == 2
+

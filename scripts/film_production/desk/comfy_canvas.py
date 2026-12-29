@@ -68,10 +68,10 @@ def lost(canvas: dict, was: str | None, unread: bool, what: str) -> str | None:
 
 
 def read(url: str) -> dict:
-    """{reachable, running, pending, holds, id, lines}. holds: the newest job came from a canvas (None: could not be
-    read). id: that job's. lines: what to say before a render is pressed, nothing when there is nothing to lose."""
+    """{reachable, running, pending, holds, id, since, lines}. holds: the newest job came from a canvas (None: could not be
+    read). id: that job's; since: when it ran, in words. lines: what to say before a render is pressed, nothing when there is nothing to lose."""
     st = importlib.import_module("h3_run").comfy_state(url)
-    out = {**st, "holds": False, "id": None, "lines": []}
+    out = {**st, "holds": False, "id": None, "since": None, "lines": []}
     if not st["reachable"]:
         return out
     n = st["running"] + st["pending"]
@@ -86,7 +86,7 @@ def read(url: str) -> dict:
                             "holds.")
         return out
     if job:
-        out.update(holds=job["canvas"], id=job["id"])
+        out.update(holds=job["canvas"], id=job["id"], since=when(job["at"]).removeprefix("at "))
         if job["canvas"]:
             out["lines"].append(f"A render replaces what the ComfyUI canvas holds: the results of its last run, sent "
                                 f"{when(job['at'])}. The next run on that canvas then starts from the beginning.")

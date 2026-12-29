@@ -86,13 +86,13 @@ def forget(data: dict, kind: str, name: str, gid: str | None = None) -> list[str
     for rows_ in (data.get("scenes") or [], data.get("library") or []):
         for x in rows_:
             if (now_ := said(x, KINDS[kind][0]).get(name)) and gid in (None, now_):
-                _drop(x, kind, name)
+                release(x, kind, name)
                 out += [x["id"]] if rows_ is data.get("scenes") else []
     return out
 
 
-def _drop(x: dict, kind: str, name: str) -> None:
-    """A scene or a library entry says nothing more of a look that is gone. A picture that was wanted for that look is nobody's to be: it
+def release(x: dict, kind: str, name: str) -> None:
+    """A scene or a library entry says nothing more of a look: one that is gone, or that a picture was taken off. A picture that was wanted for that look is nobody's to be: it
     does not become the picture of the look that stays."""
     choose(x, kind, name, None)
     if x.get("fills") and shelf.to_make(x) and x["fills"] == f"{kind}:{name}":
@@ -105,7 +105,7 @@ def strays(data: dict) -> None:
         for kind, (book, *_) in KINDS.items():
             for name, gid in list(said(x, book).items()):
                 if (one := member(data, kind, name)) is not None and row(one, gid) is None:
-                    _drop(x, kind, name)
+                    release(x, kind, name)
 
 
 def new(one: dict, name: str, about: str = "") -> dict:

@@ -420,6 +420,13 @@ export function finalPress(job, take) {
   return { off, onClick: () => approve(job, take) };
 }
 
+/** Set Aside, on the version shown: this version is not the one. It leaves the cut and For you; the take and its other versions stay. */
+export function asidePress(job, take) {
+  const off = notMade(take) || (job.archived ? `This take is archived: ${act("unarchive_take").words} first.`
+    : isIn(takeKey(job, take), "aside") ? `It is set aside already. ${act("back_to_draft").words}, under More, takes that back.` : "");
+  return { off, onClick: () => asideNow(job, take) };
+}
+
 /** What a video already made still asks of the director, for the bar's state line; "" when nothing. */
 export const asksWords = (job, take) => (take && isIn(takeKey(job, take), "waits") ? `${numberOf(takeKey(job, take))}: ${stateWords(takeKey(job, take))}.` : "");
 
@@ -429,7 +436,7 @@ export function versionActs(job, take) {
   return {
     compare: [act("compare", "Compare versions"), () => S.ctx.navigate(compareHref(S.ctx, job)), takesOfShots(S.data.jobs, job).length > 1 ? "" : "There are no two videos of these shots to compare yet."],
     wrong: [act("write_ai", "Say what is wrong"), () => turnDown(S.sel.job, S.sel.take), off],
-    back: [act("back_to_draft"), () => decide(job, take, (project) => attempt(() => api.set(project, { op: "take.draft", job: job.id, n: take.n })), "is back to draft"), off || (isIn(takeKey(job, take), "in_cut", "not_shown") ? "" : "This version is not final.")],
+    back: [act("back_to_draft"), () => decide(job, take, (project) => attempt(() => api.set(project, { op: "take.draft", job: job.id, n: take.n })), "is back to draft"), off || (isIn(takeKey(job, take), "in_cut", "not_shown", "was_in_cut", "aside") ? "" : "Nothing was said of this version yet: it is a draft.")],
   };
 }
 

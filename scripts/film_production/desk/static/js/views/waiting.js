@@ -8,7 +8,7 @@ import { h, add, clear, button, errorText, spinner } from "../ui.js";
 import { stepHref } from "../nav.js";
 import { ruleItem, ruleThere } from "../keys.js";
 import { setBar } from "../bar.js";
-import { clearFailed, notMadeLabel, textRowHref } from "./film.js";
+import { clearFailed, keepsWaiting, textRowHref } from "./film.js";
 import { behindRows } from "../outofdate.js";
 import { markOf } from "../kinds.js";
 
@@ -28,26 +28,26 @@ export function pageOf(world, w) {
 }
 
 const rowKey = (world, w) => JSON.stringify([world.name, w.kind, w.job, w.asked || (w.take && w.take.n)]);
-const WAITS = { // {kind: [its mark, what is said of it when nothing else is, the press]}
-  take: [["take", "waits"], "", act("watch", "Watch it")], failed: [["job", "failed"], "failed", act("open", "Open the take")], unfetched: [["job", "unfetched"], "paid, not here yet", act("fetch", "Fetch it")], unanswered: [["job", "no_answer"], "it got no answer", act("open", "Open the take")] };
+const WAITS = { // {kind: [its mark, what is said of it when nothing else is, what else to know]}
+  take: [["take", "waits"], ""], failed: [["job", "failed"], "failed"], unfetched: [["job", "unfetched"], "paid, not here yet"], unanswered: [["job", "no_answer"], "it got no answer", "Set it aside only when it was not made: then it can be generated again."] };
 
 function row(L, world, w) {
-  const [is, what, go] = WAITS[w.kind];
+  const [is, what, more] = WAITS[w.kind];
   const key = rowKey(world, w);
   const film = arr(world.films).length > 1 ? (arr(world.films).find((f) => f.id === w.film) || {}).title : "";
-  const none = w.kind === "failed" ? act("aside") : w.kind === "unanswered" ? notMadeLabel(w) : null;
-  const clearIt = none ? button(none, { small: true, kind: "ghost", onClick: async () => {
+  const off = keepsWaiting(w);
+  const clearIt = button(act("aside"), { small: true, kind: "ghost", disabled: Boolean(off), title: off, onClick: async () => {
     clearIt.disabled = true;
     if (await clearFailed(world.name, w) && live === L) {
       L.ctx.refreshProjects().catch(() => {});
       await look(L);
     }
     clearIt.disabled = false;
-  } }) : null;
-  const open = ruleThere(h("a", { class: "btn small", href: pageOf(world, w), dataset: { fk: key } }, face(go)));
+  } });
+  const open = ruleThere(h("a", { class: "btn small", href: pageOf(world, w), dataset: { fk: key } }, face(act("open"))));
   return ruleItem(h("div", { class: "fl-row" }, markOf(...is),
     h("div", { class: "fl-row-text" }, h("b", {}, w.title),
-      h("span", { class: "muted" }, [film === world.title ? "" : film, w.place, w.said || what].filter(Boolean).map((s) => s[0].toUpperCase() + s.slice(1)).join(". "))),
+      h("span", { class: "muted" }, [film === world.title ? "" : film, w.place, w.said || what, off ? "" : more].filter(Boolean).map((s) => s[0].toUpperCase() + s.slice(1)).join(". "))),
     h("div", { class: "fl-row-acts" }, clearIt, open)), key, `${w.title}, ${w.place}`);
 }
 

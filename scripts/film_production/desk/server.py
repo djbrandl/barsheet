@@ -31,7 +31,9 @@ GET  /api/find                      {worlds: [{name, title, films: [{id, title}]
 GET  /api/queue                     the run queue and what is going on this PC (desk/run_queue.py view)
 GET  /api/queue/canvas              {reachable, running, pending, holds, id, lines}: what a local render would replace
                                     (desk/comfy_canvas.py)
-POST /api/queue/add                 {project, job} | queue/move {id, before | after: id} | queue/remove {id} -> the queue again. None starts a run
+POST /api/queue/add                 {project, job, mark; confirm_usd, notices and over of a paid take} | queue/move {id, before | after: id} | queue/remove {id}
+                                    | queue/start {} | queue/pause {} | queue/replace {canvas: {id, unread}} -> the queue again. While it is on, its Runner starts
+                                    the takes in it, one after the other, by the routes below: add and start are the director's go
 GET  /api/projects                  {projects: [...], others: [...], queued: rows of the run queue that wait}
 GET  /api/waiting                   {worlds: [{name, title, films: [{id, title}], items: [a project's waiting item + scene_name
                                     + gemini: a take's newest Gemini report {id, date, stale}|null], error}]}: takes to pick, runs that failed, takes paid for and
@@ -215,7 +217,7 @@ POST /api/claude                    {project, message, thread?, mode?, model?, f
                                     suggests (its ACTION lines); a Do turn carries them out. Polish (a look at a run's prompt): {project,
                                     thread, mode: "polish", job, text: the words in the box}; the turn only reads, and its
                                     done event holds edits: {job, rows: [{why, old, new}]}. A project turn's `change` events {item, label, link, fields} follow
-                                    the ledger; its done event adds {changed, changes, flags, affected}. A tool event's
+                                    the ledger; its done event adds {changed, changes, said_only?, said_loose?, flags, affected}. A tool event's
                                     and a doing event's `says` is what the assistant is doing in plain words. The server keeps
                                     Claude Code's session: it resumes the thread's last one after its last reset. Mode opinion:
                                     {..., mode: "opinion", of: <a finished reply's `at`>}: another assistant on that reply, read
@@ -230,7 +232,8 @@ JSON lines appended under a per-project lock, never rewritten: the thread line, 
 claude or gemini line with its `model` when it ends (however it ends), opinion lines, and reset lines.
 
 No render starts here. A paid generation starts only from POST run/start, after run/prepare passed the cap check and the
-dry run and the director's click restated the price (desk/runs.py); --runner names a stand-in script for tests. A
+dry run and the director's click restated the price (desk/runs.py), or from the queue the director turned on, for a take
+he queued with its amount confirmed, by the same two steps (desk/run_queue.py); --runner names a stand-in script for tests. A
 Claude turn has no code execution at all (turn_command): Claude Code runs in restricted mode (no Bash, PowerShell or
 other code-running tool, no WebFetch, the owner's user, project and local settings ignored), with only the file tools
 Read, Glob, Grep, Edit and Write, in dontAsk mode with nobody to answer a prompt, so anything not allowed by the turn's
@@ -297,6 +300,7 @@ import comfy_canvas  # noqa: E402  (reads ComfyUI, sends it nothing)
 import tool_health  # noqa: E402  (looks only: starts nothing, opens no key)
 import gemini_tool  # noqa: E402  (how the tool is pinned, and whether paid credits are on)
 import film_snapshot  # noqa: E402  (the film as one text, for a conversation begun with Ask AI)
+import reply_form  # noqa: E402  (what every assistant is told of its reply, and its WHY lines)
 import gemini_turn  # noqa: E402  (a Gemini turn's text, command and stream; started only by start_claude)
 import consistency  # noqa: E402  (the world consistency read: its text, its answer)
 import service_turn  # noqa: E402  (who can answer here, and a turn by a model that is a service)
@@ -313,7 +317,7 @@ from film_production import wanted_list  # noqa: E402  (reads a loaded ledger)
 import finder  # noqa: E402  (reads a loaded ledger)
 import genesis  # noqa: E402  (reads a loaded ledger)
 import redraft  # noqa: E402  (reads a loaded ledger)
-import run_queue  # noqa: E402  (keeps an order; starts nothing)
+import run_queue  # noqa: E402  (the takes that are lined up, and what starts them while the director has it on)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
 from film_production.core import rows as beat_rows, wires  # noqa: E402  (what went wrong with a service, in a sentence)
 from film_production.core import assistants, cut, files as files_, film_format, guides, guises, money as money_, names as names_, pace, paid, sends as sends_, standing, stills, versions  # noqa: E402
@@ -407,7 +411,7 @@ OBJECTS_RULE = ("Scenes, shots, jobs, cast and places are objects; fp with args 
                 "director. A page shows a code you write as the thing's number and name: give a shot, take or version you make a name where its "
                 "words would not tell it from the next (--name). ")
 HOUSE_RULES = ("The house rules and the film pipeline's routing and rules follow, each marked with its source path; "
-               "they apply unchanged. Keep answers short: the panel is narrow.")
+               "they apply unchanged. " + reply_form.ANSWER)
 PROMPT_DOCS = ("_shared/house-rules/process.md", "_shared/house-rules/creative-limits.md", "pipelines/film/CONTEXT.md",
                "pipelines/film/rules.md")
 # how a turn changes a text; the tool's own text (fp_mcp.TOOL_DOCS) and pipelines/film/routines/CONTEXT.md say the same
@@ -459,11 +463,11 @@ MODE_LINES = {  # every character is one the panel prompt keeps (see safe_words)
                "no ranking of versions or pictures. Change nothing."),
     "revise": ("Mode revise: the director wants a change to this item. If it is a versioned kind (beats, plan, stills, "
                "previs, blockout, refs, a shot's board, a take's prompt), make the change as a NEW version, register it "
-               "through the fp tool, which makes it the one in use, say what changed in at most five lines, and stop. For anything else (sound placement, shot facts, notes, cast, locations), change "
+               "through the fp tool, which makes it the one in use, and stop. For anything else (sound placement, shot facts, notes, cast, locations), change "
                "nothing: answer with a line that is exactly PROPOSED CHANGE followed by the exact change as a short "
                "list, and stop. Never start a render or a paid video."),
     "apply": ("Mode apply: the director accepts the proposed change above. Make exactly that change through the fp "
-              "tool, nothing more, and report what was written."),
+              "tool, nothing more."),
     "ramify": ("Mode review after a save: the director saved a change by hand and asks what follows from it. The change stands. It is "
                "in the message, with the list of what no longer agrees. This turn only reads: fp brief and fp art show give the "
                "thing itself, what it was made from (a shot from its plan, a plan from its beats, beats from the script, the "
@@ -507,14 +511,13 @@ REVIEW_VISUAL = ("This item is a picture or a video. Reviews of pictures and vid
                  "anything: do not read frames yourself. Read the newest Gemini report named above and report its facts "
                  "against the plan. If there is none, or its file changed since it was written, say so and end with a "
                  "line that is exactly READY review {key}")
-DO_STYLE = ("Reply style for this turn: (1) a first line in bold that says back, in one sentence, what will be done; "
-            "(2) act, through the fp tool and the project's notes only; (3) report what was made or changed and "
-            "where it is, any cost, what is now out of date, and what you added on your own and why; state a weak spot "
-            "as a fact (a problem the checks found, a rule not met), never as an opinion of quality; (4) at most one question, only when a "
+DO_STYLE = ("Reply style for this turn: (1) act, through the fp tool and the project's notes only; (2) after the "
+            "result: any cost, what is now out of date, what you added on your own and why, a weak spot as a fact (a problem "
+            "the checks found, a rule not met), never as an opinion of quality; (3) at most one question, only when a "
             "choice is the director's, asked last: a line that is exactly QUESTION, the question on the next line in one sentence, "
             "then two to four short answers, each on a line that begins with a dash, the recommended one first. The page makes "
             "each a button. Act on a loose request when one "
-            "reading is clearly the likeliest and state that reading in the first line; ask first only when the "
+            "reading is clearly the likeliest and state that reading with the result; ask first only when the "
             "readings would produce different work.")
 PLAIN_RULE = ("The director sees pages, never the tool: name no command, option, code field, file path, version code or routine in "
               "what you write to them. Say it as the page does: Wrote the prompt. Size 960 x 544, draft.")
@@ -551,10 +554,22 @@ CLIP_DRAFT = re.compile(r"Write a new idea for .{0,200} \((f\d+)\) from the clip
 CLIP_ROUTINE = "story-from-reference"
 MAX_ROUTINES = 200
 SIGNED_OUT = "signed_out"  # why a turn of Claude's ended: its sign-in on this PC is over
-TURN_EXTRAS = {"why": lambda x: x == SIGNED_OUT, "problem": lambda x: isinstance(x, str), "changes": lambda v: isinstance(v, list), "changed": lambda v: isinstance(v, bool),
-               "flags": lambda v: isinstance(v, list), "affected": lambda v: v is None or isinstance(v, int),
-               "question": lambda v: isinstance(v, dict), "ready": lambda v: isinstance(v, list), "actions": lambda v: isinstance(v, list), "edits": lambda v: isinstance(v, dict),
-               "looked_up": lambda v: isinstance(v, list)}
+def _rows(*keys):
+    """Whether a kept value is a list of objects whose `keys` are words."""
+    return lambda v: isinstance(v, list) and all(isinstance(x, dict) and all(isinstance(x.get(k), str) for k in keys) for x in v)
+
+
+_words = lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)  # noqa: E731
+# what a turn's line keeps beside its text -> whether it is of its shape (turn_view, the one place a kept line is read for the page). The rows of
+# "Changes" are not kept: span (between which numbers of the ledger's log the turn worked), reasons ([{item, why}]) and said_only (the keys of
+# the reasons no change goes with) are what reply_form.changes_of makes them from
+TURN_EXTRAS = {"why": lambda x: x == SIGNED_OUT, "problem": lambda x: isinstance(x, str), "changed": lambda v: isinstance(v, bool),
+               "flags": _words, "affected": lambda v: v is None or type(v) is int,
+               "question": lambda v: isinstance(v, dict) and isinstance(v.get("text"), str) and _words(v.get("answers")),
+               "ready": _rows("kind", "key", "label"), "actions": _rows("key", "label", "text"),
+               "edits": lambda v: isinstance(v, dict) and isinstance(v.get("job"), str) and _rows("why", "old", "new")(v.get("rows")),
+               "looked_up": _rows(), "span": lambda v: isinstance(v, list) and len(v) == 2 and all(type(x) is int for x in v) and 0 <= v[0] <= v[1],
+               "reasons": _rows("item", "why"), "said_only": _words}
 TURN_RUNNING = "A conversation is still at work in this world. Wait until it ends, or press Stop, then do this again."
 # What waits while an assistant works in the same world: what costs money or uploads a file, and a cap, so that what goes out
 # is what was shown, not a text Claude is writing at that moment. A turn cannot reach these routes itself: it has no
@@ -680,7 +695,40 @@ class Turn:
         self.prompt: tuple[str, str] | None = None  # a prompt review: the job, and the words it reads
         self.online = False  # the director switched on looking things up online for this message
         self.lookup: Path | None = None  # the folder of what is looked up (lookup.py), gone with the turn
-        self.extras: dict = {}  # what the done event added (changes, changed, flags, affected, ready), kept on the line
+        self.extras: dict = {}  # what the done event added (changed, flags, affected, ready), kept on the line
+        self.kept: dict = {}  # what its changes are made from again (App.turn_end), kept on the line too
+        self.screen = reply_form.Screen(reply_form.without_keys)  # begin_turn gives it the world's paths too
+        self.shown = reply_form.Shown()
+
+    def hear(self, events: list[dict]) -> list[dict]:
+        """What the assistant streamed, screened and recorded, as the page is to get it. Every word of a reply passes here, once."""
+        out = []
+        for ev in events:
+            if ev.get("type") == "text":
+                out += self._say(self.screen.feed(ev.get("delta") or ""))
+                continue
+            out += self._say(self.screen.rest())
+            if ev.get("type") == "done":
+                out += self.close()
+            self.see(ev)
+            out.append(ev)
+        return out
+
+    def _say(self, piece: str) -> list[dict]:
+        if not piece:
+            return []
+        n, after_tool = len(self.parts), self.broke
+        self.see({"type": "text", "delta": piece})
+        if self.explains and len(self.parts) > n:
+            piece = self.shown.feed(self.parts[-1])
+            piece = piece.lstrip("\n") if after_tool else piece
+        return [{"type": "text", "delta": piece}] if piece else []
+
+    def close(self) -> list[dict]:
+        """However it ended: the words that were still held back, without the WHY lines."""
+        out = self._say(self.screen.rest())
+        rest = self.shown.rest(self.text) if self.explains else ""
+        return [*out, {"type": "text", "delta": rest}] if rest else out
 
     def see(self, ev: dict) -> None:
         kind = ev.get("type")
@@ -714,8 +762,19 @@ class Turn:
         return f"{self.mode}-{self.who}" if self.who != CLAUDE or self.reply else self.mode
 
     @property
+    def explains(self) -> bool:
+        """Whether it was told to write WHY lines (App.rules_line) and there is a ledger to hold them against. In any other turn they are text."""
+        return self.watch is not None and self.mode in reply_form.WHY_MODES
+
+    @property
     def text(self) -> str:
-        return "".join(self.parts)[:MAX_STORED]
+        """What it said, without the WHY lines (reply_form.split)."""
+        said = "".join(self.parts)[:MAX_STORED]
+        return reply_form.split(said)[0] if self.explains else said
+
+    @property
+    def whys(self) -> list[tuple[str, str]]:
+        return reply_form.split("".join(self.parts)[:MAX_STORED])[1] if self.explains else []
 
 
 def stamp() -> str:
@@ -831,7 +890,7 @@ def question_of(text) -> dict | None:
     rows = [ln.strip() for ln in text.splitlines()]
     at = max((i for i, ln in enumerate(rows) if ln.strip("*:# ") == QUESTION_LINE), default=None)
     rest = [ln for ln in rows[at + 1:] if ln] if at is not None else []
-    if not rest or rest[0].startswith("- "):
+    if not rest or rest[0].startswith("- ") or rest[0] == LEARNING_LINE or READY_RE.fullmatch(rest[0]):
         return None
     answers = []
     for ln in rest[1:]:
@@ -843,7 +902,7 @@ def question_of(text) -> dict | None:
 
 def proposed_learning(x: dict) -> str | None:
     """The sentence after a line that is exactly PROPOSED LEARNING in a finished claude turn (never a turn a press staged), or
-    None. The last such line counts; the sentence is the text after it, on one line, at most fp.LEARNING_MAX."""
+    None. The last such line counts; the sentence is the text after it, up to a READY or QUESTION line, on one line, at most fp.LEARNING_MAX."""
     text = x.get("text")
     if x.get("ended") != "done" or x.get("mode") in STAGED or not isinstance(text, str):
         return None
@@ -851,14 +910,16 @@ def proposed_learning(x: dict) -> str | None:
     at = max((i for i, ln in enumerate(rows) if ln.strip() == LEARNING_LINE), default=None)
     if at is None:
         return None
-    words = " ".join(" ".join(rows[at + 1:]).split())
+    other = next((i for i, ln in enumerate(rows[at + 1:], at + 1) if ln.strip("*:# ") == QUESTION_LINE or READY_RE.fullmatch(ln.strip())), None)
+    words = " ".join(" ".join(rows[at + 1:other]).split())
     words = "".join(c for c in words if unicodedata.category(c) not in ("Cc", "Cf"))
     return words[:fp.LEARNING_MAX].strip() or None
 
 
 def turn_view(x: dict, opinions=()) -> dict:
     out = {"role": x.get("role"), "mode": x.get("mode") if x.get("mode") in (*MODES, CHECK) else "do",
-           "text": x.get("text") if isinstance(x.get("text"), str) else "", "at": x.get("at")}
+           "text": x.get("text") if isinstance(x.get("text"), str) else "",
+           "at": x["at"] if isinstance(x.get("at"), str) else None}
     if x.get("role") in REPLIERS:
         if isinstance(x.get("model"), str):  # lines written before 2026-12-22 hold none
             out["model"] = x["model"]
@@ -871,6 +932,8 @@ def turn_view(x: dict, opinions=()) -> dict:
         for k, ok in TURN_EXTRAS.items():  # what the turn's done event carried (lines written before B5 have none)
             if k in x and ok(x[k]):
                 out[k] = x[k]
+            elif k in x:
+                log.warning("a kept reply's %s is not of its shape and is left out", k)
     return out
 
 
@@ -1632,7 +1695,7 @@ SEG_K = Arg("k", "int", required=True, lo=1, hi=fp.CHAIN_MAX)
 SEG_FIELDS = (Arg("panel", "id", "--panel"), Arg("seed", "int", "--seed", hi=2 ** 32 - 1))
 P = "{P}"
 STYLE_FIELDS = (_text("note", "--note"), _text("words", "--words", fp.styles.WORDS_MAX), Arg("refs", "ids", "--refs"))
-ASSET_VOCAB = {"asset_states": list(fp.ASSET_STATES), "lock_kinds": list(fp.LOCK_KINDS),
+ASSET_VOCAB = {"picture_lock": list(fp.LOCK_HOLDS["library"]), "asset_states": list(fp.ASSET_STATES), "lock_kinds": list(fp.LOCK_KINDS),
                "lib_routes": list(fp.LIB_ROUTES), "stills_routes": list(fp.STILLS_ROUTES), "picture_makers": stills.rows(),
                "krea_fields": [[k, v] for k, v in fp.krea_prompt.LABELS.items()], "samplers": list(fp.looks.SAMPLERS), "schedulers": list(fp.looks.SCHEDULERS), "ref_kinds": list(fp.REF_KINDS), "steps": list(fp.STEP_NAMES), "symptoms": list(fp.SYMPTOMS)}
 
@@ -1643,6 +1706,33 @@ def _scene_key(v, b, a):
 
 def _cut_key(v, b, a):
     return f"film:{v['fid']}"
+def _one(have, x: str, on: str) -> str:
+    """A list as the ledger has it now with one thing put on or taken off, as fp takes it."""
+    have = list(have or [])
+    return ",".join([y for y in have if y != x] if on == "off" else have if x in have else [*have, x])
+
+
+def _shows(v, L) -> dict:
+    """ref.link: whom, where or what a picture shows, or a scene it is for."""
+    key = fp.OWNED[v["kind"]][3] if v["kind"] != "scene" else "scenes"
+    row = next((x for x in fp.library_of(L.data) if x.get("id") == v["id"]), {})
+    return {"set": f"--{v['kind']}=" + _one(fp.links(row, key), v["name"], v["on"])}
+
+
+def _source(v, L) -> dict:
+    """source.link: one source picture of a character, a place, a prop or a picture (of: cast:NAME, library:rNNN)."""
+    kind, _, name = v["of"].partition(":")
+    if kind not in (*guises.KINDS, "library") or not name:
+        raise bad("of must name a character, a place, a prop or a picture")
+    row = next((x for x in fp.library_of(L.data) if x.get("id") == name), None) if kind == "library" else guises.member(L.data, kind, name)
+    return {"kind": "ref" if kind == "library" else kind, "name": name, "set": "--real-refs=" + _one(fp.real_designs.refs(row or {}), v["picture"], v["on"])}
+
+
+def _example(v, L) -> dict:
+    row = next((x for x in L.data.get("styles") or [] if x.get("id") == v["id"]), {})
+    return {"set": "--refs=" + _one(fp.styles.refs(row), v["picture"], v["on"])}
+
+
 def _guise_key(v, b, a):
     return ":".join(guises.split(v["of"])[:2])
 
@@ -1807,6 +1897,12 @@ FIELD_OPS = {
     "ref.add": Op(("ref", P, "add", "{file}"), (Arg("file", "file", required=True, exts=REF_EXTS), *REF_FIELDS,
                                                 *REF_MADE, *REAL_FIELDS), _added_ref),
     "ref.set": Op(("ref", P, "set", "{id}"), (JOB_ID, *REF_FIELDS, _text("of", "--fields-of", 40), *REF_MADE, *REAL_FIELDS), lambda v, b, a: f"library:{v['id']}"),
+    # one thing put on or taken off a list as it stands in the ledger: a page never sends the list it was drawn with
+    "ref.link": Op(("ref", P, "set", "{id}", "{set}"), (JOB_ID, Arg("kind", "choice", required=True, choices=(*guises.KINDS, "scene")), Arg("name", "name", required=True),
+                                                       Arg("on", "bool", required=True)), lambda v, b, a: f"library:{v['id']}", pick=_shows),
+    "source.link": Op(("{kind}", P, "set", "{name}", "{set}"), (Arg("of", "name", required=True, limit=200), Arg("picture", "id", required=True), Arg("on", "bool", required=True)),
+                      lambda v, b, a: v["of"], pick=_source),
+    "style.link": Op(("style", P, "set", "{id}", "{set}"), (JOB_ID, Arg("picture", "id", required=True), Arg("on", "bool", required=True)), _world, pick=_example),
     "ref.remove": Op(("ref", P, "remove", "{id}"), (JOB_ID,), lambda v, b, a: f"library:{v['id']}"),
     "ref.state": Op(("ref", P, "state", "{id}", "{state}"), (JOB_ID, *STATE_ARGS), lambda v, b, a: f"library:{v['id']}"),
     "ref.want": Op(("ref", P, "want"), (Arg("kind", "choice", "--kind", required=True, choices=tuple(fp.REF_KINDS)),
@@ -1830,6 +1926,8 @@ FIELD_OPS = {
     "guise.set": Op(("guise", P, "set", "{of}"), (Arg("of", "name", required=True, limit=200), _text("name", "--name", 80), _text("about", "--about", fp.LOOK_MAX),
                                                   Arg("picture", "id", "--picture", clear=True)), _guise_key),
     "guise.remove": Op(("guise", P, "remove", "{of}"), (Arg("of", "name", required=True, limit=200),), _guise_key),
+    # a picture is no longer one of a look's; it stays in the library
+    "guise.picture.remove": Op(("guise", P, "picture-remove", "{of}", "{picture}"), (Arg("of", "name", required=True, limit=200), Arg("picture", "id", required=True)), _guise_key),
     "guise.wear": Op(("guise", P, "wear", "{sid}", "{look}"), (SCENE_ARG, Arg("look", "name", required=True, limit=200)), _scene_key),
     "cast.newlook": Op(("picture", P, "new", "{of}"), (Arg("name", "name", required=True), *NEW_LOOK), _added_ref,
                        pick=lambda v, L: {"of": f"cast:{v['name']}"}),
@@ -2125,6 +2223,8 @@ class App:
         self.queue = run_queue.RunQueue(self.root / TURN_MARKS)
         self.lists = model_lists.Lists(self, self.root / TURN_MARKS / "lists" / "models.json")  # a folder of its own: sweep_turns reads the files beside it
         self.paid.on_start, self.paid.on_end = self.queue.started, self.queue.ended
+        self.runner = run_queue.Runner(self)
+        self.paid.on_free = lambda run: self.runner.nudge()
         self.paid.arrivals.turn = lambda world: world in self.runs  # nothing is uploaded while a turn may be changing the files
         self.set_port(port)
 
@@ -2148,6 +2248,7 @@ class App:
             run.stopped = True
             kill_run(run)
         self.film_files.stop()
+        self.runner.close()  # before the runs: it starts no other
         self.paid.shutdown()  # stops its reader threads; a paid runner is never killed
 
     def scrub(self, text: str, name: str | None = None) -> str:
@@ -2562,6 +2663,8 @@ class App:
             pass
         for x in self.queue.read()[0]:
             if x["world"] == name:
+                if x["ended"] and x["ended"].get("held"):
+                    continue  # nothing of it was started, and nothing will be: it stands as it did
                 out.setdefault(x["job"], ("failed", film_runs.without_commands(x["ended"]["said"])) if x["ended"] else ("queued", ""))
         return out
 
@@ -2602,6 +2705,8 @@ class App:
             facts["finish_file"] = self.file_obj(name, base, said) if file and file.is_file() else None
             facts["background"] = fp.background_of(f)  # the whole text, for the film's page and its form
             facts["notes"] = f.get("notes") or []
+            if going := fp.film_going(L, f):  # it cannot be removed meanwhile
+                facts["going"] = going
             facts["face"] = self.face(L, name, base, f)
             for kind in fp.FILM_KINDS:  # whether there is something to draft the next step from
                 facts[f"has_{kind}"] = bool(fp.current(fp.slot("film", f, kind)))
@@ -4579,7 +4684,7 @@ class App:
         return {"id": x.get("id"), "path": fp.shelf.path(x), "url": f["url"] if f else None, "file": f,
                 "kind": x.get("kind"), "seconds": x.get("seconds"), "cut_from": x.get("cut_from"), "name": x.get("name") or "", "tags": x.get("tags") or [], "about": x.get("about") or "",
                 "cast": x.get("cast") or [], "locations": x.get("locations") or [], "props": x.get("props") or [],
-                "scenes": x.get("scenes") or [], "used_by": used.get(x.get("id"), []),
+                "scenes": x.get("scenes") or [], "used_by": used.get(x.get("id"), []), "kept_by": fp.why_not(fp.check_ref_free, L, x), "closed": fp.why_not(fp.pictures.check_choice, fp, L, x),
                 "to_make": fp.shelf.to_make(x), "take": x.get("take"), "route": x.get("route"), "surface": x.get("surface"),
                 "prompt": x.get("prompt"), "uses": x.get("uses"), **fp.real_designs.view(x), "state": fp.state_of(x),
                 "state_log": x.get("state_log") or [], **self.picture_facts(data, x),
@@ -4647,23 +4752,23 @@ class App:
             return {"id": i, "was": was, "mentions": fp.naming.mentions(fp, L, kind, n) if was else []}
 
         world = fp.model.World(fp, L)
-        in_look = lambda x, g: {**g, "file": self.file_obj(name, base, guises.file(data, x.row, g["id"]))}
+        in_look = lambda x, g: {**g, **fp.guise.facts(fp, L, x.WHAT, x.id, g["id"]), "file": self.file_obj(name, base, guises.file(data, x.row, g["id"]))}
         pictures = lambda kind, n: {**x.pictures(), "guises": [in_look(x, g) for g in x.looks()]} if (x := world.named(kind, n)) else {"pictures": [], "in_use": None, "to_make": None, "guises": []}
         makers = lambda kind, n: x.makers() if (x := world.named(kind, n)) else {}
         cast = [{"name": who, **called("cast", who), "made": makers(fp.model.Character, who), "about": (e or {}).get("about") or "", "height": (e or {}).get("height"),
-                 "colour": (e or {}).get("colour"), "sheet": self.file_obj(name, base, guises.file(data, e)),
+                 "colour": (e or {}).get("colour"), "lora": (e or {}).get("lora"), "named_by": fp.named_by(data, "cast", who), "sheet": self.file_obj(name, base, guises.file(data, e)),
                  **fp.real_designs.view(e), **state(e), "locks": owned(who, ("behaviour", "voice", "other")), **pictures(fp.model.Character, who)}
                 for who, e in (bible.get("cast") or {}).items()]
-        places = [{"name": where, **called("location", where), "made": makers(fp.model.Place, where), "about": (e or {}).get("about") or "",
+        places = [{"name": where, **called("location", where), "made": makers(fp.model.Place, where), "about": (e or {}).get("about") or "", "named_by": fp.named_by(data, "location", where),
                    "plate": self.file_obj(name, base, guises.file(data, e)), **fp.real_designs.view(e), **state(e),
                    "locks": owned(where, ("light", "other")), **pictures(fp.model.Place, where)}
                   for where, e in (bible.get("locations") or {}).items()]
-        props = [{"name": n, **called("prop", n), "made": makers(fp.model.Prop, n), "about": (e or {}).get("about") or "",
+        props = [{"name": n, **called("prop", n), "made": makers(fp.model.Prop, n), "about": (e or {}).get("about") or "", "named_by": fp.named_by(data, "prop", n),
                   "picture": self.file_obj(name, base, guises.file(data, e)), **fp.real_designs.view(e), **state(e),
                   "locks": owned(n, ("other",)), **pictures(fp.model.Prop, n)}
                  for n, e in (bible.get("props") or {}).items()]
         voices = [{"name": who, **dict(zip(("id", "was"), ids.get(("c", who), (None, [])))), "voice_id": (e or {}).get("voice_id"), "voice_name": (e or {}).get("voice_name"),
-                   "voice": self.file_obj(name, base, (e or {}).get("voice")), "state": fp.state_of(e or {}),
+                   "voice": self.file_obj(name, base, (e or {}).get("voice")), "state": fp.state_of(e or {}), "closed": fp.why_not(fp.check_unlocked, "cast", who, e, ["voice"]),
                    "locks": owned(who, ("voice",))}
                   for who, e in (bible.get("cast") or {}).items()]
         used: dict[str, list] = {}
@@ -4721,6 +4826,8 @@ class App:
                                       for x in sl["versions"]],
                          "current": sl.get("current"),
                          "text": self.read_project_text(base, cur.get("path"))[0] if cur else None}
+            if cur and kind in fp.FILM_KINDS and fp.sources.wrote_from(L.data, film, kind, cur):
+                out[kind]["used"] = True  # the next text was written from the version in use
             if kind in fp.FILM_KINDS and out[kind]["text"]:
                 found = assumed.find(out[kind]["text"])
                 if found:
@@ -4906,16 +5013,17 @@ class App:
         return {"ok": True, "line": last_line(out)}
 
     # ---- the paid take (all of it is film_runs: this only checks the shape of the request)
-    def run_prepare(self, name: str, body: dict) -> dict:
+    def run_prepare(self, name: str, body: dict, **queued) -> dict:
         job = need_id(body, "job")
         if not isinstance(body.get("mark"), dict):  # this uploads: only what the page showed
             raise bad("this page does not say what it shows: reload it")
-        return self.paid.prepare(name, job, body["mark"])
+        return self.paid.prepare(name, job, body["mark"], **queued)
 
-    def run_start(self, name: str, body: dict) -> dict:
+    def run_start(self, name: str, body: dict, **queued) -> dict:
+        """queued=True: pressed by the queue (run_queue.Runner), never by a request."""
         changed = need_text(body, "changed", 300, required=False)
         return self.paid.start(name, need_text(body, "quote", 200), body.get("confirm_usd"),
-                               need_text(body, "label", 20, required=False), changed)
+                               need_text(body, "label", 20, required=False), changed, **queued)
 
     def run_resume(self, name: str, body: dict) -> dict:
         rid = need_text(body, "request_id", 120).strip()
@@ -4931,14 +5039,17 @@ class App:
         return out
 
     # the local render, the Gemini review and the voice run: every check and refusal is runs.py's
-    def local_prepare(self, name: str, body: dict) -> dict:
-        return self.paid.local_prepare(name, body.get("job"), body.get("mark"))
+    def local_prepare(self, name: str, body: dict, **queued) -> dict:
+        return self.paid.local_prepare(name, body.get("job"), body.get("mark"), **queued)
 
-    def local_start(self, name: str, body: dict) -> dict:
-        return self.paid.local_start(name, body.get("quote"), body.get("confirm"))
+    def local_start(self, name: str, body: dict, **queued) -> dict:
+        return self.paid.local_start(name, body.get("quote"), body.get("confirm"), **queued)
 
     def local_stop(self, name: str, body: dict) -> dict:
-        return self.paid.local_stop(name, body.get("job"))
+        """The one that is going ends, and the queue pauses: a Stop never has the next one start."""
+        out = self.paid.local_stop(name, body.get("job"))
+        self.queue.pause(run_queue.STOPPED)
+        return out
 
     def comfy_export(self, name: str, body: dict) -> dict:
         self.refuse_while_archiving(name)
@@ -5015,17 +5126,62 @@ class App:
         return self.paid.voice_start(name, body.get("quote"), body.get("confirm_chars"))
 
     # ---- the run queue: an order of jobs; every start stays with the runs above
-    def queue_add(self, body: dict) -> dict:
+    def queue_add(self, body: dict, own: bool = True) -> dict:
+        """own: the desk's own page asks. A take that waits is started by the queue, so queueing is the director's go."""
         name, job = need_id(body, "project"), need_id(body, "job")
         self.proj_dir(name)
         self.paid.busy()  # a run that has ended is finished first
         cannot = self.paid.estimate(name, job, self.load(name)[0])["cannot"]
         if cannot:
             raise HttpError(409, cannot)
-        # asked last: the estimate takes a moment, and a fetch may start in it
-        going = {(g["world"], g["what"]) for g in self.paid.going() if g["kind"] in (*run_queue.QUEUED, "fetch")}
-        self.queue.add(name, job, going)
+        if not own:
+            raise HttpError(403, "a take is queued from the desk's own page only")
+        self.refuse_while_archiving(name)
+        self.refuse_during_turn(name)  # it is queued as it stands, not as an assistant is writing it now
+        go = self.paid.to_queue(name, job, body, run_queue.ahead(self, name, job))
+        self.queue.add(name, job, lambda: {(g["world"], g["what"]) for g in self.paid.going() if g["kind"] in (*run_queue.QUEUED, "fetch")}, go)
+        self.runner.nudge()
         return run_queue.view(self)
+
+    def queue_start(self, body: dict) -> dict:
+        """The director's go for everything that waits."""
+        if film_runs.in_panel():
+            raise HttpError(403, film_runs.IN_PANEL)
+        for name in {r["world"] for r in run_queue.view(self)["rows"] if r["state"] == "waits"}:
+            self.refuse_while_archiving(name)
+        self.queue.turn_on()
+        if any(x["usd"] is None and not x["run"] and not x["ended"] for x in self.queue.read()[0]):
+            self.runner.look()  # what stands in the way of the renders is said at once, not when the first one is due
+        self.runner.begin()
+        return run_queue.view(self)
+
+    def queue_replace(self, body: dict) -> dict:
+        """The director lets the renders of the queue replace what ComfyUI's canvas holds: canvas is what the page said it is, {id, unread}."""
+        if film_runs.in_panel():
+            raise HttpError(403, film_runs.IN_PANEL)
+        told = body.get("canvas") if isinstance(body.get("canvas"), dict) else {}
+        self.queue.allow({"id": told.get("id") if isinstance(told.get("id"), str) else None, "unread": told.get("unread") is True})
+        self.runner.look()
+        self.runner.nudge()
+        return run_queue.view(self)
+
+    def check_facts(self, name: str, job: str) -> dict:
+        """What a paid take sends and costs (runs.py check_facts), and the dollars that are queued before it for its film."""
+        f = self.paid.check_facts(name, job)
+        return {**f, "queue_ahead": run_queue.ahead(self, name, job)} if "budget" in f else f
+
+    def queue_pause(self, body: dict) -> dict:
+        self.queue.pause()
+        return run_queue.view(self)
+
+    def run_may_start(self, name: str) -> bool:
+        """Whether the desk would take a press that starts a take of this world now, whatever the take."""
+        try:
+            self.refuse_during_turn(name)
+            self.refuse_while_archiving(name)
+        except HttpError:
+            return False
+        return not fp.archiving(self.root / name)
 
     def queue_move(self, body: dict) -> dict:
         after = "after" in body
@@ -5034,7 +5190,7 @@ class App:
 
     def queue_remove(self, body: dict) -> dict:
         self.paid.busy()
-        self.queue.remove(need_id(body, "id"), {g["run"] for g in self.paid.going() if g["run"]})
+        self.queue.remove(need_id(body, "id"), lambda: {g["run"] for g in self.paid.going() if g["run"]})
         return run_queue.view(self)
 
     # ---- what is out of date, and the turn that redrafts it
@@ -6134,6 +6290,8 @@ class App:
                       "sentence on the next line.")
         if mode in ("do", "review") and name != PLATFORM:
             rules += " " + READY_RULE
+        if mode in reply_form.WHY_MODES and name != PLATFORM:
+            rules += " " + reply_form.WHY_RULE
         if mode == "do":
             rules += " " + DO_STYLE
         if name != PLATFORM:
@@ -6341,31 +6499,6 @@ class App:
                                      "What the desk's own check finds in it:\n" + ("\n".join(broken) or "(nothing)")]), (jb["id"], words)
 
     # ---- what a turn changed (10.2)
-    def all_snapshots(self, L: fp.Ledger, base: Path) -> dict:
-        """Every item of the ledger as snapshot() reads it, by thread key."""
-        data = L.data
-        keys = ["project", *fp.KINDS[fp.PROJECT]]
-        for sc in data["scenes"]:
-            sid = sc["id"]
-            keys += [f"scene:{sid}", *(f"rung:{sid}/{k}" for k in fp.KINDS["scene"])]
-            keys += [f"shot:{x['id']}" for x in sc["shots"]]
-            for jb in sc["jobs"]:
-                keys += [f"job:{jb['id']}", *(f"take:{jb['id']}/{t.get('n')}" for t in jb["takes"])]
-            keys += [f"audio:{sid}/{x['id']}" for x in cut.cuts.named(data, sc)]
-            keys += [f"line:{sid}/{x.get('id')}" for x in sc.get("lines") or []]
-        keys += [f"cast:{n}" for n in data["bible"].get("cast") or {}]
-        keys += [f"location:{n}" for n in data["bible"].get("locations") or {}]
-        keys += [f"prop:{n}" for n in data["bible"].get("props") or {}]
-        keys += [f"library:{x.get('id')}" for x in fp.library_of(data)]
-        keys += [f"session:{x['id']}" for x in data.get("sessions") or []]
-        keys += [f.get("item") for f in data.get("flags") or [] if isinstance(f.get("item"), str)]
-        out = {}
-        for k in dict.fromkeys(keys):
-            snap = self.snapshot(L, base, k)
-            if snap:
-                out[k] = snap
-        return out
-
     @staticmethod
     def key_label(key: str) -> str:
         kind, _, ident = key.partition(":")
@@ -6384,14 +6517,9 @@ class App:
             fid, _, k = ident.partition("/")
             return (f"Film {fid}" + {"story": " idea", "script": " script"}.get(k, ""))[:MAX_LABEL]
         words = {"scene": "Scene", "shot": "Shot", "job": "Take", "cast": "Cast", "location": "Place", "prop": "Prop",
-                 "library": "Library", "ref": "Reference", "timeline": "Timeline", "session": "Session notes"}
+                 "library": "Library", "ref": "Reference", "timeline": "Timeline", "session": "Session notes",
+                 "cut": "Cut", "lock": "Lock", "look": "Recipe", "style": "Style"}
         return f"{words.get(kind, kind)} {ident}"[:MAX_LABEL]
-
-    @staticmethod
-    def one_films(key: str, fields: list[dict]) -> str:
-        """The ideas (or scripts) of a world of several films: that one film's, when only its text changed."""
-        films = {f["field"].partition(" ")[2] for f in fields} if key in fp.FILM_KINDS else set()
-        return f"film:{films.pop()}/{key}" if len(films) == 1 and "" not in films else key
 
     def key_link(self, name: str, L: fp.Ledger, key: str) -> str:
         """The page hash an item opens at (the page maps these older step addresses to their new homes)."""
@@ -6414,6 +6542,8 @@ class App:
             return self.hash_link(name, "timeline", head)
         if kind in (*guises.KINDS, "library", "ref"):
             return self.hash_link(name, "refs")
+        if kind == "cut":
+            return self.hash_link(name, "f", head, "cut")
         films = fp.films_in_order(L.data)
         if kind == "film" or (key in fp.FILM_KINDS and len(films) == 1):  # a film's idea or script page
             fid, k = (head, tail) if kind == "film" else (films[0]["id"], key)
@@ -6425,66 +6555,118 @@ class App:
         """first: idents.in_first of the ledger it was read from: somebody with another name is no news."""
         return first(str(x.get("item"))), x.get("kind"), first(str(x.get("text")))
 
-    def watch_start(self, name: str) -> SimpleNamespace | None:
-        """The ledger as a turn found it: rev, every item, the flag ids and fp affected's entries."""
+    def clean(self, text: str, name: str) -> str:
+        """An assistant's words as they are kept and shown: no path of this PC, nothing that reads as a key."""
+        return reply_form.without_keys(self.scrub(text, None if name == PLATFORM else name))
+
+    def watch_start(self, name: str, who: str) -> SimpleNamespace | None:
+        """The ledger as a turn of assistant `who` found it: rev, the last number of its log and fp affected's entries."""
         try:
-            L, base = self.load(name)
-            snaps = self.all_snapshots(L, base)
+            L, _ = self.load(name)
         except HttpError:
             return None
         try:
             found = {self.affected_sig(x) for x in self.affected_list(name)}
         except HttpError:
             found = None
-        rev = self.ledger_rev(name)
-        return SimpleNamespace(rev=rev, seen=rev, snaps=snaps, flags={f.get("id") for f in L.data.get("flags") or []},
-                               affected=found, events={})
+        return SimpleNamespace(who=who, seen=self.ledger_rev(name), affected=found, events={}, n=reply_form.last_n(L.data))
+
+    def tell(self, data: dict) -> SimpleNamespace:
+        """How a record of the ledger's log is said (reply_form.rows_of), as change_rows says it, with its values whole."""
+        titles = {(s["id"], c["id"]): f"{c['is'].capitalize()} \"{c['title']}\"" for s in data.get("sessions") or [] for c in fp.sessions.candidates(s)}
+
+        def told(c: dict) -> dict:
+            path, k = c["path"], c["path"][-1]
+            sides = {x: guises.told(data, path, hide_replies({k: beat_rows.told(data, path, c[x]) or c[x]})[k])[1] for x in ("before", "after") if x in c}
+            if path[0] == "films" and path[2:3] == ["cuts"] and path[4:5] == ["sounds"] and "/" in path[5]:
+                sid, _, aid = path[5].partition("/")
+                return {"path": ["scenes", sid, "audio", aid, *path[6:]], "depth": 4, **sides}
+            return {"path": guises.told(data, path, None)[0], **sides}
+
+        def words(c: dict) -> tuple | None:
+            p = c["path"]
+            row = (session_row(c, titles) if p[0] == "sessions" and len(p) > 1 else
+                   cut.cuts.change_row(data, c) if p[0] == "films" and p[2:3] == ["cuts"] and len(p) > 3 and p[3] != fp.changes.ORDER else None)
+            return row and (row["field"], row["before"], row["after"])
+        return SimpleNamespace(told=told, words=words)
 
     def watch_poll(self, name: str, w: SimpleNamespace) -> list[dict]:
-        """`change` events for the items that differ from the turn's start since the last report (only when the rev
-        moved)."""
+        """`change` events for what the turn has changed since the last report (only when the rev moved), from the records its own saves
+        left. replaces: the keys of rows that are said by another key now (a new name)."""
         try:
             rev = self.ledger_rev(name)
             if rev == w.seen:
                 return []
-            w.seen = rev
-            L, base = self.load(name)
-            snaps = self.all_snapshots(L, base)
+            L, _ = self.load(name)
         except HttpError:
             return []
-        out = []
-        for key in dict.fromkeys([*w.snaps, *snaps]):
-            b, a = w.snaps.get(key, {}), snaps.get(key, {})
-            fields = [{"field": k, "before": b.get(k, ""), "after": a.get(k, "")}
-                      for k in dict.fromkeys([*b, *a]) if b.get(k, "") != a.get(k, "")]
-            if not fields:
-                w.events.pop(key, None)  # changed and changed back
-                continue
-            if (w.events.get(key) or {}).get("fields") != fields:
-                ev = {"type": "change", "item": key, "label": self.key_label(key),
-                      "link": self.key_link(name, L, self.one_films(key, fields)), "fields": fields}
-                w.events[key] = ev
-                out.append(ev)
+        w.seen = rev
+        saves = [s for s in reply_form.in_turn(fp.history(L.data), w.n) if s["by"] == w.who]
+        now_ = {r["item"]: self.row_given(name, L, {k: r[k] for k in ("item", "is", "fields") if k in r}) for r in reply_form.rows_of(L.data, saves, self.tell(L.data))}
+        out = [{"type": "change", **r} for k, r in now_.items() if w.events.get(k) != r]
+        if out and (old := [k for k in w.events if k not in now_]):
+            out[0]["replaces"] = old
+        w.events = now_
         return out
 
-    def watch_end(self, name: str, w: SimpleNamespace) -> tuple[list[dict], dict]:
-        """(the last change events, the done event's additions: changed, changes, flags filed, new affected count)."""
+    def row_given(self, name: str, L: fp.Ledger, row: dict) -> dict:
+        """A row with its words, its link as things are now, and no path of this PC in it."""
+        said = lambda x: self.scrub(x, name) if "/" in x or "\\" in x else x  # noqa: E731
+        return {**row, "label": self.key_label(row["item"]), "link": None if row.get("is") in ("removed", "passed") else self.key_link(name, L, row["item"]),
+                "fields": [{"field": f["field"], "before": said(f["before"]), "after": said(f["after"])} for f in row["fields"]],
+                **({"undo_off": said(row["undo_off"])} if row.get("undo_off") else {})}
+
+    def changes_given(self, name: str, L: fp.Ledger, saves: list[dict], x: dict, after: str | None, used) -> dict:
+        """What the page is given of one turn's changes: {changes, said_only?, said_loose?} (reply_form.changes_of)."""
+        got = reply_form.changes_of(L, saves, x, after, self.tell(L.data), used)
+        return {"changes": [self.row_given(name, L, r) for r in got["changes"]],
+                **{k: [y if len(y) <= MAX_LABEL else y[:MAX_LABEL - 3] + "..." for y in got[k]] for k in ("said_only", "said_loose") if got[k]}}
+
+    def turn_end(self, name: str, turn: Turn) -> tuple[list[dict], dict]:
+        """However a turn ended: (the last change events, what its done event says of the ledger: changed, changes, said_only, said_loose, flags
+        filed, new affected count). What the changes are made from again is put on turn.kept. HttpError when the ledger does not read."""
+        w = turn.watch
         events = self.watch_poll(name, w)
-        try:
-            changed = self.ledger_rev(name) != w.rev
-            L, _ = self.load(name)
-            flags = [f.get("id") for f in L.data.get("flags") or [] if f.get("id") not in w.flags]
-        except HttpError:
-            return events, {}
+        L, _ = self.load(name)
+        saves, until = fp.history(L.data), reply_form.last_n(L.data)
+        mine = [s for s in saves if s["n"] is not None and s["n"] > w.n and s["by"] == w.who]
+        rows = reply_form.rows_of(L.data, reply_form.in_turn(mine, w.n), self.tell(L.data))
+        reasons, rest = reply_form.pair(L.data, rows, turn.whys)
+        turn.kept = {"span": [w.n, until], **({"reasons": reasons} if reasons else {}), **({"said_only": rest} if rest else {})}
+        there = {f.get("id") for f in L.data.get("flags") or []}
         n = 0
-        if changed:
+        if until != w.n:
             try:
                 now_ = self.affected_list(name, fresh=True)
                 n = None if w.affected is None else sum(1 for x in now_ if self.affected_sig(x) not in w.affected)
             except HttpError:
                 n = None
-        changes = [{k: v for k, v in ev.items() if k != "type"} for ev in w.events.values()]
-        return events, {"changed": changed, "changes": changes, "flags": flags, "affected": n}
+        return events, {"changed": bool(mine), **self.changes_given(name, L, saves, {"role": w.who, **turn.kept}, None, lru_cache(None)(lambda: fp.run_used(L))),
+                        "flags": [c["path"][1] for s in reversed(mine) for c in s["changes"] if c["path"][0] == "flags" and len(c["path"]) == 2 and "after" in c and c["path"][1] in there],
+                        "affected": n}
+
+    def with_changes(self, name: str, kept: list[dict], turns: list[dict]) -> None:
+        """Each reply of a conversation that is read with what it changed, made anew from the ledger. kept: the lines, turns: their views. A line
+        from before its span was kept, that had changes, is told by the time the turn had."""
+        asked, todo = None, []
+        for x, out in zip(kept, turns):
+            if out["role"] == "director":
+                asked = out["at"]
+            elif "span" in out or isinstance(x.get("changes"), list) and asked and out["at"]:
+                todo.append((out, asked))
+        if not todo:
+            return
+        L, _ = self.load(name)
+        saves, used = fp.history(L.data), lru_cache(None)(lambda: fp.run_used(L))
+        for out, after in todo:
+            try:
+                given = self.changes_given(name, L, saves, out, after, used)
+            except Exception:
+                log.exception("the changes of a reply in %s could not be told", name)
+                given = {}
+            for k in ("span", "reasons", "said_only"):
+                out.pop(k, None)
+            out |= given
 
     # ---- discussions: storage
     def thread_path(self, name: str, key: str, create: bool = False) -> Path:
@@ -6620,8 +6802,14 @@ class App:
         st = self.read_thread(name, item.key)
         exists = st is not None
         st = st or thread_state([])
+        turns = [turn_view(t, st.opinions.get(t["at"]) if isinstance(t.get("at"), str) else ()) for t in st.turns]
+        for t in (y for t in turns for y in (t, *t.get("opinions", ()))):
+            if t["role"] != "director":  # one from before every reply was screened
+                t["text"] = self.clean(t["text"], name)
+        if name != PLATFORM:
+            self.with_changes(name, st.turns, turns)
         return {"key": item.key, "kind": item.kind, "id": item.id, "label": item.label, "exists": exists,
-                "turns": [turn_view(t, st.opinions.get(t["at"]) if isinstance(t.get("at"), str) else ()) for t in st.turns],
+                "turns": turns,
                 "earlier": st.earlier, "proposal": st.proposal,
                 "learning": {"text": st.learning} if st.learning else None, "contracts": item.contracts,
                 "times": self.turn_times(),
@@ -6711,6 +6899,7 @@ class App:
         `reply`: the reply a second opinion is about; such a turn writes no director line, resumes no session, reads
         only, and closes nothing that waits. `online`: it may look things up (lookup.py). Only Claude has a session: another is given the conversation's last turns."""
         turn = Turn(item, mode, model, reply)
+        turn.screen = reply_form.Screen(lambda text: self.clean(text, name))
         self.look_up(turn, message)
         why = gemini_tool.not_now() if assistants.on_agy(turn.who) else None
         if why:
@@ -6778,7 +6967,7 @@ class App:
                                                 "at": stamp(), **({"loaded": shown} if shown else {})})
                 turn.opened = True
             if name != PLATFORM and not turn.told and not turn.check:  # those two have nothing to change it with
-                turn.watch = self.watch_start(name)
+                turn.watch = self.watch_start(name, turn.who)
             return st.session
 
         def launch(session):
@@ -6955,6 +7144,14 @@ class App:
     def end_turn(self, name: str, turn: Turn, run: ClaudeRun) -> None:
         if turn.online:  # however it ended; [] says on the page that nothing was
             turn.extras["looked_up"] = lookup.found(turn.lookup)
+        turn.close()  # the words of one that was cut off
+        if turn.watch is not None and not turn.kept:  # stopped, timed out, broken off, or its page gone: what it changed stands all the same
+            try:
+                _, said = self.turn_end(name, turn)
+                turn.extras |= {k: said[k] for k in TURN_EXTRAS if k in said}
+            except Exception:
+                log.exception("could not read what the turn changed in %s", name)
+                turn.watch = None  # its reasons cannot be set beside a change: they stay in the reply
         ended = turn.ended
         if ended is None:
             ended = ("stopped" if run.stopped or turn.gone else "timeout" if run.timed_out else "error")
@@ -6975,7 +7172,7 @@ class App:
             self.append_thread(name, turn.item, {
                 **kind, "role": turn.who, "model": turn.model, "mode": turn.mode, "text": store_text(turn.text), "at": stamp(),
                 "session": turn.session if isinstance(turn.session, str) and UUID_RE.fullmatch(turn.session) else None,
-                "tools": turn.tools, "denied": turn.denied, "ended": ended, **turn.extras})
+                "tools": turn.tools, "denied": turn.denied, "ended": ended, **turn.extras, **turn.kept})
         except Exception:
             log.exception("could not record the end of a turn in %s", name)
 
@@ -7404,7 +7601,7 @@ def make_handler(app: App):
                 return self._json(200, app.thread(name, (q.get("key") or [""])[0]))
             if sub == "takes/check-facts":  # offline: what the paid check would upload, the send facts, the gate
                 app.proj_dir(name)
-                return self._json(200, app.paid.check_facts(name, (q.get("job") or [""])[0]))
+                return self._json(200, app.check_facts(name, (q.get("job") or [""])[0]))
             if (at := re.fullmatch(r"jobs/([^/]+)/workflow", sub)):  # a file to keep; the run routes are matched only as typed
                 if "%" in self._raw_path:
                     raise HttpError(404, "no such endpoint")
@@ -7446,8 +7643,14 @@ def make_handler(app: App):
                 if self.headers.get("Sec-Fetch-Site", "").lower() != "same-origin":
                     raise HttpError(403, "a tool is set up from the desk's own page only")
                 return self._json(200, app.tool_set(path.removeprefix("/api/tools/"), self._body()))
-            queue_posts = {"/api/queue/add": app.queue_add, "/api/queue/move": app.queue_move, "/api/queue/remove": app.queue_remove}
+            queue_posts = {"/api/queue/add": app.queue_add, "/api/queue/move": app.queue_move, "/api/queue/remove": app.queue_remove,
+                           "/api/queue/start": app.queue_start, "/api/queue/pause": app.queue_pause, "/api/queue/replace": app.queue_replace}
             if path in queue_posts:
+                if "%" in self._raw_path:
+                    raise HttpError(404, "no such endpoint")
+                if path == "/api/queue/add":
+                    return self._json(200, app.queue_add(self._body(), own=self.headers.get("Sec-Fetch-Site", "").lower() == "same-origin"))
+                self._same_origin("the queue is changed from the desk's own page only")
                 return self._json(200, queue_posts[path](self._body()))
             if path == "/api/backups/open":
                 return self._json(201, app.open_archive(self._body()))
@@ -7637,7 +7840,7 @@ def make_handler(app: App):
                 return
             try:
                 if events and events[-1].get("type") == "done":
-                    more, extra = app.watch_end(name, turn.watch)
+                    more, extra = app.turn_end(name, turn)
                     events[-1:-1] = more
                     events[-1].update(extra)
                 elif not events or any(e.get("type") != "text" for e in events):
@@ -7682,10 +7885,9 @@ def make_handler(app: App):
                         continue
                     if line is None:
                         break
-                    events = tr.feed(line)
+                    events = turn.hear(tr.feed(line))
                     self._watch(name, turn, events)
                     for event in events:
-                        turn.see(event)
                         self._emit(event)
                     if tr.finished:
                         if events and events[-1].get("ok") is False and run.stderr:
@@ -7703,6 +7905,8 @@ def make_handler(app: App):
                     else:
                         log.error("%s ended without a result (exit %s): %s", turn.who, code, " | ".join(run.stderr[-5:]))
                         msg = tr.ended(run.stderr)
+                    for event in turn.close():
+                        self._emit(event)
                     self._emit({"type": "error", "message": msg})
             except (OSError, ValueError):  # the browser closed the stream (or the pipe broke): stop the child
                 turn.gone = True

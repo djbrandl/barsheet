@@ -305,11 +305,11 @@ export function openSessionAdd(ctx) {
     }
   };
   const m = modal({
-    title: "Add session notes", wide: true,
+    title: act("add_session").words, wide: true,
     body: [
       field("Title", title, "Such as the date, or what the table called the night."),
       field("Notes", area, "They stay in this world's folder. What is typed here is kept until it is added."),
       h("div", { class: "ses-now" }, h("label", {}, now, h("span", {}, " Draft from them now", h("span", { class: "small muted" }, ": the films and scenes, then the change to the campaign file when that is set"))), h("span", {}, "by"), by.el), out],
-    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("new", "Add the notes"), kind: "primary", onClick: () => submit() }],
+    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("add_session"), kind: "primary", onClick: () => submit() }],
   });
 }

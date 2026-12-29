@@ -23,6 +23,7 @@
 .bar-state .you { color: var(--you); font-weight: 600; }
 .bar-state .red { color: var(--stop); }
 #bar .btn { min-height: 36px; padding: 6px 14px; }
+#bar > .more { margin-left: auto; } /* at the right on a second line too: its list opens to the left */
 #bar .more-list { top: auto; bottom: calc(100% + 6px); left: auto; right: 0; min-width: 230px; box-shadow: 0 10px 28px rgba(0, 0, 0, .5); }
 #bar .more-list .btn { min-height: 0; }
 #bar .more-list { max-height: calc(100vh - 90px); overflow-y: auto; }
@@ -246,8 +247,9 @@ del.old { color: var(--faint); }
 .fl-notices { padding-left: 18px; margin-top: 18px; }
 
 /* the idea and the script */
-.stage .st-text { font-size: 16px; line-height: 26px; max-width: 66ch; padding: 0; border: 0; background: none; }
-.st-none { max-width: 52ch; }
+.col-p:has(> .st-room) { display: flex; flex-direction: column; }
+.st-room { flex: 1; min-height: 420px; }
+.st-versions { gap: 8px; margin: 8px 0 12px; }
 .st-editor { display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 420px; }
 .st-editor .st-edit { flex: 1; resize: none; font: inherit; font-size: 16px; line-height: 26px; }
 .stage .section { margin: 0 0 18px; padding: 0; border: 0; background: none; }

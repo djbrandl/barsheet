@@ -65,7 +65,7 @@ function draw() {
     whyNot("") ? h("p", {}, "No AI is set up on this PC yet, so nothing here can write or answer for you. ", h("a", { href: "#/health" }, "Choose who answers")) : null,
     list.length ? h("div", { class: "face-grid" }, list.map(projectCard)) : h("p", { class: "muted" }, "No worlds yet. A world holds the films that share its people and places."),
     othersFold(data && data.others)));
-  setBar({ state: list.length ? `${list.length} ${list.length === 1 ? "world" : "worlds"}` : "", main: { label: act("new", "New world"), onClick: () => newProject(L.ctx) }, what: "the worlds",
+  setBar({ state: list.length ? `${list.length} ${list.length === 1 ? "world" : "worlds"}` : "", main: { label: act("add_world"), onClick: () => newProject(L.ctx) }, what: "the worlds",
     more: [[act("upload", "Open an archive as a world"), () => openArchive(L.ctx)]] });
   L.el.scrollTop = top;
 }
@@ -106,8 +106,8 @@ export function newProject(ctx) {
       busy = false;
     }
   };
-  const m = modal({ title: "New world", body: [field("Title", title), h("p", { class: "small muted" }, "It is made for widescreen, 24 frames a second. The world's settings change that."), problem],
-    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("new", "Create"), kind: "primary", onClick: () => submit() }] });
+  const m = modal({ title: act("add_world").words, body: [field("Title", title), h("p", { class: "small muted" }, "It is made for widescreen, 24 frames a second. The world's page and the film's change that."), problem],
+    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("add_world"), kind: "primary", onClick: () => submit() }] });
   title.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
   title.focus();
 }

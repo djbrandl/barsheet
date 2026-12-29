@@ -76,8 +76,9 @@ const goesWith = (a, b) => a.op === b.op && Object.keys(b).every((k) => !(k in a
 
 /** A form: its controls (control's spec.form) are saved together, and so are its parts (add): {label, dirty(), save() -> the answer, or throws,
     reset(), and where it has them fields(), clash() (its saved value became another one: not sent until the director chose), first() (it is
-    saved before the controls), refuse(words) (why it was not saved stands at it, "" takes that off; -> whether it is seen there)}. A part saves its own thing, whatever is on the page by then. */
-export function formOf(ctx, { said = "Saved." } = {}) {
+    saved before the controls), refuse(words) (why it was not saved stands at it, "" takes that off; -> whether it is seen there)}. A part saves its own thing, whatever is on the page by then.
+    send(body): saves what the bodies of the controls say, where that is no field op of /set. */
+export function formOf(ctx, { said = "Saved.", send = (body) => api.set(ctx.project, body) } = {}) {
   const members = new Map(); // control's own key -> the control that stands for it now
   const drafts = new Map(); // the same key -> {value, over, why}: what is changed and not saved, and why it was refused, for the control built next
   const added = new Set(); // parts that are not controls
@@ -139,7 +140,7 @@ export function formOf(ctx, { said = "Saved." } = {}) {
     const ofPart = (part) => ({ part, names: [part.label], go: () => part.save(), refuse: (words) => Boolean(part.refuse && part.refuse(words)) && ADDRESS() === from });
     const steps = [...early.map(ofPart), ...calls.map((c) => ({
       names: c.fields.map(([m]) => nameOf(m)),
-      go: () => (c.send ? c.send() : api.set(ctx.project, c.body)),
+      go: () => (c.send ? c.send() : send(c.body)),
       saved: () => {
         for (const [m, value] of c.fields) {
           const now = members.get(m.key);
@@ -194,6 +195,8 @@ export function formOf(ctx, { said = "Saved." } = {}) {
       later();
     },
     dirty: () => live().some((m) => m.dirty()) || [...added].some((m) => m.dirty()),
+    /** Whether something is changed and not saved, also in a control that is not on the page now. */
+    unsaved: () => drafts.size > 0 || [...added].some((m) => m.dirty()),
     /** The labels of what the director has to choose first (changedUnder), and whether something is left that a save would send. */
     clashes: () => [...live().filter((m) => m.dirty() && clashes(m)).map(nameOf), ...[...added].filter((m) => m.dirty() && clashes(m)).map((m) => m.label)],
     ready: () => [...live(), ...added].some((m) => m.dirty() && !clashes(m)),
@@ -229,9 +232,15 @@ const OWN = "\u0000own";
 const TYPED = new Map(); // what is changed and not saved in the controls that save themselves, as a form's drafts
 /**
  * One control that saves itself; with spec.form it never does, and is saved and taken back with that form. spec: {key, label, kind: text|area|num|select|pick|checks, value, options, body(value) -> the op,
- * said, placeholder, parse(text) -> value or throws a sentence}. pick: a list whose last entry takes words of one's own.
+ * said, placeholder, off: why it cannot be changed now, parse(text) -> value or throws a sentence}. pick: a list whose last entry takes words of one's own.
  */
 export function control(ctx, spec) {
+  const el = made(ctx, spec);
+  if (spec.off) for (const x of el.querySelectorAll(".f")) { x.disabled = true; x.title = spec.off; }
+  return el;
+}
+
+function made(ctx, spec) {
   const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
   const was = spec.kind === "checks" ? arr(spec.value).map(String).sort().join("\n") : text(spec.value);
   const typed = `${ctx.project}|${spec.item || ""}|${spec.key}`; // where words that are not saved are kept

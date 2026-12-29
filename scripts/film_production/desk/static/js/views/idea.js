@@ -1,34 +1,43 @@
 // barsheet: the Idea step (#/p/<world>/f/<film>/idea[/<kind>[:<version>]]) and the Script step, which is the same page over
-// another text. One text is open: read at the left, with what it is made from, its version, what Claude added and what
-// belongs to it (the film's song beside the idea, the spoken lines beside the script) at the right. Edit opens it where it
-// stands and the bar holds the saves; what is typed and not saved is kept while they look elsewhere.
+// another text. At the left the text stands in its box and is changed there; the box and the note on why are one form, saved by
+// the one Update in the bar and taken back by Cancel. An earlier version is only read. At the right: what it is made from, what
+// Claude added, and what belongs to it (the film's song beside the idea, the spoken lines beside the script). The presses are
+// the same ones, in the same words, whatever state the text is in.
 
 import { lookedUpList } from "../lookedup.js";
+import { held, hold, letGo } from "../kept.js";
 import { LINKS } from "../schema.js";
-import { act, sign, wordsOf, byAi } from "../icons.js";
+import { act, sign, byAi } from "../icons.js";
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, errorText, refusalWords, toast, attempt, spinner } from "../ui.js";
+import { h, add, clear, fmt, button, errorText, refusalWords, toast, attempt, spinner, modal, Told } from "../ui.js";
 import { versionSelect } from "../picker.js";
-import { richText } from "../markdown.js";
 import { activityItem, toastUndo, undoItem } from "../activity.js";
 import { compareItem } from "../compare.js";
-import { assumedCard, markAdded, fillAdded } from "../assumed.js";
-import { keepItem, useButton } from "../verdicts.js";
+import { assumedCard, holdTakeOut } from "../assumed.js";
+import { isKept, keepPress, useVersion } from "../verdicts.js";
 import { stepHref, STEP_LABELS } from "../nav.js";
-import { runOp } from "../form.js";
 import { askDraft, boardPress } from "../routines.js";
-import { clipItem, clipLine, openClipIdea } from "../clipidea.js";
-import { setBar, afterSave } from "../bar.js";
-import { redraw, plainHead, props, links, refList, columns } from "../thing.js";
+import { clipLine, openClipIdea } from "../clipidea.js";
+import { setBar } from "../bar.js";
+import { redraw, plainHead, props, links, refList, columns, formOf, changedUnder, chooseFirst } from "../thing.js";
+import { fieldOf } from "../kinds.js";
 import { say } from "../names.js";
 import { ai } from "../models.js";
 
-// kind -> [its name, the words for it in a sentence]
-const WORDS = { story: ["Idea", "the idea"], script: ["Script", "the script"], song: ["Song brief", "the song brief"] };
+// name: the text's; words: the same in a sentence; draft: the press that has it drafted (no routine writes a song brief), and what it runs;
+// next: the page after it; wrote: what is written from it, when something was and when nothing was
+const WORDS = {
+  story: { name: "Idea", words: "the idea", update: "update_idea", draft: "draft_idea", routine: "story-from-idea", next: "script", wrote: ["The script was written from it: it will show as out of date.", "No script was written from it yet."], empty: "What is it about? Who, where, and what changes. A few lines will do." },
+  script: { name: "Script", words: "the script", update: "update_script", draft: "draft_script", routine: "script-from-story", next: "storyboard", wrote: ["Beats were written from it: they will show as out of date.", "No beats were written from it yet."], empty: "Write the script here, or have it drafted from the idea." },
+  song: { name: "Song brief", words: "the song brief", update: "update_song", empty: "Style, lyrics or instrumental, length, where the hits fall." },
+};
+const STEP_OF = { story: "idea", script: "script" };
 const AUDIO_NAME = /\.(wav|mp3|flac|ogg|m4a)$/i;
 const arr = (x) => (Array.isArray(x) ? x : []);
 const vnum = (v) => Number(String(v).replace(/^v/, ""));
-const cap = (s) => s[0].toUpperCase() + s.slice(1);
+const norm = (text) => text.replace(/\r\n?/g, "\n"); // as a box holds it
+const none = () => {};
+const nums = (versions) => { const n = versions.map((v) => vnum(v.v)); return n.length === 1 ? `Version ${n[0]}` : `Versions ${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`; };
 /** The versions older than the one in use. */
 const olderOf = (block) => arr(block.versions).filter((x) => block.current && vnum(x.v) < vnum(block.current));
 
@@ -39,8 +48,7 @@ function hasBasis(L) {
   return !!(film && (film.about || film.background || d.background));
 }
 
-let live = null; // {el, main, ctx, project, film, kinds, kind (the open one), data, chosen: {kind: v}, texts: Map path -> text, edit, busy, seq, extra, songBox}
-const typed = new Map(); // world|scope|kind -> {v, base, start, text, note}: an edit that is not saved yet
+let live = null; // {el, main, head, room, side, ctx, project, film, kinds, kind (the open one), data, chosen: {kind: v}, texts: Map path -> text, seq, extra, songBox}
 
 const blockOf = (L, kind = L.kind) => (L.data && L.data[kind]) || { versions: [], current: null, text: null };
 
@@ -67,22 +75,18 @@ function arrive(L) {
   L.chosen[L.kind] = v;
 }
 
-function chosenOf(L, kind) {
+/** The version on the page: the one in use, unless an earlier one was chosen. */
+function shownOf(L, kind) {
   const block = blockOf(L, kind);
-  const vs = arr(block.versions);
-  const picked = L.chosen[kind];
-  if (picked && vs.some((x) => x.v === picked)) return picked;
-  return block.current || (vs.length ? vs[vs.length - 1].v : null);
+  const find = (v) => arr(block.versions).find((x) => x.v === v) || null;
+  if (L.chosen[kind] === block.current) L.chosen[kind] = null; // the page goes along when another one comes into use
+  return find(L.chosen[kind]) || find(block.current);
 }
 
-/** The text of a version: the current one comes with the answer; another is read from its file. */
-async function textOf(L, kind, version) {
-  const block = L.data[kind];
-  if (version.v === block.current && typeof block.text === "string") return block.text;
-  if (!version.path) return null;
-  if (!L.texts.has(version.path)) {
-    L.texts.set(version.path, api.projectText(L.project, version.path).then((d) => d.text, () => null));
-  }
+/** The text of a version that is not in use, read from its file; null when it cannot be read. */
+function textOf(L, version) {
+  if (!version.path) return Promise.resolve(null);
+  if (!L.texts.has(version.path)) L.texts.set(version.path, api.projectText(L.project, version.path).then((d) => norm(d.text), () => null));
   return L.texts.get(version.path);
 }
 
@@ -92,7 +96,119 @@ const scopeOf = (L, kind) => (kind === "song" ? "project" : L.data.scope);
 
 /** The thread a text is discussed in: film:<fid>/story or film:<fid>/script; the song's is the world's "song". */
 const threadOf = (L, kind) => (kind === "song" ? "song" : `${L.data.scope}/${kind}`);
-const editKey = (L, kind) => `${L.project}|${scopeOf(L, kind)}|${kind}`;
+
+// ----------------------------------------------------------------------------- the form: the text in use, and why it was changed
+const FORMS = new Map(); // "<world>|<scope>|<kind>" -> its form: what is typed and not saved is there again when the text is opened again
+
+/** The form of a text, brought up to what is saved now. x: {F, key, project, scope, kind, area, note, clash, block (what was read last), version (the one in use),
+    over (the saved words that those in the box were typed over), from (the version those are, "" for none: its file alone may take what is typed), asNew (this save makes a version whatever it could change)}. */
+function formFor(L, kind) {
+  const key = `${L.project}|${scopeOf(L, kind)}|${kind}`;
+  if (!FORMS.has(key)) FORMS.set(key, makeForm(L, kind, key));
+  const x = FORMS.get(key);
+  if (x.block !== blockOf(L, kind)) readIn(x, blockOf(L, kind));
+  return x;
+}
+
+function makeForm(L, kind, key) {
+  const W = WORDS[kind];
+  const x = { F: formOf(L.ctx, { said: `${W.name} updated.` }), key, project: L.project, scope: scopeOf(L, kind), kind, block: null, version: null, over: "", from: "", why: "", asNew: false, paint: null, clash: h("div", {}) };
+  const why = fieldOf("text", "why").label;
+  const moved = () => { keepWords(x); paintClash(x); x.F.changed(); };
+  const keys = (e) => { if (e.key === "s" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (!whyNot(x)) x.F.save(); } };
+  x.area = h("textarea", { class: "textarea st-edit", placeholder: W.empty, dataset: { key: `text:${kind}`, kept: "" }, attrs: { "aria-label": W.name }, on: { keydown: keys, input: () => { if (!typed(x)) typedOver(x); moved(); } } });
+  x.note = h("input", { class: "input", type: "text", placeholder: `Why you changed it (optional)`, dataset: { key: `why:${kind}`, kept: "" }, attrs: { "aria-label": why }, on: { keydown: keys, input: moved } });
+  x.area.defaultValue = x.area.value = x.note.defaultValue = x.note.value = "";
+  x.F.add({ label: W.name, dirty: () => typed(x) || Boolean(x.note.value.trim()), clash: () => clashes(x), save: () => save(x),
+    reset: () => { takeSaved(x); x.note.value = ""; keepWords(x); },
+    refuse: (words) => { x.why = words; paintClash(x); return x.clash.isConnected; },
+    fields: () => [{ key: kind, label: `${W.name}${x.version ? `, version ${vnum(x.version.v)}` : ", not written yet"}`, value: x.area.value, saved: x.area.defaultValue, changed: typed(x) },
+      { key: "why", label: why, value: x.note.value, saved: "", changed: Boolean(x.note.value.trim()) }] });
+  x.F.onChange(() => x.paint && x.paint());
+  return x;
+}
+
+const typed = (x) => x.area.value !== x.area.defaultValue && Boolean(x.area.value.trim() || x.area.defaultValue.trim());
+const typedOver = (x) => { x.over = x.area.defaultValue; x.from = x.version ? x.version.v : ""; };
+/** Whether the text in use became another one after the director typed in the box. */
+const clashes = (x) => typed(x) && x.over !== x.area.defaultValue;
+const unread = (x) => Boolean(x.version && typeof x.block.text !== "string"); // its words are never written over
+
+/** What is saved now goes under the words in the box; words being typed stay. */
+function readIn(x, block) {
+  const text = typeof block.text === "string" ? norm(block.text) : "";
+  const kept = x.block ? null : held(x.key); // typed before this page was loaded
+  const mine = kept ? kept.text : typed(x) ? x.area.value : text;
+  if (kept) { x.over = kept.over; x.from = kept.from || ""; x.note.value = kept.note || ""; }
+  x.block = block;
+  x.version = arr(block.versions).find((v) => v.v === block.current) || null;
+  x.area.defaultValue = text;
+  if (x.area.value !== mine) x.area.value = mine; // the same words set again would move the cursor
+  if (!typed(x)) typedOver(x);
+  else if (x.over === null) x.over = text; // typed while a save was on its way, so over what came of it
+  keepWords(x);
+  paintClash(x);
+}
+
+const keepWords = (x) => (typed(x) || x.note.value.trim() ? hold(x.key, { text: x.area.value, over: x.over, from: x.from, note: x.note.value }) : letGo(x.key));
+
+function takeSaved(x) {
+  x.area.value = x.area.defaultValue;
+  typedOver(x);
+  x.why = "";
+  keepWords(x);
+  paintClash(x);
+}
+
+function paintClash(x) {
+  clear(x.clash);
+  if (x.why) add(x.clash, h("p", { class: "hint red", attrs: { role: "alert" } }, x.why));
+  if (unread(x)) add(x.clash, h("p", { class: "red" }, `The file of version ${vnum(x.version.v)} could not be read. What you write here becomes a version of its own.`));
+  if (clashes(x)) add(x.clash, h("p", { class: "small", attrs: { role: "status" } }, changedUnder(x.area.defaultValue.trim(), true, () => { takeSaved(x); x.F.changed(); },
+    () => { x.over = x.area.defaultValue; keepWords(x); paintClash(x); x.F.changed(); })));
+}
+
+/** Whether what is typed was typed over the version in use, and not over one that was in use before it, or over none. */
+const overIt = (x) => !typed(x) || x.from === (x.version ? x.version.v : "");
+/** Whether Update changes the version in use itself: its words can be read, and what is typed was typed over them. */
+const amends = (x) => Boolean(x.version) && !unread(x) && overIt(x);
+/** The number the next version gets. */
+const nextOf = (x) => x.block.next || Math.max(0, ...arr(x.block.versions).map((v) => vnum(v.v))) + 1;
+/** The version the words in the box come from: the one they were typed over while it is there. */
+const parentOf = (x) => (arr(x.block.versions).some((v) => v.v === x.from) ? x.from : x.version && x.from ? x.version.v : null);
+
+/** What the form saves goes to its own text, whatever the page shows by then; a refusal is thrown to the form. -> the server's answer. */
+async function save(x) {
+  const text = x.area.value;
+  const why = x.note.value;
+  if (!typed(x)) throw new Told("Change the text first: the reason goes with it.");
+  if (!text.trim()) throw new Told(`The text is empty. To take every version away, use ${act("wipe_versions").words} under More.`);
+  const body = { op: "text.new", scope: x.scope, kind: x.kind, text };
+  const inPlace = amends(x) && !x.asNew;
+  const made = inPlace ? x.version.v : `v${nextOf(x)}`;
+  if (inPlace) Object.assign(body, { op: "text.amend", v: x.version.v, base: x.version.seen }); // refused when it changed since it was read
+  else if (parentOf(x)) body.parent = parentOf(x);
+  if (why.trim()) body.note = why.trim();
+  const res = await api.set(x.project, body);
+  if (live) live.seq += 1; // a read that began before the save is of the words before it
+  x.area.defaultValue = text;
+  x.over = x.area.value === text ? text : null;
+  x.from = made;
+  if (x.note.value === why) x.note.value = "";
+  x.why = "";
+  keepWords(x);
+  paintClash(x);
+  return res;
+}
+
+/** Why the form cannot be saved now; "" when it can. */
+const whyNot = (x) => (!typed(x) ? (x.note.value.trim() ? "Change the text first: the reason goes with it." : "Nothing is changed") : clashes(x) ? chooseFirst([WORDS[x.kind].name]) : "");
+
+async function saveNew(x) {
+  x.asNew = true;
+  await x.F.save();
+  x.asNew = false;
+}
 
 // ----------------------------------------------------------------------------- the page
 /** What the text comes from and what is written from it, each a way there. */
@@ -105,127 +221,152 @@ function chainOf(L, kind) {
 }
 
 /** What Claude added to the version in use, for assumed.js. */
-const addedIn = (L, kind, version) => ({ scope: scopeOf(L, kind), kind, v: version.v, seen: version.seen, items: arr(blockOf(L, kind).assumed), what: WORDS[kind][1], onDone: () => after(L) });
+const addedIn = (L, kind, version) => ({ scope: scopeOf(L, kind), kind, v: version.v, seen: version.seen, items: arr(blockOf(L, kind).assumed), what: WORDS[kind].words, onDone: () => after(L) });
 
 function facts(L, kind, version) {
-  const [, words] = WORDS[kind];
   const block = blockOf(L, kind);
-  const versions = arr(block.versions);
-  const row = (label, node) => ({ key: label, label, node: h("div", { class: "props-say" }, node) });
-  return h("div", {}, plainHead(cap(words), `${kind}:`), chainOf(L, kind),
+  const row = (key, node) => ({ key, of: "text", node: h("div", { class: "props-say" }, node) });
+  const own = (label, node) => ({ key: label, label, node: h("div", { class: "props-say" }, node) });
+  return h("div", {}, chainOf(L, kind),
     version ? props(L.ctx, threadOf(L, kind), [
-      row("Version", versions.length > 1 ? versionSelect([...versions].reverse(), version.v, block.current, `Versions of ${words}`, (picked) => { L.chosen[kind] = picked; draw(L); }) : "The first one"),
-      version.date ? row("Written", fmt.datetime(version.date)) : null,
-      version.note && !/^from \w+ v\d+$/.test(version.note) ? row("Why", say(version.note)) : null, // that one is said by Made from
-      arr(version.looked_up).length ? row("Looked up online", lookedUpList(version.looked_up)) : null,
-      ...arr(version.notes).map((n) => row("Note", say(n.text || "")))]) : null,
+      version.date ? row("written", fmt.datetime(version.date)) : null,
+      version.note && !/^from \w+ v\d+$/.test(version.note) ? row("why", say(version.note)) : null, // that one is said by Made from
+      arr(version.looked_up).length ? own("Looked up online", lookedUpList(version.looked_up)) : null,
+      ...arr(version.notes).map((n) => own("Note", say(n.text || "")))]) : null,
     version && block.said ? h("p", { class: "muted" }, say(`${block.said}.`)) : null,
-    kind === "story" ? clipLine(L.ctx, versions) : null,
+    kind === "story" ? clipLine(L.ctx, arr(block.versions)) : null,
     version && version.v === block.current ? assumedCard(L.ctx, addedIn(L, kind, version)) : null,
-    kind === "story" && L.songBox ? [h("h2", {}, "The song"), L.songBox,
-      h("p", {}, h("a", { class: "chip", href: stepHref(L.project, L.film, "idea", "song") }, blockOf(L, "song").current ? "Song brief" : "Write the song brief"))] : null,
-    kind === "song" ? h("p", { class: "muted" }, "What the music should be, for you to make by hand: style, lyrics or instrumental, length, where the hits fall. Every film of the world shares it.") : null,
+    kind === "story" && L.songBox ? [h("h2", {}, "The song"), L.songBox, h("p", {}, h("a", { class: "chip", href: stepHref(L.project, L.film, "idea", "song") }, WORDS.song.name))] : null,
+    kind === "song" ? h("p", { class: "muted" }, "What the music should be, for you to make by hand. Every film of the world shares it.") : null,
     kind === L.kinds[0] && L.extra ? L.extra.el : null);
 }
 
-/** Nothing written yet: what can start it. */
-function emptyWords(L, kind) {
-  if (kind === "script" && !blockOf(L, "story").current) return "The idea comes first. Write it on the Idea page, or write the script here straight away.";
-  if (kind === "script") return `${ai()} can draft it from the idea, or write it yourself.`;
-  return "Nothing is written yet.";
+/** Beside the name: which version stands here, and the two presses of an earlier one. */
+function versionRow(L, kind, version) {
+  const block = blockOf(L, kind);
+  const W = WORDS[kind];
+  const inUse = version && version.v === block.current;
+  const off = !version ? "There is no version yet." : inUse ? "This version is the one in use." : "";
+  const kept = version && isKept(version) ? `This version is protected. Take that off with ${act("unprotect_version").words} under More first.` : "";
+  const press = (name, why, title, onClick) => button(act(name), { small: true, disabled: Boolean(why), title: why || title, onClick });
+  return h("div", { class: "row wrap st-versions" },
+    version ? versionSelect([...arr(block.versions)].reverse(), version.v, block.current, `Versions of ${W.words}`, (v) => { L.chosen[kind] = v; draw(L); }) : h("span", { class: "muted" }, "No version yet"),
+    press("use_version", off, "It is the one in use after it. The others stay.", async () => {
+      if (!await useVersion(L.project, { scope: scopeOf(L, kind), kind, what: W.words }, version.v)) return;
+      L.chosen[kind] = null;
+      if (live === L) await after(L);
+    }),
+    press("delete_version", off || kept, "Its file goes too. A copy is kept on the world page, under Backup.", () => remove(L, kind, version.v, [version.v], `Deleted version ${vnum(version.v)} of ${W.words}.`)));
+}
+
+/** An earlier version: its words, only to be read. */
+function readOnly(L, kind, version) {
+  const area = h("textarea", { class: "textarea st-edit", readOnly: true, placeholder: "Reading...", attrs: { "aria-label": `${WORDS[kind].name}, version ${vnum(version.v)}, only to be read` } });
+  const out = h("div", {});
+  textOf(L, version).then((text) => {
+    area.placeholder = "";
+    if (text === null) add(out, h("p", { class: "red" }, "The file could not be read."));
+    else area.value = area.defaultValue = text;
+  });
+  return h("div", { class: "st-editor" }, out, area);
 }
 
 function draw(L) {
   if (!L.data) return;
   const kind = L.kind;
-  const [, words] = WORDS[kind];
+  const W = WORDS[kind];
   const block = blockOf(L, kind);
-  const v = chosenOf(L, kind);
-  const version = arr(block.versions).find((x) => x.v === v) || null;
-  const key = editKey(L, kind);
-  if (kind === "story" && !version && !typed.has(key)) typed.set(key, { v: null, base: null, over: false, start: "", text: "", note: "", first: true }); // the first idea: its box is open from the start
-  else if (version && typed.has(key) && typed.get(key).first && !typed.get(key).text.trim()) typed.delete(key); // Claude wrote one meanwhile
-  else if (version && typed.has(key) && typed.get(key).first) Object.assign(typed.get(key), { first: false, v: version.v, base: version.seen }); // and words are in the box: they would be a version beside it
-  L.edit = typed.get(key) || null;
-  L.ctx.setFocus({ view: STEP_OF[L.kinds[0]], label: words, thread: arr(block.versions).length ? threadOf(L, kind) : null });
-  redraw(L.main, [kind, v, !!L.edit, L.edit ? null : block, L.edit && L.edit.first, hasBasis(L), L.edit ? null : arr(L.ctx.data && L.ctx.data.scenes).map((s) => [s.id, s.name]), !!blockOf(L, "script").current, !!blockOf(L, "song").current], () => {
-    const text = h("div", { class: "st-text" });
-    const left = L.edit ? editor(L, kind) : h("div", {}, version ? text : h("div", { class: "st-none" }, h("p", {}, `No ${words.replace(/^the /, "")} yet.`), h("p", { class: "muted" }, emptyWords(L, kind))));
-    if (version && !L.edit) {
-      text.appendChild(h("div", { class: "muted" }, spinner(), " Reading..."));
-      textOf(L, kind, version).then((said) => {
-        if (!text.isConnected) return;
-        if (typeof said === "string") {
-          const of = version.v === block.current ? addedIn(L, kind, version) : { items: [] };
-          richText(text, markAdded(kind === "script" ? said.replace(/^(#+[ \t]*)s0*(\d+)\b[.:]?/gim, "$1Scene $2.") : said, of.items)); // a heading's code is said as its number
-          fillAdded(L.ctx, text, of);
-        }
-        else clear(text).appendChild(h("p", { class: "red" }, "The file could not be read."));
-      });
-    }
-    return columns(left, facts(L, kind, version));
-  });
-  if (L.edit) editBar(L, kind);
-  else readBar(L, kind, version);
+  const version = shownOf(L, kind);
+  const earlier = version && version.v !== block.current;
+  const x = formFor(L, kind);
+  L.ctx.setFocus({ view: STEP_OF[L.kinds[0]], label: W.words, thread: arr(block.versions).length ? threadOf(L, kind) : null });
+  redraw(L.main, [kind], () => columns([L.head = h("div", {}), L.room = h("div", { class: "st-room" })], L.side = h("div", {})));
+  redraw(L.head, [arr(block.versions), block.current, version && version.v], () => [plainHead(W.name, `${kind}:`), versionRow(L, kind, version)]);
+  redraw(L.room, [earlier ? version : "in use"], () => (earlier ? readOnly(L, kind, version) : h("div", { class: "st-editor" }, x.clash, x.area, x.note)));
+  redraw(L.side, [version, block.current, block.said, block.assumed, hasBasis(L), arr(L.ctx.data && L.ctx.data.scenes).map((s) => [s.id, s.name]), !!blockOf(L, "story").current, !!blockOf(L, "script").current], () => facts(L, kind, version));
+  let was = "";
+  x.paint = () => {
+    if (live !== L || L.kind !== kind || FORMS.get(x.key) !== x) return;
+    const now = JSON.stringify([typed(x), overIt(x), x.note.value.trim() !== "", clashes(x), x.F.busy()]);
+    if (now === was) return; // what is typed changes no press
+    was = now;
+    paintBar(L, x, version, earlier);
+    holdTakeOut(L.side, typed(x) ? "Update or cancel what you changed in the text first." : "");
+  };
+  x.paint();
 }
 
-const STEP_OF = { story: "idea", script: "script" };
-
-/** What comes after this text: Claude drafts it when it is not there yet, else the way to it. */
-function nextStep(L, kind) {
-  const film = L.data.film;
-  const scenes = arr(L.ctx.data && L.ctx.data.scenes).length; // the open film's
-  const [there, routine, draft, step] = kind === "story"
-    ? [blockOf(L, "script").current, "script-from-story", "Draft the script", "script"]
-    : [scenes, "script-to-scenes", "Draft the scenes", "storyboard"];
-  return there ? { label: act("open", `Next: ${STEP_LABELS[step]}`), href: stepHref(L.project, film, step) }
-    : { label: act("write_ai", `Next: ${draft[0].toLowerCase()}${draft.slice(1)}`), title: `${ai()} writes a first draft; what it writes is then the one in use`, onClick: () => askDraft(L.ctx, routine, film) };
+/** The other text of this page (the song brief beside the idea) that holds something typed and not saved, in a sentence; "" with none. */
+function otherWaits(L) {
+  const names = L.kinds.filter((k) => k !== L.kind && held(`${L.project}|${scopeOf(L, k)}|${k}`)).map((k) => WORDS[k].name);
+  return names.length ? ` ${names.join(" and ")}: changed, not saved.` : "";
 }
 
-/** The one step after this text by itself, as a row of More. */
-function justNext(L, kind) {
-  const n = nextStep(L, kind);
-  return n.href ? [n.label, () => L.ctx.navigate(n.href)] : [act("write_ai", wordsOf(n.label).replace("Next: draft", "Draft only")), n.onClick];
+/** What Update will do, said before it is pressed. */
+function updateSays(x) {
+  const v = x.version && vnum(x.version.v);
+  if (!typed(x) && x.note.value.trim()) return "The reason is saved with a change of the text: change the text too, then Update saves both.";
+  const next = `Update makes version ${nextOf(x)}`;
+  const wrote = WORDS[x.kind].wrote;
+  if (!v) return `${next}.`;
+  if (unread(x)) return `${next}: the file of version ${v} could not be read.`;
+  if (!overIt(x)) return `${next}: you typed ${x.from ? `over version ${vnum(x.from)}` : "before there was a version"}, and version ${v} stays as it is.`;
+  return `Update changes version ${v}.${wrote ? ` ${wrote[x.block.used ? 0 : 1]}` : ""}`;
 }
 
-/** Ask AI about a text: the words in its box when it is open, else those of the version shown. */
-async function askText(L, kind, version) {
-  const [, words] = WORDS[kind];
-  const e = L.edit;
-  const v = e ? e.v : version && version.v;
-  const said = e ? e.text : version ? await textOf(L, kind, version) : "";
-  if (live !== L) return;
-  const value = typeof said === "string" ? said : "";
-  const saved = e ? e.start : value;
-  L.ctx.askAi(threadOf(L, kind), words, { title: words, fields: [{ key: kind, label: `${cap(words)}${v ? `, version ${vnum(v)}` : ", not written yet"}`, value, saved, changed: value !== saved }] });
-}
-
-function readBar(L, kind, version) {
-  const [, words] = WORDS[kind];
+function paintBar(L, x, version, earlier) {
+  const { kind } = x;
+  const W = WORDS[kind];
   const block = blockOf(L, kind);
   const versions = arr(block.versions);
-  const at = { scope: scopeOf(L, kind), kind, what: words };
-  const write = { label: act("write", version ? "Edit" : "Write it"), onClick: () => edit(L, kind, version) };
-  if (!version) {
-    const draft = kind === "script" && blockOf(L, "story").current ? { label: act("write_ai", `Draft ${words}`), onClick: () => askDraft(L.ctx, "script-from-story", L.data.film) } : null;
-    const all = draft && boardPress(L.ctx);
-    return setBar({ state: `No ${words.replace(/^the /, "")} yet.`, what: words, others: draft ? [all ? draft : null, write] : [],
-      main: all || draft || write, ask: () => askText(L, kind, null), more: [undoItem(L.ctx, threadOf(L, kind), words)] });
-  }
-  const inUse = version.v === block.current;
-  const use = inUse ? null : useButton(L.project, at, version, () => after(L));
-  if (use) { use.classList.remove("small"); use.classList.add("primary"); }
+  const at = { scope: scopeOf(L, kind), kind, what: W.words };
+  const thread = threadOf(L, kind);
+  const busy = x.F.busy();
+  const onlyRead = earlier ? `Version ${vnum(version.v)} is only read here. Choose the version in use to change it.` : "";
+  const off = onlyRead || (busy ? "It is being saved." : whyNot(x));
+  const noCancel = onlyRead || (busy ? "It is being saved." : x.F.dirty() ? "" : "Nothing is changed");
+  const noDraft = versions.length ? `${W.name} is written already. Ask AI changes it.`
+    : kind === "story" && !hasBasis(L) ? "Nothing is written about the film yet. Its background, on the Film page, is what the idea is drafted from."
+      : kind === "script" && !blockOf(L, "story").current ? "There is no idea yet. The script is drafted from it." : "";
+  const all = boardPress(L.ctx);
+  const row = (label, onClick, why) => [label, why ? none : onClick, why];
+  const protect = version && keepPress(L.project, at, version, () => after(L));
+  const guarded = isKept(version);
+  const noVersion = version ? "" : "There is no version yet.";
+  const stay = olderOf(block).filter(isKept);
+  const older = olderOf(block).filter((v) => !isKept(v)).map((v) => v.v);
+  const names = versions.map((v) => v.v);
+  const kept = versions.filter(isKept);
   setBar({
-    state: inUse ? "This is the version in use." : `An earlier version. Version ${vnum(block.current)} is in use.`,
-    main: inUse ? (kind === "song" ? null : boardPress(L.ctx) || nextStep(L, kind)) : use, others: [write], what: words, ask: () => askText(L, kind, version),
-    more: [inUse && kind !== "song" && boardPress(L.ctx) ? justNext(L, kind) : null, keepItem(L.project, at, version, () => after(L)),
-      compareItem(L.ctx, { scope: scopeOf(L, kind), kind, what: words, count: versions.length, v: version.v }),
-      kind === "story" ? clipItem(L.ctx, "Start again from a clip") : null,
-      undoItem(L.ctx, threadOf(L, kind), words), activityItem(L.ctx, threadOf(L, kind), words),
-      !inUse ? [act("remove", "Remove this version"), () => removeVersions(L, kind, version.v, [version.v])]
-        : olderOf(block).length ? [act("remove", `Remove the older versions (${olderOf(block).length})`), () => removeVersions(L, kind, "older", olderOf(block).map((x) => x.v))] : null,
-      inUse ? [act("clear", `Wipe ${words}`), () => wipe(L, kind, versions.map((x) => x.v))] : null],
+    what: W.words,
+    state: [earlier ? `Version ${vnum(version.v)}, an earlier one, only to be read.${x.F.dirty() ? " What you typed waits at the version in use." : ""}` : `${version ? `Version ${vnum(version.v)} is in use.` : `No ${W.words.replace("the ", "")} yet.`} ${updateSays(x)}`, otherWaits(L),
+      W.next ? [" ", h("a", { href: stepHref(L.project, L.data.film, W.next) }, `Next: ${STEP_LABELS[W.next]}`)] : null],
+    others: [{ label: act(W.update), key: "update", kind: "primary", disabled: Boolean(off), title: off, onClick: () => x.F.save() },
+      { label: act("cancel"), key: "cancel", disabled: Boolean(noCancel), title: noCancel, onClick: () => x.F.cancel() },
+      W.draft ? { label: byAi(act(W.draft)), key: "draft", disabled: Boolean(noDraft), title: noDraft || `${ai()} writes a first draft; what it writes is then the one in use`, onClick: () => askDraft(L.ctx, W.routine, L.data.film) } : null].filter(Boolean),
+    ask: () => askText(L, x, version, earlier),
+    more: [
+      kind === "song" ? null : row(byAi(act("write_up_to_shots")), (e) => all.onClick(e), !all ? "No more than one text is left to write." : all.disabled ? "AI is writing it now." : ""),
+      kind === "story" ? row(act("start_from_clip"), () => openClipIdea(L.ctx)) : null,
+      row(act("save_version"), () => saveNew(x), off),
+      row(act("protect_version"), protect, noVersion || (guarded ? "This version is protected already." : "")),
+      row(act("unprotect_version"), protect, noVersion || (guarded ? "" : "This version is not protected.")),
+      compareItem(L.ctx, { ...at, count: versions.length, v: version && version.v }) || row(act("compare", "Compare versions"), none, "There are no two versions to compare."),
+      undoItem(L.ctx, thread, W.words), activityItem(L.ctx, thread, W.words),
+      row(act("delete_older"), () => remove(L, kind, "older", older, `Deleted ${older.length} older ${older.length === 1 ? "version" : "versions"} of ${W.words}.${stay.length ? ` ${nums(stay)} ${stay.length === 1 ? "stays: it is" : "stay: they are"} protected.` : ""}`),
+        older.length ? "" : stay.length ? "Every older version is protected." : "There is no older version."),
+      row(act("wipe_versions"), () => remove(L, kind, "all", names, `Wiped ${W.words}. ${kept.length ? `${nums(kept)} went too, though protected. ` : ""}Scenes, beats and plans made from it stay as they are.`), names.length ? "" : "There is no version yet."),
+    ],
   });
+}
+
+/** Ask AI about the text: the words in its box and why, or those of the earlier version on the page. */
+async function askText(L, x, version, earlier) {
+  const W = WORDS[x.kind];
+  const text = earlier ? await textOf(L, version) || "" : "";
+  if (live !== L) return;
+  const fields = earlier ? [{ key: x.kind, label: `${W.name}, version ${vnum(version.v)}`, value: text, saved: text, changed: false }] : x.F.fields();
+  L.ctx.askAi(threadOf(L, x.kind), W.words, { title: W.words, fields: [...fields, ...(L.extra && x.kind === L.kinds[0] ? L.extra.fields() : [])] });
 }
 
 async function after(L) {
@@ -238,82 +379,7 @@ async function after(L) {
   }
 }
 
-// ----------------------------------------------------------------------------- changing it where it stands
-async function edit(L, kind, version) {
-  const start = version ? await textOf(L, kind, version) : "";
-  if (live !== L) return;
-  const block = blockOf(L, kind);
-  const whole = typeof start === "string"; // a file that could not be read is never written over
-  typed.set(editKey(L, kind), { v: version ? version.v : null, base: version && version.seen, over: !!version && version.v === block.current && whole, start: whole ? start : "", text: whole ? start : "", note: "" });
-  draw(L);
-  const box = L.main.querySelector(".st-edit");
-  if (box) box.focus();
-}
-
-function editor(L, kind) {
-  const e = L.edit;
-  const [, words] = WORDS[kind];
-  const area = h("textarea", { class: "textarea st-edit", placeholder: e.first ? "What is it about? Who, where, and what changes. A few lines will do." : "", attrs: { "aria-label": `The text of ${words}` }, on: { input: () => { e.text = area.value; } } });
-  area.value = e.text;
-  const why = h("input", { class: "input", type: "text", placeholder: "Why you changed it (optional)", attrs: { "aria-label": "Why you changed it (optional)" }, on: { input: () => { e.note = why.value; } } });
-  why.value = e.note;
-  return h("div", { class: "st-editor" }, area, e.v ? why : null, L.out = h("div", { class: "fm-out" }));
-}
-
-function editBar(L, kind) {
-  const e = L.edit;
-  const block = blockOf(L, kind);
-  const fresh = { label: act("save", "Save as a new version"), onClick: () => save(L, kind, false) };
-  const over = { label: act("save"), onClick: () => save(L, kind, true) };
-  if (e.first) {
-    return setBar({ state: hasBasis(L) ? `Write it here, or let ${ai()} draft it from what you wrote about the film.` : "Write it here, or start from a clip.", main: { ...fresh, label: act("save", "Save the idea") }, what: "the idea",
-      others: [{ label: act("new", "Start from a clip"), title: `Gemini reads the clip as a story, then ${ai()} writes an idea from it: shows what is uploaded first`, onClick: () => openClipIdea(L.ctx) },
-        hasBasis(L) ? { label: act("write_ai", `Have ${ai()} draft it`), onClick: () => askDraft(L.ctx, "story-from-idea", L.data.film) } : null].filter(Boolean),
-      ask: () => askText(L, kind, null), more: [undoItem(L.ctx, threadOf(L, kind), "the idea")] });
-  }
-  setBar({
-    state: !e.v ? "Saving writes the first version." : e.over ? `You are changing version ${vnum(e.v)}.` : `Saving writes a new version; version ${vnum(e.v)} stays.`,
-    main: e.over ? over : { ...fresh, label: e.v ? fresh.label : act("save", "Save") }, what: "saving",
-    others: [{ label: act("cancel"), onClick: () => { typed.delete(editKey(L, kind)); draw(L); } }, e.over ? fresh : null].filter(Boolean),
-    ask: () => askText(L, kind, null),
-    more: [[byAi(act("ask", `Save, and have ${ai()} look at what else it touches`)), () => save(L, kind, e.over, true)]],
-  });
-  if (e.over && block.current !== e.v) e.over = false; // another version came into use meanwhile
-}
-
-async function save(L, kind, over, review = false) {
-  const e = L.edit;
-  const [, words] = WORDS[kind];
-  if (L.busy || !e) return;
-  if (!e.text.trim()) return void add(clear(L.out), h("div", { class: "hint red" }, "The text is empty."));
-  L.busy = true;
-  const body = { op: over ? "text.amend" : "text.new", scope: scopeOf(L, kind), kind, text: e.text };
-  if (over) Object.assign(body, { v: e.v, base: e.base }); // refused when it changed since it was opened
-  else if (e.v) body.parent = e.v;
-  if (e.note.trim()) body.note = e.note.trim();
-  const res = await runOp(L.project, body, { host: L.out, view: () => null });
-  L.busy = false;
-  if (res) {
-    typed.delete(editKey(L, kind));
-    L.chosen[kind] = null; // show the one in use
-    if (live !== L) return;
-    await after(L);
-    afterSave(L.ctx, res, `${cap(words)} is saved.`, { review, after: () => after(L) });
-    return;
-  }
-  if (over && live === L) {
-    e.over = false;
-    editBar(L, kind);
-    add(L.out, h("p", {}, "What you typed is still in the box. Save as a new version keeps it beside what is there now."));
-  }
-}
-
-/** Remove versions and their files. `which` is a version or "older"; `names` what it covers. */
-const removeVersions = (L, kind, which, names) => remove(L, kind, which, names, `Removed ${names.length === 1 ? "that version" : `${names.length} versions`} of ${WORDS[kind][1]}.`);
-
-/** Remove every version of a column, the current one included: the column is empty again. */
-const wipe = (L, kind, names) => remove(L, kind, "all", names, `Wiped ${WORDS[kind][1]}. Scenes, beats and plans made from it stay as they are.`);
-
+// ----------------------------------------------------------------------------- versions deleted
 /** What the message adds for the files that were not deleted: " Its file was not deleted: still used elsewhere." */
 function keptWords(kept, count) {
   const byReason = new Map();
@@ -325,8 +391,8 @@ function keptWords(kept, count) {
 }
 
 /**
- * One press removes exactly the versions `names`. The server keeps a copy of the files and the ledger first (Backup on the
- * world page) and removes nothing when it cannot; Undo in the notice puts it back.
+ * One press removes exactly the versions `names`; which: one of them, "older" or "all". The server keeps a copy of the files and the ledger
+ * first (Backup on the world page) and removes nothing when it cannot; Undo in the notice puts it back.
  */
 async function remove(L, kind, which, names, done) {
   if (L.removing) return;
@@ -344,6 +410,7 @@ async function remove(L, kind, which, names, done) {
   if (live === L) await after(L);
 }
 
+// ----------------------------------------------------------------------------- the film's song file
 /** The sound files that wait in the world's inbox, to be used without sending them again. */
 async function soundsWaiting(L) {
   const refs = await api.refs(L.project, L.film);
@@ -376,51 +443,47 @@ async function setSong(L, file) {
   if (live === L) await after(L);
 }
 
-/** The finished song of the film: heard, replaced or taken off; with none, the place to drop it. */
+/** Attach: a file of this PC, or a sound that waits in the world's inbox. */
+function attachSong(L) {
+  const waiting = h("div", { class: "col" });
+  const picker = h("input", { type: "file", accept: ".wav,.mp3,.flac,.ogg,.m4a", class: "lib-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" },
+    on: { change: () => { const files = [...picker.files]; m.close(); takeSong(L, files); } } });
+  const m = modal({ title: "Attach the film's song", body: [
+    h("div", { class: "row wrap" }, button(act("upload", "Choose a file"), { onClick: () => picker.click() }), h("span", { class: "muted" }, "or drop one anywhere on the page"), picker), waiting],
+  actions: [{ label: act("cancel"), kind: "ghost" }] });
+  soundsWaiting(L).then((found) => {
+    if (found.length) add(waiting, h("div", { class: "small muted" }, "Sound already in this world's inbox"),
+      found.map((f) => h("div", { class: "row wrap" }, h("span", { class: "truncate" }, f.name), button(act("attach"), { small: true, onClick: () => { m.close(); attempt(() => setSong(L, f.path)); } }))));
+  }, none); // choosing a file still works
+}
+
+/** The finished song of the film, and the two presses on it. */
 function paintSong(L) {
-  const box = L.songBox;
   const song = L.data && L.data.film_song;
   const busy = L.songBusy;
-  const picker = h("input", { type: "file", accept: ".wav,.mp3,.flac,.ogg,.m4a", class: "lib-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" },
-    on: { change: () => { const files = [...picker.files]; picker.value = ""; takeSong(L, files); } } });
-  const choose = (label) => button(act("upload", label), { small: true, onClick: () => picker.click() });
-  clear(box);
-  L.songState = null;
-  if (busy) {
-    L.songState = h("span", { class: "muted", attrs: { role: "status" } }, busy);
-    add(box, h("div", { class: "tl-drop" }, spinner(), L.songState));
-    return;
-  }
-  if (song) {
-    const f = song.file;
-    add(box,
-      h("div", { class: "row wrap" }, h("span", { class: "st-song-name" }, song.label),
-        song.seconds ? h("span", { class: "small muted" }, `${Math.floor(song.seconds / 60)}:${String(Math.floor(song.seconds % 60)).padStart(2, "0")}`) : null),
-      f && f.exists && f.url ? h("audio", { src: f.url, controls: true, preload: "metadata" }) : h("p", { class: "small red" }, "Its file is not on this PC."),
-      h("p", { class: "small muted" }, "It plays under every scene on Cut."),
-      h("div", { class: "row wrap" }, choose("Use another file"),
-        button(act("leave_out"), { small: true, kind: "ghost", onClick: () => attempt(() => setSong(L, "")) }), picker));
-    return;
-  }
-  const waiting = h("div", { class: "col" });
-  add(box, h("div", { class: "tl-drop" }, h("span", { class: "muted" }, "Drop the finished song here"), choose("Choose a file"), picker), waiting);
-  soundsWaiting(L).then((found) => {
-    if (live !== L || !waiting.isConnected || !found.length) return;
-    add(waiting, h("div", { class: "small muted" }, "Sound already in this world's inbox"),
-      found.map((f) => h("div", { class: "row wrap" }, h("span", { class: "truncate" }, f.name),
-        button(act("use"), { small: true, onClick: () => attempt(() => setSong(L, f.path)) }))));
-  }, () => {}); // the drop still works
+  const f = song && song.file;
+  L.songState = busy ? h("span", { class: "muted", attrs: { role: "status" } }, busy) : null;
+  add(clear(L.songBox),
+    busy ? h("div", { class: "row" }, spinner(), L.songState)
+      : !song ? h("p", { class: "muted" }, "No song file is attached. You can drop one anywhere on this page.")
+        : [h("div", { class: "row wrap" }, h("span", { class: "st-song-name" }, song.label),
+          song.seconds ? h("span", { class: "small muted" }, `${Math.floor(song.seconds / 60)}:${String(Math.floor(song.seconds % 60)).padStart(2, "0")}`) : null),
+        f && f.exists && f.url ? h("audio", { src: f.url, controls: true, preload: "metadata" }) : h("p", { class: "small red" }, "Its file is not on this PC."),
+        h("p", { class: "small muted" }, "It plays under every scene on Cut.")],
+    h("div", { class: "row wrap" },
+      button(act("attach"), { small: true, disabled: Boolean(busy), title: busy ? "A file is being sent." : "A sound file of yours. It takes the place of the one there is.", onClick: () => attachSong(L) }),
+      button(act("detach"), { small: true, disabled: Boolean(busy) || !song, title: busy ? "A file is being sent." : song ? "Takes it off the film. Its file stays." : "No song file is attached.", onClick: () => attempt(() => setSong(L, "")) })));
 }
 
 const carriesFiles = (e) => !!e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files");
 
 /**
- * A text step: `kinds`, the first of them the page's own, and `extra(L)` -> {el, load()} beside it (Script's spoken lines).
+ * A text step: `kinds`, the first of them the page's own, and `extra(L)` -> {el, load(), fields()} beside it (Script's spoken lines).
  */
 export function textPage(kinds, extra = null) {
   return {
     async mount(el, ctx) {
-      const L = { el, main: h("div", { class: "stage" }, h("div", { class: "muted col-p" }, spinner(), " Reading...")), ctx, project: ctx.project, film: ctx.film, kinds, kind: kinds[0], data: null, chosen: {}, texts: new Map(), edit: null, busy: false, seq: 0, extra: null, arrival: null };
+      const L = { el, main: h("div", { class: "stage" }, h("div", { class: "muted col-p" }, spinner(), " Reading...")), ctx, project: ctx.project, film: ctx.film, kinds, kind: kinds[0], data: null, chosen: {}, texts: new Map(), seq: 0, extra: null, arrival: null };
       live = L;
       arrive(L);
       if (kinds.includes("song")) { // a file dropped anywhere on the page is the film's song

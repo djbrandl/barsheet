@@ -7,11 +7,13 @@ import { h, add, clear, button, field, attempt } from "../ui.js";
 import { act, relabel } from "../icons.js";
 import { api } from "../api.js";
 import { afterSave } from "../bar.js";
-import { nameHead, plainHead, links } from "../thing.js";
+import { plainHead, links, props } from "../thing.js";
+import { recordOf, recordRows, nameRow } from "../things.js";
+import { vocab, routeWords } from "../forms.js";
 import { fieldOf, ref, isIn, markOf, stateOf, meter } from "../kinds.js";
 import { LINKS, STATES } from "../schema.js";
 import { listPick } from "../picker.js";
-import { titleOf, inWords } from "../names.js";
+import { titleOf, inWords, nameOf } from "../names.js";
 import { waveFor, drawWave, stretches } from "../wave.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -37,9 +39,10 @@ export function recordingsOf(library) {
 }
 
 const chosenOf = (id) => {
-  if (!KEEP.has(id)) KEEP.set(id, { in: null, out: null, line: null, who: "", text: null, scene: "", zoom: 1, left: 0 });
+  if (!KEEP.has(id)) KEEP.set(id, { ...NOTHING, zoom: 1, left: 0 });
   return KEEP.get(id);
 };
+const NOTHING = { in: null, out: null, line: null, who: "", text: null, scene: "", picked: false }; // picked: its line, speaker or scene was chosen by hand
 
 /** Open the piece a line was cut from, ready to be cut again. */
 export function choosePiece(e) {
@@ -77,8 +80,26 @@ export function sentWith(res) {
     not.length ? `${not.join(", ")} ${not.length === 1 ? "has a version" : "have versions"} in the cut and ${not.length === 1 ? "does" : "do"} not send it yet: press Send what is missing there.` : ""].filter(Boolean).join(" ");
 }
 
+// ----------------------------------------------------------------------------- its form
+/** What is said of the recording itself, saved by Update Recording. The cut below is no part of it: only Cut Line makes one. */
+function detailsOf(e, o, record) {
+  const row = (key, kind, more = {}) => ({ key, kind, value: e[key], off: e.state === "locked" && arr(o.held).includes(key) ? "It is locked. Unlock it first, under More." : "", body: (v) => ({ op: "ref.set", id: e.id, [key]: v }), ...more });
+  const m = o.model || {};
+  const names = (list) => arr(list).map((x) => x.name);
+  const all = recordRows(o.ctx, record, `library:${e.id}`, "library", [
+    nameRow(e.name, (name) => ({ op: "ref.set", id: e.id, name }), nameOf(`library:${e.id}`)), row("about", "area", { placeholder: "What is said in it" }),
+    row("tags", "text", { value: arr(e.tags).join(", "), parse: (v) => v.split(",").map((x) => x.trim()).filter(Boolean) }),
+    row("cast", "checks", { options: names(o.cast), empty: "No cast yet." }), row("locations", "checks", { options: names(m.locations), empty: "No places yet." }),
+    row("props", "checks", { options: names(m.props), empty: "No props yet." }), row("scenes", "checks", { options: arr(m.scenes).map((s) => [s.sid, titleOf(`scene:${s.sid}`)]), empty: "No scenes yet." }),
+    row("route", "select", { options: [["", "Not set"], ...vocab({ model: m }, "lib_routes").map((r) => [r, routeWords(m, r)])] }),
+    row("prompt", "area"), row("surface", "text"),
+    row("uses", "num", { parse: (v) => { if (v !== "" && !/^\d+$/.test(v)) throw new Error("Enter a whole number."); return v === "" ? "" : Number(v); } }), row("real", "text")]);
+  const item = `library:${e.id}`;
+  return h("div", {}, props(o.ctx, item, all.slice(0, 2)), h("details", { class: "fold-p" }, h("summary", {}, "More about this recording"), props(o.ctx, item, all.slice(2))));
+}
+
 // ----------------------------------------------------------------------------- the page
-/** opts: {ctx, project, film, model, library, cast, out, bar(spec), refresh()}. */
+/** opts: {ctx, project, film, model, library, cast, held (what its lock guards), out, bar(spec), refresh()}. */
 export function recordingView(e, o) {
   if (!e) return h("div", {}, plainHead("Recordings", "recording:"),
     h("div", { class: "tl-drop" }, h("span", { class: "muted" }, "Drop a recording here: yourself, or somebody else, saying one line or many.")), o.out);
@@ -87,8 +108,11 @@ export function recordingView(e, o) {
   const pieces = arr(o.library).filter((x) => x.cut_from && x.cut_from.ref === e.id);
   const owner = new Map(linesOf(o).filter((x) => x.recording).map((x) => [x.recording.id, x]));
   const its = pieces.map((p) => ({ p, ln: owner.get(p.id) || null })).sort((a, b) => a.p.cut_from.in_s - b.p.cut_from.in_s);
-  const head = [nameHead(o.ctx, `library:${e.id}`, (name) => ({ op: "ref.set", id: e.id, name })),
+  const record = recordOf(o.ctx, `library:${e.id}`, "Recording updated.");
+  const head = [plainHead(nameOf(`library:${e.id}`), `library:${e.id}`), detailsOf(e, o, record),
     links([LINKS.recording.line, its.filter((x) => x.ln).map((x) => ref(`line:${x.ln.key}`, () => choose(x.p.cut_from.in_s, x.p.cut_from.out_s, x.ln.key))), "no line yet"])];
+  if (record.cut) record.cut(); // the one of the page before
+  record.touched = () => false;
   if (!f || !f.exists) return h("div", {}, head, h("p", { class: "red" }, "Its file is not there any more."), o.out);
 
   const audio = h("audio", { src: f.url, preload: "auto" });
@@ -149,7 +173,8 @@ export function recordingView(e, o) {
     says.textContent = !on ? (said.length ? "Press on something that is said, or drag over a stretch." : wave ? "Drag over the stretch that is the line." : "") : why() || `${round(s)} s${s < FILE_S ? ": silence is put behind it, since no model takes a sound under 2 s" : ""}`;
     playIt.disabled = !on;
   }
-  function told() { paint(); o.bar(barOf()); }
+  function told() { paint(); toBar(); }
+  function toBar() { const { says: now, cut } = barOf(); comes.textContent = now; o.bar({ cut }); }
 
   // ---- choosing
   function choose(a, b, key, { aloud = false } = {}) {
@@ -227,7 +252,7 @@ export function recordingView(e, o) {
     if (!line.hidden) line.style.left = x(audio.currentTime);
     if (!audio.paused) raf = requestAnimationFrame(follow);
   }
-  for (const k of ["play", "pause", "ended"]) audio.addEventListener(k, () => { relabel(whole, act(audio.paused ? "play" : "pause", audio.paused ? "Play all" : "Pause")); follow(); });
+  for (const k of ["play", "pause", "ended"]) audio.addEventListener(k, () => { relabel(whole, act(audio.paused ? "play_all" : "pause")); follow(); });
   audio.addEventListener("loadedmetadata", () => { if (!wave && audio.duration > 0 && Number.isFinite(audio.duration)) { len = audio.duration; drawMarks(); paint(); } });
 
   // ---- the row over the wave
@@ -238,13 +263,14 @@ export function recordingView(e, o) {
     return told();
   } } });
   const secs = { in: number("in"), out: number("out") };
-  const playIt = button(act("play", "Play it"), { small: true, title: "The stretch that is chosen", onClick: () => play(R.in, R.out) });
-  const whole = button(act("play", "Play all"), { small: true, kind: "ghost", onClick: () => (audio.paused ? play(has() ? R.in : 0, null) : audio.pause()) });
+  const playIt = button(act("play_part"), { small: true, title: "The stretch that is chosen", onClick: () => play(R.in, R.out) });
+  const whole = button(act("play_all"), { small: true, kind: "ghost", onClick: () => (audio.paused ? play(has() ? R.in : 0, null) : audio.pause()) });
   const zoom = (by) => { const mid = has() ? (R.in + R.out) / 2 / len : (box.scrollLeft + box.clientWidth / 2) / width(); R.zoom = by === 0 ? 1 : clamp(R.zoom * by, 1, Math.max(1, (len * 200) / Math.max(1, box.clientWidth))); layout(); box.scrollLeft = mid * width() - box.clientWidth / 2; drawSeen(); };
   const icons = h("span", { class: "row" }, [["zoom_out", 0.5], ["zoom_fit", 0], ["zoom_in", 2]].map(([k, by]) => button(act(k, k === "zoom_fit" ? "Fit all" : undefined), { small: true, kind: "ghost", onClick: () => zoom(by) })));
 
   // ---- whose line it is
   const who = h("div", { class: "rc-line" });
+  const comes = h("p", { class: "small muted", attrs: { role: "status" } }); // what Cut Line makes now: on the page, so that the bar stays as it is
   function form() {
     const ln = lineChosen(R, o);
     const scenes = arr(o.model && o.model.scenes).filter((sc) => !o.film || !sc.film || sc.film === o.film);
@@ -254,14 +280,14 @@ export function recordingView(e, o) {
       const mine = all.filter((y) => y.scene === sc.sid);
       const heard = mine.filter((y) => y.id && isIn(`line:${y.key}`, "recorded")).length;
       return mine.length ? [{ head: titleOf(`scene:${sc.sid}`), note: meter(heard, mine.length, `${heard} of ${mine.length} recorded`) }, ...mine.map(option)] : [];
-    })], R.line, (key) => { R.line = key; R.text = null; form(); told(); });
-    const words = h("textarea", { class: "textarea", rows: 2, placeholder: "The words, as they are said in it", on: { input: () => { R.text = words.value; o.bar(barOf()); } } });
+    })], R.line, (key) => { R.line = key; R.text = null; R.picked = true; form(); told(); });
+    const words = h("textarea", { class: "textarea", rows: 2, placeholder: "The words, as they are said in it", on: { input: () => { R.text = words.value; toBar(); } } });
     words.value = R.text === null ? (ln ? ln.text : "") : R.text;
     const names = [...arr(o.cast).map((c) => c.name), "narrator"];
     if (!R.who || !names.includes(R.who)) R.who = names[0];
     if (!scenes.some((sc) => sc.sid === R.scene)) R.scene = scenes.length ? scenes[0].sid : "";
-    const speaker = h("select", { class: "select", on: { change: () => { R.who = speaker.value; } } }, names.map((n) => h("option", { value: n, selected: n === R.who }, n)));
-    const scene = scenes.length ? h("select", { class: "select", on: { change: () => { R.scene = scene.value; } } }, scenes.map((sc) => h("option", { value: sc.sid, selected: sc.sid === R.scene }, titleOf(`scene:${sc.sid}`))))
+    const speaker = h("select", { class: "select", on: { change: () => { R.who = speaker.value; R.picked = true; told(); } } }, names.map((n) => h("option", { value: n, selected: n === R.who }, n)));
+    const scene = scenes.length ? h("select", { class: "select", on: { change: () => { R.scene = scene.value; R.picked = true; told(); } } }, scenes.map((sc) => h("option", { value: sc.sid, selected: sc.sid === R.scene }, titleOf(`scene:${sc.sid}`))))
       : h("p", { class: "muted" }, "The film has no scene yet: the first one is made with this line.");
     add(clear(who), h("h2", {}, "Whose line it is"), field("Line", pick.el), ln ? null : h("div", { class: "rc-two" }, field(fieldOf("line", "who").label, speaker), field("Scene", scene)), field(fieldOf("line", "text").label, words));
   }
@@ -270,8 +296,18 @@ export function recordingView(e, o) {
     const ln = R.line === NEW ? null : linesOf(o).find((y) => y.key === R.line) || null;
     const text = (R.text === null ? (ln ? ln.text : "") : R.text).trim();
     const not = why() || (text ? "" : "Write the words that are said.");
-    return { state: not || `${round(R.out - R.in)} s for ${ln && ln.id ? `${ln.who}'s line` : "a new line"}.`, main: { label: act("cut_line", ln && ln.recording ? "Cut it again" : "Cut this line"), key: "cut", disabled: !!not, title: "The line keeps this piece as its recording, and the takes that film it send it. It is not put on the cut.", onClick: (ev) => save(ev, ln, text) } };
+    return { says: not || `${round(R.out - R.in)} s for ${ln && ln.id ? `${ln.who}'s line${ln.recording ? ", which has a recording: this one takes its place" : ""}` : "a new line"}.`, cut: { why: not, go: (ev) => save(ev, ln, text) } };
   }
+  // the cut stands in the record too, for Cancel and for Ask AI; an Update never makes it
+  record.touched = () => R.in !== null || R.text !== null || R.picked;
+  record.cut = record.F.add({ label: "The cut", dirty: () => false, save: async () => null,
+    reset: () => { Object.assign(R, NOTHING); form(); told(); },
+    fields: () => {
+      const ln = R.line === NEW ? null : linesOf(o).find((y) => y.key === R.line) || null;
+      const say = (label, value) => ({ key: label, label, value: String(value), saved: "", changed: false });
+      return [say("Cut from, in seconds", R.in === null ? "" : round(R.in)), say("Cut to, in seconds", R.out === null ? "" : round(R.out)), say("Line", ln ? `${ln.who}: ${ln.text}` : "A new line"),
+        ...(ln ? [] : [say(fieldOf("line", "who").label, R.who), say("Scene", R.scene ? titleOf(`scene:${R.scene}`) : "")]), say("The words said in it", R.text === null ? (ln ? ln.text : "") : R.text)];
+    } });
 
   async function save(ev, ln, text) {
     ev.currentTarget.disabled = true;
@@ -285,14 +321,14 @@ export function recordingView(e, o) {
       }
       return api.set(o.project, ln && ln.id ? { op: "line.cut", scene: sid, id: ln.id, ...cut, ...(text !== ln.text ? { text } : {}) } : { op: "line.cut_new", scene: sid, who: name, text, ...cut });
     });
-    if (!res) return void o.bar(barOf());
+    if (!res) return void toBar();
     const done = R.out;
     const all = linesOf(o);
     const nth = ln ? all.findIndex((y) => y.key === ln.key) : -1;
     const next = ln ? all.slice(nth + 1).find((y) => !y.recording) : null;
     afterSave(o.ctx, res, `Cut. ${sentWith(res)}`);
     const more = said.find((y) => y.in >= done - 0.1);
-    Object.assign(R, { in: more ? tidy(more.in) : null, out: more ? tidy(more.out) : null, line: next ? after(next, ln) : NEW, text: null, scene: ln ? ln.scene : R.scene });
+    Object.assign(R, { in: more ? tidy(more.in) : null, out: more ? tidy(more.out) : null, line: next ? after(next, ln) : NEW, text: null, picked: false, scene: ln ? ln.scene : R.scene });
     await o.refresh();
     return null;
   }
@@ -306,7 +342,7 @@ export function recordingView(e, o) {
     button(act("play"), { small: true, kind: "ghost", title: "Play it", onClick: () => play(p.cut_from.in_s, p.cut_from.out_s) }),
     h("span", { class: "small muted mono" }, `${clock(p.cut_from.in_s)} to ${clock(p.cut_from.out_s)}`),
     ln ? [h("b", {}, ln.who), h("span", { class: "rc-words" }, ln.text)] : h("span", { class: "muted rc-words" }, "No line has it now."),
-    button(act("cut_line", "Cut it again"), { small: true, title: "Choose it on the wave, then move its ends", onClick: () => { choose(p.cut_from.in_s, p.cut_from.out_s, ln && ln.key); box.scrollIntoView({ block: "center" }); } }))))] : null;
+    button(act("write"), { small: true, title: "Choose it on the wave, then move its ends", onClick: () => { choose(p.cut_from.in_s, p.cut_from.out_s, ln && ln.key); box.scrollIntoView({ block: "center" }); } }))))] : null;
 
   form();
   told();
@@ -324,5 +360,5 @@ export function recordingView(e, o) {
   new ResizeObserver(() => { if (box.isConnected) layout(); }).observe(box);
   return h("div", { class: "rc" }, head, audio,
     h("div", { class: "row wrap tl-trimhead" }, playIt, whole, says),
-    box, h("div", { class: "row wrap rc-under" }, h("label", { class: "row small muted" }, "From", secs.in), h("label", { class: "row small muted" }, "to", secs.out, "seconds"), h("span", { class: "spacer" }), icons), o.out, who, rows);
+    box, h("div", { class: "row wrap rc-under" }, h("label", { class: "row small muted" }, "From", secs.in), h("label", { class: "row small muted" }, "to", secs.out, "seconds"), h("span", { class: "spacer" }), icons), o.out, who, comes, rows);
 }

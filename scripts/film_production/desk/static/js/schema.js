@@ -655,7 +655,7 @@ export const ACTS = {
   "icon": "use"
  },
  "aside": {
-  "words": "Set aside",
+  "words": "Set Aside",
   "icon": "aside"
  },
  "finish": {
@@ -723,7 +723,7 @@ export const ACTS = {
   "icon": "take"
  },
  "cut_line": {
-  "words": "Cut this line",
+  "words": "Cut Line",
   "icon": "cut"
  },
  "start_here": {
@@ -1178,6 +1178,10 @@ export const ACTS = {
   "words": "Update Voice",
   "icon": "check"
  },
+ "choose_voice": {
+  "words": "Choose Voice",
+  "icon": "voice"
+ },
  "update_idea": {
   "words": "Update Idea",
   "icon": "check"
@@ -1194,6 +1198,18 @@ export const ACTS = {
   "words": "Use This Version",
   "icon": "use"
  },
+ "protect_version": {
+  "words": "Protect This Version",
+  "icon": "lock"
+ },
+ "unprotect_version": {
+  "words": "Take Protection Off",
+  "icon": "lock"
+ },
+ "take_out": {
+  "words": "Take It Out",
+  "icon": "strike"
+ },
  "delete_version": {
   "words": "Delete This Version",
   "icon": "remove"
@@ -1201,6 +1217,226 @@ export const ACTS = {
  "save_film": {
   "words": "Save Film",
   "icon": "film"
+ },
+ "draft_idea": {
+  "words": "Draft Idea",
+  "icon": "claude"
+ },
+ "draft_script": {
+  "words": "Draft Script",
+  "icon": "claude"
+ },
+ "start_from_clip": {
+  "words": "Start from a Clip",
+  "icon": "upload"
+ },
+ "save_version": {
+  "words": "Save as New Version",
+  "icon": "add"
+ },
+ "speak_lines": {
+  "words": "Speak These Lines",
+  "icon": "start"
+ },
+ "trim_sound": {
+  "words": "Trim",
+  "icon": "cut"
+ },
+ "put_on_cut": {
+  "words": "Put on the Cut",
+  "icon": "cut"
+ },
+ "send_sound": {
+  "words": "Send with the Takes",
+  "icon": "take"
+ },
+ "delete_older": {
+  "words": "Delete Older Versions",
+  "icon": "remove"
+ },
+ "wipe_versions": {
+  "words": "Wipe All Versions",
+  "icon": "clear"
+ },
+ "draft_next": {
+  "words": "Draft Next Step",
+  "icon": "claude"
+ },
+ "write_up_to_shots": {
+  "words": "Write up to the Shots",
+  "icon": "claude"
+ },
+ "build_rest": {
+  "words": "Build the Rest",
+  "icon": "claude"
+ },
+ "make_variant": {
+  "words": "Make Variant",
+  "icon": "copy"
+ },
+ "save_archive": {
+  "words": "Save Archive",
+  "icon": "download"
+ },
+ "save_edit_list": {
+  "words": "Save Edit List",
+  "icon": "download"
+ },
+ "note_moment": {
+  "words": "Write Note Here",
+  "icon": "note"
+ },
+ "open_take": {
+  "words": "Open Take",
+  "icon": "read"
+ },
+ "open_version": {
+  "words": "Open Version",
+  "icon": "read"
+ },
+ "open_storyboard": {
+  "words": "Open Storyboard",
+  "icon": "read"
+ },
+ "back_to_scene": {
+  "words": "Back to the Scene",
+  "icon": "read"
+ },
+ "open_assets": {
+  "words": "Open Assets",
+  "icon": "read"
+ },
+ "add_session": {
+  "words": "Add Session Notes",
+  "icon": "add"
+ },
+ "open_idea": {
+  "words": "Open Idea",
+  "icon": "read"
+ },
+ "place_by_hand": {
+  "words": "Place in This Scene",
+  "icon": "edit"
+ },
+ "back_to_plan": {
+  "words": "Back to the Plan",
+  "icon": "backup"
+ },
+ "generate_all": {
+  "words": "Generate All Pictures",
+  "icon": "picture"
+ },
+ "generate_four": {
+  "words": "Generate 4 Pictures",
+  "icon": "picture"
+ },
+ "generate_another": {
+  "words": "Generate Another Like This",
+  "icon": "copy"
+ },
+ "nine_fields": {
+  "words": "Edit As Nine Fields",
+  "icon": "edit"
+ },
+ "same_recipe": {
+  "words": "Use Its Recipe Again",
+  "icon": "look"
+ },
+ "save_recipe": {
+  "words": "Save Its Recipe",
+  "icon": "look"
+ },
+ "use_as_picture": {
+  "words": "Use As The Picture",
+  "icon": "use"
+ },
+ "only_style": {
+  "words": "Keep Only The Art Style",
+  "icon": "style"
+ },
+ "idea_from_clip": {
+  "words": "Start An Idea From It",
+  "icon": "idea"
+ },
+ "build_prompt": {
+  "words": "Build Prompt",
+  "icon": "claude"
+ },
+ "queue_take": {
+  "words": "Queue Take",
+  "icon": "queue"
+ },
+ "start_queue": {
+  "words": "Start Queue",
+  "icon": "start"
+ },
+ "pause_queue": {
+  "words": "Pause Queue",
+  "icon": "pause"
+ },
+ "replace_results": {
+  "words": "Replace Results",
+  "icon": "use"
+ },
+ "remove_from_queue": {
+  "words": "Remove from Queue",
+  "icon": "remove"
+ },
+ "use_as": {
+  "words": "Use As",
+  "icon": "use"
+ },
+ "add_to_library": {
+  "words": "Add to Library",
+  "icon": "add"
+ },
+ "clear_list": {
+  "words": "Clear This List",
+  "icon": "clear"
+ },
+ "make_version": {
+  "words": "Make New Version",
+  "icon": "copy"
+ },
+ "choose_redo": {
+  "words": "Choose What to Redo",
+  "icon": "check"
+ },
+ "done": {
+  "words": "Done",
+  "icon": "check"
+ },
+ "is_this_one": {
+  "words": "It Is This One",
+  "icon": "use"
+ },
+ "sort_names": {
+  "words": "Sort Them",
+  "icon": "claude"
+ },
+ "plan_pictures": {
+  "words": "Plan Its Pictures",
+  "icon": "claude"
+ },
+ "propose_designs": {
+  "words": "Propose Six Designs",
+  "icon": "claude"
+ },
+ "merge_designs": {
+  "words": "Merge the Designs I Like",
+  "icon": "claude"
+ },
+ "list_needs": {
+  "words": "List What the Film Needs",
+  "icon": "claude"
+ },
+ "play_all": {
+  "words": "Play All",
+  "icon": "start"
+ },
+ "play_part": {
+  "words": "Play the Stretch",
+  "icon": "start"
  },
  "remove": {
   "words": "Remove",
@@ -1252,6 +1488,9 @@ export const FIELDS = {
   },
   "previs": {
    "label": "Pre-vis route"
+  },
+  "folder": {
+   "label": "Folder"
   },
   "bin_days": {
    "label": "Keep removed for",
@@ -1654,6 +1893,10 @@ export const FIELDS = {
   }
  },
  "cut": {
+  "in_use": {
+   "label": "Cut in use",
+   "help": "The one this page shows and Save Film saves"
+  },
   "name": {
    "label": "Name"
   },
@@ -1821,6 +2064,20 @@ export const FIELDS = {
   "prompt": {
    "label": "Prompt"
   },
+  "size": {
+   "label": "Size"
+  },
+  "aspect": {
+   "label": "Shape"
+  },
+  "look": {
+   "label": "Recipe",
+   "help": "The settings it is made with on this PC"
+  },
+  "style": {
+   "label": "Style",
+   "help": "The art style added to its prompt"
+  },
   "surface": {
    "label": "Made on"
   },
@@ -1866,7 +2123,8 @@ export const FIELDS = {
    "label": "Type"
   },
   "owner": {
-   "label": "Belongs to"
+   "label": "Belongs to",
+   "help": "A voice or behaviour: a character. Light: a place. A lens: nobody"
   }
  },
  "flag": {

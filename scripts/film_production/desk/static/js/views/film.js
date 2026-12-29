@@ -1,32 +1,108 @@
-// barsheet: a film's home (#/p/<world>/f/<film>). Where the director stood and what came since, the film scene by scene
-// with a way to every number, what it is made of, its own words (changed in place), what Claude changed (each with its
-// Undo) and what a change left behind. The bar holds what comes next. The rows of flags and learnings, and the section
-// heads the world's page and the queue share, are here too.
+// barsheet: a film's home (#/p/<world>/f/<film>). At the left the film itself: its fields, one form with one Update and one Cancel in
+// the bar, and what an AI can write of it. At the right the film scene by scene, what it is made of, what Claude changed (each with its
+// Undo) and what a change left behind. The bar's presses are the same in every state; the line before them says what comes next. A
+// page's form and its presses (pageForm), the rows of flags and learnings, and the section heads other pages share, are here too.
 
 import { api } from "../api.js";
-import { h, clear, fmt, button, moreMenu, promptDialog, attempt, toast, errorText, spinner } from "../ui.js";
-import { act, sign, face, icon } from "../icons.js";
-import { activityItem } from "../activity.js";
+import { h, add, clear, fmt, button, moreMenu, promptDialog, attempt, toast, errorText, spinner } from "../ui.js";
+import { act, sign, face, icon, byAi } from "../icons.js";
+import { activityItem, undoItem } from "../activity.js";
 import { itemHref, itemLabel, threadOf, runOp } from "../form.js";
 import { factTime, factKind, factCaution, withoutWords } from "../facts.js";
-import { arrivalsLine } from "../arrivals.js";
+import { arrivalsLine, ARRIVALS_HINT } from "../arrivals.js";
 import { askDraft, boardPress } from "../routines.js";
 import { outOfDateSec } from "../outofdate.js";
 import { loadFilm, lastFilm, plannedOf } from "../filmdata.js";
 import { openSceneAdd } from "../forms.js";
 import { stepHref, needHref } from "../nav.js";
 import { lastSeen } from "../place.js";
-import { setBar, undoButton } from "../bar.js";
-import { redraw, control, props, chip, columns } from "../thing.js";
-import { titleOf, numberOf, nameOf, inWords, known, say, told } from "../names.js";
-import { fieldOf, kindIcon, ref, isIn, stateSays, stateWords, whyOf, flag, meter, lineHeard } from "../kinds.js";
+import { heldKeys } from "../kept.js";
+import { setBar, press, undoButton } from "../bar.js";
+import { redraw, formOf, props, chip, columns, plainHead, chooseFirst } from "../thing.js";
+import { titleOf, nameOf, inWords, known, say, told } from "../names.js";
+import { fieldOf, ref, isIn, stateWords, whyOf, flag, meter, lineHeard } from "../kinds.js";
 import { KINDS } from "../schema.js";
-import { openFilmSettings } from "./world.js";
-import { variantOf } from "../forks.js";
-import { ai, isWriter } from "../models.js";
+import { openFilmAdd } from "./world.js";
+import { variantOf, openVariantAdd } from "../forks.js";
+import { removeItem } from "../things.js";
+import { ai, isWriter, whyNot } from "../models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, main, project, fid, ctx, film, changes, song, last (where they stood), busy, seq}
+
+// ----------------------------------------------------------------------------- the form of the thing a page is of
+const FORMS = new Map(); // "<world>|<thing>" -> {id, F, all}: what is changed and not saved is there again when its thing is opened again
+
+/** The form a thing's fields are saved with, the same one as long as the desk is open. said: what stands over the bar after a save. more: formOf's own. */
+export function pageForm(ctx, key, said, more = {}) {
+  const id = `${ctx.project}|${key}`;
+  if (!FORMS.has(id)) {
+    const x = { id, F: formOf(ctx, { said, ...more }), all: [] };
+    x.F.onChange(() => { syncForm(x); for (const fn of WATCHING) fn(x); });
+    FORMS.set(id, x);
+  }
+  return FORMS.get(id);
+}
+
+/** The things whose form holds something changed and not saved, on the page or not, typed before a reload too: their keys, of those that
+    begin with `of`. */
+export function unsavedOf(project, of) {
+  const at = `${project}|${of}`;
+  const ids = [...[...FORMS.values()].filter((x) => x.id.startsWith(at) && x.F.unsaved()).map((x) => x.id), ...heldKeys(at).map((k) => k.slice(0, k.lastIndexOf("|")))];
+  return [...new Set(ids)].map((id) => id.slice(project.length + 1));
+}
+const WATCHING = new Set();
+/** fn() after every change of a form, until what this answers is called. */
+export const watchForms = (fn) => { WATCHING.add(fn); return () => WATCHING.delete(fn); };
+
+/** Its Update and Cancel, off while there is nothing to save; those of a bar that is drawn later (a menu is being read) too. */
+function syncForm(x) {
+  const { F } = x;
+  const busy = F.busy();
+  const none = !F.dirty();
+  const wait = none || F.ready() ? "" : chooseFirst(F.clashes()); // all that is left to save waits for a choice at its field
+  const standing = [...document.getElementById("bar").querySelectorAll("[data-form]")].filter((b) => b.dataset.form === x.id);
+  for (const b of new Set([...x.all, ...standing])) {
+    const update = b.dataset.does === "update";
+    b.disabled = busy || none || Boolean(update && wait);
+    b.title = busy ? "" : none ? "Nothing is changed" : update ? wait : "";
+  }
+}
+
+/** Save it; where a value was refused, that field comes into view. */
+async function saveForm(F) {
+  if (await F.save()) return;
+  const said = [...document.querySelectorAll(".props-v .hint.red")].find((x) => x.textContent);
+  if (said) said.parentElement.scrollIntoView({ block: "center" });
+}
+
+/** The two presses of a form: [Update <thing>, Cancel]. name: the act; at: "bar", or what their keys begin with beside the thing. */
+export function formPresses(x, name, at = "bar") {
+  const small = at !== "bar";
+  const one = (does, label, onClick, main) => {
+    const b = press({ label, key: does, kind: small ? "small" : "", onClick }, main);
+    Object.assign(b.dataset, { key: `${at}:${does}`, form: x.id, does });
+    return b;
+  };
+  x.all = [one("update", act(name), () => saveForm(x.F), !small), one("cancel", act("cancel"), () => x.F.cancel(), false)];
+  syncForm(x);
+  return x.all;
+}
+
+/** The bar of a page that is one thing's form: Update, Cancel, then the presses it always has. */
+export function setFormBar(x, name, { others = [], ...spec }) {
+  setBar({ ...spec, others: [...formPresses(x, name), ...others] });
+  syncForm(x);
+}
+
+/** What a number's field takes: nothing, which clears it, or a number above 0; whole: no part of one. */
+export const amount = (clears, whole = false) => (v) => {
+  if (!v && clears) return "";
+  const n = Number(v);
+  if (!v || !Number.isFinite(n) || n <= 0 || (whole && !Number.isInteger(n))) throw new Error(`${whole ? "A whole number" : "A number"} above 0${clears ? ", or nothing" : ""}.`);
+  return n;
+};
+export const needed = (words) => (v) => { if (!v) throw new Error(words); return v; };
 
 // ----------------------------------------------------------------------------- words
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
@@ -59,8 +135,9 @@ function runsOf(run) {
 }
 
 // ----------------------------------------------------------------------------- what waits
-/** The press that closes a request without an answer; none while its take still waits or its record is held. */
-export const notMadeLabel = (w) => (!w.state ? "It was not made" : w.state === "damaged" ? "It was not made: set the record aside" : null);
+/** Why a waiting row cannot be set aside; "" when it can: a generation that failed, and a request that got no answer. */
+export const keepsWaiting = (w) => (w.kind === "failed" || (w.kind === "unanswered" && (!w.state || w.state === "damaged")) ? ""
+  : w.kind === "unanswered" ? "Its record is still held: the version may arrive." : w.kind === "unfetched" ? "It is paid for: fetch it on its page." : "It waits to be watched: mark it final or a draft on its page.");
 
 /** Take a failed generation off the list: its row in the run queue, and the record a refused paid take left (rejected: it made no video). */
 export const clearFailed = (project, w) => attempt(async () => {
@@ -126,7 +203,7 @@ export function flagRow(L, f, asTask) {
       states.includes("addressed") ? button(act("accept", "Done"), { small: true, onClick: () => setState(L, "flag.set", f.id, "addressed") }) : null,
       button(act("write_ai", `Have ${ai()} fix it`), { small: true, onClick: () => L.ctx.discuss(threadOf(key), label, { mode: "do", text: f.text || "" }) }),
       moreMenu("this reminder", [
-        !asTask && states.includes("task") ? [act("accept", "Make it a task"), () => setState(L, "flag.set", f.id, "task")] : null,
+        states.includes("task") ? [act("accept", "Make it a task"), () => setState(L, "flag.set", f.id, "task"), asTask ? "It is a task already." : ""] : null,
         states.includes("ignored") ? [act("dismiss", "Ignore"), async () => {
           const note = await promptDialog({ title: "Ignore this reminder", label: "Note (optional)", multiline: true, confirmLabel: "Ignore" });
           if (note !== null) setState(L, "flag.set", f.id, "ignored", note);
@@ -142,14 +219,14 @@ export function learningRow(L, x) {
       h("span", { class: x.state === "dropped" ? "fl-struck" : "" }, x.text || ""),
       x.note ? h("span", { class: "small faint" }, `note: ${x.note}`) : null),
     h("div", { class: "fl-row-acts" },
-      states.includes("kept") && x.state !== "kept" ? button(act("accept", "Keep"), { small: true, onClick: () => setState(L, "learn.set", x.id, "kept") }) : null,
-      states.includes("dropped") && x.state !== "dropped" ? button(act("dismiss", "Drop"), { kind: "small ghost", onClick: () => setState(L, "learn.set", x.id, "dropped") }) : null));
+      states.includes("kept") ? button(act("accept", "Keep"), { small: true, disabled: x.state === "kept", title: x.state === "kept" ? "It is kept already." : "", onClick: () => setState(L, "learn.set", x.id, "kept") }) : null,
+      states.includes("dropped") ? button(act("dismiss", "Drop"), { kind: "small ghost", disabled: x.state === "dropped", title: x.state === "dropped" ? "It is dropped already." : "", onClick: () => setState(L, "learn.set", x.id, "dropped") }) : null));
 }
 
 /** "Note a learning": built once per mount, so what is typed survives every redraw. */
 export function learnComposer(L) {
   if (L.learn) return L.learn;
-  const area = h("textarea", { class: "textarea", rows: 2, attrs: { "aria-label": "A learning, in your words" } });
+  const area = h("textarea", { class: "textarea", rows: 2, dataset: { key: "learning" }, attrs: { "aria-label": "A learning, in your words" } });
   const platform = h("input", { type: "checkbox" });
   const out = h("div", { class: "fm-out" });
   let busy = false;
@@ -233,41 +310,32 @@ function nextDraft(L, n) {
   return (it && it()) || null;
 }
 
-const PRESS = { // what is to be done, on the press that takes the director to it
-  watch: (n) => act("watch", `Watch ${numberOf(n.key)}`),
-  look: (n) => act("open", `Open ${numberOf(n.key)}`),
-  fetch: (n) => act("fetch", `Fetch the version of ${numberOf(n.key)}`),
-  write: (n) => act("write", { story: "Write the idea", script: "Write the script", prompt: "Write its prompt" }[n.rung] || "Write its beats"),
-  add: (n) => act("new", n.rung === "beats" ? "New scene" : n.rung === "plan" ? "New shot" : "New take"),
-  make: (n) => act("open", `Open ${numberOf(n.key)}`),
-  picture: (n) => act("add", `Give ${nameOf(n.key)} a picture`),
-  voice: (n) => act("add", `Give ${nameOf(n.key)} a voice`),
-  start: (n) => act("open", `Open ${numberOf(n.key)}`),
-  finish: () => act("open", "Open the cut"),
-};
-
-/** What comes next, from the server's need: {say (a sentence), href, main (the bar's press), others}. */
+/** What comes next, from the server's need: {say (a sentence), href (where it is done)}. */
 function nextOf(L) {
   const n = L.film.d.next;
-  if (!n) {
-    const href = stepHref(L.project, L.fid, "cut");
-    return { say: stateWords(`film:${L.fid}`) === "finished" ? "The film is finished." : "Nothing. What is left is being made.", href, main: { label: act("open", "Open the cut"), href } };
-  }
-  const href = needHref(L.project, L.fid, n);
-  const go = { label: PRESS[n.act](n), href };
-  const said = `${n.words}.${n.why ? ` ${n.why.replace(/([^.!?])$/, "$1.")}` : ""}`;
-  const draft = nextDraft(L, n);
-  const all = ["story", "script", "beats", "plan"].includes(n.rung) ? boardPress(L.ctx) : null;
-  if (all) return { say: said, href, main: all, others: [go], more: draft ? [[act("write_ai", draft[2].replace(/^Draft/, "Draft only")), () => askDraft(L.ctx, draft[0], draft[1])]] : [] };
-  return draft ? { say: said, href, main: { label: act("write_ai", draft[2]), title: `${ai()} writes a first draft; what it writes is then the one in use`, onClick: () => askDraft(L.ctx, draft[0], draft[1]) }, others: [go] } : { say: said, href, main: go };
+  if (!n) return { say: stateWords(`film:${L.fid}`) === "finished" ? "The film is finished." : "Nothing. What is left is being made.", href: stepHref(L.project, L.fid, "cut") };
+  return { say: `${n.words}.${n.why ? ` ${n.why.replace(/([^.!?])$/, "$1.")}` : ""}`, href: needHref(L.project, L.fid, n) };
 }
 
 /** Claude writes every text the film still lacks up to its first prompts; null when one draft or none is left. */
 function buildPress(L) {
   const b = L.film.d.build;
   if (!b || !b.next || (b.left.length < 2 && !b.more)) return null;
-  return { label: act("write_ai", `Let ${ai()} build the rest`), title: `${ai()} writes, one after the other: ${b.left.map((x) => say(x)).join(", ")}${b.more ? ", and each scene's beats, shots and prompt" : ""}. What you wrote stays. No picture or video is started.`,
+  return { title: `${ai()} writes, one after the other: ${b.left.map((x) => say(x)).join(", ")}${b.more ? ", and each scene's beats, shots and prompt" : ""}. What you wrote stays. No picture or video is started.`,
     onClick: () => L.ctx.buildRest(L.fid, filmOf(L).title || "the film") };
+}
+
+/** What an AI can write of the film: the same three presses in every state, each off with the reason while it has nothing to do. */
+function aiPresses(L) {
+  const n = L.film.d.next;
+  const draft = n && nextDraft(L, n);
+  const [all, rest] = [boardPress(L.ctx), buildPress(L)];
+  const no = whyNot("") || (L.ctx.builds() ? `${ai()} is writing now. Wait until it is done.` : "");
+  const one = (name, can, off) => button(byAi(act(name)), { small: true, disabled: Boolean(no || !can), title: no || (can ? can.title : off), onClick: can && can.onClick });
+  return h("div", { class: "row wrap" },
+    one("draft_next", draft && { title: `${draft[2]}. ${ai()} writes a first draft; what it writes is then the one in use`, onClick: () => askDraft(L.ctx, draft[0], draft[1]) }, "What comes next is not a text."),
+    one("write_up_to_shots", all, "At most one text up to the shots is missing: Draft Next Step writes that one."),
+    one("build_rest", rest, "At most one text is missing: Draft Next Step writes that one."));
 }
 
 /** What runs now, in a sentence, or null. */
@@ -390,52 +458,70 @@ function madeOf(L) {
     row(KINDS.location.plural, mine(m.locations).map((x) => ref(`location:${x.name}`, at("assets", `place:${x.name}`)))),
     arr(m.props).length ? row(KINDS.prop.plural, mine(m.props).map((x) => ref(`prop:${x.name}`, at("assets", `prop:${x.name}`)))) : null,
     row(KINDS.voice.plural, voices.map((v) => { const is = has(v) ? "has a voice or a sound" : "no voice yet"; return [[icon("voice"), h("span", { class: "ref-words" }, v), flag(has(v) ? "done" : "none", is, { alone: false })], at("assets", `voice:${v}`), `${v}, ${is}`]; })),
-    row(KINDS.style.word, arr(m.styles).map((k) => ref(`style:${k.id}`, at("assets", "style"), { words: k.title })), [act("add"), at("assets", "style")]));
+    row(KINDS.style.word, arr(m.styles).map((k) => ref(`style:${k.id}`, at("assets", `style:${k.id}`), { words: k.title })), [act("add"), at("assets", "style")]));
 }
 
+const filmForm = (L) => pageForm(L.ctx, `film:${L.fid}`, "Saved.");
+
+/** Every field of the film, one form. */
 function filmProps(L) {
   const f = filmOf(L);
   const form = f.format || {};
-  const set = (key) => (v) => ({ op: "film.set", fid: L.fid, [key]: v });
+  const row = (key, kind, value, more = {}) => ({ key, kind, value, body: (v) => ({ op: "film.set", fid: L.fid, [key]: v }), ...more });
   return props(L.ctx, `film:${L.fid}`, [
-    { key: "about", kind: "area", value: f.about, placeholder: "In a sentence or two", body: set("about") },
-    { key: "aspect", kind: "text", value: form.aspect, body: set("aspect") },
-    { key: "fps", kind: "num", value: form.fps, parse: (v) => { if (!/^[1-9]\d*$/.test(v)) throw new Error("A whole number above 0, such as 24."); return Number(v); }, body: set("fps") },
-    { key: "length", kind: "num", value: f.target_length_s, placeholder: "How long it should be, in seconds", body: set("length") },
-    { key: "bpm", kind: "num", value: form.bpm, body: set("bpm") },
-    { key: "meter", kind: "text", value: form.meter, body: set("meter") },
-    { key: "background", kind: "area", value: f.background, placeholder: `Anything ${ai()} should know before writing`, body: set("background") },
-    { key: "budget", kind: "num", value: f.budget_usd, placeholder: "In dollars", body: set("budget") },
-    { key: "arrivals", node: h("div", { class: "props-say" }, arrivalsLine(L.ctx, L.fid, f.review_arrivals, L.film.model)) },
-  ]);
+    row("title", "text", f.title, { parse: needed("Give the film a title.") }),
+    row("about", "area", f.about),
+    row("aspect", "text", form.aspect),
+    row("fps", "num", form.fps, { parse: amount(false, true) }),
+    row("length", "num", f.target_length_s, { parse: amount(true) }),
+    row("bpm", "num", form.bpm, { parse: amount(true) }),
+    row("meter", "text", form.meter),
+    row("background", "area", f.background),
+    row("budget", "num", f.budget_usd, { parse: amount(true) }),
+    row("order", "num", f.order, { placeholder: "Its place among the films of this world", parse: (v) => { if (!/^-?\d+$/.test(v)) throw new Error("A whole number: the lowest comes first."); return Number(v); } }),
+    row("review_arrivals", "select", f.review_arrivals ? "on" : "off", { options: [["off", "Off"], ["on", "On"]], body: (v) => ({ op: "film.set", fid: L.fid, review_arrivals: v === "on" }) }),
+    { key: "checks_now", label: "Checks now", node: h("div", { class: "props-say" }, arrivalsLine(L.ctx, L.fid, f.review_arrivals, L.film.model), h("p", { class: "small muted" }, ARRIVALS_HINT)) },
+  ], filmForm(L).F);
 }
 
 function draw(L) {
   const f = filmOf(L);
   const next = nextOf(L);
   const d = L.film.d;
-  L.seen = [d.rev, d.live, L.changes && L.changes.length, L.song, L.film.run, L.film.aff && arr(L.film.aff.flags).length];
-  redraw(L.main, L.seen, () => {
+  const key = `film:${L.fid}`;
+  redraw(L.main, [d.rev, d.live, L.changes && L.changes.length, L.song, L.film.run, L.film.aff && arr(L.film.aff.flags).length, L.ctx.builds(), whyNot(""), next], () => {
     L.stale = outOfDateSec(L, L.fid);
     const flags = L.film.aff && L.film.model ? arr(L.film.aff.flags).filter((x) => itemFilm(x.item, d, L.film.model) === L.fid) : [];
-    const name = control(L.ctx, { key: "title", item: `film:${L.fid}`, label: "Title", kind: "text", value: f.title || "", said: "Named.", body: (v) => ({ op: "film.set", fid: L.fid, title: v }) });
     return columns(
-      h("div", {}, h("h1", { class: "th-name" }, kindIcon(`film:${L.fid}`), name), stateSays(`film:${L.fid}`) ? h("p", { class: "th-state" }, stateSays(`film:${L.fid}`)) : null, f.forked_from ? h("p", { class: "muted" }, variantOf(L.project, f)) : null, story(L, next),
-        arr(d.scenes).length ? [h("h2", {}, "The film, by scene"), sceneTable(L), arr(d.scenes).filter((s) => s.shots).length > 1 ? h("p", {}, h("a", { class: "btn small", href: stepHref(L.project, L.fid, "storyboard", "reel"), title: "Watch the scenes one after the other, each picture at its length, with the lines read out. Nothing is rendered." }, face(act("rehearse", "Rehearse the whole film")))) : null] : h("p", { class: "muted" }, "It has no scene yet. Scenes come from the script, or add one by hand."),
-        arr(d.notices).length ? h("ul", { class: "muted fl-notices" }, arr(d.notices).map((n) => h("li", {}, say(n)))) : null),
-      h("div", {}, h("h2", { class: "fl-first" }, "What it is made of"), madeOf(L), filmProps(L), claudeSec(L), L.stale,
+      h("div", {}, plainHead(f.title || "This film", key), h("h2", { class: "fl-first" }, "Write with AI"), aiPresses(L), filmProps(L)),
+      h("div", {}, story(L, next),
+        arr(d.scenes).length ? [h("h2", {}, "The film, by scene"), sceneTable(L)] : h("p", { class: "muted" }, "It has no scene yet. Scenes come from the script, or add one by hand."),
+        h("p", {}, rehearseAll(L)),
+        arr(d.notices).length ? h("ul", { class: "muted fl-notices" }, arr(d.notices).map((n) => h("li", {}, say(n)))) : null,
+        h("h2", {}, "What it is made of"), madeOf(L), claudeSec(L), L.stale,
         flags.length ? flagsSection(L, flags, "") : null,
         arr(f.notes).length ? [h("h2", {}, "Notes"), f.notes.map((n) => h("p", {}, n.text))] : null));
   });
   const planned = plannedOf(d);
   const over = f.target_length_s && planned ? Math.round((planned - f.target_length_s) * 10) / 10 : 0;
-  const add = () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(stepHref(L.project, L.fid, "storyboard", sid)));
-  const build = buildPress(L);
-  setBar({
-    state: [planned ? `${planned} s${over ? `, ${Math.abs(over)} s ${over > 0 ? "over" : "under"} the length you set` : ""}` : "No length yet", plural(arr(d.scenes).length, "scene")].join(", "),
-    main: next.main, others: arr(next.others), what: "this film",
-    more: [...arr(next.more), build ? [build.label, build.onClick] : null, [act("new", "New scene"), add], [act("settings", "All its settings, or remove it"), () => openFilmSettings(L.ctx, L.fid)], activityItem(L.ctx, `film:${L.fid}`, "this film")],
+  const x = filmForm(L);
+  setFormBar(x, "update_film", {
+    state: [h("span", {}, [planned ? `${planned} s${over ? `, ${Math.abs(over)} s ${over > 0 ? "over" : "under"} the length you set` : ""}` : "No length yet", plural(arr(d.scenes).length, "scene")].join(", ")),
+      f.forked_from ? [", ", variantOf(L.project, f)] : null, ". ", d.next ? "Next: " : null, h("a", { href: next.href }, d.next ? `${d.next.words}.` : next.say)],
+    others: [{ label: act("add_film"), onClick: () => openFilmAdd(L.ctx) },
+      { label: act("delete_film"), disabled: Boolean(f.going), title: f.going ? "Something of this film is being made or read now. Delete it when that has ended." : "The film goes with all it holds. Its files stay, and Undo brings it back.",
+        onClick: removeItem(L.ctx, "film", key, { op: "film.remove", fid: L.fid }, stepHref(L.project, null), " Its files stay, and what was paid stays in the spend.")[1] }],
+    ask: () => L.ctx.askAi(key, f.title || "This film", { fields: x.F.fields(), title: "this film" }), what: "this film",
+    more: [[act("add_scene"), () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(stepHref(L.project, L.fid, "storyboard", sid)))], [act("make_variant"), () => openVariantAdd(L.ctx, f)],
+      undoItem(L.ctx, key, "this film"), activityItem(L.ctx, key, "this film")],
   });
+}
+
+/** The way to the whole film played from its pictures; off until there is something to play one after the other. */
+function rehearseAll(L) {
+  const off = arr(L.film.d.scenes).filter((s) => s.shots).length < 2;
+  const x = { class: "btn small", title: off ? "Once two scenes have shots, they can be watched one after the other." : "Watch the scenes one after the other, each picture at its length, with the lines read out. Nothing is rendered." };
+  return off ? h("button", { ...x, type: "button", disabled: true }, face(act("rehearse"))) : h("a", { ...x, href: stepHref(L.project, L.fid, "storyboard", "reel") }, face(act("rehearse")));
 }
 
 async function load(L, fresh) {
@@ -470,7 +556,7 @@ export default {
     const L = live;
     if (!L) return;
     L.ctx = ctx;
-    if (ctx.data && L.film && L.changes && ctx.data.rev === L.film.d.rev && ctx.data.live === L.film.d.live && !ctx.runChanged) return;
+    if (ctx.data && L.film && L.changes && ctx.data.rev === L.film.d.rev && ctx.data.live === L.film.d.live && !ctx.runChanged) return void draw(L); // an AI may have begun or ended
     load(L, !!ctx.runChanged);
   },
 

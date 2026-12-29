@@ -133,6 +133,8 @@ FAKE_CLAUDE = textwrap.dedent('''
     if "READY" in msg:
         out(delta("\\nREADY local job:j_b\\nREADY paid job:j_b\\n  READY review take:j_b/2  \\nREADY review job:j_b\\n"
                   "READY voice scene:s01\\nREADY voice scene:s09\\nREADY spend job:j_b\\nREADY paid job:j_b\\n"))
+    if "\\nWHY " in msg:    # the reply gives the reasons the message holds
+        out(delta(msg[msg.index("\\nWHY "):]))
     if "LEARN" in msg:
         out(delta("\\nPROPOSED LEARNING\\nDoors in this film open\\ninward.\\n"))
     if msg.startswith("Redraft what is out of date") and os.environ.get("FAKE_FP"):  # does what the turn is told, in order
@@ -3855,7 +3857,7 @@ def test_an_idea_from_a_clip_waits_for_geminis_read_of_it(tmp_path, monkeypatch)
         send(rid)
         assert len(d.get("/api/projects/beta/story?film=f01")[1]["story"]["versions"]) == len(was) + 2  # the one before stays
         assert fp.main(["film", str(beta), "add", "--title", "Later"]) == 0
-        links = [e["link"] for e in send(rid)[1] if e.get("type") == "change" and e["item"] == "story"]
+        links = [e["link"] for e in send(rid)[1] if e.get("type") == "change" and e["item"] == "film:f01/story"]
         assert links and set(links) == {"#/p/beta/f/f01/idea"}  # Follow keeps to the film's own idea, not the world's page
         touch(beta / "refs/dog.mp4", b"another clip")
         assert send(rid)[0] == 409
@@ -4449,7 +4451,7 @@ def test_a_films_next_step_at_idea_script_and_storyboard(pdesk):
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's own code; it is not on this machine")
 def test_the_films_headline_says_the_next_step_in_words(tmp_path):
-    """The headline itself (film.js nextOf), run as the page runs it: every act a need can have has its press and its page."""
+    """The headline itself (film.js nextOf), run as the page runs it: every act a need can have has its page."""
     acts = set(re.findall(r'[nN]eed\([\w"]+, "(\w+)"', (REPO / "scripts/film_production/core/standing.py").read_text(encoding="utf-8")))
     acts |= {a for a, _ in server.standing.ASKS.values()}
     assert {"watch", "look", "fetch", "write", "add", "make", "picture", "start", "finish"} <= acts
@@ -4468,13 +4470,13 @@ def test_the_films_headline_says_the_next_step_in_words(tmp_path):
         get words() { return this.text + this.kids.map((x) => x.words).join(''); } };
       globalThis.document = { createElement: () => new Node(), createElementNS: () => new Node(), createTextNode: (t) => new Node(t) };
       const { nextOf } = await import(FILM);
-      console.log(JSON.stringify(DATA.map((d) => nextOf({ project: 'p', fid: 'f01', ctx: {}, film: { d, run: {} } })).map((x) => [x.say, x.href, x.main.label.words || String(x.main.label)])));
+      console.log(JSON.stringify(DATA.map((d) => nextOf({ project: 'p', fid: 'f01', ctx: {}, film: { d, run: {} } })).map((x) => [x.say, x.href])));
     """.replace("FILM", json.dumps((js / "views/film.js").as_uri())).replace("DATA", json.dumps(films))
     out = subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0, out.stderr
     said = json.loads(out.stdout)
     assert len(said) == len(films) and {x[0] for x in said} == {"It waits for you."}
-    assert not [x for x in said if not x[1].startswith("#/p/p/f/f01") or not re.fullmatch(r"[A-Z][^_<]{3,}", x[2]) or "undefined" in "".join(x)], said
+    assert not [x for x in said if not x[1].startswith("#/p/p/f/f01") or "undefined" in "".join(x)], said
 
 
 def test_the_timeline_falls_back_to_the_films_length_and_affected_takes_a_film(pdesk):
@@ -5317,7 +5319,7 @@ def test_a_change_to_a_removed_version_is_not_offered_back(pdesk):
         ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": text})
         if text == "Once.\n":
             assert fp.main(["review", str(d.projects / "beta"), "film:f01", "story", "v1", "keep"]) in (0, None)
-    ok(d, {"op": "text.remove", "scope": "film:f01", "kind": "story", "v": "older", "expect": ["v1"]})
+    ok(d, {"op": "text.remove", "scope": "film:f01", "kind": "story", "v": "v1", "expect": ["v1"]})
     rows = d.get("/api/projects/beta/activity?item=film:f01/story")[1]["changes"]
     marked = next(r for r in rows if "v1 kept" in r["events"][0])
     assert "v1 was removed since" in marked["stays"]

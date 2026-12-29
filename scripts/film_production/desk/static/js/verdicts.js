@@ -16,7 +16,7 @@ import { MODELS } from "./words.js";
 import { ai } from "./models.js";
 
 // ----------------------------------------------------------------------------- a version
-const isKept = (x) => String((x && x.mark) || "").startsWith("kept");
+export const isKept = (x) => String((x && x.mark) || "").startsWith("kept");
 const DONE = { keep: "is kept.", unkeep: "is no longer marked.", use: "is the one in use.", note: "has your note." };
 
 /** send(verdict, text) -> the press that says it of version `x`, one at a time. */
@@ -34,12 +34,8 @@ function sender(project, at, x, done) {
   };
 }
 
-/** The mark as a row of a More menu, and going back to an earlier version as a button: a text's page. */
-export function keepItem(project, at, x, done) {
-  return isKept(x) ? [act("unlock", `Let ${ai()} write over this version again`), sender(project, at, x, done)("unkeep")]
-    : [act("lock", `Protect this version from ${ai()}`), sender(project, at, x, done)("keep")];
-}
-export const useButton = (project, at, x, done) => button(act("use"), { small: true, onClick: sender(project, at, x, done)("use") });
+/** The press that protects a version, or takes that off again: a text's page. */
+export const keepPress = (project, at, x, done) => sender(project, at, x, done)(isKept(x) ? "unkeep" : "keep");
 
 /** An earlier version of a text back in use. -> whether it is. */
 export const useVersion = (project, at, v) => attempt(() => api.review(project, { scope: at.scope, kind: at.kind, v, act: "use" }), `${v} of ${at.what} ${DONE.use}`);

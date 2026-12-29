@@ -12,8 +12,8 @@ import { columns, chooseFirst } from "../thing.js";
 import { isIn } from "../kinds.js";
 import { numberOf, titleOf } from "../names.js";
 import { sceneOfShot, parseItem, jobAt, jobHref, listedJobs } from "../place.js";
-import { runState, openRunPart, closeRunPart, showRun, showNoRun, genBar, paintStop, takeActs, formDirty, formBusy, formStands, updateTake, cancelTake, loadRun, loadQueue } from "./run.js";
-import { takeState, closeTakePart, showTake, showNoTake, showTest, showCompare, paintVersions, finalPress, asksWords, versionActs, takeUp, rule, onKeyDown, onKeyUp } from "./take.js";
+import { runState, openRunPart, closeRunPart, showRun, showNoRun, genBar, queueBar, paintStop, takeActs, formDirty, formBusy, formStands, updateTake, cancelTake, loadRun, loadQueue } from "./run.js";
+import { takeState, closeTakePart, showTake, showNoTake, showTest, showCompare, paintVersions, finalPress, asidePress, asksWords, versionActs, takeUp, rule, onKeyDown, onKeyUp } from "./take.js";
 import { takesOfShots } from "./compare.js";
 
 const DEFAULT_FPS = 24;
@@ -218,11 +218,11 @@ function testsFold() {
 
 // ----------------------------------------------------------------------------- the bar
 /**
- * The bar of a take: the same five presses in the same order and words whatever the state, and More in its own order. gen: genBar's
- * {off, go, title, state, going}; clash: the fields whose saved value changed under what was typed; ready: something is left to save; fin: finalPress's {off, onClick}; asks: what the version shown waits for; own, ver: {what: [words,
+ * The bar of a take: the same presses in the same order and words whatever the state, and More in its own order. gen: genBar's
+ * {off, go, title, state, going}; queue: queueBar's {off, go, title}; clash: the fields whose saved value changed under what was typed; ready: something is left to save; fin: finalPress's {off, onClick}; asks: what the version shown waits for; own, ver: {what: [words,
  * press, why it is off]} of the take and of its version. -> {state, buttons, more}.
  */
-export function barFor({ gen, fin, dirty = false, busy = false, clash = [], ready = dirty, asks = "", own = {}, ver = {} }) {
+export function barFor({ gen, fin, aside = {}, queue = {}, dirty = false, busy = false, clash = [], ready = dirty, asks = "", own = {}, ver = {} }) {
   const update = act("update_take");
   const cancel = act("cancel");
   const none = "Nothing is changed in the form.";
@@ -237,7 +237,9 @@ export function barFor({ gen, fin, dirty = false, busy = false, clash = [], read
       { label: update, key: "update", disabled: Boolean(form) || !ready, title: form || (ready ? "" : choose) || "Saves everything changed on the left", onClick: updateTake },
       { label: cancel, key: "cancel", kind: "ghost", disabled: Boolean(form), title: form || "Takes back everything changed and not saved", onClick: cancelTake },
       { label: act("generate"), key: "generate", main: true, disabled: Boolean(off), title: off || gen.title || "", onClick: gen.go },
-      { label: act("mark_final"), key: "final", disabled: Boolean(fin.off), title: fin.off || "This version goes into the cut. Key: A", onClick: fin.onClick }],
+      { label: act("queue_take"), key: "queue", disabled: Boolean(unsaved || queue.off), title: unsaved || queue.off || queue.title || "", onClick: queue.go },
+      { label: act("mark_final"), key: "final", disabled: Boolean(fin.off), title: fin.off || "This version goes into the cut. Key: A", onClick: fin.onClick },
+      { label: act("aside"), key: "aside", disabled: Boolean(aside.off), title: aside.off || "This version is not the one: it leaves the cut and For you. The take and its other versions stay. Key: R", onClick: aside.onClick }],
     more: [x.write, x.length, x.file, x.review, x.rehearse, x.queue, x.own, x.workflow, x.comfy, x.compare, x.wrong, x.back, x.copy, x.archive, x.remove, x.history, x.undo, x.remind].filter(Boolean),
   };
 }
@@ -252,7 +254,7 @@ function paintBar() {
   const gen = genBar(job);
   if (!gen) return;
   paintStop(gen);
-  const b = barFor({ gen, fin: finalPress(job, take), dirty: formDirty(), busy: formBusy(), ...formStands(), asks: asksWords(job, take), own: takeActs(job), ver: versionActs(job, take) });
+  const b = barFor({ gen, fin: finalPress(job, take), aside: asidePress(job, take), queue: queueBar(job, gen), dirty: formDirty(), busy: formBusy(), ...formStands(), asks: asksWords(job, take), own: takeActs(job), ver: versionActs(job, take) });
   const sig = JSON.stringify([job.id, take && take.n, typeof b.state === "string" ? b.state : [gen.sig || "", gen.off], b.buttons.map((x) => [x.disabled, x.title]), b.more.map((x) => [wordsOf(x[0]), x[2]]), job.prompt && job.prompt.v, job.pictures, job.shots, job.duration_s, job.target, job.takes.length, job.archived]);
   if (sig === S.barSig) return;
   S.barSig = sig;

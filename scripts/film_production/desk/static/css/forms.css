@@ -80,9 +80,6 @@
 /* ---- the Story tab ---- */
 .st { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; align-items: start; }
 @media (max-width: 1100px) { .st { grid-template-columns: 1fr; } }
-.st-text { overflow-wrap: anywhere; line-height: 1.55; background: var(--bg);
-  border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 14px 16px; }
-.st-text.md > * { max-width: 78ch; }
 .st-song { display: flex; flex-direction: column; gap: 10px; }
 .st-song audio { width: 100%; }
 .st-song-name { font-weight: 600; overflow-wrap: anywhere; }
@@ -107,6 +104,10 @@
 .ln-row.over { outline: 2px dashed var(--text); outline-offset: 2px; border-radius: var(--radius-s); }
 .ln-acts { gap: 8px; margin-top: 8px; }
 .ln-sound audio { height: 32px; width: 300px; }
+.ln-open { padding: 4px 0; }
+.ln-row.open .props { margin: 8px 0 0; }
+.ln-row .props-v:has(> .ln-acts) { display: block; }
+.ln-row:not(.open) .ln-text { cursor: pointer; }
 .ln-text { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ln-why { margin: 4px 0 0; padding-left: 16px; }
 .pf-top { align-items: center; gap: 10px; margin-bottom: 10px; }

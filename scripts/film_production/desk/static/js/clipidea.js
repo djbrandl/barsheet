@@ -157,7 +157,7 @@ export async function openClipIdea(ctx, id = null) {
   const S = { id, videos: [], shown: "", panel: null, busy: false, read: null, unread: null };
 
   const start = () => { if (S.panel) S.panel.stop(); S.panel = null; ask(ctx, title, film, S.id); }; // it closes this dialog
-  const write = button(byAi(act("write", "Write the idea")), { kind: "primary", disabled: true, title: `${ai()} writes it in the world's conversation`, onClick: () => { if (S.read) start(); } });
+  const write = button(byAi(act("write", "Write the idea")), { kind: "primary", disabled: true, title: "Choose the clip first.", onClick: () => { if (S.read) start(); } });
   const opened = new Date().toISOString();
   // the box is the one that counts, also for a read that went on after an earlier close
   const go = h("input", { type: "checkbox", checked: true, on: { change: () => { const w = pending(project, film, S.id); if (w) keep(project, film, { ...w, auto: go.checked }); } } });
@@ -194,6 +194,7 @@ export async function openClipIdea(ctx, id = null) {
     if (mine !== S.id || !m.el.isConnected) return;
     S.read = read;
     write.disabled = !read;
+    write.title = read ? `${ai()} writes it in the world's conversation` : mine ? "Gemini has not read the clip yet." : "Choose the clip first.";
     onward.hidden = !mine || !!read;
     const w = onItsWay(project, film);
     const elsewhere = !!w && w.id === mine && w.asked > opened; // another tab asked already

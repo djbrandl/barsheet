@@ -1623,7 +1623,7 @@ def test_reference_library(capsys, proj):
     ok(capsys, "job", proj, "s01", "add", "j1", "--duration", "4")
     ok(capsys, "job", proj, "s01", "ref", "j1", "add", "r002", "--role", "voice")
     code, _, err = run(capsys, "ref", proj, "remove", "r002")
-    assert code == 1 and "sent by take(s) j1" in err
+    assert code == 1 and "sent by job j1" in err
     ok(capsys, "job", proj, "s01", "ref", "j1", "clear")
     ok(capsys, "ref", proj, "remove", "r002")
     assert (proj / "audio" / "fury.wav").is_file()

@@ -289,10 +289,10 @@ def test_a_press_starts_only_what_the_card_showed(pdesk, page):  # noqa: F811
     ok(pdesk, {"op": "ref.want", "kind": "image", "about": "a mill", "route": "krea2", "prompt": "a mill"})
     data = answers(pdesk)
     got = page(PAGE + QUOTE + """
-      await press('Make 4 to choose from');
+      await press('Generate 4 Pictures');
       const first = sent.splice(0);
       changed = true; // written meanwhile, and this page has not read it yet
-      await press('Make 4 to choose from');
+      await press('Generate 4 Pictures');
       const modal = document.querySelectorAll('.modal').pop();
       out({ first, then: sent, says: text(modal) });
     """, data)
@@ -346,11 +346,11 @@ def test_new_look_asks_what_is_different_and_goes_on_by_the_route(sheet, page, r
       const [change, how] = [box.querySelector('textarea'), box.querySelector('select')];
       change.value = 'a red raincoat'; change.fire('input');
       how.value = DATA.route; how.fire('input'); how.fire('change');
-      find(box, 'Make it').click();
+      find(box, 'Generate Picture').click();
       await settle(150);
       out({ sent, went });
     """, {"model": model, "route": route})
-    assert got["sent"][0] == ["set", {"op": "cast.newlook", "name": "Ada", "seen": "refs/ada.png", "change": "a red raincoat", **({} if runs_here else {"route": route})}]
+    assert got["sent"][0] == ["set", {"op": "cast.newlook", "name": "Ada", "seen": "refs/ada.png", "change": "a red raincoat", "route": route}]
     if runs_here:
         assert got["sent"][1:] == [["prepare", {"id": "r002", "mark": mark}], ["start", {"quote": "q", "confirm": "r002"}]] and got["went"] == []
     else:
@@ -368,14 +368,14 @@ def test_a_sheet_that_is_missing_and_wanted_is_one_page(pdesk, page):  # noqa: F
       const mine = presses();
       const cards = el.querySelectorAll('.pic-card').map((x) => [x.dataset.item, x.all.filter((y) => y.tagName === 'BUTTON' && !y.classList.contains('pic-open')).map(text)[0]]);
       const now = () => el.querySelectorAll('.as-row').filter((x) => x.getAttribute('aria-current') === 'true').map(text);
-      const tile = !!el.querySelector('.pic-add');
+      const block = ['Generate Picture', 'Attach Picture'].every((w) => el.all.some((x) => x.tagName === 'BUTTON' && !x.disabled && text(x) === w));
       await page.update({ ...ctx('library:r001'), arrival: 2 });
-      out({ mine, cards, tile, entry: presses(), now: now(), marks: el.querySelectorAll('.as-row-none .mk').map((x) => x.getAttribute('aria-label')) });
+      out({ mine, cards, block, entry: presses(), now: now(), marks: el.querySelectorAll('.as-row-none .mk').map((x) => x.getAttribute('aria-label')) });
     """
     a, b = page(code, was), page(code, answers(d))
-    assert a["mine"] == b["mine"] and a["mine"][:2] == ["Use my own picture", "Add picture"] and a["tile"]
-    assert a["cards"] == [] and b["cards"] == [["library:r001", "Make it"]]  # the picture still to be made is one of hers
-    assert b["now"] == ["Mara"] and b["marks"] == ["no picture yet"] and "Make it" in b["entry"]  # its own page, with her row still marked
+    assert a["mine"] == b["mine"] and a["mine"][:2] == ["Update Character", "Cancel"] and a["block"] and b["block"]
+    assert a["cards"] == [] and b["cards"] == [["library:r001", "Open"]]  # the picture still to be made is one of hers
+    assert b["now"] == ["Mara"] and b["marks"] == ["no picture yet"] and "Generate Picture" in b["entry"]  # its own page, with her row still marked
 
 
 # --------------------------------------------------------------------------- pictures to choose from

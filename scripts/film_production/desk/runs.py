@@ -423,7 +423,11 @@ REQUEST_UNSURE = ("the provider gave no clear answer: the request may still be q
 FETCH_REFUSED = "the provider did not say how the video is going: it may still be running, and it can be fetched later"
 
 
+CANVAS_MARK = "what ComfyUI holds"
 NOTICES_MARK = "the list of what is missing"  # in a local render's mark: a new notice is seen before the start
+LOOKED_AT = (CANVAS_MARK, NOTICES_MARK)  # of a local mark: what a render meets, not what it is made from
+SINCE_CHECK = "the take changed after the check: prepare again"
+MOVED = "This changed while you looked at it: nothing was queued. Look, then queue it again"
 # a command line in a tool's words: in brackets, or from where it begins to the end of the line or the bracket. It names
 # the world after its verb (or `<p>`), which the director's own "fp take notes for music" does not
 COMMAND = r"(?:fp init\b|fp (?:art|adopt|affected|audio|background|bible|cast|continuity|cost|film|flag|gate|job|learn|line|location|lock|" \
@@ -543,6 +547,7 @@ def marker_problem(m) -> str | None:
             ("log", isinstance(m.get("log"), str) and LOG_NAME.fullmatch(m["log"])),
             ("started", isinstance(m.get("started"), str) and len(m["started"]) <= 40),
             ("n", m.get("n") is None or _int(m["n"], 1)),
+            ("queued", m.get("queued") in (None, True)),
         ]
         bad = [name for name, ok in checks if not ok]
         return f"its field {bad[0]} is not valid" if bad else None
@@ -567,6 +572,7 @@ def marker_problem(m) -> str | None:
         ("created", m.get("created") is None or _int(m.get("created"))),
         ("log", isinstance(m.get("log"), str) and LOG_NAME.fullmatch(m["log"])),
         ("started", isinstance(m.get("started"), str) and len(m["started"]) <= 40),
+        ("queued", m.get("queued") in (None, True)),
     ]
     bad = [name for name, ok in checks if not ok]
     return f"its field {bad[0]} is not valid" if bad else None
@@ -782,6 +788,7 @@ class RunManager:
         self._threads: list[threading.Thread] = []
         self._stop = threading.Event()
         self.on_start = self.on_end = None  # told of every run that starts and ends (the desk's run queue)
+        self.on_free = None  # told once the place of a run that ended is free: on_end comes before that
         self.runner = self._runner_kind()
         self.arrivals = arrival_runs.Arrivals(self, sys.modules[__name__])  # looks and sends nothing until its watch() is started
 
@@ -937,20 +944,21 @@ class RunManager:
             return "none"
         return "test" if str(found).lower().endswith(".py") else "live"
 
-    def prepare(self, project: str, job: str, mark=None) -> dict:
-        """mark, on every prepare: what the page shows of the run (shown_mark). When it is not that any more, a paid take's
+    def prepare(self, project: str, job: str, mark=None, queued: bool = False) -> dict:
+        """queued: the desk's queue asks (start). mark, on every prepare: what the page shows of the run (shown_mark). When it is not that any more, a paid take's
         check does not begin (it would upload), and the others' answers name it in `changed`."""
         try:
-            return self._prepare(project, job, mark)
+            return self._prepare(project, job, mark, queued)
         except RunError:
             raise
         except Exception:
             log.exception("prepare %s %s failed", project, job)
             raise RunError(500, "the video could not be prepared")
 
-    def start(self, project: str, quote: str, confirm_usd, label: str, changed: str | None) -> dict:
+    def start(self, project: str, quote: str, confirm_usd, label: str, changed: str | None, queued: bool = False) -> dict:
+        """queued: the desk's queue presses, for the director who queued it (run_queue.Runner); it is on record so."""
         try:
-            return self._start(project, quote, confirm_usd, label, changed)
+            return self._start(project, quote, confirm_usd, label, changed, queued)
         except RunError:
             raise
         except Exception:
@@ -976,18 +984,18 @@ class RunManager:
             log.exception("closing the request of %s %s take %s failed", project, job, take)
             raise RunError(500, "that could not be saved")
 
-    def local_prepare(self, project: str, job, mark=None) -> dict:
+    def local_prepare(self, project: str, job, mark=None, queued: bool = False) -> dict:
         try:
-            return self._local_prepare(project, job, mark)
+            return self._local_prepare(project, job, mark, queued)
         except RunError:
             raise
         except Exception:
             log.exception("local prepare %s %s failed", project, job)
             raise RunError(500, "the render could not be prepared")
 
-    def local_start(self, project: str, quote, confirm) -> dict:
+    def local_start(self, project: str, quote, confirm, queued: bool = False) -> dict:
         try:
-            return self._local_start(project, quote, confirm)
+            return self._local_start(project, quote, confirm, queued)
         except RunError:
             raise
         except Exception:
@@ -1098,6 +1106,101 @@ class RunManager:
         except RunError as exc:
             out["cannot"] = exc.message
         return out
+
+    def to_queue(self, project: str, job: str, shown: dict, ahead: float = 0) -> dict:
+        """The director's go for a take that waits in the queue, read offline, nothing sent. shown: what his page said when he pressed: mark
+        (what is sent), and of a paid take confirm_usd, notices and over (dollars past its film's budget with what is queued before it: ahead).
+        It is refused when that does not hold any more. The answer is what the queue keeps: {mark, usd, shown (the notices), over, had (records)};
+        usd None: a render here. RunError: why it cannot be queued."""
+        try:
+            return self._to_queue(project, job, shown, ahead)
+        except RunError:
+            raise
+        except Exception:
+            log.exception("queueing %s %s failed", project, job)
+            raise RunError(500, "the take could not be queued")
+
+    def _to_queue(self, project: str, job: str, shown: dict, ahead: float) -> dict:
+        pdir = self._gate_tool(project, IN_PANEL)
+        L = self._ledger(pdir)
+        mark = shown.get("mark")
+        if self.run_view(pdir, L, self._job_folder(pdir, job, L)["jb"])["kind"] != "paid":
+            jdir = self._local_dir(pdir, job, L)
+            if stuck := self._write_package(pdir, job):  # what is queued is the take as it stands, not as its files were written before
+                raise RunError(409, stuck[0], stuck)
+            g = self._job_gate(pdir, jdir)
+            if not g["gate"]["ok"]:
+                raise RunError(409, g["gate"]["line"])
+            now = self._local_mark(pdir, jdir, g["sends"])
+            if self.not_as_shown({k: v for k, v in mark.items() if k not in LOOKED_AT} if isinstance(mark, dict) else mark, now):
+                raise RunError(409, MOVED)
+            return {"usd": None, "mark": now, "shown": None, "over": None, "had": self.records(project, job)}
+        self._gate(project)
+        c, notices, over = cents(shown.get("confirm_usd")), shown.get("notices"), finite_num(shown.get("over"))
+        if c is None or not isinstance(mark, dict) or not isinstance(notices, list) or len(notices) > 300 or over is None or over < 0 \
+                or not all(isinstance(x, str) and len(x) <= 4000 for x in notices):
+            raise RunError(400, "a paid take is queued with its amount confirmed: open it on Shoot")
+        now = self.queue_facts(project, job)
+        if not now["gate"]["ok"]:
+            raise RunError(409, now["gate"]["line"])
+        j = self._job(pdir, job)
+        self._no_unfinished(j)
+        if missing := self._no_key(j):
+            raise RunError(409, missing[0])
+        with self._guard:
+            q = self._quotes.get(pdir.name)
+            q = q if q and q["job"] == job and time.monotonic() < q["expires"] else {}
+        usd = next((x for x in (q.get("usd"), now["usd"]) if x is not None and cents(x) == c), None)
+        found = [*now["notices"], *now["lock_notices"], *(q["notices"] if q and q["usd"] == usd else [])]
+        b = fp.film_budget(j["L"], job, (usd or 0) + ahead)
+        if usd is None or self.not_as_shown(mark, now["mark"]) or any(x not in notices for x in found) \
+                or cents(round((b and b["over"]) or 0, 2)) > cents(round(over, 2)):
+            raise RunError(409, MOVED)
+        code, lines = self._check(j, usd)
+        if code != 0:
+            raise RunError(409, "it does not fit in the budget of this take", lines)
+        return {"usd": usd, "mark": now["mark"], "shown": notices, "over": round(over, 2), "had": self.records(project, job)}
+
+    def queue_facts(self, project: str, job: str) -> dict:
+        """check_facts of a paid take, its generated files written first where they are out of date."""
+        f = self.check_facts(project, job)
+        if f.get("write"):
+            if stuck := self._write_package(self._pdir(project), job):
+                raise RunError(409, stuck[0], stuck)
+            f = self.check_facts(project, job)
+        if "mark" not in f:
+            raise RunError(409, f["gate"]["line"] or "the take's files could not be checked")
+        return f
+
+    # ---- what became of a take, by the records that a closed desk does not lose
+    def _asked_of(self, project: str, job: str) -> tuple[list[int], list[store.PaidRequest]]:
+        at = self._job_folder(self._pdir(project), job)
+        return sorted(at["ledger_ns"]), [r for r in store.of_job(at["dir"], store.ledgered(at["L"].data, at["pdir"]))
+                                         if r.state not in (store.NOTHING, store.OTHER)]
+
+    @staticmethod
+    def _word_of(r: store.PaidRequest) -> str:
+        return str(r.asked.get("id") or r.id or "")
+
+    def records(self, project: str, job: str) -> dict:
+        """The versions the ledger holds of a take and the paid requests on file, to be compared later (since)."""
+        ns, asked = self._asked_of(project, job)
+        return {"versions": ns, "requests": {str(r.take): self._word_of(r) for r in asked}}
+
+    def since(self, project: str, job: str, had: dict) -> str | None:
+        """What the ledger and the paid requests hold of a take that they did not at `had`: "unread" (a record cannot be opened now),
+        "no answer", "to fetch", "not made" or "video"; None: nothing. The runs that are going are told by their markers (going)."""
+        ns, asked = self._asked_of(project, job)
+        new = {r.state for r in asked if had["requests"].get(str(r.take)) != self._word_of(r)}
+        if store.HELD in new:
+            return "unread"
+        if new & set(store.OPEN):
+            return "no answer"
+        if new & {store.ANSWERED, store.FAILED, store.FETCHED}:
+            return "to fetch"
+        if store.REGISTERED in new or any(n not in had["versions"] for n in ns):
+            return "video"
+        return "not made" if new else None
 
     def going(self) -> list[dict]:
         """Every run that is going, in every world: {kind, world, what, run, started, time, usd, take and file_n (a paid
@@ -1562,8 +1665,11 @@ class RunManager:
             raise RunError(409, f"a run is going for {self._going(present[0][1]) or 'another take'}")
 
     # ------------------------------------------------------------------ tools
-    def _env(self) -> dict:
-        env = {k: v for k, v in os.environ.items() if k.upper() not in (PANEL, "FILM_DESK_REVIEW")}
+    def _env(self, m: dict | None = None) -> dict:
+        """m: the marker of the run a tool is started for."""
+        env = {k: v for k, v in os.environ.items() if k.upper() not in (PANEL, "FILM_DESK_REVIEW", fp.QUEUE_MARK)}
+        if m and m.get("queued"):
+            env[fp.QUEUE_MARK] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUNBUFFERED"] = "1"
         env[fp.PRESS_MARK] = "1"  # what a run registers in the ledger is the director's: he pressed it
@@ -1573,10 +1679,10 @@ class RunManager:
     def _quiet() -> int:
         return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
-    def _tool(self, script: str, args: list[str], timeout: int = TOOL_TIMEOUT_S) -> tuple[int, str]:
+    def _tool(self, script: str, args: list[str], timeout: int = TOOL_TIMEOUT_S, m: dict | None = None) -> tuple[int, str]:
         cmd = [self.python, str(self.tools_dir / script), *args]
         r = subprocess.run(cmd, capture_output=True, timeout=timeout, cwd=str(ROOT), stdin=subprocess.DEVNULL,
-                           env=self._env(), creationflags=self._quiet())
+                           env=self._env(m), creationflags=self._quiet())
         text = r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace")
         if r.returncode not in (0, 1) or "Traceback (most recent call last)" in text:
             log.error("%s %s exited %s: %s", script, args[:2], r.returncode, text.strip()[-2000:])
@@ -1607,11 +1713,16 @@ class RunManager:
         return self._pdir(project)
 
     # ------------------------------------------------------------------ prepare
-    def _prepare(self, project: str, job: str, mark=None) -> dict:
+    @staticmethod
+    def _quote_key(pdir: Path, queued: bool) -> str:
+        """Where a world's live quote is kept: what the queue checks never ends the one the director holds (no folder has a : in it)."""
+        return f"{pdir.name}:queue" if queued else pdir.name
+
+    def _prepare(self, project: str, job: str, mark=None, queued: bool = False) -> dict:
         pdir = self._gate(project)
         with self._op:
             with self._guard:
-                self._quotes.pop(pdir.name, None)  # a new prepare ends the old quote, whatever it finds
+                self._quotes.pop(self._quote_key(pdir, queued), None)  # a new prepare ends the old quote, whatever it finds
             self._reconcile()
             self._refuse_if_busy()
         stuck = self._write_package(pdir, job)
@@ -1675,13 +1786,13 @@ class RunManager:
         q = {"id": secrets.token_urlsafe(24), "project": pdir.name, "job": j["jb"]["id"], "usd": usd,
              "usd_source": source, "take": max(j["ledger_max"], j["file_max"]) + 1, "seconds": j["seconds"],
              "res": j["res"], "guide": j["guide"], "first_take": first, "hashes": hashes, "mark": sent,
-             "ledger_max": j["ledger_max"], "file_max": j["file_max"], "lint": lint,
+             "ledger_max": j["ledger_max"], "file_max": j["file_max"], "lint": lint, "notices": notices,
              "expires": time.monotonic() + self.quote_ttl_s}
         with self._op:
             self._reconcile()
             self._refuse_if_busy()  # a run began while this one was checking
             with self._guard:
-                self._quotes[pdir.name] = q  # one live quote per project
+                self._quotes[self._quote_key(pdir, queued)] = q  # one live quote per project, and one of the queue's
         pr = (g["sends"] or {}).get("prompt")
         return {"ok": True, "quote": {"id": q["id"], "job": q["job"], "usd": usd, "usd_source": source,
                                       "budget": fp.film_budget(j["L"], q["job"], usd),
@@ -1718,10 +1829,10 @@ class RunManager:
         said += [x for x in sends["notices"] if " since " in x]
         return re.sub(r"[\x00-\x1f\x7f]", " ", "; ".join(said))[:300] or "nothing: the same take again"
 
-    def _start(self, project: str, quote, confirm_usd, label, changed) -> dict:
+    def _start(self, project: str, quote, confirm_usd, label, changed, queued: bool = False) -> dict:
         pdir = self._gate(project)
-        key = pdir.name
-        q = self._live_quote(key, quote)
+        key, slot = pdir.name, self._quote_key(pdir, queued)
+        q = self._live_quote(slot, quote)
         # the director's inputs first: a mistake here leaves the quote live
         c = cents(confirm_usd)
         if c is None or c != round(q["usd"] * 100):
@@ -1743,26 +1854,26 @@ class RunManager:
             self._reconcile()
             self._refuse_if_busy()
             with self._guard:
-                if self._quotes.get(key) is not q:
+                if self._quotes.get(slot) is not q:
                     raise RunError(410, "that price is not a live quote: prepare the video again")
-                del self._quotes[key]  # single use: consumed here, before anything can spend
+                del self._quotes[slot]  # single use: consumed here, before anything can spend
             with self._lock_for(key):
                 j = self._job(pdir, q["job"])
                 if (self._hashes(j) != q["hashes"] or self.shown_mark(j) != q["mark"]
                         or j["ledger_max"] != q["ledger_max"] or j["file_max"] != q["file_max"]
                         or j["seconds"] != q["seconds"] or j["res"] != q["res"] or j["guide"] != q["guide"]):
-                    raise RunError(409, "the take changed after the check: prepare again", self.not_as_shown(q["mark"], self.shown_mark(j)))
+                    raise RunError(409, SINCE_CHECK, self.not_as_shown(q["mark"], self.shown_mark(j)))
                 self._no_unfinished(j)
                 g = self._job_gate(pdir, j["dir"])
                 if (g["sends"] or {}).get("package_drift"):
-                    raise RunError(409, "the take changed after the check: prepare again")
+                    raise RunError(409, SINCE_CHECK)
                 if not g["gate"]["ok"]:
                     raise RunError(409, g["gate"]["line"])
                 code, lines = self._check(j, q["usd"])
                 if code != 0:
                     raise RunError(409, "the cap check refuses this video now", lines)
                 changed = changed or ("" if q["first_take"] else self._changed_words(g["sends"]))
-                m = self._new_marker(j, "paid", j["runner_max"] + 1, q["take"], q["usd"], label, changed)
+                m = {**self._new_marker(j, "paid", j["runner_max"] + 1, q["take"], q["usd"], label, changed), **self._from_queue(queued)}
                 # the runner reads the files itself, a moment from now: it sends what is marked, at this price, or nothing
                 run = self._launch(pdir, m, ["--go", "--confirmed=" + json.dumps({"usd": q["usd"], "mark": q["mark"]}),
                                              *([f"--lint-override={LINT_PRESS}"] if q["lint"] else [])])
@@ -1853,6 +1964,11 @@ class RunManager:
                 "guide": j["guide"], "before": j["ledger_ns"], "pid": None, "created": None,
                 "log": f"{j['jb']['id']}_take{take}_{stamp}.log", "started": utc()}
 
+    @staticmethod
+    def _from_queue(queued: bool) -> dict:
+        """What a marker keeps of a run the queue started: whoever registers its take says so in the ledger."""
+        return {"queued": True} if queued else {}
+
     def _reserve(self, pdir: Path, m: dict) -> None:
         """The marker, created exclusively before anything runs. Another project's marker seen after it (a second desk
         starting at the same moment) withdraws it: both may refuse, neither spends twice."""
@@ -1884,7 +2000,7 @@ class RunManager:
         cmd = [*self.runner_cmd, str(pdir / "jobs" / m["job"]), *extra]
         try:
             with open(log_file, "xb") as fh:
-                proc = self._popen(cmd, fh)
+                proc = self._popen(cmd, fh, self._env(m))
         except BaseException:
             remove_marker(path)  # nothing started: no process, no spend
             with self._guard:
@@ -1911,8 +2027,8 @@ class RunManager:
                 time.sleep(0.2)
         return False
 
-    def _popen(self, cmd: list[str], fh) -> subprocess.Popen:
-        common = dict(cwd=str(ROOT), env=self._env(), stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
+    def _popen(self, cmd: list[str], fh, env: dict) -> subprocess.Popen:
+        common = dict(cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
                       close_fds=True)
         if os.name != "nt":
             return subprocess.Popen(cmd, **common, start_new_session=True)
@@ -2205,7 +2321,7 @@ class RunManager:
                     args.append(f"--usd={r.usd:g}")
                 if pid:
                     args.append(f"--request-id={pid}")
-                c, text = self._tool("fp.py", args)
+                c, text = self._tool("fp.py", args, **({"m": m} if m.get("queued") else {}))
                 said = Cleaner(pdir).text(text)
                 take = self._new_take(pdir, jid, set(m.get("before") or []), mp4, pid)
                 if c == 0:
@@ -2292,6 +2408,7 @@ class RunManager:
             remove_marker(free)
         with self._guard:
             run.update(ended)
+        self._tell(self.on_free, over)
 
     def _take_by_request(self, pdir: Path, jid: str, pid: str | None) -> dict | None:
         if not pid:
@@ -2403,11 +2520,20 @@ class RunManager:
             return "none"
         return digest({k: pkg.get(k) for k in ("target", "duration_s", "h3", "continuity")}) if isinstance(pkg, dict) else "none"
 
-    def _local_prepare(self, project: str, job, mark) -> dict:
+    def _local_mark(self, pdir: Path, jdir: Path, sends: dict | None) -> dict:
+        """Everything a render of the job is made from, as shown_mark has it of a paid take."""
+        s = sends or {"prompt": None, "files": []}
+        pr = s["prompt"] or {}
+        called = fp.named_in(pdir, fp.files_.named(pdir, pr["path"]).file) if pr.get("path") and pr.get("exists") else {}
+        return {"the prompt": str(pr.get("sha1_now")), **({"the names and lines in the prompt": digest(called)} if called else {}),
+                "the render's settings": self._package_settings(jdir),
+                **{f"{x['role']} {i}, {x['path']}": str(x["sha1_now"]) for i, x in enumerate(s["files"], 1)}}
+
+    def _local_prepare(self, project: str, job, mark, queued: bool = False) -> dict:
         pdir = self._gate_tool(project, LOCAL_IN_PANEL)
         with self._op:
             with self._guard:
-                self._local_quotes.pop(pdir.name, None)  # a new prepare ends the old quote
+                self._local_quotes.pop(self._quote_key(pdir, queued), None)  # a new prepare ends the old quote
             self._reconcile()
             self._refuse_if_busy()
         jdir = self._local_dir(pdir, job)
@@ -2430,13 +2556,8 @@ class RunManager:
         out = {"job": job, "target": facts["target"], "grade": facts["grade"], "mode": facts["mode"], "lines": clean,
                "problems": canvas["lines"], **writes_fields(pdir, text, "version"), "sends": g["sends"], "gate_line": g["gate"]["line"],
                "notices": g["notices"], "time": self.time_said("local", facts["size"], self.local_kind())}
-        s = g["sends"] or {"prompt": None, "files": []}
-        pr = s["prompt"] or {}
-        called = fp.named_in(pdir, fp.files_.named(pdir, pr["path"]).file) if pr.get("path") and pr.get("exists") else {}
-        sent = {"the prompt": str(pr.get("sha1_now")), **({"the names and lines in the prompt": digest(called)} if called else {}), "the render's settings": self._package_settings(jdir),
-                "what ComfyUI holds": digest([canvas["id"], canvas["holds"], canvas["lines"]]),
-                NOTICES_MARK: digest(g["notices"]),
-                **{f"{x['role']} {i}, {x['path']}": str(x["sha1_now"]) for i, x in enumerate(s["files"], 1)}}
+        sent = {**self._local_mark(pdir, jdir, g["sends"]), CANVAS_MARK: digest([canvas["id"], canvas["holds"], canvas["lines"]]),
+                NOTICES_MARK: digest(g["notices"])}
         changed = self.not_as_shown(mark, sent)
         changed = [x for x in changed if not x.startswith(NOTICES_MARK)] or changed  # said only when nothing else says it
         out |= {"mark": sent, "changed": changed}
@@ -2447,34 +2568,34 @@ class RunManager:
             self._reconcile()
             self._refuse_if_busy()  # a render began while this one was checking
             with self._guard:
-                self._local_quotes[pdir.name] = q
+                self._local_quotes[self._quote_key(pdir, queued)] = q
         return {"quote": q["id"], "expires_s": LOCAL_QUOTE_S, **out}
 
-    def _local_start(self, project: str, quote, confirm) -> dict:
+    def _local_start(self, project: str, quote, confirm, queued: bool = False) -> dict:
         pdir = self._gate_tool(project, LOCAL_IN_PANEL)
-        key, gone = pdir.name, "that is not a live render quote: prepare the render again"
+        key, slot, gone = pdir.name, self._quote_key(pdir, queued), "that is not a live render quote: prepare the render again"
         canvas = comfy_canvas.read(comfy_canvas.address(self))  # asked again: a quote holds for ten minutes
         with self._op:
-            q = self._tool_quote(self._local_quotes, key, quote, gone)
+            q = self._tool_quote(self._local_quotes, slot, quote, gone)
             if not isinstance(confirm, str) or confirm != q["job"]:
                 raise RunError(400, f"confirm with the take id, {q['job']}")
             if sha1(pdir / fp.LEDGER) != q["rev"] or sha1(q["dir"] / "package.json") != q["pkg"]:
                 with self._guard:
-                    self._local_quotes.pop(key, None)
+                    self._local_quotes.pop(slot, None)
                 raise RunError(409, "the ledger or the package changed since the dry run: prepare the render again")
             lost = comfy_canvas.lost(canvas, q["canvas"], q["unread"], "render")
             if lost:
                 with self._guard:
-                    self._local_quotes.pop(key, None)
+                    self._local_quotes.pop(slot, None)
                 raise RunError(409, lost)
             g = self._job_gate(pdir, q["dir"])
             if not g["gate"]["ok"]:
                 raise RunError(409, g["gate"]["line"])
             self._reconcile()
             self._refuse_if_busy()
-            self._use_quote(self._local_quotes, key, q, gone)
+            self._use_quote(self._local_quotes, slot, q, gone)
             with self._lock_for(key):
-                m = self._tool_marker(pdir, "local", job=q["job"], size=q["size"])
+                m = {**self._tool_marker(pdir, "local", job=q["job"], size=q["size"]), **self._from_queue(queued)}
                 self._reserve(pdir, m)  # the render slot, shared with the paid take
                 run = self._launch_tool(pdir, m, "h3_run.py", [
                     str(q["dir"]), *self._local_args(), f"--stop-file={stop_path(pdir, m)}", "--go"])
@@ -3047,7 +3168,7 @@ class RunManager:
         cmd = [self.python, str(self.tools_dir / script), *args]
         try:
             with open(run["_log"], "xb") as fh:
-                proc = self._popen(cmd, fh)
+                proc = self._popen(cmd, fh, self._env(m))
         except BaseException:
             remove_marker(run["_marker"])  # nothing started
             with self._guard:

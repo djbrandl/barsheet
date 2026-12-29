@@ -349,12 +349,11 @@ def added(fp, L, kind: str, name: str, one: dict, rid: str, shows: str, route: s
 
 
 def let_go(fp, L, entry) -> str:
-    """Before a picture leaves the library: whoever has it in use has none then. What to add to the change's line."""
+    """Before a picture leaves the library, once fp.check_ref_free said it may: whoever has it in use has none then. What to add to the change's line."""
     out = ""
     for kind, name, gid in guises.holders(L.data, entry["id"]):
         book, key = BOOKS[kind]
         one = L.data["bible"][book][name]
-        fp.check_unlocked(kind, name, one, [key])
         was = copy.deepcopy(one)
         guises.put(one, None, gid)
         fp.check_real_kept(L.data, kind, name, was, one)
@@ -472,6 +471,14 @@ def keep(fp, L, entry, n) -> str:
     entry.pop("look", None)
     entry.pop("style", None)
     return f"library {rid} is take {n} now: {t['path']}" + fill(fp, L, entry, before)
+
+
+def check_choice(fp, L, entry) -> None:
+    """Whether another of its takes may become this entry's picture: neither it nor whoever has it in use is locked."""
+    fp.check_unlocked("library", entry["id"], entry)
+    for kind, name, gid in guises.holders(L.data, entry["id"]):
+        if held(fp, one := guises.member(L.data, kind, name), gid):
+            fp.check_unlocked(kind, name, one, [guises.KINDS[kind][1]])
 
 
 def stays(fp, L, entry, n) -> str | None:

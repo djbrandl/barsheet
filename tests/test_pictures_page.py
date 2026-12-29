@@ -89,7 +89,7 @@ def test_what_is_typed_beside_a_picture_stays_when_its_look_changes(pdesk, page)
     after = answers(d)
     got = page(PAGE + """
       await page.mount(el, ctx('library:r001'));
-      const boxes = () => el.querySelectorAll('.as-fill input');
+      const boxes = () => ['surface', 'uses'].map((k) => el.all.find((x) => x.dataset.key === `f:library:r001:${k}`));
       const [surface, uses] = boxes();
       surface.value = 'Gemini a'; surface.fire('input');
       uses.value = '2'; uses.fire('input');
@@ -149,12 +149,10 @@ def test_the_by_hand_press_copies_first_and_says_what_happened(pdesk, page):  # 
       const said = [], sent = [];
       let copies = true;
       Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async (t) => { if (!copies) throw new Error('no'); sent.push(t); } } } });
-      document.createRange = () => ({ selectNodeContents(x) { sent.push(`selected: ${text(x)}`); } });
-      globalThis.getSelection = () => ({ removeAllRanges() {}, addRange() {} });
       let answer = { folder: 'C:/x/by_hand/r001', opened: true, references: ["Mara's sheet"] };
       serve([['/hand/prepare', (body) => { sent.push(body); return answer; }], ['/assets', DATA.assets], ['/refs', DATA.refs], ['/model', DATA.model]]);
       await page.mount(el, ctx('library:r001'));
-      const press = async () => { el.all.find((x) => x.tagName === 'BUTTON' && /^(Copy prompt|Copied)/.test(text(x))).click(); await settle(); said.push(text(el)); };
+      const press = async () => { find(bar(), 'Make by hand').click(); await settle(); said.push(text(el)); };
       await press();
       copies = false;
       answer = { folder: 'C:/x/by_hand/r001', opened: false, references: [] };
@@ -162,7 +160,7 @@ def test_the_by_hand_press_copies_first_and_says_what_happened(pdesk, page):  # 
       out({ sent, said });
     """, data)
     body = {"id": "r001", "prompt": "a mill"}
-    assert got["sent"] == ["a mill", body, "selected: a mill", body]
+    assert got["sent"] == ["a mill", body, body]
     assert "The prompt is copied. The folder is open, with 1 reference in the prompt's order: C:/x/by_hand/r001" in got["said"][0]
     assert "The browser would not copy" in got["said"][1] and "is copied" not in got["said"][1] and "by_hand" not in got["said"][1]
 
@@ -272,7 +270,7 @@ def chosen(entry: dict, stays=None) -> dict:
 
 
 @pytest.mark.parametrize("stays, presses, said", [(None, 2, "2 others to choose from"), ("j_s01", 0, "A version of j_s01 was made with this picture")])
-def test_the_picture_in_use_stands_first_and_one_a_take_used_has_no_press(pdesk, page, stays, presses, said):  # noqa: F811
+def test_the_picture_in_use_stands_first_and_one_a_take_used_has_its_presses_off(pdesk, page, stays, presses, said):  # noqa: F811
     d = pdesk
     wanted(d, 1)
     data = answers(d)
@@ -281,7 +279,7 @@ def test_the_picture_in_use_stands_first_and_one_a_take_used_has_no_press(pdesk,
       const { choices } = await import('./js/making.js');
       const el = choices({ project: 'beta' }, DATA.one, {});
       out({ said: text(el), used: el.querySelectorAll('.as-choice').filter((x) => x.querySelector('.mk')).map((x) => [String(x.dataset.take), x.className, x.querySelector('.mk').getAttribute('aria-label')]), first: String(el.querySelectorAll('.as-choice')[0].dataset.take),
-            presses: el.all.filter((x) => x.tagName === 'BUTTON' && text(x) === 'Use this').length });
+            presses: el.all.filter((x) => x.tagName === 'BUTTON' && text(x) === 'Use This Version' && !x.disabled).length });
     """, data)
     assert got["first"] == "2" and got["presses"] == presses and said in got["said"]
     assert got["used"] == [["2", "as-choice used", "In use"]]
@@ -304,7 +302,7 @@ def test_review_with_gemini_on_a_picture_to_choose_from_lists_that_very_file(pde
       out({ asked, presses: cells.map((x) => !!find(x, 'Check with Gemini')) });
     """, data)
     assert got["asked"][0]["file"].endswith("c03.png") and got["asked"][0]["key"] == "library:r001"
-    assert got["presses"] == [False, True, True]  # the one in use has it in the row's own More
+    assert got["presses"] == [True, True, True]
 
 
 def test_the_new_versions_of_a_picture_are_named_by_their_change(pdesk, page):  # noqa: F811
@@ -320,19 +318,16 @@ def test_the_new_versions_of_a_picture_are_named_by_their_change(pdesk, page):  
     assert got == "New version: a red wool coat"
 
 
-@pytest.mark.parametrize("parent, press, said", [
-    ({}, True, "A new version of Mara's picture"), ({"in_use": True}, False, "It is Mara's picture now."),
-    ({"locked": True}, False, "Mara is locked, so the picture stays as it is.")])
-def test_a_new_look_can_become_the_sheet_unless_it_is_locked(page, parent, press, said):
+def test_a_new_version_says_what_it_came_from(page):
     entry = {"id": "r002", "to_make": False, "path": "refs/n.png", "file": picture("n"),
-             "parent": {"of": "library:r001", "sheet_of": "Mara", "change": "a red wool coat", "file": picture("m"), **parent}}
+             "parent": {"of": "library:r001", "sheet_of": "Mara", "change": "a red wool coat", "file": picture("m")}}
     got = page("""
       const { madeFor } = await import('./js/making.js');
       const el = document.createElement('div');
       for (const x of madeFor({ project: 'beta' }, DATA, { href: (a, b) => `${a}/${b}` })) if (x) el.appendChild(x);
-      out({ said: text(el), press: !!find(el, "Use as Mara's picture") });
+      out(text(el));
     """, entry)
-    assert got["press"] is press and said in got["said"]
+    assert "A new version of Mara's picture" in got and "a red wool coat" in got
 
 
 FORMS = """
@@ -358,11 +353,11 @@ def test_a_saved_prompt_closes_and_says_what_the_guide_misses_and_nothing_else(p
       await settle();
       const before = text(document.body);
       const boxes = document.body.querySelectorAll('textarea');
-      find(document.body, 'Save the prompt').click(); // a split nobody edited
+      find(document.body, 'Update Picture').click(); // a split nobody edited
       await settle();
       const unedited = text(document.body.querySelector('.fm-out'));
       boxes[7].value = 'a lamp above'; boxes[7].fire('input');
-      find(document.body, 'Save the prompt').click();
+      find(document.body, 'Update Picture').click();
       await settle();
       out({ before, said: text(document.getElementById('note')), open: document.body.querySelectorAll('.modal').length, sent, unedited });
     """, data)
@@ -390,18 +385,18 @@ def test_another_like_this_is_one_press(page, made, prepared, went):
         ['/model', {}], ['/run', { still: { run: null, busy: null } }]]);
       const el = madeBlock(ctx, { id: 'r001', about: 'a mill', made: { ...DATA.made, mark: 'm9' } }, { href: (_, x) => `#/${x}`, model: { vocab: { picture_makers: DATA.makers } } });
       document.body.appendChild(el);
-      find(el, 'Another like this').click();
+      find(el, 'Generate Another Like This').click();
       await settle(80);
       const during = [...went];
       const shut = find(document.body, 'Close');
       if (shut) shut.click();
-      out({ prepared, calls, during, went, block: text(el) });
+      out({ prepared, calls, during, went, block: text(el), again: !find(el, 'Use Its Recipe Again').disabled, why: find(el, 'Use Its Recipe Again').title });
     """, {"made": made, "makers": stills.rows(), "quote": {**QUOTE, "entry": "r002"}})
     assert (got["prepared"], got["during"]) == (prepared, went)
     assert got["calls"] == (["r002 m9", "start"] if prepared else []) and got["went"] == ["#/library:r002"]  # closed: it goes to the new one
     assert "job" not in got["block"]
-    assert ("Same recipe, different subject" in got["block"]) is made["by_run"]
-    assert ("Made by hand, so it has no recipe." in got["block"]) is bool(made.get("by_hand"))
+    assert got["again"] is made["by_run"]  # it always stands there, and says why it is off
+    assert ("It was not made on this PC, so it has no recipe." in got["why"]) is bool(made.get("by_hand"))
 
 
 def test_same_look_asks_for_the_subject_first_and_goes_to_the_new_picture(pdesk, page):  # noqa: F811
@@ -412,18 +407,18 @@ def test_same_look_asks_for_the_subject_first_and_goes_to_the_new_picture(pdesk,
       serve([['/set', (b) => { sent.push(b); return { ok: true, lines: [], change: { item: 'library:r002', fields: [] }, affected: [] }; }], ['/voices', {}], ['/model', DATA.model], ['/assets', DATA.assets]]);
       openSameLook(ctx, { id: 'r001', tags: ['hall'] }, (item) => went.push(item));
       await settle();
-      const rows = document.body.querySelectorAll('.fm-row').map((x) => ({ words: text(x), folded: !!x.closest('details') }));
       const at = document.activeElement;
-      const fold = text(document.body.querySelector('.fm-fold summary'));
-      at.value = 'the cellar'; at.fire('input');
-      find(document.body, 'Add the wanted picture').click();
+      const label = text(at.parentElement);
+      find(document.body, 'Add New Picture').click(); // nothing is said yet
       await settle();
-      out({ rows, fold, label: at.getAttribute('aria-label'), sent, went, left: document.body.querySelectorAll('.modal').length });
+      const asked = [text(document.body.querySelector('.modal [role=alert]')), sent.length];
+      at.value = 'the cellar'; at.fire('input');
+      find(document.body, 'Add New Picture').click();
+      await settle();
+      out({ label, asked, sent, went, left: document.body.querySelectorAll('.modal').length });
     """, answers(d))
-    assert got["label"] == "What the new picture shows" and got["rows"][0]["words"].startswith("What the new picture shows")
-    assert [x["folded"] for x in got["rows"]][:2] == [False, False] and all(x["folded"] for x in got["rows"][2:])
-    assert got["fold"].startswith("More: name, tags, characters, places, props, scenes")
-    assert got["sent"] == [{"op": "ref.samelook", "id": "r001", "about": "the cellar"}]
+    assert got["label"].startswith("What the new picture shows") and got["asked"] == ["Say what the new picture shows first.", 0]
+    assert got["sent"] == [{"op": "ref.samelook", "id": "r001", "about": "the cellar", "tags": ["hall"]}]
     assert got["went"] == ["library:r002"] and got["left"] == 0
 
 
@@ -437,29 +432,11 @@ def test_a_picture_of_ones_own_is_one_press_from_every_place_that_lacks_one(pdes
       await page.mount(el, ctx('pictures'));
       for (const at of ['pictures', 'library:r001', 'library:r002', 'cast:Ana']) {
         await page.update({ ...ctx(at), arrival: at });
-        seen[at] = presses().filter((w) => /my own/.test(w));
+        seen[at] = [...bar().all, ...el.all].filter((x) => x.tagName === 'BUTTON' && !x.disabled && ['Upload', 'Attach Picture'].includes(text(x))).map(text);
       }
       out(seen);
     """, answers(d))
-    assert got == {"pictures": ["Add my own picture"], **{k: ["Use my own picture"] for k in ("library:r001", "library:r002", "cast:Ana")}}
-
-
-def test_what_is_for_a_picture_made_elsewhere_is_folded_and_stays_open_once_opened(pdesk, page):  # noqa: F811
-    d = pdesk
-    wanted(d, 1)
-    wanted(d, 1, route="by-hand")
-    got = page(PAGE + """
-      await page.mount(el, ctx('library:r002'));
-      const fold = () => el.querySelector('.as-elsewhere');
-      const hand = !!fold();
-      await page.update({ ...ctx('library:r001'), arrival: 2 });
-      const seen = { inside: ['Copy prompt', 'Made on', 'Tries it took'].every((x) => text(fold()).includes(x)), shut: !fold().open, hand };
-      fold().open = true; fold().fire('toggle');
-      DATA.assets.library[0].about = 'changed';
-      await page.update({ ...ctx('library:r001'), arrival: 2 });
-      out({ ...seen, still: fold().open, changed: el.all.some((x) => x.value === 'changed' || text(x) === 'changed') });
-    """, answers(d))
-    assert got == {"inside": True, "shut": True, "hand": False, "still": True, "changed": True}
+    assert got == {"pictures": ["Upload"], **{k: ["Attach Picture"] for k in ("library:r001", "library:r002", "cast:Ana")}}
 
 
 SLOW = """
@@ -482,13 +459,13 @@ def test_words_typed_in_the_nine_fields_while_they_are_saved_are_saved_next(pdes
       const boxes = document.body.querySelectorAll('textarea');
       const type = (n, words) => { boxes[n].value = words; boxes[n].fire('input'); };
       type(0, 'a mill at eye level');
-      find(document.body, 'Save the prompt').click();
+      find(document.body, 'Update Picture').click();
       await settle();
       type(2, 'red hair');
       done();
       await settle();
       const status = text(document.body.querySelector('.fm-foot'));
-      find(document.body, 'Save the prompt').click();
+      find(document.body, 'Update Picture').click();
       await settle();
       const open = document.body.querySelectorAll('.modal').length;
       done();
@@ -530,15 +507,14 @@ def test_a_character_has_its_pictures_side_by_side_with_the_same_presses_on_each
       const cards = el.querySelectorAll('.pic-card').map((x) => ({ item: x.dataset.item, used: x.classList.contains('used'), name: text(x.querySelector('figcaption')),
         mark: (x.querySelector('figcaption .mk') || { getAttribute: () => null }).getAttribute('aria-label'),
         presses: x.all.filter((y) => y.tagName === 'BUTTON' && !y.classList.contains('pic-open')).map(text) }));
-      out({ head: el.all.filter((x) => x.tagName === 'H2').map(text).includes('Pictures') ? 'Pictures' : '', cards, tile: text(el.querySelector('.pic-add')), bar: presses(),
+      out({ head: el.all.filter((x) => x.tagName === 'H2').map(text).includes('Pictures') ? 'Pictures' : '', cards, bar: presses(),
         rows: el.querySelectorAll('.as-row').filter((x) => x.getAttribute('aria-current') === 'true').map(text) });
     """, answers(d))
-    assert got["head"] == "Pictures" and got["tile"].startswith("Add picture") and got["bar"][:2] == ["Use my own picture", "Add picture"]
+    assert got["head"] == "Pictures" and got["bar"][:4] == ["Update Character", "Cancel", "Add New Character", "Delete Character"]
     assert [(c["item"], c["used"], c["mark"]) for c in got["cards"]] == [("library:r001", True, "In use"), ("library:r002", False, None), ("library:r003", False, "not made yet")]
     assert [c["name"] for c in got["cards"]][1:] == ["From the side", "Her face, from the front"]
-    assert got["cards"][1]["presses"][0] == "Use this" and "Make a new version" in got["cards"][1]["presses"] and got["cards"][1]["presses"][-1] == "Remove this picture"
-    assert got["cards"][2]["presses"][0] == "Make it with Nano Banana 3" or got["cards"][2]["presses"][0].startswith("Make it")
-    assert all(c["presses"][-1] == "Remove this picture" for c in got["cards"]) and got["rows"] == ["Ana3"]  # her row counts them
+    assert got["cards"][0]["presses"][:3] == ["Open", "Use this", "Remove Picture"] and "Make New Version" in got["cards"][0]["presses"]
+    assert all(c["presses"] == got["cards"][0]["presses"] for c in got["cards"]) and got["rows"] == ["Ana3"]  # her row counts them
 
 
 def test_add_picture_asks_what_it_shows_and_what_makes_it(pdesk, page):  # noqa: F811
@@ -552,7 +528,7 @@ def test_add_picture_asks_what_it_shows_and_what_makes_it(pdesk, page):  # noqa:
         ['/still/prepare', (b) => { asked.push(b.id); return { quote: 'q', entry: b.id, prompt: 'p', one_press: false, changed: false, blocked: [], notices: [], look: {}, settings: {} }; }],
         ['/run', { still: { run: null, busy: null } }], ['/assets', () => DATA.assets], ['/refs', () => DATA.refs], ['/model', () => DATA.model]]);
       await page.mount(el, ctx('cast:Ana'));
-      el.querySelector('.pic-add').fire('click');
+      el.all.filter((x) => x.tagName === 'BUTTON' && text(x) === 'Generate Picture').pop().click();
       await settle();
       const box = document.body.querySelector('.modal');
       const areas = box.querySelectorAll('textarea');
@@ -564,21 +540,22 @@ def test_add_picture_asks_what_it_shows_and_what_makes_it(pdesk, page):  # noqa:
       const plan = box.querySelectorAll('.made-with input').find((x) => x.value === 'nano-banana-3-plan');
       plan.checked = true; plan.fire('change');
       const google = said();
-      const buttons = () => box.querySelectorAll('.modal-foot .btn').filter((x) => !x.hidden).map(text);
+      const buttons = () => box.querySelectorAll('.modal-foot .btn').map((x) => [text(x), x.disabled]);
       const offered = buttons();
       const hand = box.querySelectorAll('.made-with input').find((x) => x.value === 'nano-banana-3');
       hand.checked = true; hand.fire('change');
       const byHand = buttons();
       plan.checked = true; plan.fire('change');
       areas[0].value = 'a tall woman in a red coat';
-      find(box, 'Make it').click();
+      find(box, 'Generate Picture').click();
       await settle(80);
       out({ title: text(box.querySelector('.modal-head')), look: areas[0].defaultValue || 'a tall woman', makers, first, krea, google, offered, byHand, sent, asked });
     """, answers(d))
-    assert got["title"].startswith("Add a picture of Ana") and len(got["makers"]) == len(stills.rows())
+    assert got["title"].startswith("Add New Picture: Ana") and len(got["makers"]) == len(stills.rows())
     assert [m for m in got["makers"] if "No charge" in m][:2] == [f"{x['label']}{x['means']}" for x in stills.rows() if x["how"] in ("local", "plan")]
     assert "not sent along" in got["first"] and "reads words only" in got["krea"] and "is sent along" in got["google"]
-    assert got["offered"] == ["Use my own picture", "Make 4 to choose from", "Make it"] and got["byHand"] == ["Use my own picture", "Make it by hand"]
+    same = ["Cancel", "Attach Picture", "Make by hand", "Generate 4 Pictures", "Generate Picture"]  # whatever makes it, off when it is not for that one
+    assert got["offered"] == [[w, w == "Make by hand"] for w in same] and got["byHand"] == [[w, w.startswith("Generate")] for w in same]
     assert got["sent"] == [{"op": "cast.set", "name": "Ana", "about": "a tall woman in a red coat"},
                            {"op": "cast.picture", "name": "Ana", "route": "nano-banana-3-plan", "about": "Her face, from the front"}]
     assert got["asked"] == ["r002"]  # the same press goes on to make it; what would be sent is shown first
@@ -633,7 +610,7 @@ def test_a_verdict_takes_the_one_note_and_keeps_it_when_it_did_not_go(page):
       const after = note.value;
       note.value = 'wrong coat';
       ok = null;
-      await press('Set aside');
+      await press('Set Aside');
       out({ sent, after, kept: note.value });
     """)
     assert got == {"sent": [["approve", "the walk"], ["reject", "wrong coat"]], "after": "", "kept": "wrong coat"}
@@ -652,7 +629,27 @@ def test_a_picture_to_make_by_hand_lists_what_the_server_sends_along(pdesk, page
       out({ said: text(el), links: el.all.filter((x) => x.tagName === 'A' && /refs/.test(x.getAttribute('href') || x.href || '')).map((x) => x.getAttribute('href') || x.href) });
     """
     bare = page(shows, answers(d))
-    assert "Ana's picture" not in bare["said"] and not any("ana.png" in x for x in bare["links"])
+    assert "Attach: Ana's picture" not in bare["said"] and not any("ana.png" in x for x in bare["links"])
     ok(d, {"op": "guise.set", "of": "cast:Ana/g02", "picture": "r002"})
     got = page(shows, answers(d))
     assert "Attach: Ana's picture" in got["said"] and any("gown.png" in x for x in got["links"]) and not any("ana.png" in x for x in got["links"])
+
+
+def test_four_more_wait_for_the_saved_words_and_no_other_is_used_while_the_owner_is_locked(pdesk, page):  # noqa: F811
+    wanted(pdesk, 1)
+    data = answers(pdesk)
+    one = chosen(data["assets"]["library"][0])
+    data["wanted"] = {**one, "to_make": True, "takes": [{**t, "in_use": False} for t in one["takes"]]}
+    data["one"], data["held"] = one, {**one, "closed": "Mara is locked. Unlock it first."}
+    got = page("""
+      const { choices } = await import('./js/making.js');
+      const see = (el, w) => el.all.filter((x) => x.tagName === 'BUTTON' && text(x) === w).map((b) => [b.disabled, b.title])[0];
+      const el = choices({ project: 'beta' }, DATA.wanted, {});
+      el.hold('Update Picture first, or Cancel.');
+      const waits = see(el, 'Generate 4 Pictures');
+      el.hold('');
+      const use = (e) => choices({ project: 'beta' }, e, {}).all.filter((x) => x.tagName === 'BUTTON' && /^Use/.test(text(x))).map((b) => [b.disabled, b.title]);
+      out({ waits, free: see(el, 'Generate 4 Pictures')[0], open: use(DATA.one).some(([off]) => !off), held: use(DATA.held) });
+    """, data)
+    assert got["waits"] == [True, "Update Picture first, or Cancel."] and got["free"] is False
+    assert got["open"] and got["held"] and all(off for off, _ in got["held"]) and any(why == "Mara is locked. Unlock it first." for _, why in got["held"])

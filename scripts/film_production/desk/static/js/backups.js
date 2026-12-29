@@ -48,8 +48,8 @@ export function backupBody(ctx) {
     add(clear(el),
       h("p", { class: "small muted wd-note" }, `One file with this world's folder in it${now ? `: ${files(now.files)}, ${fmt.bytes(now.bytes)} when this page was opened` : ""}. It is kept in the platform's folder, under ${d.folder}, which holds ${d.bytes ? fmt.bytes(d.bytes) : "nothing"} now. For a second disk, copy it from there. An archive holds everything in the world, its session notes too: keep it as private as they are.`),
       h("div", { class: "row wrap" },
-        button(act("export", busy ? "Saving the archive..." : "Save an archive"), { kind: "small primary", disabled: busy, onClick: () => run(d) }),
-        busy ? h("span", { class: "small muted" }, spinner(), " You can go on working; a run or a conversation in this world waits.") : null),
+        button(act("save_archive"), { kind: "small primary", disabled: busy, title: busy ? "The archive is being saved." : "", onClick: () => run(d) }),
+        busy ? h("span", { class: "small muted" }, spinner(), " Saving the archive. You can go on working; a take or a conversation in this world waits.") : null),
       busy || !now ? null : h("p", { class: "small muted wd-note" }, `Time to save one: ${now.time}.`),
       h("div", { class: "fm-out", attrs: { role: "status" } }, busy ? null : said.get(project)),
       arr(d.archives).map((a) => archiveRow(ctx, a)),
@@ -104,7 +104,7 @@ function archiveRow(ctx, a) {
 function keptWords(days) {
   const time = days ? `Each copy goes for good ${days} ${days === 1 ? "day" : "days"} after the removal, with the first change of the world from then on, and Activity says so`
     : days === 0 ? "The copies are kept for good" : "The set time cannot be read, so nothing is emptied";
-  return `${time}; the time is under Name, shape and tools. Archives are never emptied.`;
+  return `${time}; the time is the field Keep removed for, on this page. Archives are never emptied.`;
 }
 
 /** When a copy goes; one past its time goes with the world's next change, so it can still be put back. */
@@ -121,9 +121,8 @@ function removedRow(ctx, r) {
       stay.length ? h("span", { class: "small muted" }, `Still in the world's folder: ${stay.map((f) => f.path).join(", ")}`) : null,
       kept.map((f) => leftOut(f.left_out)),
       gone.map((f) => h("span", { class: "small warn" }, `Not kept: ${f.path} (${f.why})`))),
-    r.change === null ? null : h("div", { class: "fl-row-acts" }, r.undone
-      ? h("span", { class: "pill none" }, "put back")
-      : button(act("put_back"), { small: true, title: "See what goes back first", onClick: () => openUndo(ctx(), { n: r.change, item: "project", label: r.said[0] }) })));
+    h("div", { class: "fl-row-acts" }, button(act("put_back"), { small: true, disabled: r.undone || r.change === null,
+      title: r.undone ? "It was put back already." : r.change === null ? "It cannot be put back from here: its change is not in the history." : "See what goes back first", onClick: () => openUndo(ctx(), { n: r.change, item: "project", label: r.said[0] }) })));
 }
 
 /** Open an archive as a new world: `chosen` one, or one picked from every archive there is. */
@@ -191,7 +190,7 @@ export async function openArchive(ctx, chosen = null) {
       h("p", { class: "small muted" }, "It opens as a new world, as it was when it was saved. No world that is there changes. Its conversations keep their text and start a new session. A paid take that was sent and not fetched stays with the world that sent it; if that world is gone, give this one its name."),
       chosen ? null : field("Archive", pick),
       missing,
-      field("Folder name of the new world", name, "The title stays the saved one; change it in the world's settings."),
+      field("Folder name of the new world", name, "The title stays the saved one; change it on the world's page."),
       out, broken, where,
     ],
     actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("open", "Open it"), kind: "primary", onClick: () => submit() }],

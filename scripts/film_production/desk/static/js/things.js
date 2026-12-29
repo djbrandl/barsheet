@@ -6,10 +6,11 @@ import { fieldOf } from "./kinds.js";
 import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, attempt, modal, field } from "./ui.js";
-import { afterSave, carryNote, rehearseMessage } from "./bar.js";
+import { afterSave, carryNote, rehearseMessage, press, setBar } from "./bar.js";
+import { control, formOf, chooseFirst } from "./thing.js";
 import { openTextForm } from "./forms.js";
 import { jobHref } from "./place.js";
-import { titleOf, inWords } from "./names.js";
+import { titleOf, inWords, say } from "./names.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 
@@ -25,13 +26,18 @@ export const copyItem = (ctx, body, open, name = "") => [act("copy"), async () =
   ctx.navigate(open(key.slice(key.indexOf(":") + 1)));
 }];
 
-/** Locked, a thing keeps its words and its picture until it is unlocked. body: the op without the state. */
-export const lockItem = (ctx, x, key, body) => [act(x.state === "locked" ? "unlock" : "lock"), async () => {
-  const res = await attempt(() => api.set(ctx.project, { ...body, state: x.state === "locked" ? "draft" : "locked" }));
-  if (!res) return;
-  afterSave(ctx, res, `${x.state === "locked" ? "Unlocked" : "Locked"}: ${inWords(key)}.`);
-  if (ctx.refreshAll) await ctx.refreshAll().catch(() => {});
-}];
+/** Locked, a thing keeps its words and its picture until it is unlocked: two rows that always stand there, the one that cannot act now saying why.
+    body: the op without the state. none: why it cannot be locked yet. */
+export const lockItems = (ctx, x, key, body, none = "") => {
+  const locked = x.state === "locked";
+  const go = async () => {
+    const res = await attempt(() => api.set(ctx.project, { ...body, state: locked ? "draft" : "locked" }));
+    if (!res) return;
+    afterSave(ctx, res, `${locked ? "Unlocked" : "Locked"}: ${inWords(key)}.`);
+    if (ctx.refreshAll) await ctx.refreshAll().catch(() => {});
+  };
+  return [[act("lock"), go, locked ? "It is locked already." : none], [act("unlock"), go, locked ? "" : "It is not locked."]];
+};
 
 /** word: what it is ("run"). to: where its page goes when it is gone. */
 export const removeItem = (ctx, word, key, body, to, more = "") => [act("remove", `Remove this ${word}`), async () => {
@@ -45,6 +51,82 @@ export const removeItem = (ctx, word, key, body, to, more = "") => [act("remove"
   }
   if (ctx.refreshAll) await ctx.refreshAll().catch(() => {});
 }];
+
+/** Why a character, a place or a prop cannot be deleted now, "" when it can: x is its row on Assets. */
+export function staysWhy(x) {
+  if (x.state === "locked") return "It is locked. Unlock it first, under More.";
+  const by = arr(x.named_by).map((k) => (k.startsWith("line ") ? inWords(`line:${k.slice(5)}`) : say(k)));
+  if (!by.length) return "";
+  return `Still named by ${by.slice(0, 3).join(", ")}${by.length > 3 ? ` and ${by.length - 3} more` : ""}. Change ${by.length === 1 ? "that" : "those"} first.`;
+}
+
+// ----------------------------------------------------------------------------- the form of one thing, and its bar
+/** Presses on a page that work from the thing as it is saved. rows: [button, why it is off or "", what it says else]. -> (wait): they are off
+    while `wait` says why, and else as they were. */
+export const holdPresses = (rows) => (wait) => { for (const [b, why, says] of rows) { b.disabled = Boolean(why || wait); b.title = why || wait || says || ""; } };
+
+const RECORDS = new Map(); // "<world>|<thing>" -> its record: what is changed and not saved is there again when the thing is opened again
+
+/** The form a thing's properties are saved with, one for as long as the desk is open. key: the thing's own, by its id, so that a new name keeps it.
+    touched(): something that no Update saves stands changed, and Cancel takes it back. */
+export function recordOf(ctx, key, said) {
+  const id = `${ctx.project}|${key}`;
+  if (!RECORDS.has(id)) {
+    const x = { id, F: formOf(ctx, { said }), touched: () => false, presses: [] };
+    x.F.onChange(() => paintRecord(x));
+    RECORDS.set(id, x);
+  }
+  return RECORDS.get(id);
+}
+
+/** Update and Cancel as they stand now: those last made, and those in the bar, which draws a newer set only once its open menu closes. */
+export function paintRecord(x) {
+  const { F } = x;
+  const busy = F.busy();
+  const none = !F.dirty();
+  const wait = none || F.ready() ? "" : chooseFirst(F.clashes()); // all that is left to save waits for a choice at its field
+  const inBar = [...document.getElementById("bar").querySelectorAll("[data-record]")].filter((b) => b.dataset.record === x.id);
+  for (const b of new Set([...x.presses, ...inBar])) {
+    const update = b.dataset.key === "bar:update";
+    const idle = none && (update || !x.touched());
+    b.disabled = busy || idle || Boolean(update && wait);
+    b.title = busy ? "" : idle ? "Nothing is changed" : update ? wait : "";
+  }
+}
+
+async function saveRecord(F) {
+  if (await F.save()) return;
+  const said = [...document.querySelectorAll(".props-v .hint.red")].find((el) => el.textContent);
+  if (said) said.parentElement.scrollIntoView({ block: "center" });
+}
+
+/** The bar of a thing with a form: Update, Cancel, then the presses it always has, then Ask AI and More. name: the act of its Update. */
+export function setRecordBar(x, name, { others, ...spec }) {
+  x.presses = [press({ label: act(name), key: "update", onClick: () => saveRecord(x.F) }, true), press({ label: act("cancel"), key: "cancel", onClick: () => x.F.cancel() })];
+  for (const b of x.presses) b.dataset.record = x.id;
+  setBar({ ...spec, others: [...x.presses, ...others] });
+  paintRecord(x);
+}
+
+/** Rows for props() whose controls are saved with a record. item: the thing by its id, under which its words are kept, so that a new name loses
+    none of them. of: the kind whose fields they are. The first row, the name, is saved last: the others are sent under the name it has. */
+export function recordRows(ctx, x, item, of, rows) {
+  const made = (r) => {
+    if (r.node) return { ...r, of };
+    const { label, help = "" } = fieldOf(of, r.key);
+    return { ...r, of, node: control(ctx, { ...r, item, label, placeholder: r.placeholder || help, form: x.F }) };
+  };
+  const [first, ...rest] = rows.filter(Boolean);
+  const others = rest.map(made);
+  return [made(first), ...others];
+}
+
+/** The name of a thing as a row of its form. An empty one is refused at the field, but where the desk has a name of its own for it (spare). */
+export const nameRow = (value, body, spare = "") => ({ key: "name", kind: "text", value, body, placeholder: spare, parse: (v) => {
+  if (!v && !spare) throw new Error("It needs a name.");
+  if (v.length > 80) throw new Error("A name has at most 80 characters.");
+  return v;
+} });
 
 /** What to say of money when runs or takes go. */
 export const spentStays = (takes) => (arr(takes).some((t) => t.usd > 0) ? " What it cost stays counted." : "");

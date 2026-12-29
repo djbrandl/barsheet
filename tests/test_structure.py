@@ -120,7 +120,7 @@ CEILING: dict[str, dict[str, int]] = {
               FP + "review_site/build_site.py": 3, FP + "review_site/serve.py": 2, FP + "side_by_side.py": 1, FP + "takes.py": 2},
     "network": {},
     "inside": {FP + "backups.py": 1, FP + "desk/server.py": 4},
-    "takes": {FP + "desk/finder.py": 1, FP + "desk/redraft.py": 1, FP + "desk/runs.py": 2, FP + "desk/server.py": 21,
+    "takes": {FP + "desk/finder.py": 1, FP + "desk/redraft.py": 1, FP + "desk/runs.py": 2, FP + "desk/server.py": 20,
               FP + "edit_list.py": 1},
     "picked": {FP + "fp.py": 2},
 }

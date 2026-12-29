@@ -264,6 +264,8 @@ IGNORED_FILES, file_sha1, facts = files_.IGNORED_FILES, files_.sha1, files_.fact
 
 PANEL_MARK = "FILM_DESK_PANEL"  # set by the desk on its turns, to the assistant's id (core/assistants.py); the desk's own routes call fp without it
 PRESS_MARK = "FILM_DESK_PRESS"  # set by the desk on what the director presses, his runs included
+QUEUE_MARK = "FILM_DESK_QUEUE"  # set by the desk on a run its queue started for the director
+FROM_QUEUE = "started from the queue"
 
 
 def actor() -> str:
@@ -366,7 +368,8 @@ class Ledger:
         log += [{"date": stamp, "event": e} for e in self.migrated]
         self.migrated = []
         derive_status(self.data)
-        entries = [{"date": stamp, "event": e, "n": len(log) + 1, "by": actor()} for e in events]
+        entries = [{"date": stamp, "event": e, "n": len(log) + 1, "by": actor()}
+                   for e in (*events, *([FROM_QUEUE] if events and QUEUE_MARK in os.environ else []))]
         was = self._as_read() if self.text is not None else None
         writes = [*writes, *self._marks_put(was, {p for p, _ in writes})]
         keep_numbers(self.data, was)
@@ -2477,9 +2480,10 @@ def entry_fields(data: dict, what: str, e: dict) -> str:
                      if v not in (None, "") and k not in ("state", "state_log", "made_by", "guises_seq"))
 
 
-# what being locked holds: these fields of the entry and its removal (None: every field)
-LOCK_HOLDS = {"cast": ("sheet", "guises", "voice"), "location": ("plate", "guises"), "prop": ("picture", "guises"), "library": shelf.USED,
-              "lock": None}
+# What being locked holds: these fields of the entry and its removal (None: every field). A picture's lock guards the picture itself: its
+# file and how it was made. Whom it shows and what it is for is not its own; a picture in use is guarded by the lock of who uses it.
+LOCK_HOLDS = {"cast": ("sheet", "guises", "voice"), "location": ("plate", "guises"), "prop": ("picture", "guises"),
+              "library": (*shelf.USED, "route", "surface", "prompt", "prompt_fields", "uses", "size", "aspect", "sent_as"), "lock": None}
 
 
 def check_unlocked(kind: str, name: str, entry: dict | None, fields=None) -> None:
@@ -2489,6 +2493,33 @@ def check_unlocked(kind: str, name: str, entry: dict | None, fields=None) -> Non
     if fields is None or LOCK_HOLDS[kind] is None or set(fields) & set(LOCK_HOLDS[kind]):
         name = {"library": f"Library {name}", "lock": f"Lock {name}"}.get(kind, name)
         raise refusal(f"{name} is locked. Unlock it first.")
+
+
+def why_not(check, *args) -> str | None:
+    """The sentence a check refuses with, None when it does not: what a page says at a press that cannot act now."""
+    try:
+        check(*args)
+    except UserError as exc:
+        return str(exc).split("\n")[0]
+    return None
+
+
+def check_ref_free(L: Ledger, entry: dict) -> None:
+    """Whether a library entry may go: nothing holds it that has to let go of it first."""
+    rid = entry["id"]
+    check_unlocked("library", rid, entry)
+    if said := [(sc, ln) for sc in L.data["scenes"] for ln in sc.get("lines") or [] if ln.get("clip") == rid]:
+        sc, ln = said[0]
+        raise refusal(f"Library {rid} is the recording of a spoken line ({ln.get('who') or 'nobody'}: \"{ln.get('text') or ''}\"). Take it off there first.",
+                      f"fp line {L.cli} {sc['id']} set {ln['id']} --clip \"\"")
+    if users := [jb["id"] for sc in L.data["scenes"] for jb in sc["jobs"] if any(r.get("ref") == rid for r in jb.get("refs") or [])]:
+        raise refusal(f"Library {rid} is sent by {', '.join(f'job {x}' for x in users)}. Take it off there first.", f"fp job {L.cli} SID ref JID remove {rid}")
+    check_source_free(L.data, rid)
+    if shown := [k for k in L.data.get("styles") or [] if rid in styles.refs(k)]:
+        raise refusal(f"Library {rid} is an example picture of the style {', '.join(k.get('title') or k['id'] for k in shown)}. Take it off there first.",
+                      f"fp style {L.cli} set {shown[0]['id']} --refs \"\"")
+    for kind, name, _ in guises.holders(L.data, rid):  # whoever has it in use has none then
+        check_unlocked(kind, name, guises.member(L.data, kind, name), [guises.KINDS[kind][1]])
 
 
 def check_source_name(kind: str, name: str, entry: dict) -> None:
@@ -2513,13 +2544,13 @@ def check_real_kept(data, kind: str, name: str, was: dict | None, now_: dict | N
     """A conversation turn does not replace a design that belongs to a real game or world; the director may."""
     said = real_designs.turn_problem(data, kind, name, was, now_) if PANEL_MARK in os.environ else None
     if said:
-        raise refusal(said, "The director can change it by hand, in its Edit on Assets.")
+        raise refusal(said, "The director can change it by hand, on its page on Assets.")
 
 
 def check_real_lock(data, *owners) -> None:
     said = real_designs.lock_problem(data, *owners) if PANEL_MARK in os.environ else None
     if said:
-        raise refusal(said, "The director can write it by hand, under Locks on Assets.")
+        raise refusal(said, "The director can write it by hand, under Fixed words on Assets.")
 
 
 def check_real_wardrobe(data, name: str, was: str, now_: str) -> None:
@@ -2603,6 +2634,17 @@ def bible_users(data, field: str, name: str) -> list[str]:
     hits += [f"lock {k['id']}" for k in data.get("locks") or []
              if k.get("owner") == name and LOCK_OWNER.get(k.get("kind")) in ("any", "place" if field == "location" else field)]
     return hits
+
+
+def frees(data, what: str, name: str) -> list[dict]:
+    """The library entries that stop naming a cast member, a place or a prop when it goes: a wanted or a locked one stands in the way."""
+    return [x for x in library_of(data) if name in links(x, OWNED[what][3]) and not shelf.to_make(x) and state_of(x) != "locked"]
+
+
+def named_by(data, what: str, name: str) -> list[str]:
+    """What stands in the way of removing one: bible_users without the pictures that let go of it by themselves."""
+    free = {f"library {x['id']}" for x in frees(data, what, name)}
+    return [x for x in bible_users(data, what, name) if x not in free]
 
 
 def check_unnamed(data, what: str, name: str) -> None:
@@ -2705,7 +2747,7 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
     if a.op == "remove":
         field = OWNED[what][3]
         # its pictures stay in the library and stop naming it; a wanted or locked one still stands in the way
-        own = [x for x in library_of(L.data) if a.name in links(x, field) and not shelf.to_make(x) and state_of(x) != "locked"]
+        own = frees(L.data, what, a.name)
         for x in own:
             x[field] = [y for y in x[field] if y != a.name]
         check_unnamed(L.data, what, a.name)
@@ -3499,10 +3541,19 @@ def check_amend(L: Ledger, kind: str, sl: dict, v: str) -> None:
                         "holds it: save a new version instead")
 
 
-def check_remove(kind: str, sl: dict, gone: list[dict], every: bool) -> None:
-    """The versions that may be removed with their files: any but the current one, or every one there is. A revert only
-    takes a version off the list and leaves its file, so ledger_problems has nothing to ask here."""
+def older_versions(sl: dict) -> tuple[list[dict], list[dict]]:
+    """The versions before the current one as `remove older` takes them: (those that go, those the director kept, which stay)."""
+    cur = sl.get("current")
+    before = [x for x in sl["versions"] if cur and vnum(x["v"]) < vnum(cur)]
+    return [x for x in before if x.get("verdict") not in KEEP_MARKS], [x for x in before if x.get("verdict") in KEEP_MARKS]
+
+
+def check_remove(kind: str, sl: dict, gone: list[dict], every: bool, kept: list[dict] = ()) -> None:
+    """The versions that may be removed with their files: any but the current one, or every one there is. kept: those a removal
+    of several leaves (older_versions). A revert only takes a version off the list and leaves its file, so ledger_problems has nothing to ask here."""
     check_text_kind(kind)
+    if not gone and kept:
+        raise refusal("Every older version is protected: nothing was removed.")
     if not gone:
         raise UserError("nothing to remove")
     if not every and any(x["v"] == sl.get("current") for x in gone):
@@ -3686,11 +3737,12 @@ def _remove(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         raise refusal("A removed version takes no note.")
     cur = sl.get("current")
     expect = None if a.expect is None else {norm_v(x) for x in a.expect.split(",") if x.strip()}
-    if a.path in ("older", "all"):
-        gone = [x for x in sl["versions"] if a.path == "all" or (cur and vnum(x["v"]) < vnum(cur))]
+    stay = []
+    if a.path == "older":
+        gone, stay = older_versions(sl)
     else:
-        gone = [get_version(sl, norm_v(a.path))]
-    check_remove(kind, sl, gone, a.path == "all")
+        gone = list(sl["versions"]) if a.path == "all" else [get_version(sl, norm_v(a.path))]
+    check_remove(kind, sl, gone, a.path == "all", stay)
     if expect is not None and expect != {x["v"] for x in gone}:
         raise refusal("The versions changed since this was shown; look again.")
     sl["versions"] = [x for x in sl["versions"] if x not in gone]
@@ -3706,6 +3758,8 @@ def _remove(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         why = _delete_file(L, abs_path(L, x["path"]).resolve(), named) if x.get("path") else None
         if why:
             print(f"kept {x['v']} ({why}): {x['path']}")
+    if stay:
+        print(f"{oid(obj)} {kind} {', '.join(x['v'] for x in stay)} not removed: protected by the director")
 
 
 def _stays(L: Ledger, f: Path, named: tuple[set[str], set[str]]) -> str | None:
@@ -7275,19 +7329,7 @@ def cmd_ref(a):
         say_check(L, entry)
         return 0
     if a.op == "remove":
-        check_unlocked("library", entry["id"], entry)
-        if said := [f"{sc['id']}/{ln['id']}" for sc in L.data["scenes"] for ln in sc.get("lines") or [] if ln.get("clip") == entry["id"]]:
-            raise refusal(f"Library {entry['id']} is the recording of a spoken line ({', '.join(said)}). Take it off there first.",
-                          f"fp line {L.cli} {said[0].split('/')[0]} set {said[0].split('/')[1]} --clip \"\"")
-        users = [jb["id"] for sc in L.data["scenes"] for jb in sc["jobs"]
-                 if any(r.get("ref") == entry["id"] for r in jb.get("refs") or [])]
-        if users:
-            raise refusal(f"Library {entry['id']} is sent by take(s) {', '.join(users)}; remove it from those takes "
-                          f"first.", f"fp job {L.cli} SID ref JID remove {entry['id']}")
-        check_source_free(L.data, entry["id"])
-        if shown := [k["id"] for k in L.data.get("styles") or [] if entry["id"] in styles.refs(k)]:
-            raise refusal(f"Library {entry['id']} is an example picture of the style {', '.join(shown)}. Take it off there first.",
-                          f"fp style {L.cli} set {shown[0]} --refs \"\"")
+        check_ref_free(L, entry)
         check_real_kept(L.data, "library", entry["id"], entry, None)
         also = pictures.let_go(sys.modules[__name__], L, entry)
         L.data["library"] = [x for x in lib if x is not entry]
@@ -7299,6 +7341,7 @@ def cmd_ref(a):
         raise refusal(f"Nothing to change: give library {entry['id']} at least one new value.",
                       "fields: --tags, --about, --cast, --location, --scene, --route, --surface, --prompt, "
                       "--prompt-file, --fields, --uses, --real, --real-refs")
+    check_unlocked("library", entry["id"], entry, changed)
     L.save(f"library {entry['id']} set: {', '.join(changed)}")
     print(f"library {entry['id']} set: {ref_cell(entry)}")
     if a.fields is not None and entry["prompt"]:
@@ -8062,11 +8105,19 @@ def run_going(L: Ledger, held: list, jids: set) -> str | None:
     return None
 
 
+def film_places(L: Ledger, film: dict) -> list:
+    """The places of a film and its scenes in the ledger."""
+    return [["films", film["id"]], *(["scenes", sc["id"]] for sc in film_scenes(L.data, film))]
+
+
+def film_going(L: Ledger, film: dict) -> str | None:
+    """What of a film is going now, as run_going says it."""
+    return run_going(L, film_places(L, film), {jb["id"] for sc in film_scenes(L.data, film) for jb in sc["jobs"]})
+
+
 def no_film_run(L: Ledger, film: dict) -> list:
-    """The places of a film and its scenes in the ledger; refused while a run of it is going."""
-    scenes = film_scenes(L.data, film)
-    held = [["films", film["id"]], *(["scenes", sc["id"]] for sc in scenes)]
-    going = run_going(L, held, {jb["id"] for sc in scenes for jb in sc["jobs"]})
+    """film_places; refused while a run of it is going."""
+    held, going = film_places(L, film), film_going(L, film)
     if going:
         raise refusal(f"A run of film {film['id']} is going ({going}). Remove the film when it has ended.")
     return held

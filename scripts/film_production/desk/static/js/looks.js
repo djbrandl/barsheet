@@ -1,14 +1,16 @@
-// barsheet desk: the form of a look (a saved Krea recipe) and the menus that say where a look is used.
+// barsheet desk: a recipe (a saved set of Krea settings; the ledger calls it a look): its form, where it is used, and the menus that choose one.
 
 import { api } from "./api.js";
-import { h, add, clear, button, errorText } from "./ui.js";
-import { act, relabel } from "./icons.js";
-import { fieldForm, runOp } from "./form.js";
-import { formDialog, vocab } from "./forms.js";
-import { titleOf, inWords } from "./names.js";
+import { h, add, clear, button, errorText, attempt, Told } from "./ui.js";
+import { act, icon } from "./icons.js";
+import { runOp } from "./form.js";
+import { vocab } from "./forms.js";
+import { inWords } from "./names.js";
+import { props, plainHead, changedUnder } from "./thing.js";
+import { fieldOf } from "./kinds.js";
+import { afterSave } from "./bar.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
-const lookEntry = (data, id) => arr(data.model.looks).find((k) => k.id === id) || null;
 
 /** The builds a look can take: those on this PC, and the look's own when it is not there any more. */
 function buildOptions(found, own) {
@@ -39,8 +41,9 @@ export function loraStack(onInput, video = false) {
   let asked = 0;
   let timer = 0;
   const change = (i, part) => { rows = rows.map((x, n) => (n === i ? { ...x, ...part } : x)); onInput(); };
+  const inStack = (b, path) => { b.disabled = rows.some((r) => r.path === path); b.title = b.disabled ? "It is in the stack already." : ""; };
   const paint = () => {
-    for (const [path, b] of adds) relabel(b, act("add", rows.some((r) => r.path === path) ? "In the stack" : "Add"));
+    for (const [path, b] of adds) inStack(b, path);
     clear(list);
     if (!rows.length) list.appendChild(h("div", { class: "small faint" }, "no LoRA"));
     rows.forEach((x, i) => {
@@ -73,13 +76,14 @@ export function loraStack(onInput, video = false) {
     if (!got.loras.length) return void add(found, h("p", { class: "small faint" }, `No installed ${video ? "H3" : "Krea"} LoRA has these words in its name.`));
     adds = [];
     add(found, got.loras.map((x) => {
-      const put = button(act("add", rows.some((r) => r.path === x.path) ? "In the stack" : "Add"), { small: true, title: `Add ${x.name}`, onClick: () => {
+      const put = button(act("add"), { small: true, onClick: () => {
         if (rows.some((r) => r.path === x.path)) return;
         if (x.unclear) unclear.set(x.path, x.unclear);
         rows = [...rows, loraRow(x)];
         paint();
         onInput();
       } });
+      inStack(put, x.path);
       adds.push([x.path, put]);
       return h("div", { class: "as-recipe" },
         h("div", {}, h("div", {}, x.name), h("div", { class: "small muted" }, [x.folder, `strength ${x.strength}`, x.trigger ? `trigger words: ${x.trigger}` : x.unclear ? "" : "no trigger words", x.on || video ? "" : "starts off"].filter(Boolean).join("; ")),
@@ -95,49 +99,95 @@ export function loraStack(onInput, video = false) {
   };
 }
 
-function lookFields(data, found, own) {
-  return [
-    { key: "title", kind: "text", says: ["name"] },
-    { key: "build", kind: "select", options: () => buildOptions(found, own()), hint: found && found.there ? "The Krea builds on this PC." : "ComfyUI's folder is not set or has no builds in it, so there is nothing to choose from: Tools and keys has it.", says: ["model build"] },
-    { key: "loras", kind: "own", control: loraStack, send: sendLoras, hint: "The trigger words of each one that is on are put first in the prompt, once. A style LoRA starts on, the others start off.", says: ["lora", "trigger words"] },
-    { key: "size", kind: "text", hint: "Each side a multiple of 32. The guide's own is 1344x768.", says: ["size"] },
-    { key: "steps", kind: "int", hint: "Turbo builds: 8. Raw builds: 20 to 52.", says: ["steps"] },
-    { key: "cfg", kind: "num", hint: "Turbo builds: 1. Raw builds: 3.5 to 7, with a negative prompt.", says: ["cfg"] },
-    { key: "sampler", kind: "select", options: () => vocab(data, "samplers") },
-    { key: "scheduler", kind: "select", options: () => vocab(data, "schedulers") },
-    { key: "shift", kind: "num", clearable: true, hint: "Empty: the build's own.", says: ["shift"] },
-    { key: "negative", kind: "area", rows: 2 },
-  ];
-}
-
-const lookValues = (k) => ({ ...k.settings, title: k.title, build: buildOf(k), loras: arr((k.recipe || {}).loras).filter((x) => x && x.path).map(loraRow) });
 const buildOf = (k) => ((k.recipe || {}).model || {}).unet || "";
 
-const own = (res) => ({ ...res, affected: [] }); // nothing that is made or written depends on a look: the notice names none
+const number = (whole, empty = false) => (v) => {
+  if (v === "" && empty) return "";
+  if (v === "" || !Number.isFinite(Number(v)) || (whole && !/^\d+$/.test(v))) throw new Error(whole ? "Give a whole number." : "Give a number.");
+  return Number(v);
+};
 
-let opening = false;
+/** The LoRAs of a recipe as a part of its form. What is changed and not saved is kept on the record x, so it is there again when the page is drawn anew. */
+function lorasPart(ctx, k, x) {
+  const saved = JSON.stringify(arr((k.recipe || {}).loras).filter((r) => r && r.path).map(loraRow));
+  if (!x.loras) {
+    const P = x.loras = { saved, rows: null, over: null }; // rows: the changed stack, null for none; over: the saved one it was changed over
+    P.dirty = () => P.rows !== null && P.rows !== P.saved;
+    const { label } = fieldOf("look", "loras");
+    const words = (rows) => JSON.parse(rows).map((r) => `${loraName(r.path)} ${r.strength}${r.on ? "" : " (off)"}`).join(", ");
+    x.F.add({ label, dirty: P.dirty, clash: () => P.dirty() && P.over !== P.saved,
+      save: async () => {
+        const sent = P.rows;
+        const got = sendLoras(JSON.parse(sent));
+        if (got.error) throw new Told(got.error);
+        const res = await api.set(ctx.project, { op: "look.set", id: k.id, loras: got.value });
+        P.saved = P.over = sent;
+        if (P.rows === sent) P.rows = null;
+        P.show();
+        return res;
+      },
+      reset: () => { P.rows = null; P.problem.textContent = ""; P.draw(); },
+      refuse: (words_) => { P.problem.textContent = words_; return P.problem.isConnected; },
+      fields: () => [{ key: "loras", label, value: words(P.rows || P.saved), saved: words(P.saved), changed: P.dirty() }] });
+  }
+  const P = x.loras;
+  P.saved = saved;
+  if (!P.dirty()) P.rows = null;
+  P.problem = h("div", { class: "hint red", attrs: { role: "alert" } });
+  const line = h("div", { class: "hint", attrs: { role: "status" } });
+  const stack = loraStack(() => {
+    if (!P.dirty()) P.over = P.saved;
+    P.rows = JSON.stringify(stack.get());
+    P.problem.textContent = "";
+    P.show();
+    x.F.changed();
+  });
+  P.show = () => {
+    clear(line);
+    if (P.dirty() && P.over !== P.saved) add(line, changedUnder(JSON.parse(P.saved).map((r) => `${loraName(r.path)} ${r.strength}`).join(", "), false, () => { P.rows = null; P.draw(); x.F.changed(); }, () => { P.over = P.saved; P.show(); x.F.changed(); }));
+  };
+  P.draw = () => { stack.set(JSON.parse(P.rows || P.saved)); P.show(); };
+  P.draw();
+  return h("div", {}, stack.el, line, P.problem);
+}
+
+/** Every property of a recipe, one form. builds: what api.builds() found, null until it is read. */
+export function recipeForm(ctx, k, x, { builds, model }) {
+  const key = `look:${k.id}`;
+  const now = { ...k.settings, title: k.title, build: buildOf(k) };
+  const row = (name, kind, more = {}) => ({ key: name, kind, value: now[name] ?? "", body: (v) => ({ op: "look.set", id: k.id, [name]: v }), ...more });
+  return h("div", {}, plainHead(k.title || "", key), props(ctx, key, [
+    row("title", "text", { parse: (v) => { if (!v) throw new Error("It needs a name."); return v; } }),
+    row("build", "select", { options: buildOptions(builds, now.build) }),
+    { key: "loras", node: lorasPart(ctx, k, x) },
+    row("size", "text"), row("steps", "num", { parse: number(true) }), row("cfg", "num", { parse: number(false) }),
+    row("sampler", "select", { options: vocab({ model }, "samplers") }), row("scheduler", "select", { options: vocab({ model }, "schedulers") }),
+    row("shift", "num", { parse: number(false, true), placeholder: "The model's own" }), row("negative", "area")], x.F),
+  builds && !builds.there ? h("p", { class: "small warn" }, "ComfyUI's folder is not set or has no Krea models in it: Tools and keys has it.") : null,
+  h("p", { class: "small muted" }, "Turbo models: 8 steps at CFG 1. Raw models: 20 to 52 steps at CFG 3.5 to 7, with a negative prompt. Each side of the size is a multiple of 32; the Krea guide's own is 1344x768. The trigger words of each LoRA that is on are put first in the prompt, once."));
+}
+
+/** Where a style or a recipe is chosen, at the right of its form: for the world, or for one film. Each goes on and off at once, with Undo.
+    use: {world, films: [{id, title, [word]}]}; word: "style" or "look", its op and its key there. */
+export function useBlock(ctx, k, word, use, above) {
+  const row = (name, now, where, off) => {
+    const set = (id, said) => async (e) => {
+      e.currentTarget.disabled = true;
+      const res = await attempt(() => api.set(ctx.project, { op: `${word}.use`, id, ...where }));
+      if (res) afterSave(ctx, res, said);
+      await ctx.refreshAll().catch(() => {});
+    };
+    const mine = now === k.id;
+    return h("li", { class: "as-used" }, icon(where.film ? "film" : "world"), h("div", { class: "tk-ref" }, h("b", {}, name), mine ? h("span", { class: "small muted" }, "in use there") : null),
+      h("div", { class: "row" }, button(act("use"), { small: true, disabled: mine, title: mine ? "It is in use there already." : "", onClick: set(k.id, `${k.title} is in use for ${name.toLowerCase() === "the world" ? "the world" : name}.`) }),
+        button(act("detach"), { small: true, kind: "ghost", disabled: !mine, title: mine ? `Then it has ${where.film ? "the world's" : above}. Nothing is deleted.` : "It is not in use there.", onClick: set(off, `${name} has it no more.`) })));
+  };
+  return [h("h2", {}, "Used for"), h("ul", { class: "tk-refs" }, row("The world", use.world, {}, "none"),
+    arr(use.films).map((f) => row(f.title || inWords(`film:${f.id}`), f[word], { film: f.id }, word === "style" ? "same" : "none")))];
+}
 
 /** What a style or a look is in use for, by name. */
 export const usedFor = (k) => arr(k.used_by).map((x) => (x.startsWith("film ") ? inWords(`film:${x.slice(5)}`) : x.startsWith("library ") ? inWords(`library:${x.slice(8)}`) : x)).join(", ");
-
-/** Edit a look (look.set). */
-export async function openLookForm(ctx, id) {
-  if (opening) return; // a second press while the builds are read
-  opening = true;
-  const found = await api.builds().catch(() => null);
-  opening = false;
-  return formDialog(ctx, titleOf(`look:${id}`), {
-    build: (data, again, close, added) => {
-      const k = lookEntry(data, id);
-      if (!k) return { el: h("p", { class: "red" }, "This recipe is not there any more.") };
-      const used = h("p", { class: "small muted as-lede" }, arr(k.used_by).length ? `In use for ${usedFor(k)}: what is changed here holds for every picture made there from now on. Pictures already made keep what they were made with.` : "Not in use anywhere yet.");
-      const form = fieldForm({ project: ctx.project, op: "look.set", fixed: { id }, fields: lookFields(data, found, () => buildOf(k)), values: lookValues(k), model: data.model, onSaved: async (res) => { added(own(res)); await ctx.refreshAll().catch(() => {}); } });
-      return {
-        el: h("div", {}, used, form.el),
-      };
-    },
-  });
-}
 
 /**
  * The menu that chooses a look for the world, a film ({film}) or a wanted picture ({ref}); `blank` is what applies when
@@ -145,7 +195,7 @@ export async function openLookForm(ctx, id) {
  */
 export function lookMenu(ctx, { looks, now, blank, label, body = {}, out, model }) {
   const sel = h("select", { class: "select", attrs: { "aria-label": label } },
-    h("option", { value: "none" }, blank), arr(looks).map((k) => h("option", { value: k.id }, `${k.id} ${k.title}`)),
+    h("option", { value: "none" }, blank), arr(looks).map((k) => h("option", { value: k.id }, k.title)),
     now && !arr(looks).some((k) => k.id === now) ? h("option", { value: now }, `${now} (gone)`) : null);
   sel.value = now || "none";
   sel.addEventListener("change", async () => {

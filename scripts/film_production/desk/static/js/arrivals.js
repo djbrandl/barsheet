@@ -15,13 +15,9 @@ const SENT_SHOWN = 3; // the last ones; the rest on opening
 export const GOES_ON = "Review on arrival is on for this film";
 export const goesOn = (sends) => (sends && sends.arrival ? `${GOES_ON}: the version it makes is then uploaded to Google for Gemini's facts, without another press.` : "");
 
-/** The switch, as a field of the film's settings: what is sent is said before it is on. */
-export const ARRIVALS_FIELD = {
-  key: "review_arrivals", label: "Review on arrival", kind: "bool",
-  boxText: "Upload each version and picture I add to this film to Google, for Gemini's facts",
-  hint: "On, every version and picture you add here from then on is uploaded without asking again, a version with its cast sheets, place plates, shot list and prompt. "
-    + `What ${ai()} adds, what is here already, and what you rule or replace before its turn is not sent. Turning it off drops what waits.`,
-};
+/** What is sent and what is not while the switch is on, said beside it on the film's page. */
+export const ARRIVALS_HINT = "On, every version and picture you add here from then on is uploaded without asking again, a version with its cast sheets, place plates, shot list and prompt. "
+  + `What ${ai()} adds, what is here already, and what you rule or replace before its turn is not sent. Turning it off drops what waits.`;
 
 /** What the desk says of one film, in sentences: st is GET run's review.arrivals (null: the desk has not looked yet). */
 export function arrivalWords(st, fid) {

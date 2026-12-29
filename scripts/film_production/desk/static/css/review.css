@@ -128,9 +128,29 @@
 .rev-cl-learn { display: flex; flex-direction: column; gap: 6px; margin: 8px 14px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--raised); font-size: 13px; }
 .rev-cl-learn-head { color: var(--muted); }
 .rev-cl-learn-text { white-space: pre-wrap; color: var(--text); }
-/* what a turn changed: before struck and dimmed, an arrow, after in full ink; the label is the link */
+/* what a turn changed: a row for each thing, its name the link; opened: before struck and dimmed, an arrow, after in full ink */
 .rev-cl-changes { display: flex; flex-direction: column; gap: 8px; margin: 2px 0 4px; }
-.rev-cl-change { overflow-wrap: anywhere; }
+.rev-cl-changed, .rev-cl-change-rest { display: flex; flex-direction: column; }
+.rev-cl-changed { font-size: 13px; }
+.rev-cl-changed-head { padding-bottom: 4px; font-weight: 600; color: var(--muted); }
+.rev-cl-change { border-top: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+.rev-cl-change > summary { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; list-style: none; cursor: pointer; }
+.rev-cl-change > summary::-webkit-details-marker { display: none; }
+.rev-cl-change > summary::after { content: "\25B8"; margin-left: auto; color: var(--faint); }
+.rev-cl-change[open] > summary::after { content: "\25BE"; }
+.rev-cl-change > summary:hover::after { color: var(--text); }
+.rev-cl-change > summary .ico { flex: none; margin-top: 2px; }
+.rev-cl-change-words { min-width: 0; }
+.rev-cl-change-more { display: grid; gap: 8px; padding: 2px 0 10px 24px; }
+.rev-cl-change-more dl { display: grid; gap: 6px; margin: 0; }
+.rev-cl-change-more dt { color: var(--muted); }
+.rev-cl-change-more dd { margin: 0; white-space: pre-line; }
+.rev-cl-change-more del { color: var(--faint); }
+.rev-cl-to { margin: 0 6px; color: var(--faint); }
+.rev-cl-why p { margin: 0; }
+.rev-cl-changed > .btn { align-self: flex-start; }
+.rev-cl-changed > .rev-cl-line { padding-top: 6px; }
+.rev-cl-said > summary { cursor: pointer; }
 .rev-cl-summary { padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: var(--radius-s); background: var(--raised); font-size: 13px; animation: rise var(--t) var(--ease); }
 .rev-cl-change-label { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
 a.rev-cl-change-label:hover { text-decoration: underline; }

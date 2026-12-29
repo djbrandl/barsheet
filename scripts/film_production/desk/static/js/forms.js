@@ -6,30 +6,26 @@ import { whoSelect } from "./whopick.js";
 import { listPick } from "./picker.js";
 import { act } from "./icons.js";
 import { api } from "./api.js";
-import { h, add, clear, fmt, button, modal, confirmDialog, spinner, errorText, mediaThumb, field, toast } from "./ui.js";
+import { h, add, clear, fmt, button, modal, confirmDialog, spinner, errorText, mediaThumb, field, toast, Told } from "./ui.js";
 import { fieldForm, opAction, runOp, reviewButton, withoutReview } from "./form.js";
 import { afterSave, note, carryNote, fillMessage } from "./bar.js";
 import { fieldOf, flag } from "./kinds.js";
 import { KINDS } from "./schema.js";
-import { OF } from "./subjects.js";
 import { toastUndo } from "./activity.js";
-import { sourceFields } from "./sources.js";
 import { titleOf, shortTitle, nameOf, inWords } from "./names.js";
 import { pressed } from "./models.js";
+import { stepHref } from "./nav.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 
 /** Refetch the project and update the open view (the shell's refreshAll), so the page shows the write. */
 const refreshAll = (ctx) => (ctx.refreshAll ? ctx.refreshAll() : ctx.refreshProject());
-const IMAGE_EXT = /\.(png|jpe?g|webp|gif)$/i;
-const AUDIO_EXT = /\.(wav|mp3|flac|ogg|m4a)$/i;
 
-/** {model, inbox} for a form; the inbox only when asked. */
-async function loadAll(project, withInbox) {
-  const [model, refs, voices] = await Promise.all([api.model(project), withInbox ? api.refs(project) : Promise.resolve(null),
-    api.voices().catch(() => null)]);
+/** {model} for a form; the voices list is read along. */
+async function loadAll(project) {
+  const [model, voices] = await Promise.all([api.model(project), api.voices().catch(() => null)]);
   if (voices) VOICES = { list: arr(voices.voices).filter((v) => v && v.id), left: voices.left ?? null, fetched: voices.fetched || null, time: voices.time || null };
-  return { model, inbox: refs ? arr(refs.inbox).filter((f) => f && f.exists) : [] };
+  return { model };
 }
 
 // ----------------------------------------------------------------------------- voices
@@ -76,7 +72,7 @@ function voicesBlock(again) {
  * Open a dialog that loads the model, builds its forms with `build(data, again)` -> {el, refresh?(data)} and re-reads
  * after every save that leaves it open (`again()`), telling the shell; `added(res)` closes it with a notice (saved). `review` false: no "with agent review" beside its saves. Returns nothing; the dialog returns focus to what opened it.
  */
-export function formDialog(ctx, title, { inbox = false, review = true, build }) {
+export function formDialog(ctx, title, { review = true, build }) {
   const project = ctx.project;
   const body = h("div", { class: "fm-dialog" }, h("div", { class: "muted" }, spinner(), " Reading the model..."));
   let closed = false;
@@ -86,7 +82,7 @@ export function formDialog(ctx, title, { inbox = false, review = true, build }) 
   const m = modal({ title, body, wide: true, onClose: () => { closed = true; if (ctx.dialogClosed) ctx.dialogClosed(); } });
   const again = async () => {
     try {
-      const data = await loadAll(project, inbox);
+      const data = await loadAll(project);
       if (closed) return;
       if (built && built.refresh) built.refresh(data);
     } catch (e) {
@@ -94,7 +90,7 @@ export function formDialog(ctx, title, { inbox = false, review = true, build }) 
     }
     refreshAll(ctx).catch(() => {});
   };
-  loadAll(project, inbox).then(
+  loadAll(project).then(
     (data) => {
       if (closed) return;
       const make = () => build(data, again, () => m.close(), (res, more) => saved(ctx, title, res, () => m.close(), more));
@@ -134,28 +130,6 @@ const placeNames = (data) => arr(data.model.locations).map((l) => l.name);
 const propNames = (data) => arr(data.model.props).map((p) => p.name);
 const sceneOf = (data, sid) => arr(data.model.scenes).find((s) => s.sid === sid) || null;
 
-/** Options for a file field: the inbox files of a kind, as [path, label]. The current value stays listed by the form. */
-function inboxOptions(data, test) {
-  return [["", "(none)"], ...data.inbox.filter((f) => test.test(f.name || "")).map((f) => [f.path, `inbox: ${f.name}`])];
-}
-
-/** Options for a sheet or plate: the inbox pictures, then the library's own pictures that name `name` (under `key`). */
-function pictureOptions(data, key, name) {
-  const named = arr(data.model.library).filter((e) => name && !e.to_make && e.kind === "image" && e.file && e.file.exists && arr(e[key]).includes(name));
-  return [...inboxOptions(data, IMAGE_EXT), ...named.map((e) => [e.path, `${((e.parent && e.parent.change) || e.about || e.file.name).slice(0, 80)} (${e.id})`])];
-}
-
-/** A remove button, one press: after the op the notice (`shown(res)`) says what went, with Undo in it. */
-export function removeAction(ctx, label, body, shown) {
-  return opAction({
-    project: ctx.project, label, kind: "small danger", body,
-    onDone: async (res) => {
-      shown({ ...res, removed: true });
-      await refreshAll(ctx).catch(() => {});
-    },
-  }).el;
-}
-
 // ----------------------------------------------------------------------------- scene
 /** Add a scene: what it is called, and what it is for. `onAdded(sid)` after the save. */
 export function openSceneAdd(ctx, onAdded) {
@@ -194,81 +168,98 @@ export function smallForm({ title, body, first, needs, label, send }) {
   first.focus();
 }
 
-// ----------------------------------------------------------------------------- cast and locations
-const pictureHint = (name) => `${name ? "A picture from the inbox, or one in the library that names it; (none) clears it." : "A picture from the inbox, if there is one."} With none, it is listed under Wanted.`;
-const castEntry = (data, name) => arr(data.model.cast).find((c) => c.name === name) || null;
-const placeEntry = (data, name) => arr(data.model.locations).find((l) => l.name === name) || null;
+/** The dialog that adds a thing: its fields, Cancel, and the press that adds it. send(): adds it, or throws the sentence that is shown (Told);
+    what was typed then stays. It resolves what follows once the thing is there: the dialog is closed by then, and a failure there is said on the
+    page. A page that holds its redraws while a dialog is up is told of it. */
+export function addForm(ctx, { title, body, label, wide = false, send }) {
+  const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
+  let busy = false;
+  if (ctx.dialogOpened) ctx.dialogOpened();
+  const m = modal({ title, wide, body: [body, problem], onClose: () => { if (ctx.dialogClosed) ctx.dialogClosed(); }, actions: [{ label: act("cancel"), kind: "ghost" }, { label, kind: "primary", onClick: async (close) => {
+    if (busy) return;
+    busy = true;
+    clear(problem);
+    let then;
+    try {
+      then = await send();
+    } catch (e) {
+      problem.textContent = errorText(e);
+      return;
+    } finally {
+      busy = false;
+    }
+    close(); // it is there: a second press would add it once more
+    try {
+      if (then) await then();
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  } }] });
+  return m;
+}
 
-function castFields(data, name) {
+/** What was typed into a field of such a dialog; without it, the sentence that asks for it. */
+export function needed(el, words) {
+  const v = el.value.trim();
+  if (v) return v;
+  el.focus();
+  throw new Told(words);
+}
+
+// ----------------------------------------------------------------------------- cast and locations
+const castEntry = (data, name) => arr(data.model.cast).find((c) => c.name === name) || null;
+function voiceFields() {
   return [
-    { key: "sheet", kind: "select", options: () => pictureOptions(data, "cast", name), hint: pictureHint(name) },
-    { key: "voice", kind: "select", options: () => inboxOptions(data, AUDIO_EXT), hint: "A sound from the inbox; (none) clears it." },
-    { key: "height", kind: "text" },
-    { key: "colour", kind: "text" },
-    { key: "lora", kind: "text" },
     VOICES.list.length
       ? { key: "voice_id", kind: "select", options: voiceOptions, onPick: (id) => (id ? { voice_name: voiceName(id) } : {}), hint: "From the voices on the account. (none) clears it." }
       : { key: "voice_id", kind: "text", hint: "The voice service's id for this character's voice. Empty clears it." },
     { key: "voice_name", kind: "text", hint: "What the voice is called, for you." },
-    { key: "about", kind: "area", rows: 3 },
-    ...sourceFields(data, "cast", name),
   ];
 }
 
 // ----------------------------------------------------------------------------- spoken lines
-const NARRATOR = "narrator";
+export const NARRATOR = "narrator";
 
-function lineFields(data, adding) {
-  const speakers = () => [...arr(data.model && data.model.cast).map((c) => [c.name, c.name]), [NARRATOR, "narrator"]];
-  return [
-    { key: "who", kind: "select", options: speakers, required: adding, hint: "A cast member, or the narrator." },
-    { key: "text", kind: "area", rows: 3, required: adding },
-    VOICES.list.length
-      ? { key: "voice_id", kind: "select", options: voiceOptions, hint: "(none): the speaker's voice from the cast." }
-      : { key: "voice_id", kind: "text", hint: "Empty: the speaker's voice from the cast." },
-    { key: "at", kind: "num", clearable: true },
-    { key: "note", kind: "text", hint: "How it is said, for the voice." },
-    ...(adding ? [{ key: "pos", kind: "int", hint: "Empty: after the last line." }] : []),
-  ];
-}
-
-const lineEntry = (data, scene, id) => {
-  const sc = arr(data.model && data.model.scenes).find((x) => x.sid === scene);
-  const i = sc ? arr(sc.lines).findIndex((x) => x.id === id) : -1;
-  if (i < 0) return null;
-  const ln = sc.lines[i];
-  return { who: ln.who, text: ln.text, voice_id: ln.voice_id || "", at: ln.at_s ?? "", note: ln.note || "", pos: i + 1 };
-};
-
-/** Add a spoken line to a scene (line.add). */
-export function openLineAdd(ctx, scene, onAdded) {
-  return formDialog(ctx, `New line in ${inWords(`scene:${scene}`)}`, {
-    build: (data, again, close, added) => {
-      const form = fieldForm({
-        project: ctx.project, op: "line.add", fixed: { scene }, fields: lineFields(data, true), values: { who: "", text: "" }, saveLabel: "Add", model: data.model, extra: voicesBlock(again),
-        onSaved: async (res) => { added(res, { after: onAdded }); await refreshAll(ctx).catch(() => {}); },
-      });
-      return { el: form.el };
-    },
-  });
-}
-
-/** Edit a spoken line (line.set). */
-export function openLineForm(ctx, scene, id, onChanged) {
-  return formDialog(ctx, titleOf(`line:${scene}/${id}`), {
-    build: (data, again, close, added) => {
-      const v = lineEntry(data, scene, id);
-      if (!v) return { el: h("p", { class: "red" }, "This line is not there any more.") };
-      const form = fieldForm({
-        project: ctx.project, op: "line.set", fixed: { scene, id }, fields: lineFields(data, false), values: v, model: data.model, extra: voicesBlock(again),
-        onSaved: async (res) => { added(res, { after: onChanged }); await refreshAll(ctx).catch(() => {}); },
-      });
-      return {
-        el: form.el,
-        refresh: (d) => { const x = lineEntry(d, scene, id); if (x) form.refresh(x); },
-      };
-    },
-  });
+/** Add a spoken line to a scene (line.add). who: the speaker it opens with. onAdded(its id) after the save. */
+export async function openLineAdd(ctx, scene, onAdded, who = "") {
+  let data;
+  try {
+    data = await loadAll(ctx.project);
+  } catch (e) {
+    return void toast(errorText(e), "error");
+  }
+  const options = (all, value = "") => all.map(([v, words]) => h("option", { value: v, selected: v === value }, words));
+  const labelled = (key, control) => { const f = fieldOf("line", key); return field(f.label, control, f.help); };
+  const speaker = h("select", { class: "select" }, options([["", "Choose who speaks"], ...castNames(data).map((n) => [n, n]), [NARRATOR, NARRATOR]], who));
+  speaker.value = who;
+  const text = h("textarea", { class: "textarea", rows: 3 });
+  const chosen = VOICES.list.length > 0; // from the list; without one its id is typed
+  const voices = () => options([["", "The speaker's own"], ...VOICES.list.map((v) => [v.id, v.name || v.id])]);
+  const voice = chosen ? h("select", { class: "select" }, voices()) : h("input", { class: "input", type: "text" });
+  const start = h("input", { class: "input", type: "text", attrs: { inputmode: "decimal" } });
+  const note = h("input", { class: "input", type: "text" });
+  const lines = arr((sceneOf(data, scene) || {}).lines);
+  const order = h("select", { class: "select" }, options([["", "After the last line"], ...lines.map((ln, i) => [String(i + 1), `Before ${i + 1}. ${String(ln.text || "").slice(0, 70)}`])]));
+  const again = async () => {
+    await loadAll(ctx.project);
+    if (chosen) { const was = voice.value; add(clear(voice), voices()); voice.value = was; }
+  };
+  smallForm({ title: `${act("add_line").words}: ${inWords(`scene:${scene}`)}`, first: text, needs: "Say what is said.", label: act("add_line"),
+    body: [labelled("who", speaker), labelled("text", text), labelled("voice_id", voice), labelled("at", start), labelled("note", note), labelled("pos", order), voicesBlock(again)],
+    send: async () => {
+      if (!speaker.value) throw new Told("Choose who speaks it.");
+      const at = start.value.trim().replace(",", ".");
+      if (at && !(Number(at) >= 0)) throw new Told("The start is a number of seconds, or empty.");
+      const body = { op: "line.add", scene, who: speaker.value, text: text.value.trim() };
+      if (voice.value.trim()) body.voice_id = voice.value.trim();
+      if (at) body.at = Number(at);
+      if (note.value.trim()) body.note = note.value.trim();
+      if (order.value) body.pos = Number(order.value);
+      const res = await api.set(ctx.project, body);
+      afterSave(ctx, res, "The line is added.");
+      await refreshAll(ctx).catch(() => {});
+      if (onAdded) onAdded(String((res.change && res.change.item) || "").split("/").pop());
+    } });
 }
 
 /** Add a character or a place (kind: cast | location | prop): its name, a picture if there is one, and what it looks like. */
@@ -277,7 +268,8 @@ export function openSubjectAdd(ctx, kind, onAdded) {
   const name = h("input", { class: "input", type: "text", attrs: { maxlength: "80" } });
   const file = h("input", { class: "input", type: "file", accept: "image/*" });
   const about = h("textarea", { class: "textarea", rows: 3 });
-  smallForm({ title: `New ${K.word.toLowerCase()}`, body: [field(fieldOf(kind, "name").label, name), field("Its picture, or later", file), field(fieldOf(kind, "about").label, about)], first: name, needs: "It needs a name.", label: act("new", `Add the ${K.word.toLowerCase()}`), send: async () => {
+  const add_ = act(`add_${K.word.toLowerCase()}`);
+  smallForm({ title: add_.words, body: [field(fieldOf(kind, "name").label, name), field("Its picture, or later", file), field(fieldOf(kind, "about").label, about)], first: name, needs: "It needs a name.", label: add_, send: async () => {
     const called = name.value.trim();
     const picture = file.files[0] || null;
     const up = picture ? await api.uploadBeside(ctx.project, picture) : null; // first, so that a file it cannot take adds nothing
@@ -290,54 +282,22 @@ export function openSubjectAdd(ctx, kind, onAdded) {
   } });
 }
 
-/** Edit a cast member (cast.set); remove (cast.remove). */
-export function openCastForm(ctx, name) {
-  return formDialog(ctx, name, {
-    inbox: true,
+/** Choose the voice of a cast member from those on the account (cast.set), and fetch them. */
+export function openVoiceForm(ctx, name) {
+  return formDialog(ctx, `${name}'s voice`, {
     build: (data, again, close, added) => {
       const c = castEntry(data, name);
       if (!c) return { el: h("p", { class: "red" }, `${name} is not in the cast.`) };
-      const form = fieldForm({ project: ctx.project, op: "cast.set", fixed: { name }, fields: castFields(data, name), values: c, model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); }, extra: voicesBlock(again) });
+      const form = fieldForm({ project: ctx.project, op: "cast.set", fixed: { name }, fields: voiceFields(), values: c, model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); }, extra: voicesBlock(again) });
       return {
-        el: h("div", {}, form.el, h("div", { class: "fm-danger" }, removeAction(ctx, "Remove from the cast", { op: "cast.remove", name }, (res) => added(res, { said: `${name} is removed from the cast.` })))),
+        el: form.el,
         refresh: (d) => { const x = castEntry(d, name); if (x) form.refresh(x); },
       };
     },
   });
 }
 
-function thingFields(data, kind, name) {
-  return [
-    { key: "about", kind: "area", rows: 3, hint: `What the ${KINDS[kind].word.toLowerCase()} looks like. Words are enough to add it.` },
-    { key: OF[kind].picture, kind: "select", options: () => pictureOptions(data, OF[kind].list, name), hint: pictureHint(name) },
-    ...sourceFields(data, OF[kind].list, name),
-  ];
-}
-
-/** Edit a place (location.set); remove (location.remove). */
-export const openLocationForm = (ctx, name) => openThingForm(ctx, "location", name);
-/** Edit a prop (prop.set); remove (prop.remove). */
-export const openPropForm = (ctx, name) => openThingForm(ctx, "prop", name);
-
-function openThingForm(ctx, kind, name) {
-  const entry = (data) => arr(data.model[OF[kind].list]).find((x) => x.name === name) || null;
-  const word = KINDS[kind].word.toLowerCase();
-  return formDialog(ctx, name, {
-    inbox: true,
-    build: (data, again, close, added) => {
-      const l = entry(data);
-      if (!l) return { el: h("p", { class: "red" }, `${name} is not a ${word} of this world.`) };
-      const form = fieldForm({ project: ctx.project, op: `${kind}.set`, fixed: { name }, fields: thingFields(data, kind, name), values: l, model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
-      return {
-        el: h("div", {}, form.el, h("div", { class: "fm-danger" }, removeAction(ctx, `Remove this ${word}`, { op: `${kind}.remove`, name }, (res) => added(res, { said: `The ${word} ${name} is removed.` })))),
-        refresh: (d) => { const x = entry(d); if (x) form.refresh(x); },
-      };
-    },
-  });
-}
-
 // ----------------------------------------------------------------------------- library entries
-const libEntry = (data, id) => arr(data.model.library).find((x) => x.id === id) || null;
 
 // How a library entry is or will be made, in words (the model's lib_routes).
 const OTHER_ROUTES = { blender: "Blender", elevenlabs: "ElevenLabs", "by-hand": "by hand", other: "other" };
@@ -349,46 +309,6 @@ export const firstMaker = (model, how) => makersOf(model).find((m) => m.how === 
 /** The model this world's pictures are made with. */
 export const worldMaker = (model) => makerOf(model, model && model.route && model.route.stills) || firstMaker(model, "local");
 export const routeWords = (model, route) => (makerOf(model, route) || {}).label || OTHER_ROUTES[route] || route;
-const routeOptions = (data) => [["", "(none)"], ...vocab(data, "lib_routes").map((r) => [r, routeWords(data.model, r)])];
-
-function libFields(data, { made = true, id = null } = {}) {
-  return [
-    { key: "name", kind: "text" },
-    { key: "tags", kind: "list", hint: "Lowercase words, comma separated (character, location, look, prop, voice...)." },
-    { key: "about", kind: "area", rows: 3 },
-    { key: "cast", kind: "checks", options: () => castNames(data), empty: "No cast yet." },
-    { key: "locations", kind: "checks", options: () => placeNames(data), empty: "No places yet." },
-    { key: "props", kind: "checks", options: () => propNames(data), empty: "No props yet." },
-    { key: "scenes", kind: "checks", options: () => arr(data.model.scenes).map((s) => [s.sid, titleOf(`scene:${s.sid}`)]), empty: "No scenes yet." },
-    { key: "route", kind: "select", options: () => routeOptions(data) },
-    { key: "prompt", kind: "area", rows: 4 },
-    ...(made ? [
-      { key: "surface", kind: "text", hint: "Where a hand-made picture was made, like Gemini app." },
-      { key: "uses", kind: "int", clearable: true, hint: "Empty clears it." },
-    ] : []),
-    ...sourceFields(data, null, id),
-  ];
-}
-
-/** Edit a library entry (ref.set) or remove it (ref.remove: the entry goes, the file stays). */
-export function openLibraryForm(ctx, id) {
-  return formDialog(ctx, titleOf(`library:${id}`), {
-    build: (data, again, close, added) => {
-      const e = libEntry(data, id);
-      if (!e) return { el: h("p", { class: "red" }, "This picture is not there any more.") };
-      const form = fieldForm({ project: ctx.project, op: "ref.set", fixed: { id }, fields: libFields(data, { id }), values: e, model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
-      return {
-        el: h("div", {},
-          h("div", { class: "row wrap fm-libhead" },
-            e.to_make ? h("div", { class: "thumb placeholder" }, "not made yet") : mediaThumb({ exists: !!e.url || e.kind === "text", url: e.url, kind: e.kind, name: e.path }),
-            h("div", {}, h("div", { class: "mono small" }, e.to_make ? "no file yet" : e.path), h("div", { class: "small muted" }, [e.kind, arr(e.used_by).length ? `used by ${arr(e.used_by).map((x) => titleOf(`job:${x}`)).join(", ")}` : "in no take yet"].join(" · ")))),
-          form.el,
-          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this picture", { op: "ref.remove", id }, (res) => added(res, { said: "Removed. Its file stays on disk." })))),
-        refresh: (d) => { const x = libEntry(d, id); if (x) form.refresh(x); },
-      };
-    },
-  });
-}
 
 /**
  * A Krea 2 prompt as its nine fields (ref.set with `fields`); `e.write` is the assets read's {fields, kept, check}. Fields
@@ -421,7 +341,7 @@ export function openKreaPrompt(ctx, e) {
         return Object.keys(said).length ? { value: said } : { value: v.words };
       };
       const form = fieldForm({
-        project: ctx.project, op: "ref.set", model: data.model, saveLabel: "Save the prompt",
+        project: ctx.project, op: "ref.set", model: data.model, saveLabel: act("update_picture").words,
         fixed: { id: e.id, get of() { return kept ? undefined : e.write.of; } }, // the prompt they were split from: refused when it is another one by now
         fields: [{ key: "fields", label: "Nine fields, sent as one prompt in this order", kind: "own", control, send }],
         values: { fields: { words: Object.fromEntries(vocab(data, "krea_fields").map(([k]) => [k, e.write.fields[k] || ""])), kept: !!(e.write.kept || e.prompt) } }, // a prefill can be saved as it is; a split alone changes nothing
@@ -451,128 +371,115 @@ export function openKreaPrompt(ctx, e) {
   });
 }
 
-/** Add an inbox file to the library (ref.add: the file moves to the references folder). */
-export function openLibraryAdd(ctx, file) {
-  return formDialog(ctx, `Add ${file.name} to the library`, {
-    build: (data, again, close, added) => {
-      const form = fieldForm({
-        project: ctx.project, op: "ref.add", fixed: { file: file.path }, fields: libFields(data), values: {}, saveLabel: "Add to the library", model: data.model,
-        onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); },
-      });
-      // an add with nothing typed is still an add: the file alone is enough
-      const anyway = opAction({ project: ctx.project, label: "Add with no tags yet", body: { op: "ref.add", file: file.path }, onDone: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
-      return { el: h("div", {}, h("p", { class: "small muted" }, "The file moves from the inbox to the references folder and gets a library id."), form.el, anyway.el) };
-    },
-  });
+/** Add a file that was dropped in to the library (ref.add: it moves to the references folder). onAdded(item): once it is there. */
+export function openLibraryAdd(ctx, file, onAdded) {
+  const name = h("input", { class: "input", type: "text", attrs: { maxlength: "80" } });
+  const about = h("textarea", { class: "textarea", rows: 3 });
+  const label = act("add_to_library");
+  return addForm(ctx, { title: `${label.words}: ${file.name}`, label, body: [field(fieldOf("library", "name").label, name), field(fieldOf("library", "about").label, about), h("p", { class: "small muted" }, "Whom and what it shows, and everything else about it, stands on its own page.")],
+    send: async () => {
+      const res = await api.set(ctx.project, { op: "ref.add", file: file.path, ...(name.value.trim() ? { name: name.value.trim() } : {}), ...(about.value.trim() ? { about: about.value.trim() } : {}) });
+      return () => landed(ctx, res, `${file.name} is in the library.`, onAdded);
+    } });
 }
 
-/**
- * Add a wanted picture or file (ref.want): a library entry with no file yet, its prompt and route. `preset` fills
- * the cast, places or scenes it is for.
- */
-export function openWantedAdd(ctx, preset = {}) {
-  return formDialog(ctx, "Add a wanted asset", {
-    build: (data, again, close, added) => {
-      const fields = [
-        { key: "kind", kind: "select", required: true, options: () => vocab(data, "ref_kinds") },
-        ...libFields(data, { made: false }).map((f) => (f.key === "about" ? { ...f, required: true } : f)),
-      ];
-      const form = fieldForm({
-        project: ctx.project, op: "ref.want", fields, saveLabel: "Add the wanted asset", model: data.model,
-        values: { kind: "image", cast: arr(preset.cast), locations: arr(preset.locations), scenes: arr(preset.scenes), route: preset.route || "" },
-        onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); },
-      });
-      return { el: h("div", {}, h("p", { class: "small muted" }, "It is listed as wanted until its file is dropped in. Nothing makes it by itself."), form.el) };
-    },
-  });
+/** A new thing is there: said over the bar, then its page where the caller opens it. */
+async function landed(ctx, res, said, onAdded) {
+  afterSave(ctx, { ...res, affected: [] }, said);
+  await refreshAll(ctx).catch(() => {});
+  if (!onAdded || !res.change) return;
+  carryNote();
+  onAdded(res.change.item);
 }
 
-/** A wanted picture with the look of picture `e` and the subject written here (ref.samelook). */
+/** A new picture or file that is still to be made (ref.want): what it is and what it shows. Everything else is on its page. */
+export function openWantedAdd(ctx, onAdded) {
+  const label = act("add_picture");
+  const kind = h("select", { class: "select" }, [["image", "A picture"], ["video", "A video"], ["audio", "A sound"], ["text", "A text"]].map(([v, words]) => h("option", { value: v }, words)));
+  kind.value = "image";
+  const about = h("textarea", { class: "textarea", rows: 3 });
+  const name = h("input", { class: "input", type: "text", attrs: { maxlength: "80" } });
+  const m = addForm(ctx, { title: label.words, label, body: [field(fieldOf("library", "about").label, about), field(fieldOf("library", "name").label, name), field(fieldOf("library", "kind").label, kind), h("p", { class: "small muted" }, "Nothing is made yet. Its page has its prompt, what it is made with, and the press for your own file.")],
+    send: async () => {
+      const says = needed(about, "Say what it shows first.");
+      const res = await api.set(ctx.project, { op: "ref.want", kind: kind.value, about: says, ...(name.value.trim() ? { name: name.value.trim() } : {}) });
+      return () => landed(ctx, res, "It is added. It is not made yet.", onAdded);
+    } });
+  about.focus();
+  return m;
+}
+
+/** A new picture to be made with the recipe of picture `e` and the subject written here (ref.samelook). done(item): once it is there. */
 export function openSameLook(ctx, e, done) {
-  return formDialog(ctx, `The recipe of ${titleOf(`library:${e.id}`)}, a different subject`, {
-    review: false, // a new entry, which nothing uses yet
-    build: (data, again, close, added) => {
-      const fields = libFields(data, { made: false }).filter((f) => f.key !== "route");
-      const first = (f) => (f.key === "about" ? { ...f, required: true, ask: "What the new picture shows" } : f);
-      const open = ["about", "prompt"];
-      const form = fieldForm({
-        project: ctx.project, op: "ref.samelook", fixed: { id: e.id }, saveLabel: "Add the wanted picture", model: data.model,
-        fields: [...open.map((k) => first(fields.find((f) => f.key === k))), ...fields.filter((f) => !open.includes(f.key)).map((f) => ({ ...f, fold: true }))],
-        values: { tags: arr(e.tags), scenes: [] },
-        onSaved: async (res) => {
-          added({ ...res, affected: [] }, { said: "The wanted picture is added." }); // nothing uses it yet
-          await refreshAll(ctx).catch(() => {});
-          if (done && res.change) done(res.change.item);
-        },
-      });
-      return { el: h("div", {}, h("p", { class: "small muted" }, "The model build, the LoRAs and the settings go along as this picture was made with. Nothing is made yet."), form.el) };
-    },
-  });
+  const label = act("add_picture");
+  const about = h("textarea", { class: "textarea", rows: 3 });
+  const prompt = h("textarea", { class: "textarea", rows: 4 });
+  const m = addForm(ctx, { title: `${act("same_recipe").words}: ${titleOf(`library:${e.id}`)}`, label, body: [
+    h("p", { class: "small muted" }, "The model build, the LoRAs and the settings go along as this picture was made with. Nothing is made yet."),
+    field("What the new picture shows", about), field(fieldOf("library", "prompt").label, prompt, "It can be written later, on its page.")],
+  send: async () => {
+    const says = needed(about, "Say what the new picture shows first.");
+    const res = await api.set(ctx.project, { op: "ref.samelook", id: e.id, about: says, ...(prompt.value.trim() ? { prompt: prompt.value.trim() } : {}), ...(arr(e.tags).length ? { tags: arr(e.tags) } : {}) });
+    return () => landed(ctx, res, "It is added. It is not made yet.", done);
+  } });
+  about.focus();
+  return m;
 }
 
 // ----------------------------------------------------------------------------- locks
-const lockEntry = (data, id) => arr(data.model.locks).find((k) => k.id === id) || null;
 // a lock's kind in words, and who may own it (fp.LOCK_KINDS)
 export const LOCK_WORDS = { lens: "lens", light: "light", voice: "voice", behaviour: "behaviour", other: "other" };
-const LOCK_OWNER_HINT = "Lens: none. Light: a place. Voice and behaviour: a cast member. Other: anyone, or none.";
+/** [value, words] for the menus of fixed words: their kinds, and whom they can belong to. */
+export const lockKinds = (data) => vocab(data, "lock_kinds").map((k) => [k, LOCK_WORDS[k] || k]);
+export const lockOwners = (data) => [["", "Nobody"], ...castNames(data).map((n) => [n, `${n} (${KINDS.cast.word.toLowerCase()})`]), ...placeNames(data).map((n) => [n, `${n} (${KINDS.location.word.toLowerCase()})`]), ...propNames(data).map((n) => [n, `${n} (${KINDS.prop.word.toLowerCase()})`])];
 
-function lockFields(data, adding) {
-  const owners = () => [["", "(none)"], ...castNames(data).map((n) => [n, `${n} (cast)`]), ...placeNames(data).map((n) => [n, `${n} (place)`]), ...propNames(data).map((n) => [n, `${n} (prop)`])];
-  return [
-    { key: "kind", kind: "select", required: adding, options: () => vocab(data, "lock_kinds").map((k) => [k, LOCK_WORDS[k] || k]) },
-    { key: "owner", kind: "select", options: owners, hint: LOCK_OWNER_HINT, says: ["owner"] },
-    { key: "title", kind: "text" },
-    { key: "text", kind: "area", rows: 4, required: adding, hint: "Every prompt these words apply to should carry these words as written." },
-  ];
-}
-
-const lockValues = (k) => ({ kind: k.kind, owner: k.owner || "", title: k.title || "", text: k.text || "" });
-
-/** One lock's earlier words and its state changes, newest first. */
-function lockHistory(k) {
+/** The earlier wordings of fixed words and their state changes, newest first. */
+export function lockHistory(k) {
   const words = arr(k.history).slice().reverse();
   const states = arr(k.state_log).slice().reverse();
+  const when = (x) => [x.by, x.date ? fmt.datetime(x.date) : ""].filter(Boolean).join(", ");
   return h("div", { class: "fm-history" },
-    h("div", { class: "fm-sub" }, "Earlier words"),
+    h("h2", {}, "Earlier words"),
     words.length
       ? h("ol", { class: "fm-histlist" }, words.map((x) => h("li", {},
-          h("div", { class: "small faint" }, [x.by, x.date ? fmt.datetime(x.date) : ""].filter(Boolean).join(" · ")),
+          h("div", { class: "small faint" }, when(x)),
           h("div", { class: "small fm-histtext" }, x.text))))
-      : h("p", { class: "small faint" }, "The words have not changed since the lock was added."),
-    h("div", { class: "fm-sub" }, "State changes"),
-    states.length
-      ? h("ol", { class: "fm-histlist" }, states.map((x) => h("li", { class: "small" },
-          h("b", {}, x.state), ` ${[x.by, x.date ? fmt.datetime(x.date) : ""].filter(Boolean).join(" · ")}`,
-          x.evidence ? h("div", { class: "faint" }, `evidence: ${x.evidence}`) : null,
-          x.note ? h("div", { class: "faint" }, x.note) : null)))
-      : h("p", { class: "small faint" }, "Still a draft; no state change yet."));
+      : h("p", { class: "small faint" }, "The words have not changed since they were added."),
+    states.length ? [h("h2", {}, "State changes"),
+      h("ol", { class: "fm-histlist" }, states.map((x) => h("li", { class: "small" },
+        h("b", {}, x.state), ` ${when(x)}`,
+        x.evidence ? h("div", { class: "faint" }, `evidence: ${x.evidence}`) : null,
+        x.note ? h("div", { class: "faint" }, x.note) : null)))] : null);
 }
 
-/** New fixed words (lock.add) when `id` is null; else edit them (lock.set: the old words go to their history) or remove them. */
-export function openLockForm(ctx, id, preset = {}) {
-  return formDialog(ctx, id ? `Fixed words: ${titleOf(`lock:${id}`)}` : "New fixed words", {
-    build: (data, again, close, added) => {
-      if (!id) {
-        const form = fieldForm({
-          project: ctx.project, op: "lock.add", fields: lockFields(data, true), saveLabel: "Add", model: data.model,
-          values: { kind: preset.kind || "", owner: preset.owner || "" },
-          onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); },
-        });
-        return { el: form.el };
-      }
-      const k = lockEntry(data, id);
-      if (!k) return { el: h("p", { class: "red" }, "These fixed words are not there any more.") };
-      const form = fieldForm({ project: ctx.project, op: "lock.set", fixed: { id }, fields: lockFields(data, false), values: lockValues(k), model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
-      const hist = h("div", {}, lockHistory(k));
-      return {
-        el: h("div", {},
-          k.state === "locked" ? h("p", { class: "small" }, "Locked: they cannot change until you unlock them.") : null,
-          form.el, hist,
-          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove these words", { op: "lock.remove", id }, (res) => added(res, { said: "Removed." })))),
-        refresh: (d) => { const x = lockEntry(d, id); if (x) { form.refresh(lockValues(x)); clear(hist).appendChild(lockHistory(x)); } },
+/** Fixed words: with an id their own page opens; without one the dialog that adds them (lock.add). preset: {kind, owner}. onAdded(id): once they are there. */
+export async function openLockForm(ctx, id, preset = {}, onAdded = null) {
+  if (id) return void ctx.navigate(stepHref(ctx.project, ctx.film, "assets", `lock:${id}`));
+  let model;
+  try {
+    model = await api.model(ctx.project);
+  } catch (e) {
+    return void toast(errorText(e), "error");
+  }
+  const label = act("add_fixed_words");
+  const menu = (options, value) => { const el = h("select", { class: "select" }, options.map(([v, words]) => h("option", { value: v }, words))); el.value = value; return el; };
+  const f = (key) => fieldOf("lock", key);
+  const kind = menu([["", "Choose"], ...lockKinds({ model })], preset.kind || "");
+  const owner = menu(lockOwners({ model }), preset.owner || "");
+  const title = h("input", { class: "input", type: "text", attrs: { maxlength: "120" } });
+  const text = h("textarea", { class: "textarea", rows: 4 });
+  addForm(ctx, { title: label.words, label, body: [field(f("kind").label, kind), field(f("owner").label, owner, f("owner").help), field(f("title").label, title), field(f("text").label, text, "Every prompt these words apply to should carry them as written.")],
+    send: async () => {
+      const body = { op: "lock.add", kind: needed(kind, "Choose what kind of words they are first."), text: needed(text, "Write the words first."), ...(owner.value ? { owner: owner.value } : {}), ...(title.value.trim() ? { title: title.value.trim() } : {}) };
+      const res = await api.set(ctx.project, body);
+      const made = (/^lock (\w+) added/.exec(arr(res.lines)[0]) || [])[1];
+      return async () => {
+        afterSave(ctx, res, "The fixed words are added.");
+        await refreshAll(ctx).catch(() => {});
+        if (onAdded && made) { carryNote(); onAdded(made); }
       };
-    },
-  });
+    } });
+  (preset.kind ? text : kind).focus();
 }
 
 // ----------------------------------------------------------------------------- job
@@ -817,7 +724,7 @@ function picturesOf(data, sc, shots) {
   const row = (what, name, all) => { const own = (sc.wears || {})[`${what}:${name}`]; const file = own === undefined ? all : own; return file && file.exists ? [{ what, name, file }] : []; };
   return [
     ...[...new Set(of.flatMap((x) => arr(x.shows.cast)))].flatMap((n) => row("cast", n, (castEntry(data, n) || {}).sheet_file)),
-    ...[...new Set(of.map((x) => x.shows.location).filter(Boolean))].flatMap((n) => row("location", n, (placeEntry(data, n) || {}).plate_file)),
+    ...[...new Set(of.map((x) => x.shows.location).filter(Boolean))].flatMap((n) => row("location", n, (arr(data.model.locations).find((l) => l.name === n) || {}).plate_file)),
     ...[...new Set(of.flatMap((x) => arr(x.shows.props)))].flatMap((n) => row("prop", n, (arr(data.model.props).find((p) => p.name === n) || {}).picture_file)),
   ];
 }
@@ -915,49 +822,6 @@ export function openFlagAdd(ctx, item) {
         onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); },
       });
       return { el: form.el };
-    },
-  });
-}
-
-// ----------------------------------------------------------------------------- the project's facts
-const projectValues = (d) => {
-  const f = d.format || {};
-  const r = d.route || {};
-  return {
-    title: d.title || "", aspect: f.aspect || "", fps: f.fps ?? null, length: f.target_length_s ?? null, bpm: f.bpm ?? null,
-    meter: f.meter || "", video: r.video || "", platform: r.platform || "", stills: r.stills || "", previs: r.previs || "",
-    bin_days: d.bin_days ?? null, campaign_file: d.campaign_file || "",
-  };
-};
-
-/** The project's own fields (project.set): title, format (what a new film starts with) and route. The bar length follows from the tempo and metre. */
-export function openProjectFacts(ctx) {
-  return formDialog(ctx, "Name, shape and tools", {
-    build: (data, again, close, added) => {
-      const d = ctx.data || {};
-      const form = fieldForm({
-        project: ctx.project, op: "project.set", saveLabel: "Save", model: data.model, values: projectValues(d),
-        onSaved: async (res) => { added(res, { said: "Saved." }); await refreshAll(ctx).catch(() => {}); },
-        fields: [
-          { key: "title", kind: "text", says: ["title"] },
-          { key: "aspect", kind: "text", placeholder: "16:9", says: ["aspect"] },
-          { key: "fps", kind: "int", says: ["frame rate"] },
-          { key: "length", kind: "num", clearable: true, hint: "What a new film starts with, in seconds. Empty clears it.", says: ["target length"] },
-          { key: "bpm", kind: "num", clearable: true, hint: "What a new film starts with, in beats per minute. Empty clears it; the length of a bar follows.", says: ["tempo", "bpm"] },
-          { key: "meter", kind: "text", placeholder: "3/4", says: ["metre", "meter"] },
-          { key: "video", kind: "text", says: ["video route"] },
-          { key: "platform", kind: "text", says: ["platform route"] },
-          { key: "stills", kind: "select", hint: "What a new picture starts on. Each picture can be made with another.", options: () => [["", "(none)"], ...makersOf(data.model).map((m) => [m.route, m.label])], says: ["stills route"] },
-          { key: "previs", kind: "text", says: ["previs route"] },
-          { key: "bin_days", kind: "int", hint: "What was removed or edited over can be put back for this long, then it goes for good; 0 keeps it for good. A new time counts from today for what is already kept, so nothing goes at once. Archives are never emptied.", says: ["removed things"] },
-          { key: "campaign_file", kind: "text", hint: "The whole path of your own campaign file, a .md or .txt outside this platform. It is read when a change is drafted from session notes and written only when you press Write. Empty clears it.", says: ["campaign file"] },
-        ],
-      });
-      return {
-        el: h("div", {}, form.el, h("p", { class: "small muted" }, "What a take may cost is set on the take.")),
-        // the project's own read, not the shell's copy, which catches up only after the save
-        refresh: () => api.project(ctx.project).then((pd) => form.refresh(projectValues(pd)), () => {}),
-      };
     },
   });
 }

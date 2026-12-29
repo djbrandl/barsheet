@@ -23,7 +23,7 @@ import { nextMessages, WHY } from "./nextmessage.js";
 import { lookedUp } from "./lookedup.js";
 import { renderRich } from "./markdown.js";
 import { inWords, known, named, titleOf, told } from "./names.js";
-import { showWork, askedFor, writesPrompt, changeRows, doneWords } from "./work.js";
+import { showWork, askedFor, writesPrompt, changesBlock, doneWords } from "./work.js";
 
 const FOLLOW_KEY = "film-desk.follow";
 const MODEL_KEY = "film-desk.model."; // + the world: the model the director picked there
@@ -445,6 +445,7 @@ export function mountPanel(el, shell) {
       loadSeq: 0,
       notice: null, // a refusal of this page's last request, shown under the stored turns until the next one
       readNote: null,
+      opened: new Map(), // a stored turn's time -> the changes that stand open under it
       extras: [], // what each turn changed, kept across rereads: [{at: stored turns before it | null, node}]
     };
     t.msgs.appendChild(t.hint);
@@ -837,10 +838,11 @@ export function mountPanel(el, shell) {
         t.msgs.appendChild(directorNode(typeof turn.text === "string" ? turn.text : "", turn.mode));
       } else if (isWriter(turn.role)) {
         t.msgs.appendChild(withOpinions(t, turn, storedReplyNode(turn)));
-        if (!isPlat(t.project) && Array.isArray(turn.changes)) {
+        if (!isPlat(t.project) && (Array.isArray(turn.changes) || Array.isArray(turn.said_only))) {
           stored.add(i + 1);
           const box = h("div", { class: "rev-cl-changes" });
-          drawChanges(box, turn.changes);
+          if (!t.opened.has(turn.at)) t.opened.set(turn.at, new Set());
+          drawChanges(t, box, turn.changes, { saidOnly: turn.said_only, saidLoose: turn.said_loose, open: t.opened.get(turn.at) });
           if (!src && Array.isArray(turn.flags) && turn.flags.length) src = flagSource(t);
           doneSummary(t, turn, box, src);
           if (box.firstChild) t.msgs.appendChild(box);
@@ -1077,12 +1079,10 @@ export function mountPanel(el, shell) {
     updateControls();
   }
 
-  /** What a turn changed, a line for each kind of change: the thing (its link) and what was done to it, in words. */
-  function drawChanges(host, changes) {
-    for (const old of [...host.querySelectorAll(":scope > .rev-cl-change")]) old.remove();
-    host.prepend(...changeRows(changes).map((r) => h("div", { class: "rev-cl-change" },
-      r.names.map(([words, link], i) => [i ? ", " : "", link ? h("a", { class: "rev-cl-change-label", href: link, title: "Open it" }, words) : h("span", { class: "rev-cl-change-label" }, words)]),
-      h("span", {}, `: ${/^Wrote [^.]*\.$/.test(r.words) && r.kind !== "job" ? "written" : told(r.words[0].toLowerCase() + r.words.slice(1))}`.replace(/\.$/, "")))));
+  /** What a turn changed, at the head of `host`, in place of what stood there of it (changesBlock says `how`). */
+  function drawChanges(t, host, changes, how) {
+    const block = changesBlock({ ...(shell.viewCtx ? shell.viewCtx() : {}), project: t.project }, changes, { ...how, onUndone: () => load(t) });
+    host.replaceChildren(...(block ? [block] : []), ...[...host.children].filter((x) => !x.classList.contains("rev-cl-changed")));
   }
 
   /** The flags a turn filed, each with Address, Make it a task and Ignore. */
@@ -1218,6 +1218,7 @@ export function mountPanel(el, shell) {
     const extraRec = { at: null, node: changesBox };
     t.extras.push(extraRec);
     const made = new Map(); // item -> its change so far
+    const opened = new Set(); // the changes that stand open
     const used = []; // the tools it took, by name
     const navMark = shell.navMark ? shell.navMark() : 0;
     let followed = !!t.stay;
@@ -1286,9 +1287,10 @@ export function mountPanel(el, shell) {
           break;
         case "change": {
           if (!ev.item) break;
+          for (const k of Array.isArray(ev.replaces) ? ev.replaces : []) made.delete(k);
           made.set(ev.item, ev);
           if (!changesBox.parentNode) addToList(t, changesBox);
-          drawChanges(changesBox, [...made.values()]);
+          drawChanges(t, changesBox, [...made.values()], { live: true, open: opened });
           follow(t);
           // the screen behind follows: the item's view is refreshed, and the first change opens its item
           if (shell.changed) shell.changed();
@@ -1343,6 +1345,7 @@ export function mountPanel(el, shell) {
       t.status.el.remove();
       t.status = null;
       if (doneEv && !isPlat(t.project)) {
+        if (Array.isArray(doneEv.changes) || Array.isArray(doneEv.said_only)) drawChanges(t, changesBox, doneEv.changes, { saidOnly: doneEv.said_only, saidLoose: doneEv.said_loose, open: opened });
         doneSummary(t, { ...doneEv, mode, tools: used }, changesBox);
         if (changesBox.firstChild && !changesBox.parentNode) addToList(t, changesBox);
       }

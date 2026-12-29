@@ -67,11 +67,16 @@ export const api = {
   projects: () => request("GET", "/api/projects"),
   /** Takes to pick and runs that failed or are not fetched: {worlds: [{name, title, films, items, error}]}. */
   waiting: () => request("GET", "/api/waiting"),
-  /** {going: [...], rows: [...], unread, broken, total}: the run queue of every world (desk/run_queue.py view). */
+  /** {queue: {on, why}, count, going: [...], rows: [...], films: [...], unread, broken, total}: the run queue of every world (desk/run_queue.py view). */
   queue: () => request("GET", "/api/queue"),
   /** What a local render would replace: {reachable, running, pending, holds, id, lines}. */
   canvas: () => request("GET", "/api/queue/canvas"),
-  queueAdd: (project, job) => request("POST", "/api/queue/add", { project, job }),
+  /** shown: what the page said of it when it was pressed: {mark}, and of a paid take {confirm_usd, notices, over} (run.js askPaid). */
+  queueAdd: (project, job, shown) => request("POST", "/api/queue/add", { project, job, ...shown }),
+  queueStart: () => request("POST", "/api/queue/start", {}),
+  queuePause: () => request("POST", "/api/queue/pause", {}),
+  /** canvas: {id, unread}, what the page said a render replaces. */
+  queueReplace: (canvas) => request("POST", "/api/queue/replace", { canvas }),
   /** The row to just before or after another: where is {before: id} or {after: id}. */
   queueMove: (id, where) => request("POST", "/api/queue/move", { id, ...where }),
   queueRemove: (id) => request("POST", "/api/queue/remove", { id }),

@@ -120,6 +120,19 @@ def changed(sl: dict, up: str, up_slot: dict) -> tuple[dict | None, dict] | None
     return (None, now_) if when(cur) and when(cur) < when(now_) else None
 
 
+def wrote_from(data: dict, film: dict, up: str, v: dict) -> bool:
+    """Whether a text was written from version `v` of a film's idea or script, in use or not: a script from an idea, a scene's
+    beats from a script. One that does not say what it was made from counts when it is newer than `v`: one of the same
+    second may as well have come first, and a text that stands is never refused a change for it."""
+    owners = [film] if up == "story" else [sc for sc in data.get("scenes") or [] if sc.get("film") == film.get("id")]
+    kind = "script" if up == "story" else "beats"
+    for x in (x for o in owners for x in slot(o, kind).get("versions") or [] if isinstance(x, dict)):
+        then = (x.get("sources") or {}).get(up)
+        if then.get("v") == v.get("v") if then else str(x.get("date") or "") > str(v.get("date") or ""):
+            return True
+    return False
+
+
 def back(then: dict | None, now_: dict) -> bool:
     """The one in use now is an earlier version than the one it was made from: the director went back."""
     num = lambda x: int(str(x.get("v") or "v0")[1:] or 0) if str(x.get("v") or "")[1:].isdigit() else 0

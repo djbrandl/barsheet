@@ -12,7 +12,7 @@ import { activityItem, undoItem } from "../activity.js";
 import { openJobForm, openJobAdd, openFlagAdd } from "../forms.js";
 import { packagePanel } from "../panels.js";
 import { versionMenu } from "../verdicts.js";
-import { runPanel, quoteFacts, sendsRows, timeRow, budgetRow, budgetOver, paidRow, routeWords } from "../runs.js";
+import { runPanel, quoteFacts, sendsRows, missingView, timeRow, budgetRow, budgetOver, paidRow, routeWords } from "../runs.js";
 import { stepHref, QUEUE_HREF } from "../nav.js";
 import { jobHref } from "../place.js";
 import { S, afterWrite, paintBar, hrefOf, modelJob, entryOf, FORMS, formKey, saveFirst, unsavedIn } from "../shootstate.js";
@@ -46,6 +46,18 @@ const against = (job) => [...(job.same_failure || []), ...(job.lock_notices || [
 /** The prompt of a take is being rewritten by Claude: when the new version is there, the take shows what it changed. */
 export function awaitRewrite(project, job) {
   AWAITED.set(`${project}\n${job.id}`, job.prompt ? job.prompt.v : "");
+}
+
+/** Build Prompt: the assistant writes this model's prompt from the take's brief (its scene, beats, shots, pictures, spoken words).
+    Why it cannot now is said; nothing is asked of an assistant over words that are not saved. */
+function buildPressed(job) {
+  const P = S.pane;
+  const why = job.target === "own" ? "Your own video has no prompt: choose a model first."
+    : job.archived ? `Archived. ${act("unarchive_take").words}, under More, brings it back.`
+    : S.ctx.writesPrompt(job) ? `${ai()} is writing its prompt already.`
+    : P && P.F && P.F.dirty() ? `${act("update_take").words} first, or ${act("cancel").words}: the prompt is built for the model that is saved.` : "";
+  if (why) return void toast(why, "error");
+  rewrite(job);
 }
 
 function rewrite(job) {
@@ -457,7 +469,7 @@ function addPicture(job, refs) {
 // ---- its prompt
 function buildPrompt(job, P) {
   P.boxKey = typedKey(job); // whose words stand in the box
-  P.area = h("textarea", { class: "prompt-box", placeholder: `No prompt yet. Write it here, or have ${ai()} write it from the shots.`, dataset: { kept: "", key: `prompt:${job.id}` }, attrs: { "aria-label": "Prompt" } });
+  P.area = h("textarea", { class: "prompt-box", placeholder: `No prompt yet for this model. Write it here, or press ${act("build_prompt").words}: ${ai()} writes it from the scene, its beats and its shots.`, dataset: { kept: "", key: `prompt:${job.id}` }, attrs: { "aria-label": "Prompt" } });
   P.area.readOnly = Boolean(job.prompt && job.prompt.v); // until the one in use is read: nothing is typed over words that were not seen
   P.over = P.area.defaultValue = ""; // the saved prompt that the words in the box were typed over
   P.area.addEventListener("input", () => {
@@ -530,6 +542,7 @@ async function showPrompt(job, P, sig, key) {
     p ? versionMenu(S.project, { scope: job.id, kind: "prompt", text: true, what: `the prompt of ${titleOf(thread(job))}` }, p, promptMoved)
       : arr(job.earlier).length ? versionMenu(S.project, { scope: job.id, kind: "prompt", text: true, what: `the prompt of ${titleOf(thread(job))}` }, { v: null, versions: job.earlier }, promptMoved) : null,
     prev ? P.look = button(act("compare", "What changed"), { small: true, kind: "ghost", title: `Against ${prev}, the version before it`, onClick: () => showChanges(job, prev, P.changes.hidden) }) : null,
+    P.build = button(byAi(act("build_prompt")), { small: true, kind: "ghost", title: `${ai()} writes this model's prompt from the scene, its beats, its shots and what is attached, as a new version. The one before it is kept.`, onClick: () => buildPressed(currentJob()) }),
     P.look2 = button(byAi(act("check", "Review my prompt")), { small: true, kind: "ghost", title: `${ai()} reads it against the model's guide and your shots, and suggests changes. You apply the ones you want.`, onClick: () => reviewPrompt(currentJob()) }),
     madeBy(S.ctx, thread(job), "prompt", (job.made || {}).prompt)), p ? lookedUp(p.looked_up) : null);
   P.changes.hidden = true;
@@ -747,13 +760,34 @@ export function genBar(job) {
   if (!P || S.jobKey !== job.id) return null;
   const b = P.kind === "local" ? localGen(job, P.local.now()) : P.kind === "paid" ? paidGen(job) : null;
   if (b && b.going) return { ...b, off: "One is being made now." };
+  return neverMade(job, b) || b;
+}
+
+/** Why no video can be made of a take whatever else goes on, {off, state}; null when one can. */
+function neverMade(job, b) {
+  const P = S.pane;
   const no = (state, off = typeof state === "string" ? state : "") => ({ off, state });
   if (job.archived) return no(`Archived. ${act("unarchive_take").words}, under More, brings it back.`);
   if (P.kind === "own") return no(job.takes.length ? "" : "It waits for your video.", "Nothing is made here: drop your own video in on the left.");
   if (S.ctx.writesPrompt(job)) return no(`${ai()} is ${job.prompt && job.prompt.v ? "rewriting" : "writing"} its prompt.`);
-  if (!job.prompt || !job.prompt.v) return no(`It has no prompt yet. Write one here, or have ${ai()} write it, under More.`);
+  if (!job.prompt || !job.prompt.v) return no(`It has no prompt yet. Write one here, or press ${act("build_prompt").words} beside it.`);
   if (!b) return no(runOf(job).why_not ? sentence(say(String(runOf(job).why_not), job.scene)) : "No video can be made of it; the desk gave no reason.");
-  return b;
+  return null;
+}
+
+/** Queue Take as it stands beside Generate Video: {off, title, go}. That something else is being made is no reason here. */
+export function queueBar(job, gen) {
+  const row = arr(S.queueRows).find((r) => r.world === S.project && r.job === job.id);
+  const held = row && row.said ? `${row.state === "held" ? "It was held" : "Its last start failed"}: ${row.said} ` : "";
+  const f = S.tk && S.tk.facts && S.tk.facts.data;
+  const paid = S.pane.kind === "paid";
+  const no = neverMade(job, gen);
+  const elsewhere = paid && !gen.going && f && goingOf(job.id).elsewhere;
+  const off = gen.going ? gen.off : no ? no.off : row && row.state === "waits" ? "It is in the queue already."
+    : !paid ? (S.pane.local.now().phase === "refused" ? gen.off : "")
+      : !elsewhere || (f.gate && !f.gate.ok) || !job.cap ? gen.off
+        : f.usd === null && !S.tk.quote ? "No price is on file. It can be asked for when nothing else is being made." : "";
+  return { off, go: goQueue, title: `${held}${paid ? "Asks you to confirm the price first. Nothing is charged until its turn comes." : "It is made on this PC when its turn comes, free."}` };
 }
 
 /** {state, look} of a take that can go: what to look at, else what it is behind on, else `rest`. */
@@ -780,9 +814,9 @@ function localGen(job, L) {
 }
 
 /** What is on the page is not what would be made: said, and nothing starts. Every press that starts a video asks this again when its turn comes. */
-function notSaved() {
+function notSaved(said = "Nothing was started.") {
   const words = S && S.jobKey ? unsavedIn(S.project, S.jobKey) : "";
-  if (words) note(`Nothing was started. ${words}`);
+  if (words) note(`${said} ${words}`);
   return Boolean(words);
 }
 
@@ -848,7 +882,7 @@ async function goPaid() {
   const moved = () => note(`Nothing was started: what it sends, or its price, changed meanwhile. Press ${act("generate").words} again.`);
   if (tk.quote) {
     const q = tk.quote;
-    return void askPaid(job, q, () => (S === mine && S.tk === tk && tk.quote === q ? startTake() : moved()));
+    return void askPaid(job, q, () => (S === mine && S.tk === tk && tk.quote === q ? startTake() : moved()), { facts: f });
   }
   if (!f) return;
   if (f.usd === null) {
@@ -859,18 +893,59 @@ async function goPaid() {
   askPaid(job, f, () => (S === mine && S.tk === tk && tk.facts && tk.facts.data === f ? doPrepare(f.usd) : moved()));
 }
 
+/** Queue Take: a paid one is confirmed here, with its price, and runs when its turn comes. */
+async function goQueue() {
+  if (notSaved("Nothing was queued.")) return;
+  const mine = S;
+  const { tk } = mine;
+  const job = currentJob();
+  const put = async (shown) => {
+    const d = await attempt(() => api.queueAdd(mine.project, job.id, shown), "It is in the queue.");
+    if (d) mine.ctx.refreshProjects().catch(() => {});
+    if (S !== mine) return;
+    loadQueue(); // refused too: it may be there already
+    if (!d && S.tk === tk && tk) { tk.facts = null; paintGoing(); } // not what was shown any more: read again
+  };
+  if (mine.pane.kind !== "paid") {
+    const { quote } = mine.pane.local.now();
+    return void put(quote && quote.mark ? { mark: quote.mark } : {});
+  }
+  const f = tk.facts && tk.facts.data;
+  if (!f) return;
+  const x = tk.quote || f;
+  if (x.usd === null) {
+    await doPrepare();
+    if (S === mine && S.tk === tk && tk.quote) goQueue();
+    return;
+  }
+  const row = arr(S.queueRows).find((r) => r.world === S.project && r.job === job.id);
+  askPaid(job, x, (shown) => {
+    if (S !== mine || S.tk !== tk || !tk.facts || tk.facts.data !== f || x !== (tk.quote || f)) return void note(`Nothing was queued: what it sends, or its price, changed meanwhile. Press ${act("queue_take").words} again.`);
+    if (!notSaved("Nothing was queued.")) put(shown);
+  }, { facts: f, queued: true, found: row && row.found });
+}
+
 const BY_HAND = "This take sends its hand-written job.json; the form's settings do not change it.";
 /** The model that makes a take's video. x: the check's facts or the held quote, which name it also where the take has none set. */
 const makerOf = (job, x) => { const id = (x && x.target) || job.target; return MODELS[id] || id; };
 
 /** The confirm that stands before every paid video: what it is, about what it costs, and what is left of the budgets. x: the check's
-    facts, or the held quote. go(): the press goes on. */
-function askPaid(job, x, go) {
+    facts, or the held quote. go(shown): the press goes on. facts: the check's facts, when x is a quote. queued: it is confirmed for its turn in
+    the queue, where nobody looks again, so what is missing or changed stands here too, with what it was held for (found); shown is what this said, {confirm_usd,
+    mark, notices, over}: the desk holds the take to that. */
+export function askPaid(job, x, go, { facts = x, queued = false, found = [], onClose = null } = {}) {
   const { quality } = job.settings || {};
   const said = !x.by_hand && quality && arr(quality.choices).map((c) => (Array.isArray(c) ? c : [c, c])).find(([v]) => v === quality.now);
   const left = (usd) => (usd < 0 ? `none: ${money(-usd)} over` : money(usd));
-  const b = x.budget;
-  modal({ title: "Generate this video?", body: [
+  const ahead = queued ? (facts && facts.queue_ahead) || 0 : 0;
+  const b = x.budget && ahead && x.budget.usd !== null ? { ...x.budget, over: Math.max(0, Math.round((x.budget.after + ahead - x.budget.usd) * 100) / 100) } : x.budget;
+  const notices = [...new Set([...arr(x.notices), ...arr(x.lock_notices), ...arr(found)].map(String))];
+  const shown = queued ? { confirm_usd: x.usd, mark: facts.mark, notices, over: (b && b.over) || 0 } : null;
+  const n = (facts && facts.upload_count) || 0;
+  const there = `${n} ${n === 1 ? "file" : "files"}`;
+  const sent = x !== facts && n ? `Its ${there} went to ${routeWords(x.route)} for this price. ` : "";
+  const press = act(queued ? "queue_take" : "generate");
+  modal({ onClose, title: queued ? "Queue this take?" : "Generate this video?", body: [
     quoteFacts([
       [fieldOf("job", "target").label, `${makerOf(job, x) || "Not set"}, over ${routeWords(x.route)}`],
       [fieldOf("job", "duration").label, seconds(x.seconds || job.duration_s)],
@@ -879,10 +954,20 @@ function askPaid(job, x, go) {
       ["Left of this take's budget", job.cap ? left(job.cap.usd - (job.spend ? job.spend.usd : 0)) : "no budget set"]]),
     x.by_hand ? h("p", {}, BY_HAND) : null,
     h("p", { class: "tk-cost" }, `Estimated cost: ${money(x.usd)}`),
-    b && b.over ? h("p", { class: "red" }, budgetOver(b)) : null,
-    h("p", { class: "muted small" }, "It starts when the exact price is that or less. Nothing is sent or charged before you confirm.")],
-  actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("generate"), kind: "primary", onClick: (close) => { close(); go(); } }] });
+    b && b.over ? h("p", { class: "red" }, ahead ? `With ${money(ahead)} queued before it. ` : "", budgetOver(b)) : null,
+    queued ? missingView(notices) : null,
+    h("p", { class: "muted small" }, queued ? `This is your go. ${sent}When its turn comes and the queue is on, what it sends goes to ${routeWords(x.route)}, and it is made and charged if the exact price is that or less and the take is still as it is now. Nothing ${sent ? "more is sent, and nothing" : "is sent or"} charged${sent ? "," : ""} before that.`
+      : `It starts when the exact price is that or less. ${sent}${sent ? "Nothing is" : "Nothing is sent or"} charged before you confirm.`)],
+  actions: [{ label: act("cancel"), kind: "ghost" }, { label: press, kind: "primary", onClick: (close) => { close(); go(shown); } }] });
 }
+
+/** Some providers price a take only from its files: that they go there is said first. -> whether the director lets them. */
+const askUpload = (f) => new Promise((done) => {
+  const n = f.upload_count;
+  modal({ title: "Get the exact price?", onClose: () => setTimeout(() => done(false)),
+    body: h("p", {}, `To get its price, its ${n === 1 ? "file is" : `${n} files are`} uploaded to ${routeWords(f.route)}. Nothing is charged.`),
+    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("price", "Upload and get the price"), kind: "primary", onClick: (close) => { close(); done(true); } }] });
+});
 
 /** The model of a take and what its next video costs, in words: "H3 on this PC, free". */
 export function costWords(job) {
@@ -895,7 +980,7 @@ export function costWords(job) {
 /** Stop, beside what is going on this PC. */
 export function paintStop(b) {
   const P = S.pane;
-  if (P && P.stop) patch(P.stop, String(b.stop || ""), () => (b.stop ? button(act("stop", b.stop), { small: true, disabled: b.stop !== "Stop", title: "Ends this render and takes it out of ComfyUI; anything else there goes on", onClick: () => P.local.halt() }) : null));
+  if (P && P.stop) patch(P.stop, String(b.stop || ""), () => (b.stop ? button(act("stop", b.stop), { small: true, disabled: b.stop !== "Stop", title: "Ends this render, takes it out of ComfyUI and pauses the queue; anything else there goes on", onClick: () => P.local.halt() }) : null));
 }
 
 /** What else can be done with a take, for More: {what: [words, press, why it is off]}; null: an offer that
@@ -907,19 +992,18 @@ export function takeActs(job) {
   const f = S.tk && S.tk.facts && S.tk.facts.data;
   const p = f && f.sends && f.sends.prompt;
   const { unnamed = [], unsaid = [] } = job.pictures || {};
-  const fix = has && (unnamed.length || unsaid.length || guideBroken(f));
   const behind = behindOf(job);
   const noPrompt = "Your own video has no prompt: choose a model first.";
   const notH3 = job.target === "h3" ? "" : "Only a take on H3 has a ComfyUI workflow.";
-  const at = arr(S.queueRows).findIndex((r) => r.world === S.project && r.job === job.id);
+  const waits = arr(S.queueRows).filter((r) => r.state === "waits");
+  const at = waits.findIndex((r) => r.world === S.project && r.job === job.id);
   return {
-    write: [act("write_ai", `Have ${ai()} ${!has ? "write" : fix ? "fix" : "rewrite"} the prompt`), () => rewrite(job), own ? noPrompt : ""],
+    write: [byAi(act("build_prompt")), () => buildPressed(job), own ? noPrompt : ""],
     length: behind && behind.seconds ? [byAi(act("update", `Make it ${behind.seconds} s, as its shots are`)), () => { awaitRewrite(S.project, job); return catchUp(S.ctx, [{ key, seconds: behind.seconds, target: job.target }]); }] : null,
     file: p && p.matches_registered === false ? [act("save", "Save the edited file as a version"), () => saveFile(job)] : null,
     review: [byAi(act("check", "Review my prompt")), () => reviewPrompt(currentJob()), own ? noPrompt : has ? "" : "It has no prompt yet."],
     rehearse: rehearseRow(job),
-    queue: at >= 0 ? [act("queue", `In the queue, ${at + 1} of ${S.queueRows.length}`), () => S.ctx.navigate(QUEUE_HREF)]
-      : [act("queue", "Queue it"), async () => { const d = await attempt(() => api.queueAdd(S.project, job.id), "It is in the queue. You start each one there yourself."); if (S && d) { S.ctx.refreshProjects().catch(() => {}); loadQueue(); } }, own ? "Nothing is made here: its videos are your own." : job.archived ? `This take is archived: ${act("unarchive_take").words} first.` : ""],
+    queue: at >= 0 ? [act("queue", `In the queue, ${at + 1} of ${waits.length}`), () => S.ctx.navigate(QUEUE_HREF)] : null,
     own: [act("upload", "Use my own video"), () => openOwnVideo(S.ctx, job, () => finishRun()), own ? "Drop it in on the left: this take's videos are your own." : ""],
     workflow: [act("download_workflow"), () => downloadWorkflow(job), notH3],
     comfy: [act("by_hand", "Open in ComfyUI"), () => openByHand(S.ctx, job, () => finishRun()), notH3],
@@ -1257,6 +1341,9 @@ export async function loadRun() {
   }
   paintGoing();
   schedulePoll();
+  const goes = JSON.stringify([run && [run.id, run.state], st && st.busy]);
+  if (mine.queueSeen !== undefined && mine.queueSeen !== goes) loadQueue(); // a start or an end moves the queue
+  mine.queueSeen = goes;
   if (justDone) finishRun();
 }
 
@@ -1534,7 +1621,7 @@ async function fetchResult(jobId, requestId, btn, take) {
 function askButton(f, rs) {
   const first = unsavedIn(S.project, S.tk.jobId);
   const n = f.upload_count || 0;
-  return button(act("price", n ? `Upload ${n} ${n === 1 ? "file" : "files"} to ${routeWords(f.route)} and get the exact price` : "Get the exact price"), { small: f.usd !== null, disabled: rs.elsewhere || Boolean(first), title: first, onClick: () => doPrepare() });
+  return button(act("price", n ? `Upload ${n} ${n === 1 ? "file" : "files"} to ${routeWords(f.route)} and get the exact price` : "Get the exact price"), { small: f.usd !== null, disabled: rs.elsewhere || Boolean(first), title: first, onClick: () => doPrepare(null, true) });
 }
 
 /** What the video sends, read offline before anything is pressed. Generated files that are out of date are written first. */
@@ -1607,14 +1694,19 @@ function tickClock() {
 }
 
 // ---- the director's two writes
-/** The check and the exact price. `upTo`: the price that was confirmed; it starts at that or less. */
-async function doPrepare(upTo = null) {
+/** The check and the exact price. `upTo`: the price that was confirmed; it starts at that or less. `told`: the press said what is uploaded for it. */
+async function doPrepare(upTo = null, told = false) {
   const mine = S;
   const tk = mine && mine.tk;
   const seen = tk && tk.facts && tk.facts.data;
   if (!seen || tk.preparing || tk.starting || tk.quote) return;
   const rs = goingOf(tk.jobId);
   if (rs.running || rs.elsewhere || notSaved()) return;
+  if (upTo === null && !told && seen.upload_count) {
+    if (!(await askUpload(seen))) return;
+    if (S === mine && S.tk === tk && tk.facts && tk.facts.data === seen) return doPrepare(null, true); // everything above once more
+    return;
+  }
   tk.preparing = true;
   tk.upTo = upTo;
   tk.note = null;

@@ -19,4 +19,10 @@ export function hold(key, what) {
     else localStorage.setItem(PREFIX + key, JSON.stringify({ what, at: Date.now() }));
   } catch { /* private mode: it lasts as long as the page */ }
 }
+/** The keys that begin with `start` and hold something. */
+export function heldKeys(start) {
+  try {
+    return Object.keys(localStorage).filter((k) => k.startsWith(PREFIX + start)).map((k) => k.slice(PREFIX.length)).filter((k) => held(k) !== null);
+  } catch { return []; }
+}
 export const letGo = (key) => hold(key, null);

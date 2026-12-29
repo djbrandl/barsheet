@@ -508,7 +508,7 @@ async function poll() {
     const { rev, run, still, live } = await api.rev(name);
     if (name !== state.project) return;
     if (Boolean(run) !== state.run || Boolean(still) !== state.still) {
-      if (state.run && !run) notice(state.still ? "The pictures are made" : "A run has ended", worldTitle(), "#/waiting");
+      if (state.run && !run) notice(state.still ? "The pictures are made" : "What was running has ended", worldTitle(), "#/waiting");
       state.run = Boolean(run);
       state.still = Boolean(still);
       renderTop();
@@ -683,12 +683,12 @@ function worldMenu() {
       menuItem("Find and go to", { lead: "find", act: jump, end: h("kbd", {}, "J") }),
     ]),
     menuGroup("Do", [
-      menuItem("New world", { lead: "add", act: () => { close(); newProject(ctx()); } }),
+      menuItem(act("add_world").words, { lead: "add", act: () => { close(); newProject(ctx()); } }),
     ]),
   ], { title: d && d.format_line ? d.format_line : "" });
 }
 
-/** The film menu: the world's films in order, with their step and what waits, then All films and New film. */
+/** The film menu: the world's films in order, with their step and what waits, then All films and Add New Film. */
 function filmMenu() {
   const d = state.data;
   const films = (d && Array.isArray(d.films) ? [...d.films] : []).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
@@ -701,7 +701,7 @@ function filmMenu() {
     }))),
     menuGroup("More", [
       menuItem("All films", { lead: "all", on: !state.film, href: stepHref(state.project, null), act: close }),
-      menuItem("New film", { lead: "add", act: () => { close(); openFilmAdd(ctx()); } }),
+      menuItem(act("add_film").words, { lead: "add", act: () => { close(); openFilmAdd(ctx()); } }),
     ]),
   ]);
 }
@@ -746,7 +746,7 @@ function settingsMenu() {
     menuGroup("Do", [
       d ? menuItem("Undo the last change", { lead: "revert", act: () => { close(); openUndo(ctx(), { item: "project", label: worldTitle() }); } }) : null,
       menuItem("What the marks mean", { lead: "ready", act: () => { close(); modal({ title: "What the marks mean", body: marksKey(), actions: [{ label: act("cancel", "Close"), kind: "ghost" }] }); } }),
-      menuItem(noticesOn() ? "Turn notices off" : "Notify me when I am away", { lead: "waiting", sub: noticesOn() ? "" : `When ${ai()} asks or is done, or a run ends`, act: async () => { close(); toast(await setNotices(!noticesOn())); renderTop(); } }),
+      menuItem(noticesOn() ? "Turn notices off" : "Notify me when I am away", { lead: "waiting", sub: noticesOn() ? "" : `When ${ai()} asks or is done, or a take, a review or a recording ends`, act: async () => { close(); toast(await setNotices(!noticesOn())); renderTop(); } }),
     ]),
     toolLines(),
   ]);

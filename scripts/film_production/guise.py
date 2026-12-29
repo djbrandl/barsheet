@@ -7,15 +7,15 @@ import re
 
 from film_production.core import guises
 
-OPS = ("list", "add", "set", "remove", "wear")
+OPS = ("list", "add", "set", "remove", "wear", "picture-remove")
 FIELDS = ("name", "about", "picture")
 NAME_MAX = 80
 
 
 def flags(fp, s) -> None:
     s.add_argument("op", choices=OPS)
-    s.add_argument("target", nargs="?", help="add: KIND:NAME | set, remove: KIND:NAME/gNN | wear: the scene; KIND is " + " or ".join(guises.KINDS))
-    s.add_argument("value", nargs="?", help="wear: KIND:NAME/gNN, or KIND:NAME for the first look")
+    s.add_argument("target", nargs="?", help="add: KIND:NAME | set, remove, picture-remove: KIND:NAME/gNN | wear: the scene; KIND is " + " or ".join(guises.KINDS))
+    s.add_argument("value", nargs="?", help="wear: KIND:NAME/gNN, or KIND:NAME for the first look; picture-remove: the picture rNNN, which stays in the library; KIND:NAME alone takes it off every look")
     s.add_argument("--name", help="what the look is called")
     s.add_argument("--about", help="what differs in it from how they are described; \"\" clears")
     s.add_argument("--picture", metavar="rNNN|FILE", help="set: its picture in use; \"\" clears")
@@ -66,10 +66,73 @@ def wear(fp, L, a) -> int:
     return 0
 
 
+def check_picture(fp, kind: str, name: str, one: dict, gid: str) -> None:
+    """Whether the picture in use of a look may be another one, or none."""
+    if fp.pictures.held(fp, one, gid):
+        fp.check_unlocked(kind, name, one, [guises.KINDS[kind][1]])
+
+
+def without(fp, L, kind: str, name: str, one: dict, rid: str, gids) -> dict:
+    """Who or what it is once the picture is in use for none of these looks, or the refusal. Nothing is changed here."""
+    new = copy.deepcopy(one)
+    for gid in gids:
+        if guises.pid(one, gid) == rid:
+            check_picture(fp, kind, name, one, gid)
+            guises.put(new, None, gid)
+    if kind == "location" and new != one:
+        fp.check_plate(L, name, new, one)
+    return new
+
+
+def check_goes(fp, kind: str, name: str, one: dict, gid: str) -> None:
+    """Whether a look may go."""
+    if gid == guises.FIRST:
+        raise fp.refusal(f"{name} always has this look: it is how they are described.")
+    if guises.row(one, gid).get("picture"):
+        fp.check_unlocked(kind, name, one, [guises.KINDS[kind][1]])
+
+
+def facts(fp, L, kind: str, name: str, gid: str) -> dict:
+    """What a page says at the presses of a look that cannot act now, each in the words of its refusal: closed (its picture in use cannot be
+    another one), keeps (it cannot be taken off), stays (the look cannot go)."""
+    one = guises.member(L.data, kind, name)
+    rid = guises.pid(one, gid)
+    return {"closed": fp.why_not(check_picture, fp, kind, name, one, gid), "keeps": fp.why_not(without, fp, L, kind, name, one, rid, [gid]) if rid else None,
+            "stays": fp.why_not(check_goes, fp, kind, name, one, gid)}
+
+
+def take_off(fp, L, a) -> int:
+    """A picture is no longer one of a look's, and not its picture in use; with no look named, of none of theirs. It stays in the library, and what
+    sends it still does."""
+    kind, name, one, gid = whose(fp, L.data, a.target or "")
+    entry, whole = fp.find_ref(L.data, a.value or ""), gid is None
+    book = fp.OWNED[kind][3]
+    holds = [g for k, n, g in guises.holders(L.data, entry["id"]) if (k, n) == (kind, name)]
+    if not (name in fp.links(entry, book) or holds if whole else any(x is entry for x in fp.pictures.of(fp, L, kind, name, gid)[0])):
+        raise fp.refusal(f"Library {entry['id']} is not a picture of {name}.")
+    was = copy.deepcopy(one)
+    used = holds if whole else [g for g in holds if g == gid]
+    new = without(fp, L, kind, name, one, entry["id"], used)
+    one.clear()
+    one.update(new)
+    fp.check_real_kept(L.data, kind, name, was, one)
+    other = next((g for k, n, g in guises.holders(L.data, entry["id"]) if (k, n) == (kind, name)), None)
+    if other:  # it is the picture in use of another look of theirs, and stays that one's
+        guises.choose(entry, kind, name, other)
+    else:
+        entry[book] = [x for x in fp.links(entry, book) if x != name]
+        guises.release(entry, kind, name)
+    of = "theirs" if whole else f"the look \"{guises.called(guises.row(one, gid))}\""
+    said = f"{kind} {name}: library {entry['id']} is no picture of {of} any more" + ("; it has none in use" if used else "")
+    L.save(said)
+    print(said)
+    return 0
+
+
 def command(fp, a) -> int:
     L = fp.Ledger(a.project).load()
     given = [k for k in FIELDS if getattr(a, k) is not None]
-    if a.op != "wear" and a.value is not None:
+    if a.op not in ("wear", "picture-remove") and a.value is not None:
         raise fp.UserError(f"unexpected argument '{a.value}'")
     if a.op not in ("add", "set") and given:
         raise fp.refusal(f"--{given[0]} goes with add or set.")
@@ -77,17 +140,16 @@ def command(fp, a) -> int:
         return show(fp, L, a)
     if a.op == "wear":
         return wear(fp, L, a)
+    if a.op == "picture-remove":
+        return take_off(fp, L, a)
     kind, name, one, gid = whose(fp, L.data, a.target or "")
-    word, was = guises.KINDS[kind][1], copy.deepcopy(one)
+    was = copy.deepcopy(one)
     if (a.op == "add") == bool(gid):
         raise fp.refusal("A new look has no id yet." if gid else "Name the look.", f"fp guise {L.cli} {a.op} {kind}:{name}{'' if gid else '/gNN'}")
     if a.op == "remove":
-        if gid == guises.FIRST:
-            raise fp.refusal(f"{name} always has this look: it is how they are described.")
+        check_goes(fp, kind, name, one, gid)
         g = guises.row(one, gid)
         fp.check_hand(L, a, g, f"the look {guises.called(g)}", [k for k in ("name", "about") if g.get(k)])
-        if g.get("picture"):
-            fp.check_unlocked(kind, name, one, [word])
         before = {sc["id"]: fp.casting.shown(fp, L, sc) for sc in L.data["scenes"] if guises.worn(L.data, sc, kind, name) == gid}
         one["guises"] = [x for x in one["guises"] if x is not g]
         if not one["guises"]:
@@ -130,8 +192,7 @@ def command(fp, a) -> int:
         fp.own(L, g, words)
     more = [f"{k} \"{v}\"" for k, v in words.items()]
     if a.picture is not None:
-        if fp.pictures.held(fp, one, gid):
-            fp.check_unlocked(kind, name, one, [word])
+        check_picture(fp, kind, name, one, gid)
         before, rid, added = guises.pid(one, gid), None, ""
         if a.picture:
             stored = a.picture if re.fullmatch(r"r\d+", a.picture) else fp.path_or_ref(L, a.picture)
