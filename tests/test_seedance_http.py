@@ -502,7 +502,7 @@ def test_an_id_that_another_job_has_is_not_fetched_again(live):
     ask_for(live, 1)
     with pytest.raises(SystemExit) as e:
         live.mod.take_for(live.jd, "r1")
-    assert str(e.value) == "NOT FETCHED: request r1 is already take 1 of j"
+    assert str(e.value) == "NOT FETCHED: request r1 is already version 1 of j"
 
 
 def test_a_request_is_said_to_be_running_while_its_run_waits(live):
