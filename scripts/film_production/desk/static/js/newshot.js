@@ -46,14 +46,14 @@ let adding = false;
 /** Whether a tag is the mark of the shot a picture is made for, not a word of the director's. */
 export const ofShot = (tag) => /^shot-/.test(tag);
 
-/** Whether a picture of the library is a quick one of a shot (looks.is_rough). */
+/** Whether a picture of the library is a quick one of a shot, by its tags: a label. What stands on a shot says it of itself (`rough` on its board). */
 export const isRough = (e) => arr(e.tags).includes("rough") && arr(e.tags).some(ofShot);
 
 /** The press that makes one shot's picture: on this PC it is a rough still. */
 export const pictureWords = (rough) => act("generate_picture", rough ? "Generate Rough Still" : "Generate Picture");
 
 /** Make a shot's picture with the world's model, or on this PC when that one is used by hand: its prompt is shown and can be typed over, or Claude fills in what it leaves out.
-    Nothing is kept of it until one of those is pressed; when the picture is there it is the shot's own. */
+    Nothing is kept of it until one of those is pressed; when the picture is there it is the shot's own, but a real picture the shot has by then stays. */
 export async function makePicture(ctx, scene, shot) {
   let begun;
   try {
@@ -66,7 +66,7 @@ export async function makePicture(ctx, scene, shot) {
   area.value = begun.prompt;
   const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
 
-  /** The picture as a wanted one with this prompt; its id. When it comes it is the shot's own, whatever page is open (rough_stills.py). */
+  /** The picture as a wanted one with this prompt; its id. What it becomes when it comes is the server's, whatever page is open (rough_stills.py). */
   async function kept() {
     const prompt = area.value.trim();
     if (!prompt) throw new Told("Say what the picture shows.");
@@ -100,7 +100,7 @@ export async function makePicture(ctx, scene, shot) {
     askDraft(ctx, "krea-prompt", id, { stay: true });
   });
   const m = modal({ title: words.words, wide: true,
-    body: [h("p", { class: "muted" }, `This is what the picture is made from${begun.rough ? ", as a quick one at half the size" : ""}. Change anything, or have ${ai()} fill in what is not said, such as the light, the clothes and the background.`), area, problem],
+    body: [h("p", { class: "muted" }, `This is what the picture is made from${begun.rough ? ", as a quick one at half the size" : ""}. ${begun.stays ? "The shot has a picture of its own, which stays: this one goes to Assets only. " : ""}Change anything, or have ${ai()} fill in what is not said, such as the light, the clothes and the background.`), area, problem],
     actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("write_ai", `Have ${ai()} Fill the Gaps`), onClick: () => fill() }, { label: words, kind: "primary", onClick: () => make() }] });
   area.focus();
   area.setSelectionRange(0, 0);

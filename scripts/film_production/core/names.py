@@ -131,8 +131,8 @@ def book(data: dict) -> dict:
 
 
 def shot_mark(sid: str) -> str:
-    """The tag of a picture that is made for a shot (the desk's newshot.js writes it)."""
-    return ("shot-" + re.sub(r"[^a-z0-9]+", "-", sid.lower()))[:32]
+    """The tag of a picture that is made for a shot (rough_stills.py writes it)."""
+    return "shot-" + re.sub(r"[^a-z0-9]+", "-", sid.lower())
 
 
 def listed(words: list[str], last: str = "and") -> str:

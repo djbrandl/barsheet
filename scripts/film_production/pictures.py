@@ -5,7 +5,7 @@ ledger, its rules and the command's arguments (fp picture ...); every function t
 On a library entry:
   fills   "cast:Ada" or "location:Hall": what fills the entry also becomes that sheet or plate, if it has none; of the look
           that the entry's `guises` says it shows (core/guises.py), else of the first one. "shot:s01_sh010": the shot's own
-          picture, over the version `over` (rough_stills.py)
+          picture, when it has none or a rough still (rough_stills.py)
   parent      {of: "library:r005", path, change, sheet_of?: "Ada"}: the picture this one is a change of, and whose sheet it was
 Stdlib only, but for the size of a parent picture."""
 from __future__ import annotations
@@ -213,7 +213,7 @@ def plan(fp, L, entry, like: int | None = None) -> tuple[dict, str, dict | None,
     start = {"of": t["n"], "path": t["path"], "denoise": REPAINT, "steps": steps}
     recipe["sampler"] = {**recipe["sampler"], "steps": min(100, round(steps / REPAINT)), "denoise": REPAINT}
     edit = looks.as_dict(made.get("edit")) or None
-    return {**{k: looks.as_dict(made.get("look")).get(k) for k in ("id", "title", "source", "of")}, "recipe": recipe,
+    return {**looks.said(looks.as_dict(made.get("look"))), "recipe": recipe,
             **({"style": made["style"]} if made.get("style") else {})}, \
         str(made.get("prompt") or prompt), edit, start
 

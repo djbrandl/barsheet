@@ -96,8 +96,8 @@ GET  /api/price?seconds=&res=&guide=&runs=&route=    {usd_each, usd_total, rates
 GET  /api/projects/<p>/spend        fp.spend_facts (the world's money, film by film, job by job) + each job's cap_usd,
                                     cap_over and runs: {real | stand_in: {kind: {n, seconds, took}}}, what the world's timed
                                     runs took
-GET  /api/projects/<p>/shot-picture?id=   {prompt, rough}: what a shot's own picture would be made from (rough_stills.py), and whether on
-                                    this PC as a rough still; the op shot.picture.want writes it as a wanted picture
+GET  /api/projects/<p>/shot-picture?id=   {prompt, rough, stays}: what a shot's own picture would be made from (rough_stills.py), and whether on
+                                    this PC as a rough still; stays: the picture it has stays, and this one is the library's; the op shot.picture.want writes it as a wanted picture
 GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, review, voice}: every run's state (desk/runs.py);
                                     fetch_time with an unfinished request: what past fetches took
 POST /api/projects/<p>/local/prepare {job, mark?, part?, seed?} | local/start {quote, confirm} (202)   the local H3 render; part: of a chained
@@ -319,7 +319,7 @@ import film_file  # noqa: E402
 import compare  # noqa: E402  (pure)
 import assumed  # noqa: E402  (pure)
 import arrivals  # noqa: E402  (pure)
-from film_production import cut_reel, spoken  # noqa: E402  (read a loaded ledger)
+from film_production import cut_reel, shot_pictures, spoken  # noqa: E402  (read a loaded ledger)
 from film_production import wanted_list  # noqa: E402  (reads a loaded ledger)
 import finder  # noqa: E402  (reads a loaded ledger)
 import genesis  # noqa: E402  (reads a loaded ledger)
@@ -349,7 +349,6 @@ MAX_JSON = 1024 * 1024
 MAX_UPLOAD = 512 * 1024 * 1024
 MAX_DRAIN = 64 * 1024 * 1024
 MAX_TEXT = 400_000
-MAX_FILES = 500
 CHUNK = 256 * 1024
 # a video or sound asked for "from here on" is answered this much at a time, and the browser asks for the next piece: Firefox stops reading
 # one it has enough of and keeps its connection, and after six of those (its most for one site) no page of the desk loads any more
@@ -1033,9 +1032,7 @@ def positive_number(v):
 plain_relative, resolve_inside = files_.plain_relative, files_.resolve_inside
 
 
-def is_hidden_part(part: str) -> bool:
-    """A path part the desk never serves or lists: _archive, a dot-led name, or one holding a colon."""
-    return part.lower() == "_archive" or part.startswith(".") or ":" in part
+is_hidden_part = shot_pictures.hidden  # never served or listed
 
 
 def clean_filename(name) -> str:
@@ -1866,7 +1863,7 @@ FIELD_OPS = {
                       lambda v, b, a: f"shot:{v['id']}"),
     "shot.picture.remove": Op(("shot", P, "{scene}", "picture-remove", "{id}"), (JOB_SCENE, JOB_ID), lambda v, b, a: f"shot:{v['id']}"),
     "shot.picture.want": Op(("shot", P, "{scene}", "picture-want", "{id}"), (JOB_SCENE, JOB_ID, _text("prompt", "--prompt", fp.PROMPT_MAX)),
-                            lambda v, b, a: (e := a and fp.rough_stills.begun(a.data, {"id": v["id"]})) and f"library:{e['id']}"),
+                            lambda v, b, a: (e := a and fp.rough_stills.begun(a.data, v["id"])) and f"library:{e['id']}"),
     "cast.set": Op(("cast", P, "{verb}", "{name}"), (Arg("name", "name", required=True), *CAST_FIELDS, *REAL_FIELDS),
                    lambda v, b, a: f"cast:{v['name']}",
                    pick=lambda v, L: {"verb": "set" if v["name"] in (L.data["bible"].get("cast") or {}) else "add"}),
@@ -2572,7 +2569,7 @@ class App:
         bible = L.data["bible"]
         shown = [guises.file(L.data, guises.member(L.data, kind, n), guises.worn(L.data, sc, kind, n)) for sc in scenes for sh in sc["shots"] for kind, names in (
             ("cast", sh.get("cast") or []), ("location", [guises.place_of(sc, sh)]), ("prop", guises.props_of(sh))) for n in names if n]
-        boards = [(fp.current(fp.slot("shot", sh, "board")) or {}).get("path") for sh in shots]
+        boards = [v.get("path") for sh in shots if (v := fp.current(fp.slot("shot", sh, "board"))) and not v.get("rough")]  # a rough still is no cover
         for path in (take and take.get("path"), *boards, *shown):
             obj = self.file_obj(name, base, path) if path else None
             if obj and obj.get("exists") and obj.get("url") and obj.get("kind") in ("image", "video"):
@@ -2583,6 +2580,7 @@ class App:
     def version_view(self, name: str, base: Path, entry: dict) -> dict:
         return {"v": entry.get("v"), "mark": fp.mark_of(entry), "date": entry.get("date"), **({"for": entry["for"]} if entry.get("for") else {}),
                 "note": fp.version_note(entry), **({"looked_up": entry["looked_up"]} if entry.get("looked_up") else {}),
+                **({"rough": True} if entry.get("rough") else {}),
                 "notes": [str(n.get("text") or "") for n in entry.get("notes") or []],
                 "file": self.file_obj(name, base, entry.get("path"))}
 
@@ -2718,7 +2716,7 @@ class App:
             if going := fp.film_going(L, f):  # it cannot be removed meanwhile
                 facts["going"] = going
             facts["face"] = self.face(L, name, base, f)
-            facts["bare"] = fp.rough_stills.count(fp, L.data, f["id"])  # the shots without a picture, for the press that makes them
+            facts["bare"] = fp.rough_stills.count(fp, L, f["id"])  # the shots without a picture, for the press that makes them
             for kind in fp.FILM_KINDS:  # whether there is something to draft the next step from
                 facts[f"has_{kind}"] = bool(fp.current(fp.slot("film", f, kind)))
             out.append(facts)
@@ -2807,22 +2805,7 @@ class App:
 
     stays_inside = staticmethod(files_.stays_inside)
 
-    def walk(self, folder: Path, base: Path, recursive: bool = True) -> list[Path]:
-        """The files under `folder` (a folder inside `base`), never through a link or junction and never one that
-        resolves outside `base`."""
-        found: list[Path] = []
-        for dirpath, dirnames, filenames in os.walk(folder):
-            dirnames[:] = sorted((d for d in dirnames if not is_hidden_part(d)
-                                  and self.stays_inside(Path(dirpath) / d, base)), key=str.lower)
-            for f in sorted(filenames, key=str.lower):
-                if is_hidden_part(f) or f.lower() in fp.IGNORED_FILES or not self.stays_inside(Path(dirpath) / f, base):
-                    continue
-                found.append(Path(dirpath) / f)
-                if len(found) >= MAX_FILES:
-                    return found
-            if not recursive:
-                break
-        return found
+    walk = staticmethod(shot_pictures.walk)
 
     def files(self, name: str, rel: str) -> dict:
         base = self.proj_dir(name).resolve()
@@ -2936,18 +2919,8 @@ class App:
             log.exception("could not read %s", res)
             return None, "the file could not be read"
 
-    def version_folder(self, base: Path, entry: dict | None) -> Path | None:
-        """The folder a version names, when it is a real folder inside the project."""
-        res = resolve_inside(base, str(entry.get("path") or "")) if entry else None
-        if (res is None or res == base or not res.is_dir() or not self.stays_inside(res, base)
-                or any(is_hidden_part(s) for s in res.relative_to(base).parts)):
-            return None
-        return res
-
-    def images_in(self, folder: Path | None, base: Path, recursive: bool = False) -> list[Path]:
-        if folder is None:
-            return []
-        return [f for f in self.walk(folder, base, recursive) if f.suffix.lower() in IMAGE_EXT]
+    version_folder = staticmethod(shot_pictures.version_folder)
+    images_in = staticmethod(shot_pictures.images)
 
     @staticmethod
     def parse_structure(bc, lines: list[str]) -> list[dict]:
@@ -3058,9 +3031,6 @@ class App:
 
         stills_dir = self.version_folder(base, fp.current(fp.slot("scene", sc, "stills")))
         previs_dir = self.version_folder(base, fp.current(fp.slot("scene", sc, "previs")))
-        stills = self.images_in(stills_dir, base)
-        previs_pngs = [[f for f in self.images_in(self.version_folder_sub(previs_dir, sub, base), base)
-                        if f.suffix.lower() == ".png"] for sub in ("stills", "thumbs")]
         contact = next((f for f in (self.walk(stills_dir, base, False) if stills_dir else [])
                         if re.fullmatch(r"contact_.+\.jpe?g", f.name, re.I)), None)
         if contact is None and previs_dir:
@@ -3069,12 +3039,11 @@ class App:
 
         shots, history, plan_problem = self.scene_shots(base, sc)
         ledger_shots = {x["id"]: x for x in sc["shots"]}
-        refs_cache: dict[str, list[Path]] = {}
+        seen = shot_pictures.Scene(fp, base, data, sc)
         for group in (shots, history):
             for f in group:
                 in_plan = f in shots and (ledger_shots.get(f["id"]) or {}).get("beside_plan") is None
-                self.shot_extras(name, base, sc, f, in_plan, bar_s, ledger_shots.get(f["id"]), ladder_ids, stills,
-                                 previs_pngs, refs_cache, data)
+                self.shot_extras(name, base, sc, f, in_plan, bar_s, ledger_shots.get(f["id"]), ladder_ids, seen, data)
         one = fp.model.World(fp, L).scene(sc["id"])
         objects = {s.id: s for s in one.shots}
         for f in (*shots, *history):  # what the objects say, and who made each property
@@ -3109,61 +3078,27 @@ class App:
             out["beats_problem"] = beats["beats_problem"]
         return out
 
-    def version_folder_sub(self, folder: Path | None, sub: str, base: Path) -> Path | None:
-        if folder is None:
-            return None
-        res = folder / sub
-        return res if res.is_dir() and self.stays_inside(res, base) else None
-
     @staticmethod
     def shot_face(p: dict) -> dict | None:
-        """The picture a shot is shown by, of shot_extras' `pictures`: its own first."""
+        """The picture a shot is shown by, of shot_extras' `pictures`."""
         return next(iter(App.pictures_of(p)), None)
 
     def shot_extras(self, name: str, base: Path, sc: dict, f: dict, in_plan: bool, bar_s, led: dict | None,
-                    ladder_ids: set, stills: list[Path], previs_pngs: list[list[Path]],
-                    refs_cache: dict[str, list[Path]], data: dict) -> None:
+                    ladder_ids: set, seen: shot_pictures.Scene, data: dict) -> None:
         """Add in_plan, bars, pictures, job and notes to a shot built by shot_fields. data: the world's."""
-        short, full = f["short"].lower(), f["id"].lower()
         f["in_plan"] = in_plan
         rng = f["range_s"]
         f["bars"] = ([math.floor(round(rng[0] / bar_s, 6)) + 1, math.ceil(round(rng[1] / bar_s, 6))]
                      if bar_s and rng else None)
 
-        def job_of(its: dict):  # a variant's parent scene has the shot under its own id
-            return cut.shot_job(data, its, f"{its['id']}_{f['short']}") or cut.shot_job(data, its, f["id"])
-
-        jb = job_of(sc)
+        sh = led or f
+        jb = shot_pictures.job_of(data, sc, sc, sh)
         f["job"] = None
         if jb is not None:
             cur = fp.current(fp.slot("job", jb, "prompt"))
             f["job"] = {"id": jb["id"], "on_ladder": jb["id"] in ladder_ids,
                         "takes": [{"n": t.get("n"), "verdict": cut.verdict(data, sc, jb, t)} for t in jb["takes"]],
                         "prompt": {"v": cur["v"], "mark": fp.mark_of(cur, True)} if cur else None}
-        came = fp.forks.line(sc)  # a variant's scene shares the pictures made for its parents', the nearest first
-        still = next((p for starts in ((short + "_", full + "_"), *(f"{x}_{short}_".lower() for x in came))
-                      for p in stills if p.name.lower().startswith(starts)), None)
-        by_id = {x["id"]: x for x in data["scenes"]}
-        plate = None
-        for its in (jb, *(job_of(by_id[x]) for x in came if x in by_id)):
-            if its is None or plate is not None:
-                continue
-            if its["id"] not in refs_cache:
-                folder = resolve_inside(base, f"jobs/{its['id']}/refs")
-                ok = folder is not None and folder.is_dir() and self.stays_inside(folder, base)
-                refs_cache[its["id"]] = self.images_in(folder, base) if ok else []
-            plate = next((p for p in refs_cache[its["id"]]
-                          if f"_{short}_" in p.name.lower() or f"_{short}." in p.name.lower()), None)
-        def frame_rank(p: Path) -> int:  # start, mid, end, then anything else
-            low = p.name.lower()
-            return next((i for i, tag in enumerate(("v", "mid_", "end_")) if low.startswith(f"{short}_{tag}")), 3)
-
-        by_name: dict[str, Path] = {}  # a frame kept in both folders counts once: the full-size one wins
-        for group in previs_pngs:
-            for p in group:
-                if p.name.lower().startswith(short + "_"):
-                    by_name.setdefault(p.name.lower(), p)
-        previs = sorted(by_name.values(), key=lambda p: (frame_rank(p), p.name.lower()))[:3]
         board = None
         if led is not None:
             board = self.menu_view(name, base, fp.slot("shot", led, "board"))
@@ -3171,10 +3106,11 @@ class App:
         def obj(p):
             return self.file_obj(name, base, str(p))
 
-        f["pictures"] = {"still": obj(still) if still else None, "plate": obj(plate) if plate else None,
-                         "previs": [obj(p) for p in previs], "board": board}
-        if board and fp.current(fp.slot("shot", led, "board"))["path"] in fp.rough_stills.files(fp, data):
-            f["pictures"]["rough"] = True  # its own picture is a quick one
+        still, plate = seen.still(sh), seen.plate(sh)
+        f["pictures"] = p = {"still": obj(still) if still else None, "plate": obj(plate) if plate else None,
+                             "previs": [obj(x) for x in seen.previs(sh)], "board": board}
+        if board and board.get("rough") and self.shot_face(p) is board["file"]:
+            p["rough"] = True  # what shows it is a quick one of its own
         f["notes"] = [{"text": n.get("text"), "by": n.get("by"), "date": n.get("date"), "t": n.get("t")}
                       for n in (led or {}).get("notes") or [] if isinstance(n, dict)]
 
@@ -3290,7 +3226,7 @@ class App:
         shots = [{"id": s["id"], "piece": s["key"], "short": s["short"], "start_s": s["range_s"][0], "end_s": s["range_s"][1], "planned_s": planned[s["id"]],
                   "size": s["size"], "lens": s["lens"], "move": s["move"], "plays": s["piece"]["take"],
                   "takes": [cut.cuts.ref(jb, t) for jb, t in cut.takes_of(sc, s["id"]) if t.get("verdict") != "rejected"],
-                  "thumb": self.shot_face(s["pictures"])} for s in timed]
+                  "thumb": (face := self.shot_face(s["pictures"])) and {**face, **({"rough": True} if s["pictures"].get("rough") else {})}} for s in timed]
         structure = [{"id": d["id"], "title": d["title"], "part": d["part"], "start_s": fp.num((d["bars"][0] - 1) * bar_s),
                       "end_s": fp.num(d["bars"][1] * bar_s)} for d in story["structure"] if bar_s and d["bars"]]
         made = {jb["id"]: [(t, self.take_obj(name, base, t, cut.verdict(data, sc, jb, t))) for t in sorted(jb["takes"], key=lambda t: t.get("n") or 0, reverse=True)]
@@ -3785,8 +3721,11 @@ class App:
 
     @staticmethod
     def pictures_of(p: dict) -> list[dict]:
-        """The pictures of a shot (story_scene's `pictures`), the one that shows it first."""
-        return [f for f in ((p["board"] or {}).get("file"), p["still"], p["plate"], *(p["previs"] or [])) if f]
+        """The pictures of a shot (story_scene's `pictures`), the one that shows it first: its own, then what the scene has of it. A rough still
+        only holds the place of a picture, so it comes after every other."""
+        board = p["board"] or {}
+        own, rest = [board.get("file")], [p["still"], p["plate"], *(p["previs"] or [])]
+        return [f for f in (rest + own if board.get("rough") else own + rest) if f]
 
     def film_file(self, name: str, fid, act: str = "", preview: bool = False) -> dict:
         """The film as one video file, or its quick preview: how it stands; act: "make" begins to make it, "stop" ends that. A file has its
@@ -4779,7 +4718,7 @@ class App:
             words, kept = fp.krea_fields(data, x)
             write = {"fields": words, "kept": kept, "of": fp.krea_prompt.text_mark(fp.krea_prompt.words_of(x)), "check": fp.krea_check(data, x) if fp.krea_prompt.words_of(x) else None}
         return {"write": write, "look": x.get("look"),
-                "look_now": {**{k: look[k] for k in ("id", "title", "source", "of")}, "settings": fp.looks.facts(look["recipe"]),
+                "look_now": {**{k: look[k] for k in fp.looks.SAID}, "settings": fp.looks.facts(look["recipe"]),
                              "negative": fp.looks.negative_of(look["recipe"])},
                 "like": like, "like_look": isinstance(fp.looks.as_dict(x.get("like")).get("recipe"), dict)}
 

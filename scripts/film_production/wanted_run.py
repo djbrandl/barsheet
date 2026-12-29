@@ -116,7 +116,8 @@ def source(a):
 
 
 def make_all(a, proj: Path, todo: list[dict]) -> int:
-    made, left, over, bad, sent, stopped = 0, 0, {}, {}, {}, False
+    made, left, over, bad, sent, stopped, apart = 0, 0, {}, {}, {}, False, 0
+    held = still_run.comfy_canvas.read(a.comfy) if any(x["how"] == stills.LOCAL for x in todo) else None  # what the go was given over
     for row in todo:
         how = row["how"]
         mine = sent.setdefault(how, [])
@@ -124,13 +125,14 @@ def make_all(a, proj: Path, todo: list[dict]) -> int:
             why = "you stopped it before its turn"
         elif how in over:
             why = over[how]
-        elif how == stills.LOCAL and (gone := still_run.not_free(a.comfy, still_run.comfy_state(a.comfy)) or mine and still_run.yields(a.comfy, mine[-1])):
+        elif how == stills.LOCAL and (gone := still_run.not_free(a.comfy, still_run.comfy_state(a.comfy))
+                                      or still_run.yields(a.comfy, mine[-1] if mine else held["id"], not mine and held["holds"] is None)):
             why = over[how] = gone
         else:
-            before = len(mine)
+            before, taken = len(mine), None
             try:
-                rid, why = source(a).take_up(fp, proj, row, a.tool)
-                if rid:
+                taken, why = source(a).take_up(fp, proj, row, a.tool)
+                if rid := taken:
                     print("making: " + json.dumps({k: row[k] for k in ("item", "label", "how")} | {"id": rid, "size": size_now(proj, rid)}), flush=True)
                     code, said = make(a, rid, row, mine)
             except Exception:  # one that breaks is left out like one that fails: the others go on, and the list is closed
@@ -142,7 +144,10 @@ def make_all(a, proj: Path, todo: list[dict]) -> int:
                     over[how] = mine[-1].warns[-1].rstrip(".")
                 if code == EXIT_OK:
                     made += 1
+                    apart += rough_stills.LIBRARY_ONLY in said
                     continue
+                if a.rough and taken:
+                    rough_stills.let_go(fp, proj, taken)
                 why, stopped = said, code == EXIT_STOPPED
                 if bad[how] >= FAILS:
                     over[how] = f"{row['maker']} failed {FAILS} times one after another"
@@ -150,6 +155,8 @@ def make_all(a, proj: Path, todo: list[dict]) -> int:
         print("left: " + json.dumps({"item": row["item"], "label": row["label"], "kind": wanted_list.NEEDS, "why": one_line(why).rstrip(".")}), flush=True)
     n = len(todo)
     said = f"{made} of {n} pictures are made" if 0 < made < n else f"{'the picture is' if n == 1 else f'all {n} pictures are'} made" if made else "no picture is made"
+    if apart:
+        said += f"; {apart} of them {'is' if apart == 1 else 'are'} in the library only" if made > 1 else f"; {rough_stills.LIBRARY_ONLY}"
     print(f"end of list: {said}" + ("; you stopped the rest" if stopped else f"; {' and '.join(over.values())}" if over else ""))
     return EXIT_STOPPED if stopped else EXIT_OK if made else EXIT_FAILED
 

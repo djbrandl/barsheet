@@ -182,7 +182,7 @@ function quoteView(kind, q) {
   if (kind === "still" && q.list) {
     return [
       facts([
-        ["Pictures", [q.changed ? h("div", { class: "warn" }, "What is wanted changed since the page was read. This is the list now.") : null, listOr(q.list.map((x) => `${x.label}, ${x.maker}`), "none")]],
+        ["Pictures", [q.changed ? h("div", { class: "warn" }, "What is wanted changed since the page was read. This is the list now.") : null, listOr(q.list.map((x) => `${x.label}, ${x.maker}${x.typed === undefined ? "" : x.typed ? ", with the prompt written for it" : ", from the shot's own words"}`), "none")]],
         ["Cost", `none: they are made on this PC${q.entry === "rough" ? "" : " and on your Google plan"}`],
         timeRow(q.time),
         many(q.problems).length ? tail[1] : null,
