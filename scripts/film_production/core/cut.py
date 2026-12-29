@@ -313,6 +313,11 @@ def newest(sc: dict, shot_id: str, newest_of) -> tuple[dict, dict] | None:
     return next(((jb, t) for jb in reversed(rehearsals.runs(sc)) if holds(sc, jb, shot_id) and shows(sc, t := newest_of(jb), shot_id)), None)
 
 
+def in_use(data: dict, sc: dict, shot_id: str) -> tuple[dict, dict] | None:
+    """(job, take) of the version in use for a shot: what the cut shows of it, else its newest video. None: it has none."""
+    return on_the_cut(data, sc, shot_id) or newest(sc, shot_id, lambda jb: next(reversed(videos(jb)), None))
+
+
 def off_the_cut(data: dict, sc: dict, jb: dict, t: dict, laid: set[str]) -> str | None:
     """Why a picked take whose file plays is not on the cut; None: its job (laid: the jobs with a piece there) has another
     piece on it."""

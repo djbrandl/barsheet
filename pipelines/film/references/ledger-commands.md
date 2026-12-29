@@ -122,6 +122,7 @@ fp job <p> <sid> add <jid> --duration S [--name "..."] [--shots a,b] [--target s
 fp job <p> <sid> set <jid> [--shots a,b] [--duration S] [--target T] [--route R] [--quality 480p|720p|1080p|prime-480p|prime-720p|prime-1080p (HappyWan; Seedance: 720p|480p-preview; MAGI-2: 1080p)] [--video P] [--images N] [--audio N]
     [--h3-mode t2v|i2v|fl2v|ref2v|""] [--h3-size WxH] [--h3-final on|off] [--continuity none|context|chain]
     [--context-from JID/N|none] [--frames-per-segment N] [--steps N]   # h3 settings need target h3; no --h3-mode, or "": it follows from the pictures
+    # --context-from: the version it continues from; it sets --continuity context, and none sets it back (a chain stays one)
 fp job <p> <sid> ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | remove <rNNN> [--role R] | clear | fill   # --at: anchors only; fill: the pictures of its shots' cast, places and style it does not send yet
 fp job <p> <sid> ref <jid> set <rNNN> [--role R] [--new-role R2] [--at SEC|""] [--pos k]   # one entry; --role when it has several
 fp job <p> <sid> copy <jid> | remove <jid>                  # a copy is a draft with its settings, references and prompt, and no takes
@@ -130,6 +131,8 @@ fp job <p> <sid> grade <jid> draft|final              # a label: what its takes 
 fp job <p> <sid> segment <jid> add --panel rNNN [--seed N] [--pos k] | set <k> [--panel rNNN] [--seed N] | remove <k> | clear
     # a chained H3 job's panels (2 to 6, pictures from the library); the first sets frames_per_segment 209, steps 20
     # and, on a job with no H3 settings yet, continuity chain
+fp job <p> <sid> segment <jid> again <k> [--from N] [--seed N]   # a new seed (without --seed the one set since that version, else a random one) for part k alone, to be made again with version N's other
+    # parts (without --from the newest that fits); refused when no version kept its parts or anything but that seed changed since. It renders nothing: h3_run.py --part k does
 fp ref <p> add <file> [--tags a,b] [--about T] [--cast a,b] [--location a,b] [--prop a,b] [--scene s01,s02] [--route R] [--surface T] [--prompt T | --prompt-file F] [--uses N]
     # library entry rNNN; --route krea2|nano-banana-3-plan|nano-banana-3|seedream-5.5|blender|elevenlabs|by-hand|other
 fp ref <p> want --kind image|video|audio|text --about T [--tags ..] [--cast N] [--location N] [--prop N] [--scene S] [--route R] [--prompt T | --prompt-file F]
@@ -255,12 +258,13 @@ when none) on the quick and full tracks, at `job:<jid>` (its prompt) on direct; 
 identity, place, look and voice at the cast, place and locks of the job's shots; acting and artefact at the prompt.
 
 **What `fp affected` reports** (read-only facts, `{"item", "kind", "text", "cause"}`): `stale-take` (a take's
-`made_with` (prompt, reference sha1 or role, chain panel, sha1 or seed, guide, duration) differs from the compile now, or its shots were reordered, re-timed, added or taken out since);
+`made_with` (prompt, reference sha1 or role, chain panel, sha1 or seed, guide, the version it continues from, duration) differs from the compile now, or its shots were reordered, re-timed, added or taken out since);
 `stale-package` (`fp.package_drift`: package.json against the whole compile bar `compiled`, `written_by`,
 `generated_by`; unparsable; or missing while the job has v4 takes); `changed-file` (`fp verify`, naming its users); `length` (a job against its shots' span, over 0.5 s; a scene's ladder jobs against the plan's
 runtime; a sound or timed note past the scene; a film's scenes over its target length,
 or under it once every scene has a plan); `older-than` (script made from another story than the one in use, beats from another script, plan from other beats: by the `sources` each version keeps, else by date; the prompt of a ladder
 job before its plan; history jobs are left out); `older-guide` (pre-vis or blockout made from another plan); `missing` (a shot, a library entry or a chain panel a job names);
+`carried` (a job continues from a version that is not the one in use, or whose file changed or is gone);
 `stale-report`; `stale-voice` (ledger-sound.md); `continuity` (two scenes of a film that clash in time of day,
 wardrobe, props or injuries, with no reason given). Pictures made before what they show was changed are listed apart, as "worth a look". `fp still-right <p> <item>` (the director's) keeps an item as made from what is in use now.
 
@@ -302,8 +306,8 @@ note is Claude's (`note_by: claude`).
 
 **`fp sends`** (`fp.send_facts`): `{job, scene, target, route, grade, duration_s, prompt{path, v, kept,
 registered_sha1, sha1_now, bytes, exists, matches_registered}, since{date, what}, files[{role, ref, path, bytes, exists,
-registered_sha1, sha1_now, changed, changed_since}], package_drift, problems, notices, cannot_know}`. `prompt` is the file the
-run sends: the one a job.json written by hand names, with a notice when that is not the version in use. `problems` stop a
+registered_sha1, sha1_now, changed, changed_since[, says]}], package_drift, problems, notices, cannot_know}`. `prompt` is the file the
+run sends (`as_sent`: its words as a take that continues from another sends them): the one a job.json written by hand names, with a notice when that is not the version in use. `problems` stop a
 run (`run_gate`), and so does `package_drift` by hand; `notices` stop nothing. `since` is the last take, or the writing or mark
 of the prompt in use when that is later: a reference, target, length or H3 setting (segments included) changed or
 undone after it is the notice "the length changed since take 2".

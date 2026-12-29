@@ -12,7 +12,8 @@ import { afterSave, note, carryNote, fillMessage } from "./bar.js";
 import { fieldOf, flag } from "./kinds.js";
 import { KINDS } from "./schema.js";
 import { toastUndo } from "./activity.js";
-import { titleOf, shortTitle, nameOf, inWords } from "./names.js";
+import { unsavedIn } from "./shootstate.js";
+import { titleOf, shortTitle, nameOf, inWords, say } from "./names.js";
 import { pressed } from "./models.js";
 import { stepHref } from "./nav.js";
 
@@ -499,7 +500,7 @@ function h3Values(jb) {
   const x = jb.h3 || {};
   return {
     h3_mode: x.mode,
-    continuity: x.continuity, context_from: x.context_from || "", frames_per_segment: x.frames_per_segment,
+    continuity: x.continuity, frames_per_segment: x.frames_per_segment,
     video: (jb.inputs && jb.inputs.video) || "", images: jb.inputs ? jb.inputs.images : null, audio: jb.inputs ? jb.inputs.audio : null,
   };
 }
@@ -599,7 +600,37 @@ function refsBlock(ctx, data, sc, jb, again) {
   return { el: host, refresh: (d, j) => { model = d.model; job = j; fillPick(); paint(); } };
 }
 
-function segmentsBlock(ctx, data, sc, jb, again) {
+/** The press that makes one part of a chained take again, with a new seed: the one typed in its row, or a random one. Every other part stays.
+ * local(): the take's render on the page behind (runs.js), whose reason against a run holds here too. */
+function partAgain(ctx, job, s, k, { local, seed, panel, out, close }) {
+  const can = arr((job.again || {}).parts).find((x) => x.k === k) || { why_not: "" };
+  const now = local && local() ? local().now() : null;
+  const held = !now ? "" : now.phase === "running" || now.phase === "starting" ? "A render of this take is going." : now.other || (now.phase === "refused" && now.error ? [errorText(now.error), ...arr(now.error.lines)].join(" ") : "");
+  const why = say(can.why_not || "") || held || unsavedIn(ctx.project, job.id);
+  const press = async (e) => {
+    const b = e.currentTarget;
+    const typed = seed.value.trim();
+    if (typed && !/^\d+$/.test(typed)) return void add(clear(out), h("div", { class: "hint red" }, "The seed is a whole number."));
+    if (panel.value() !== (s.panel || "")) return void add(clear(out), h("div", { class: "hint red" }, `The panel of part ${k} is not saved. Save it first.`));
+    b.disabled = true;
+    add(clear(out), h("div", { class: "small muted" }, spinner(), " Checking..."));
+    try {
+      const q = await api.localPrepare(ctx.project, { job: job.id, part: k, ...(typed && Number(typed) !== s.seed ? { seed: Number(typed) } : {}) });
+      const res = await api.localStart(ctx.project, { quote: q.quote, confirm: q.job });
+      close();
+      afterSave(ctx, { change: res.change }, `Part ${k} of ${titleOf(`job:${job.id}`)} is being made again, with a new seed.`);
+      if (local && local()) local().look();
+      refreshAll(ctx).catch(() => {});
+    } catch (err) {
+      b.disabled = false;
+      add(clear(out), h("div", { class: "hint red", attrs: { role: "alert" } }, say([errorText(err), ...arr(err.lines)].join(" "))));
+    }
+  };
+  return h("div", { class: "row wrap" }, button(act("part_again"), { small: true, disabled: Boolean(why), title: why || "With the seed typed here, or a random one when it is as it was", onClick: press }),
+    h("span", { class: "small muted" }, why || `The other parts stay as they are in ${inWords(`take:${job.id}/${can.from}`)}. Time for one part: ${job.again.time}.`));
+}
+
+function segmentsBlock(ctx, data, sc, jb, again, local, close) {
   const host = h("div", { class: "fm-block" });
   let model = data.model;
   let job = jb;
@@ -614,6 +645,8 @@ function segmentsBlock(ctx, data, sc, jb, again) {
     clear(list);
     const segs = arr(job.h3 && job.h3.segments);
     if (!segs.length) return add(list, h("p", { class: "small faint" }, "No segments yet. A chain takes 2 to 6."));
+    const quote = local && local() ? local().now().quote : null;
+    if (quote) add(list, arr(quote.problems).map((x) => h("p", { class: "small warn" }, String(x)))); // what a render of this take has against it
     add(list, h("ol", { class: "fm-reflist" }, segs.map((s, i) => {
       const k = i + 1;
       const panel = panelSel(s.panel || "");
@@ -633,7 +666,8 @@ function segmentsBlock(ctx, data, sc, jb, again) {
               if (await runOp(ctx.project, body, { host: out, model })) await again();
             },
           }),
-          button(act("remove"), { small: true, kind: "small ghost", onClick: async () => { if (await runOp(ctx.project, { op: "job.segment.remove", scene: sc.sid, id: jb.id, k }, { host: out, model })) await again(); } })));
+          button(act("remove"), { small: true, kind: "small ghost", onClick: async () => { if (await runOp(ctx.project, { op: "job.segment.remove", scene: sc.sid, id: jb.id, k }, { host: out, model })) await again(); } })),
+        partAgain(ctx, job, s, k, { local, seed, panel, out, close }));
     })));
   };
   paint();
@@ -662,10 +696,10 @@ function segmentsBlock(ctx, data, sc, jb, again) {
   return { el: host, refresh: (d, j) => { model = d.model; job = j; paint(); } };
 }
 
-/** Edit a job: basics (job.set), references (job.ref.*), H3 (job.set), segments (job.segment.*). */
-export function openJobForm(ctx, jid) {
+/** Edit a job: basics (job.set), references (job.ref.*), H3 (job.set), segments (job.segment.*). local(): the take's render on the page, for the press on one part of a chain. */
+export function openJobForm(ctx, jid, local = null) {
   return formDialog(ctx, `Every setting of ${titleOf(`job:${jid}`)}`, {
-    build: (data, again) => {
+    build: (data, again, close) => {
       const found = findJob(data, jid);
       if (!found) return { el: h("p", { class: "red" }, "This take is not in the world any more.") };
       const { sc, jb } = found;
@@ -690,12 +724,11 @@ export function openJobForm(ctx, jid) {
           { key: "audio", kind: "int" },
           { key: "h3_mode", kind: "select", options: () => [["", "from its pictures"], ...vocab(cur, "h3_modes")] },
           { key: "continuity", kind: "select", options: () => vocab(cur, "continuity") },
-          { key: "context_from", kind: "text", placeholder: "none" },
           { key: "frames_per_segment", kind: "int" },
         ],
       });
       const refs = refsBlock(ctx, data, sc, jb, again);
-      const segs = segmentsBlock(ctx, data, sc, jb, again);
+      const segs = segmentsBlock(ctx, data, sc, jb, again, local, close);
       const h3host = h("div", {}, h3form.el, segs.el);
       const showH3 = (job) => { h3host.hidden = job.target !== "h3"; segs.el.hidden = (job.h3 ? job.h3.continuity : sc.motion && sc.motion.mode) !== "chain"; };
       showH3(jb);

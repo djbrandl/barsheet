@@ -68,7 +68,8 @@ POST /api/projects/<p>/upload?name= raw body -> refs/_inbox/<name> (never overwr
 POST /api/projects/<p>/cast         {name, sheet?, voice?, height?, colour?}         -> fp cast add
 POST /api/projects/<p>/location     {name, plate?}                                   -> fp location add
 GET  /api/projects/<p>/takes        jobs with ledger takes and the merged take log, the scene's continuity (lines), the take a
-                                    local job carries on from (carries_on: {take, there}), log-only tests, caps (a take's
+                                    local job carries on from (carries_on: {take, there}) and what it can (continues: {now,
+                                    open: it is to, and none is chosen, choices: [{take, before}]}; null: no), log-only tests, caps (a take's
                                     provider reply is never answered: `error` is one sentence and `failed` true)
 GET  /api/projects/<p>/takes/check-facts?job=  runs.py check_facts: what the paid check would upload, sends, gate
                                     ({ok, line}: whether the run can be what it says), notices (offline: nothing runs)
@@ -96,7 +97,8 @@ GET  /api/projects/<p>/spend        fp.spend_facts (the world's money, film by f
                                     runs took
 GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, review, voice}: every run's state (desk/runs.py);
                                     fetch_time with an unfinished request: what past fetches took
-POST /api/projects/<p>/local/prepare {job, mark?} | local/start {quote, confirm} (202)   the local H3 render
+POST /api/projects/<p>/local/prepare {job, mark?, part?, seed?} | local/start {quote, confirm} (202)   the local H3 render; part: of a chained
+     take only this part is made again, with a new seed; the answer's change is what Undo takes back
 POST /api/projects/<p>/local/stop {job} (202)   ends the local render of this run and its own job in ComfyUI only
 POST /api/projects/<p>/own/bring {job, file, usd?}   the director's own video, a file of the inbox, as the run's next take
 POST /api/projects/<p>/comfy/export {job} | comfy/found {job} | comfy/bring {job, name | file}   an H3 run made by hand
@@ -1174,12 +1176,13 @@ def job_price_route(jb: dict) -> str | None:
 
 def made_with_view(t: dict) -> dict | None:
     """What a take was made from, as it was then: {prompt, duration_s, target, refs: [{id, role, sha1}], shots}; None for one added by hand.
-    settings: by the job's fields, those the take recorded and no others; guide: the sha1 of its guide video; parts: of a chain."""
+    settings: by the job's fields, those the take recorded and no others; guide: the sha1 of its guide video; parts: of a chain;
+    carries: the version it continued from; again: {part, from} where only that part was made, the others being version `from`'s."""
     m = t.get("made_with")
     if not m:
         return None
     sent = m.get("settings") or (versions.settings_of_inputs(m) if "draft" in m else {})  # a paid one from before settings were kept
-    more = {"settings": {k: x for k, x in sent.items() if x not in (None, [])}, "guide": m.get("guide_sha1"),
+    more = {"carries": (m.get("carries") or {}).get("take"), "again": m.get("again"), "settings": {k: x for k, x in sent.items() if x not in (None, [])}, "guide": m.get("guide_sha1"),
             "parts": [{k: x[k] for k in ("panel", "seed") if x.get(k) is not None} for x in m.get("segments") or []]}
     return {**{k: x for k, x in more.items() if x}, "then": bool(m.get("names")), "prompt": (m.get("prompt") or {}).get("v"), "duration_s": m.get("duration_s"), "target": t.get("target"), "grade": t.get("grade"),
             "by_hand": bool(m.get("by_hand")), "own": bool(m.get("own")),
@@ -3461,6 +3464,16 @@ class App:
         ref = jb["h3"].get("context_from") if isinstance(jb.get("h3"), dict) else None
         return {"take": str(ref), "there": fp.load_targets().find_take_ref(L.data, ref)} if ref else None
 
+    @staticmethod
+    def continues(L: fp.Ledger, scenes: list[dict], sc: dict, jb: dict) -> dict | None:
+        """What an H3 take in one part continues from and can: {now: "job/n" or null, open: it is to and none is chosen, choices: fp.carry_choices}."""
+        h3 = fp.load_targets().settings_view(L, jb).get("h3")
+        if not h3 or h3["chain"]:
+            return None
+        now_ = fp.carry_of(sc, jb)
+        mode = (jb.get("h3") or {}).get("continuity") or fp.motion(sc)["mode"]
+        return {"now": now_, "open": mode == "context" and not now_, "choices": fp.carry_choices(L, scenes, sc, jb)}
+
     def takes(self, name: str, fid: str | None = None) -> dict:
         L, base = self.load(name)
         film = self.film_of(L, name, fid)
@@ -3468,7 +3481,8 @@ class App:
         merged = takes.merged(raw)
         jobs, ledger_jobs = [], {jb["id"] for sc in L.data["scenes"] for jb in sc["jobs"]}
         total_takes, total_usd, all_ = 0, 0.0, self.things(name, L, base)
-        for sc in self.scenes_of(L, film):
+        scenes = self.scenes_of(L, film)
+        for sc in scenes:
             ladder_ids = {jb["id"] for jb in cut.standing(L.data, sc)}
             continuity = self.continuity_view(L, sc)["lines"] if sc["jobs"] else []
             for jb in sc["jobs"]:
@@ -3485,6 +3499,7 @@ class App:
                     "same_failure": fp.same_failure_notices_job(jb), "lock_notices": fp.lock_notices(L, jb),
                     "real_notices": fp.real_notices(L.data, jb), "pictures": fp.job_gaps(L, sc, jb), "locks": fp.locks_for_job(L, jb), "run": self.paid.run_view(base.resolve(), L, jb),
                     "guide": self.file_obj(name, base, clip), "continuity": continuity, "carries_on": self.carries_on(L, jb),
+                    "continues": self.continues(L, scenes, sc, jb),
                     "prompt": self.menu_view(name, base, fp.slot("job", jb, "prompt")),
                     "earlier": [] if fp.current(fp.slot("job", jb, "prompt")) else  # none is in use: the ones to go back to
                     [self.version_view(name, base, x) for x in reversed(fp.slot("job", jb, "prompt")["versions"])],
@@ -4613,6 +4628,7 @@ class App:
                 jobs.append({"id": jb["id"], "target": jb.get("target"), "archived": bool(jb.get("archived")), "rehearses": jb.get("rehearses"), "grade": fp.job_grade(jb),
                              "duration": jb.get("duration_s"), "shots": jb.get("shots") or [],
                              "route": jb.get("route"), "refs": jb.get("refs") or [], "held": fp.casting.pinned(fp, L, sc, jb), "h3": jb.get("h3"),
+                             **({"again": self.paid.part_view(L, sc, jb)} if jb.get("target") == "h3" and ((jb.get("h3") or {}).get("continuity") or fp.motion(sc)["mode"]) == "chain" else {}),
                              "inputs": jb.get("inputs") or {}, "by_hand": self.by_hand(reg, L, jb), "sends_hand": reg.sends_hand(L, jb),
                              "takes": [{"n": t.get("n"), "refs": [r.get("id") for r in (t.get("made_with") or {}).get("refs") or []]} for t in jb["takes"]]})
             shots = [{"id": sh["id"], "beats": beat_rows.shown(sc, sh.get("beats")) or None, **{k: sh.get(k) for k in ("range_s", "beat", "size", "lens", "height",
@@ -5040,7 +5056,7 @@ class App:
 
     # the local render, the Gemini review and the voice run: every check and refusal is runs.py's
     def local_prepare(self, name: str, body: dict, **queued) -> dict:
-        return self.paid.local_prepare(name, body.get("job"), body.get("mark"), **queued)
+        return self.paid.local_prepare(name, body.get("job"), body.get("mark"), **{k: body[k] for k in ("part", "seed") if body.get(k) is not None}, **queued)
 
     def local_start(self, name: str, body: dict, **queued) -> dict:
         return self.paid.local_start(name, body.get("quote"), body.get("confirm"), **queued)

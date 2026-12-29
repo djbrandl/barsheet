@@ -8,6 +8,7 @@ detail changes. At a hard cut it starts afresh: a later shot is held to its own 
 hold(clip, to, still): needs numpy and ffmpeg; without either the clip stays as ComfyUI made it."""
 from __future__ import annotations
 
+import itertools
 import json
 import shutil
 import subprocess
@@ -33,7 +34,7 @@ def tool(name: str) -> str:
 
 
 def facts(clip: Path) -> dict:
-    """{width, height, fps, frames or None, audio} of a video."""
+    """{width, height, fps, frames or None, audio, audio_s: how long its sound is, or None} of a video."""
     r = subprocess.run([tool("ffprobe"), "-v", "error", "-show_streams", "-of", "json", str(clip)], capture_output=True, creationflags=NO_WINDOW)
     try:
         streams = json.loads(r.stdout)["streams"]
@@ -41,7 +42,8 @@ def facts(clip: Path) -> dict:
         num, _, den = v["avg_frame_rate"].partition("/")
         return {"width": int(v["width"]), "height": int(v["height"]), "fps": int(num) / int(den or 1),
                 "frames": int(v["nb_frames"]) if str(v.get("nb_frames", "")).isdigit() else None,
-                "audio": any(s["codec_type"] == "audio" for s in streams), "space": v.get("color_space")}
+                "audio": any(s["codec_type"] == "audio" for s in streams),
+                "audio_s": next((float(s["duration"]) for s in streams if s["codec_type"] == "audio" and s.get("duration")), None), "space": v.get("color_space")}
     except (ValueError, KeyError, StopIteration, ZeroDivisionError):
         raise NotHeld("the clip does not read as a video") from None
 
@@ -58,6 +60,18 @@ def _frames(np, clip: Path, w: int, h: int, scale: bool):
         p.stdout.close()
         p.kill()
         p.wait()
+
+
+def apart(one: Path, start: int, two: Path, n: int) -> float:
+    """The mean difference in grey levels, 0 to 255, between n frames of `one` from `start` and the first n of `two`, both scaled small."""
+    try:
+        import numpy as np
+    except ImportError:
+        raise NotHeld("numpy is not installed (py -m pip install numpy)") from None
+    grey = [[x.mean(2) for x in itertools.islice(_frames(np, clip, *THUMB, True), at, at + n)] for clip, at in ((one, start), (two, 0))]
+    if not all(grey):
+        raise NotHeld("their frames do not read")
+    return float(np.mean([np.abs(a - b).mean() for a, b in zip(*grey)]) * 255)
 
 
 def _matrices(np):

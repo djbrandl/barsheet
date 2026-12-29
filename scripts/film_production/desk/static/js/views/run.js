@@ -272,7 +272,7 @@ function buildJobPane(job, runSig) {
   add(clear(S.runHost), P.name, P.basics, P.model, P.settings, P.head, P.clash, P.text, P.money, P.attached,
     kind ? fold("Exactly what is sent", sends) : null,
     fold("What must stay the same", P.locks),
-    fold("Other models, and the package", P.out, P.pkg.el, P.count, h("div", { class: "row" }, button(act("settings", "Every setting"), { small: true, onClick: () => openJobForm(S.ctx, job.id) }))));
+    fold("Other models, and the package", P.out, P.pkg.el, P.count, h("div", { class: "row" }, button(act("settings", "Every setting"), { small: true, onClick: () => openJobForm(S.ctx, job.id, () => (S && S.pane && S.pane.jobId === job.id ? S.pane.local : null)) }))));
   if (P.price) P.price();
 }
 
@@ -286,11 +286,21 @@ function paintOwn(job) {
 const H3_SIZES = [["1344x768", "1344 x 768, wide"], ["1280x704", "1280 x 704, wide"], ["960x544", "960 x 544, wide and quicker"], ["768x1344", "768 x 1344, tall"], ["544x960", "544 x 960, tall and quicker"], ["1024x1024", "1024 x 1024, square"]];
 const whole = (what) => (v) => { if (String(v).trim() === "") return ""; const n = Number(v); if (!Number.isInteger(n) || n < 0) throw new Error(`${what} is a whole number, or empty.`); return n; };
 
+/** The version an H3 take in one part continues from; null for a chain. Its choices: nothing, the version in use of the shot just before, the rest. */
+function continuesRow(job, row) {
+  const c = job.continues;
+  if (!c) return null;
+  const named = (v) => (v === "" ? "No version chosen yet" : `${inWords(`take:${v}`)}${job.carries_on && job.carries_on.there ? "" : ", not there any more"}`);
+  return row("context_from", { kind: "select", value: c.now || (c.open ? "" : "none"), show: named,
+    options: [...(c.open ? [["", named("")]] : []), ["none", "Nothing"], ...arr(c.choices).map((x) => [x.take, `${inWords(`take:${x.take}`)}${x.before ? ", in use for the shot just before" : ""}`])] });
+}
+
 /** What the take's model can be set to, as rows beside its length. */
 function settingRows(job, set, made) {
   const { quality, aspect, sound, h3 } = job.settings || {};
   const row = (key, more) => ({ key, by: made[key], body: set(key), ...more });
   if (h3) return [
+    continuesRow(job, row),
     row("h3_size", { kind: "pick", value: h3.size, options: H3_SIZES, show: (v) => v.replace("x", " x ") }),
     h3.chain ? null : row("h3_final", { kind: "select", value: h3.final ? "1" : "0", options: [["0", "Draft, quicker"], ["1", "Final, slower"]], parse: (v) => v === "1" }),
     row("steps", { kind: "num", value: h3.steps_set ? h3.steps : "", placeholder: `${h3.steps}, the usual`, parse: whole("The number of steps") }),
@@ -349,7 +359,7 @@ function paintSettings(job) {
   const P = S.pane;
   const next = chosenModel(job, P);
   const byHand = Boolean((modelJob(job) || {}).sends_hand);
-  redraw(P.settings, [next !== null, byHand, job.target, job.settings, job.duration_s, job.made, job.guide && [job.guide.name, job.guide.exists], job.carries_on, job.carries_on && known(`take:${job.carries_on.take}`)], () => {
+  redraw(P.settings, [next !== null, byHand, job.target, job.settings, job.duration_s, job.made, job.guide && [job.guide.name, job.guide.exists], job.carries_on, job.continues, arr(job.continues && job.continues.choices).map((x) => inWords(`take:${x.take}`))], () => {
     if (next !== null) return h("p", { class: "muted small tk-next", attrs: { role: "status" } }, `Its own prompt and settings show after ${act("update_take").words}.`);
     const made = job.made || {};
     const set = setter(job);
@@ -358,7 +368,6 @@ function paintSettings(job) {
         parse: (v) => { const n = Number(String(v).replace(/\s*s$/i, "").replace(",", ".")); if (!(n > 0)) throw new Error("The length is a number of seconds above 0."); return n; } },
       ...settingRows(job, set, made),
       job.guide && job.target !== "own" ? { key: "guide", node: h("div", { class: "props-say" }, h("button", { type: "button", class: "linkish", on: { click: () => openFile(job.guide, S.project) } }, job.guide.name), job.guide.exists ? null : " (not on disk)") } : null,
-      job.carries_on ? { key: "carries", node: h("div", { class: `props-say${job.carries_on.there ? "" : " warn"}` }, inWords(`take:${job.carries_on.take}`), job.carries_on.there ? null : ": no video yet") } : null,
     ], P.F), whoKey(Object.values(made).includes("ai")));
   });
 }

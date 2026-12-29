@@ -19,6 +19,7 @@ import importlib.util
 import json
 import math
 import os
+import random
 import shutil
 import re
 import sys
@@ -1300,6 +1301,57 @@ def job_gaps(L: Ledger, sc: dict, job: dict) -> dict:
     return model.World(sys.modules[__name__], L).job(job["id"]).gaps()
 
 
+def carry_of(sc: dict, job: dict) -> str | None:
+    """The version a take continues from, "<job>/<n>"; None: it continues from nothing. Whether that version is there is not asked."""
+    h3 = job.get("h3") or {}
+    held = (h3.get("continuity") or motion(sc)["mode"]) == "context"
+    return h3.get("context_from") if held and job.get("target") == "h3" else None
+
+
+def carry_in_use(L: Ledger, sc: dict, job: dict, t: dict) -> tuple[dict, dict, str | None]:
+    """(job, version, shot) in use where this version ends: the one of the last shot it films. A take with no place in the film stands for
+    itself, with no shot."""
+    held = {x for x, _ in cut.filmed(t).short(sc)} or {cut.short_id(sc, x) for x in job.get("shots") or []}
+    last = next((s["id"] for s in reversed(names_.in_order(sc)) if cut.short_id(sc, s["id"]) in held), None)
+    if last and not job.get("rehearses") and (on := cut.in_use(L.data, sc, last)):
+        return (*on, last)
+    return job, next(reversed(cut.videos(job)), t), None
+
+
+def carry_choices(L: Ledger, scenes: list[dict], sc: dict, job: dict) -> list[dict]:
+    """The versions of these scenes that a take can continue from: [{take, before}], the version in use of the shot just before the take's
+    first, in its scene, at the top (before), then the others as they come. None of an archived take, nor of the take itself."""
+    rows = [f"{jb['id']}/{t['n']}" for s in scenes for jb in s["jobs"] if jb is not job and not jb.get("archived")
+            for t in reversed(cut.videos(jb)) if t.get("path")]
+    order = [cut.short_id(sc, s["id"]) for s in names_.in_order(sc)]
+    first = min((order.index(x) for x in (cut.short_id(sc, s) for s in job.get("shots") or []) if x in order), default=0)
+    on = cut.in_use(L.data, sc, order[first - 1]) if first else None
+    top = f"{on[0]['id']}/{on[1]['n']}" if on else None
+    return [{"take": x, "before": x == top} for x in sorted(rows, key=lambda x: x != top)]
+
+
+def carry_news(L: Ledger, sc: dict, job: dict) -> list[str]:
+    """Why the version a take continues from is not what it was, as sentences: another one is in use now, or its file changed or is gone."""
+    ref = carry_of(sc, job)
+    if not ref:
+        return []
+    jid, _, n = ref.partition("/")
+    theirs, src = cut.job_of(L.data, jid)
+    t = cut.take_ref(L.data, ref)
+    said = f"version {n} of {jid}"
+    if t is None:
+        return [f"it continues from {said}, which is not there any more"]
+    out, (used, now_, shot) = [], carry_in_use(L, theirs, src, t)
+    if now_ is not t and used.get("id") != job.get("id"):  # a take that also films that shot is no other version of it
+        out.append(f"it continues from {said}; version {now_['n']} of {used['id']} is the one in use" + (f" for {shot}" if shot else ""))
+    sha, _, there = _sha_now(abs_path(L, t["path"])) if t.get("path") else (None, None, False)
+    if not there:
+        out.append(f"it continues from {said}, whose file is gone")
+    elif t.get("sha1") and sha != t["sha1"]:
+        out.append(f"it continues from {said}, whose file changed since it was made")
+    return out
+
+
 def missing_before(L: Ledger, sc: dict, job: dict) -> list[str]:
     """What is missing or older than what is in use when this job runs, as sentences: listed beside the button, never a
     reason to refuse. What the scene simply does not have is one line, the last."""
@@ -1314,6 +1366,7 @@ def missing_before(L: Ledger, sc: dict, job: dict) -> list[str]:
             without.append(RUNG_WORDS[r])
     if said := chosen(slot("job", job, "prompt"))[1]:
         out.append(f"this take's prompt: {said}")
+    out += carry_news(L, sc, job)
     out += job_gaps(L, sc, job)["lines"]
     if not job.get("shots"):
         out.append("this take names no shots, so its video has no place in the cut")
@@ -2022,9 +2075,9 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                     needs.append(_need(f"stills:{sid}", "stills", "the scene's stills", c, None, "stills",
                                        version_words(c) if c else "no version", optional=True))
                 jb = cut.shot_job(data, sc, sh["id"])
-                mode = motion(sc)["mode"]
+                h3 = (jb or {}).get("h3") or {}
+                mode = h3.get("continuity") or motion(sc)["mode"]
                 if mode in ("context", "chain") and jb and jb.get("target") == "h3":
-                    h3 = jb.get("h3") or {}
                     if mode == "context":
                         cf = h3.get("context_from")
                         m = re.fullmatch(r"(.+)/(\d+)", cf or "")
@@ -4610,7 +4663,7 @@ JOB_USAGE = ("fp job <p> <sid> add <jid> ... | set <jid> ... | ref <jid> add <rN
              "ref <jid> set <rNNN> [--role R] [--new-role R2] [--at SEC|\"\"] [--pos k] [--by rNNN] | "
              "ref <jid> remove <rNNN> [--role R] | ref <jid> clear | ref <jid> fill | grade <jid> draft|final | "
              "segment <jid> add --panel rNNN [--seed N] [--pos k] | segment <jid> set <k> [--panel rNNN] [--seed N] | "
-             "segment <jid> remove <k> | segment <jid> clear | rehearse <jid> | archive <jid> | unarchive <jid>")
+             "segment <jid> again <k> [--from N] [--seed N] | segment <jid> remove <k> | segment <jid> clear | rehearse <jid> | archive <jid> | unarchive <jid>")
 H3_SET_FLAGS = ("h3_mode", "h3_size", "h3_final", "continuity", "context_from", "frames_per_segment", "steps", "h3_seed", "h3_loras")
 JOB_SET_FLAGS = ("name", "shots", "duration", "target", "route", "quality", "aspect", "sound", "video", "images", "audio", *H3_SET_FLAGS)
 
@@ -4734,6 +4787,8 @@ def h3_lora_rows(text: str) -> list[dict]:
 def cmd_job(a):
     L = Ledger(a.project).load()
     sc = find_scene(L.data, a.sid)
+    if a.from_version is not None and (a.op != "segment" or a.rest[:1] != ["again"]):
+        raise refusal("--from names the version whose other parts are kept, and only a part that is made again has one.")
     if (a.panel is not None or a.seed is not None) and a.op != "segment":
         raise refusal("A panel and a seed belong to a chain segment, not to this change.",
                       f"fp job {L.cli} SID segment JID ...")
@@ -5043,6 +5098,8 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
             h3["continuity"] = a.continuity
         if a.context_from is not None:
             h3["context_from"] = context_ref(L, a.context_from)
+            if a.continuity is None and h3.get("continuity") != "chain":  # to choose a version is to continue from it, and nothing is not to
+                h3["continuity"] = "context" if h3["context_from"] else "none"
         for key in ("frames_per_segment", "steps"):
             value = getattr(a, key)
             if value is not None:
@@ -5265,7 +5322,8 @@ def check_chain(segments: list) -> None:
 def _job_segment(L: Ledger, a, sc: dict, job: dict):
     """fp job segment <jid> add --panel rNNN [--seed N] [--pos k] | set <k> [--panel] [--seed] | remove <k> | clear:
     the panels of a chained H3 job (one continuous take), in order. The first segment
-    sets frames_per_segment and steps to the runner's defaults when they are unset."""
+    sets frames_per_segment and steps to the runner's defaults when they are unset.
+    again <k> [--from N] [--seed N]: part k gets a new seed, to be made again from version N's other parts (part_again)."""
     jid = job["id"]
     if job.get("target") != "h3":
         raise refusal(f"Take {jid} is not an H3 take, and a chain is one.",
@@ -5288,6 +5346,24 @@ def _job_segment(L: Ledger, a, sc: dict, job: dict):
         seg = {"panel": panel_ref(L, a.panel), "seed": a.seed}
         segs.insert(pos - 1, seg)
         what = f"added at {pos}"
+    elif sub == "again" and len(a.rest) == 2:
+        if a.panel is not None:
+            raise refusal("A part is made again on the panel it has.")
+        k = int(a.rest[1]) if a.rest[1].isdigit() else 0
+        t = part_again(L, sc, job, k, a.from_version)
+        was = segs[k - 1]["seed"]
+        used = {s[k - 1].get("seed") for v in cut.videos(job) if len(s := (v.get("made_with") or {}).get("segments") or []) >= k}  # by any version
+        if a.seed is not None and a.seed in used:
+            raise refusal(f"Part {k} was made with the seed {a.seed}: type another, or none for a random one.")
+        if a.seed is None:  # one that was set since and that no version was made with is the new one already
+            a.seed = was if was is not None and was not in used else next(x for x in iter(lambda: random.randrange(2 ** 48), None) if x not in used)
+        segs[k - 1] = {**segs[k - 1], "seed": a.seed}
+        what = f"{k} to be made again from version {t['n']}"
+        print(f"run it: python scripts/film_production/h3_run.py {posix(L.dir / 'jobs' / jid)} --part {k} --from {t['n']} --go "
+              f"(the package first: fp package {L.cli} {jid} --write)")
+        if a.seed == was:
+            print(f"job {jid} segment {what}: its seed {was} is new already")
+            return 0
     elif sub in ("set", "remove") and len(a.rest) == 2:
         k = a.rest[1]
         if not k.isdigit() or not 1 <= int(k) <= len(segs):
@@ -5323,6 +5399,61 @@ def _job_segment(L: Ledger, a, sc: dict, job: dict):
     L.save(done)
     print(done)
     return 0
+
+
+def part_changes(L: Ledger, sc: dict, job: dict, t: dict, k: int) -> list[str]:
+    """What of a chained job, but for part k's seed, is not what version t was made with, in words."""
+    mw, segs = t.get("made_with") or {}, (job.get("h3") or {}).get("segments") or []
+    then = mw.get("segments") or []
+    if not then:
+        return ["what it was made with is not known"]
+    if len(then) != len(segs):
+        return ["how many parts it has"]
+    out = [f"the {what} of part {i}" for i, (x, y) in enumerate(zip(then, segs), 1) for what in ("panel", "seed")
+           if x.get(what) != y.get(what) and (what, i) != ("seed", k)]
+    lib = {e.get("id"): shelf.flat(e) for e in L.data.get("library") or []}
+    out += [f"the picture of part {i}'s panel" for i, x in enumerate(then, 1)
+            if (p := (lib.get(x.get("panel")) or {}).get("path")) and x.get("sha1") and _sha_now(abs_path(L, p))[0] != x["sha1"]]
+    return [*out, *(x for x in versions.changed(sys.modules[__name__], L, sc, job, t) if x != versions.PARTS)]  # those are named above
+
+
+def part_again(L: Ledger, sc: dict, job: dict, k: int, n: int | None = None, whole: bool = True) -> dict:
+    """The version whose other parts are kept when part k of a chained job is made again: version n, else the newest that has kept parts and
+    was made with the job as it is now, else as it is but for part k's seed. UserError: it cannot be made again, and why.
+    whole: the parts' files are read too."""
+    render, h3 = load_targets().h3_render, job.get("h3") or {}
+    segs = h3.get("segments") or []
+    if job.get("target") != "h3" or (h3.get("continuity") or motion(sc)["mode"]) != "chain":
+        raise UserError(f"take {job['id']} is not made in parts")
+    if not 1 <= k <= len(segs):
+        raise UserError(f"no part {k} (take {job['id']} has {len(segs)})")
+    if n is not None and find_take(job, str(n)) and cut.no_video(find_take(job, str(n))):
+        raise UserError(f"version {n} has no video")
+    if not cut.videos(job):
+        raise UserError(f"take {job['id']} has no video yet: generate it first, whole")
+    fits, why = [], None
+    for t in reversed(cut.videos(job)):
+        if n not in (None, t["n"]) or not t.get("path"):
+            continue
+        try:
+            got = render.read_parts(render.parts_folder(abs_path(L, t["path"])), whole)
+            if got["take_sha1"] != t.get("sha1"):
+                raise render.Refused("the parts beside it are another video's")
+        except render.Refused as e:
+            why = why or (None if str(e) == render.NOT_KEPT else f"version {t['n']}: {e}. Generate the take once more, whole")
+            continue
+        if moved := list(dict.fromkeys(part_changes(L, sc, job, t, k))):
+            other = re.fullmatch(r"the seed of part (\d+)", moved[0]) if len(moved) == 1 else None  # a seed no version was made with yet
+            why = why or f"changed since version {t['n']}: {', '.join(moved)}. " + (
+                f"Make part {other[1]} again first, or put its seed back; or generate the take whole" if other else "Generate the take whole")
+            continue
+        if t["made_with"]["segments"][k - 1].get("seed") == segs[k - 1].get("seed"):
+            return t
+        fits.append(t)
+    if fits:
+        return fits[0]
+    raise UserError(why or (f"version {n} has no kept parts" if n is not None else "no version of this take has kept parts")
+                    + ": it was made before parts were kept. Generate the take once more, whole")
 
 
 def panel_ref(L: Ledger, rid: str) -> str:
@@ -5367,7 +5498,7 @@ def add_take(job: dict, f: Path, L: Ledger, usd=None, request_id=None, date=None
     was = rec["sent"] if isinstance(rec.get("sent"), dict) else {}
     now_ = None if rec and job.get("target") == "h3" else job.get("target")  # a paid run's take is never a local one
     target = (route_target(route) if route else None) or was.get("target") or now_
-    grade, mw = (None, made_with(L, job)) if target == "h3" else (None, own_made(L, job)) if target == OWN else sent_of(rec, L, job)
+    grade, mw = (None, made_with(L, job, f)) if target == "h3" else (None, own_made(L, job)) if target == OWN else sent_of(rec, L, job)
     take = {"n": n, "path": store_path(L, f), "usd": usd, "date": date or now(), "request_id": request_id,
             "verdict": "pending", "notes": [], "sha1": sha, "bytes": size, "grade": grade or job_grade(job),
             "target": target, "made_with": mw}
@@ -5474,6 +5605,7 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
         prompt = {"path": path, "v": x.get("v"), "kept": x.get("verdict") in KEEP_MARKS,
                   "registered_sha1": x.get("sha1"), "sha1_now": sha, "bytes": size, "exists": exists,
                   "matches_registered": (sha == x.get("sha1")) if sha and x.get("sha1") else None}
+        sends = None  # the words that go out, once they were read
         if outside:
             problems.append(outside)
         elif not exists:
@@ -5512,6 +5644,20 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
                       "changed": (sha != reg) if exists and reg else (None if exists else True),
                       # a job with a prompt version refuses a new clip (it must be a new job)
                       "changed_since": False if at is not None else None})
+    if ref := carry_of(sc, job):
+        t = cut.take_ref(data, ref) or {}
+        sha, size, exists = _sha_now(abs_path(L, t["path"])) if t.get("path") else (None, None, False)
+        render, says = load_targets().h3_render, None
+        if exists:
+            try:
+                says = load_targets().carried_said(f"version {ref.split('/')[1]} of {ref.split('/')[0]}", render.tail_of(abs_path(L, t["path"]))["sound"])
+            except render.Refused:
+                pass  # the package says why
+        files.append({"role": "opening", "ref": None, "says": says,
+                      "path": t.get("path"), "bytes": size, "exists": exists, "registered_sha1": t.get("sha1"), "sha1_now": sha,
+                      "changed": (sha != t["sha1"]) if exists and t.get("sha1") else (None if exists else True), "changed_since": None})
+        if prompt and sends:
+            prompt["as_sent"] = render.carried_words(sends.decode("utf-8", "replace").strip())
     entries = [(r.get("ref"), r.get("role")) for r in job.get("refs") or []]
     if job.get("target") == "h3":
         entries += [(x.get("panel"), "panel") for x in (job.get("h3") or {}).get("segments") or []]
@@ -6116,20 +6262,36 @@ def package_drift(L: Ledger, sc: dict, job: dict, compiled: dict | None = None) 
 
 def package_facts(pkg: dict) -> dict:
     """The fields of a compiled package a take remembers and `fp affected` compares: prompt version and sha1, each
-    ref's id, sha1 and role, the guide's sha1, the duration, and a chain's segments (panel id, its sha1, seed). settings: read by versions.changed alone."""
+    ref's id, sha1 and role, the guide's sha1, the duration, a chain's segments (panel id, its sha1, seed), and the version it continues
+    from with its sha1 (carries; none: nothing). settings: read by versions.changed alone."""
     prompt = pkg.get("prompt") if isinstance(pkg.get("prompt"), dict) else None
     guide = pkg.get("guide") if isinstance(pkg.get("guide"), dict) else None
     cont = pkg.get("continuity") if isinstance(pkg.get("continuity"), dict) else {}
+    carries = cont.get("carries")
     segs = cont.get("segments") if cont.get("mode") == "chain" and isinstance(cont.get("segments"), list) else []
     return {"prompt": {"v": prompt.get("v"), "sha1": prompt.get("sha1")} if prompt else None,
             "refs": [{"id": r.get("id"), "sha1": r.get("sha1"), "role": r.get("role")}
                      for r in pkg.get("refs") or [] if isinstance(r, dict)],
             "guide_sha1": guide.get("sha1") if guide else None, "duration_s": pkg.get("duration_s"), "settings": versions.settings_of(pkg),
             "segments": [{"panel": x.get("panel"), "sha1": x.get("sha1"), "seed": x.get("seed")}
-                         for x in segs if isinstance(x, dict)]}
+                         for x in segs if isinstance(x, dict)],
+            **({"carries": {"take": carries.get("take"), "sha1": carries.get("sha1")}} if carries else {})}
 
 
-def made_with(L: Ledger, job: dict) -> dict | None:
+def again_of(L: Ledger, job: dict, video: Path | None) -> dict:
+    """{"again": {part, from}} of a video that was made by making one part of an earlier version again: the parts kept beside it say so."""
+    render = load_targets().h3_render
+    try:
+        got = render.read_parts(render.parts_folder(video), whole=False) if video else {}
+    except render.Refused:
+        return {}
+    if not got.get("again"):
+        return {}
+    was = next((t["n"] for t in job["takes"] if t.get("path") and render.parts_folder(abs_path(L, t["path"])).name == got.get("kept")), None)
+    return {"again": {"part": got["again"], "from": was}}
+
+
+def made_with(L: Ledger, job: dict, video: Path | None = None) -> dict | None:
     """A take's snapshot of jobs/<jid>/package.json at registration; None when there is none or it does not parse.
     Never raises (record_take must not lose a paid take)."""
     try:
@@ -6141,7 +6303,7 @@ def made_with(L: Ledger, job: dict) -> dict | None:
             return None
         called = named_in(L.dir, abs_path(L, pkg["prompt"]["path"])) if (pkg.get("prompt") or {}).get("path") else {}
         return {"package_sha1": file_sha1(f), **package_facts(pkg), **({"names": called} if called else {}), "compiled": pkg.get("compiled"),
-                "shots": shots_made(L, job)}
+                "shots": shots_made(L, job), **again_of(L, job, video)}
     except (OSError, ValueError, TypeError, AttributeError, KeyError, StopIteration):
         return None
 
@@ -6187,6 +6349,11 @@ def facts_drift(then: dict, now_: dict, what: str) -> list[tuple[str, str]]:
                         f"segment {k}"))
     if len(s0) != len(s1):
         out.append((f"{what} was made with {len(s0)} segment(s); the take has {len(s1)} now", "segments"))
+    c0, c1 = then.get("carries") or {}, now_.get("carries") or {}
+    if c0.get("take") != c1.get("take"):
+        out.append((f"{what} was made to continue from {c0.get('take') or 'nothing'}; it is {c1.get('take') or 'nothing'} now", "carries"))
+    elif c0.get("sha1") != c1.get("sha1"):
+        out.append((f"{what} was made to continue from {c0.get('take')} before its file changed", "carries"))
     if then.get("duration_s") != now_.get("duration_s"):
         out.append((f"{what} was made at {then.get('duration_s')} s; the take is {now_.get('duration_s')} s now",
                     "duration"))
@@ -6319,6 +6486,9 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
             if then != now_:
                 add(f"take:{jb['id']}/{t['n']}", "stale-take", f"version {t['n']} of {jb['id']} was made as {said(then)}; "
                     f"its shots are now {said(now_) or 'none'}", "shots")
+    for sc, jb in jobs:  # takes that continue from a version that is not the one in use, or not what it was
+        for text in carry_news(L, sc, jb):
+            add(f"job:{jb['id']}", "carried", f"take {jb['id']}: {text}", "carries")
     for sc, jb in jobs:  # stale takes and packages, against what the model compiles to now
         jid, jdir = jb["id"], L.dir / "jobs" / jb["id"]
         if targets is None:
@@ -9856,7 +10026,8 @@ def build_parser() -> Parser:
     s.add_argument("--h3-seed", metavar="N", help="H3: the seed of every take (\"\": another each time)")
     s.add_argument("--h3-loras", metavar="JSON", help="H3: LoRAs in order, [{\"lora\": FILE under models/loras, \"strength\": 1}] ([]: none)")
     s.add_argument("--panel", help="segment add|set: the library entry rNNN the segment starts from")
-    s.add_argument("--seed", type=int, help="segment add|set: the segment's seed")
+    s.add_argument("--seed", type=int, help="segment add|set|again: the segment's seed")
+    s.add_argument("--from", dest="from_version", type=int, metavar="N", help="segment again: the version whose other parts are kept (default: the newest that can be)")
     s.add_argument("--role", help="ref add: the role; ref set, remove: which entry. " + "|".join(REF_ROLES))
     s.add_argument("--at", help="ref add|set, role anchor: seconds into the job; ref set: \"\" clears")
     s.add_argument("--pos", type=int, help="ref add|set: 1-based position in the job's refs")

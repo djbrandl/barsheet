@@ -65,12 +65,14 @@ def state_line(url: str, st: dict) -> str:
 
 
 def changed_files(L, pkg: dict) -> list[str]:
-    """Files whose sha1 differs from the package's (or that are gone): the prompt, the refs, a chain's panels."""
+    """Files whose sha1 differs from the package's (or that are gone): the prompt, the refs, a chain's panels, the video it continues from."""
     items = [("prompt", pkg["prompt"])] if pkg.get("prompt") else []
     items += [(r.get("id"), r) for r in pkg.get("refs") or []]
     cont = pkg.get("continuity") or {}
     if cont.get("mode") == "chain":
         items += [(f"segment {k} panel {s.get('panel')}", s) for k, s in enumerate(cont.get("segments") or [], 1)]
+    if carries := cont.get("carries"):
+        items.append((f"the video of {carries.get('take')}, which it continues from,", carries))
     out = []
     for name, it in items:
         if not it.get("path"):
@@ -154,6 +156,8 @@ def run(argv=None) -> int:
     ap.add_argument("job_dir", help="the job folder (projects/<p>/jobs/<jid>) holding package.json")
     ap.add_argument("--go", action="store_true", help="render (the director's go); without it, a dry run")
     ap.add_argument("--stop-file", type=Path, help="end the render, and its job in ComfyUI, when this file appears")
+    ap.add_argument("--part", type=int, metavar="K", help="a chained take: make part K again and keep the others, from an earlier version")
+    ap.add_argument("--from", dest="from_version", type=int, metavar="N", help="with --part: that version (default: the newest that can be)")
     ap.add_argument("--h3-render", default=os.environ.get("FILM_H3_RENDER") or str(fp.ROOT / targets.H3_RENDER))
     ap.add_argument("--comfy", default=settings.comfy_url())
     a = ap.parse_args(argv)
@@ -178,6 +182,10 @@ def run(argv=None) -> int:
         runner = targets.TARGETS.get(pkg.get("target"), {}).get("runner", "none")
         raise fp.UserError(f"the package's target is {pkg.get('target')}, not h3; its runner is {runner}")
     chain = (pkg.get("continuity") or {}).get("mode") == "chain"
+    if a.part is None and a.from_version is not None:
+        raise fp.UserError("--from goes with --part: the version whose other parts are kept")
+    if a.part is not None and not chain:
+        raise fp.UserError(f"take {job_dir.name} is not made in parts, so there is no part {a.part} to make again")
 
     L, job, sc = fp.job_ledger(job_dir)
     blockers: list[str] = [f"package problem: {p}" for p in pkg.get("problems") or []]
@@ -207,7 +215,7 @@ def run(argv=None) -> int:
     render = [sys.executable, "-X", "utf8", str(runner_path(a.h3_render))]
     if chain:
         spec = job_dir / targets.LT_SPEC
-        cmd = [*render, "chain", str(spec), "--out", str(take)]
+        cmd = [*render, "chain", str(spec), "--out", str(take), "--parts", str(h3_render.parts_folder(take))]
         try:
             on_disk = json.loads(spec.read_text(encoding="utf-8")) if spec.is_file() else None
         except (OSError, UnicodeDecodeError, ValueError):
@@ -222,11 +230,22 @@ def run(argv=None) -> int:
               f"chain of {len(cont.get('segments') or [])} segments x {h3.get('frames')} frames at "
               f"{h3.get('width')}x{h3.get('height')}, {h3.get('steps')} steps -> {cont.get('delivered_frames')} frames, "
               f"{cont.get('length_s')} s; joins at {', '.join(str(j) for j in cont.get('joins_s') or [])} s")
+        if a.part is not None and job is not None:
+            try:
+                had = fp.part_again(L, sc, job, a.part, a.from_version)
+                cmd += ["--again", str(a.part), "--kept", str(h3_render.parts_folder(fp.abs_path(L, had["path"])))]
+                print(f"makes part {a.part} again and nothing else: the other parts are version {had['n']}'s")
+            except fp.UserError as e:
+                blockers.append(f"part {a.part} cannot be made again: {e}")
     else:
         cmd = [*render, "video", *h3.get("args", []), "--out", str(take)]
         print(f"job {pkg.get('job')} ({pkg.get('project')} {pkg.get('scene')}), target h3, grade {pkg.get('grade')}, "
               f"mode {h3.get('mode')}, {h3.get('width')}x{h3.get('height')}, {h3.get('frames')} frames, "
               f"{h3.get('steps')} steps{' (final)' if h3.get('final') else ''}")
+        if carries := (pkg.get("continuity") or {}).get("carries"):
+            print(f"goes on from {targets.carried_said(carries['take'], carries['sound'])}: {carries.get('sampled')} frames made, {carries.get('delivered')} delivered")
+            if not shutil.which("ffmpeg"):
+                blockers.append("what a take opens on is cut off with ffmpeg, which is not on this computer")
     st = comfy_state(a.comfy)
     if st["reachable"]:
         blockers += h3_render.missing(a.comfy, chain or h3.get("mode") == "ref2v", chain or bool(h3.get("final")),

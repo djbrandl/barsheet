@@ -398,7 +398,7 @@ def test_chain_dry_run_says_what_it_makes_and_writes_nothing(chain, capsys):
 def test_chain_go_renders_and_registers_its_take(chain, capsys):
     code, out = run(chain, "--go", capsys=capsys)
     assert code == 0, out
-    assert [x.split(" | ")[0] for x in chain.calls()] == [f"chain {chain.spec} --out {chain.jdir / 'take_1.mp4'}"]
+    assert [x.split(" | ")[0] for x in chain.calls()] == [f"chain {chain.spec} --out {chain.jdir / 'take_1.mp4'} --parts {chain.jdir / 'take_1.parts'}"]
     [t] = chain_takes(chain)
     assert t["path"] == "jobs/c1/take_1.mp4" and t["usd"] == 0 and t["verdict"] == "pending"
 

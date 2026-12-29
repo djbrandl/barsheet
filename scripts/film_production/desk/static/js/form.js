@@ -170,6 +170,7 @@ const AFFECTED_WORDS = {
   "older-guide": "older than its plan",
   missing: "missing",
   continuity: "scenes clash",
+  carried: "continues from another version than the one in use",
 };
 
 /** The mechanical list of what no longer agrees, with a count in its label. Each row names its item once. */
