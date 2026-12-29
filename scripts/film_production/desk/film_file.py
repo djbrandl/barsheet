@@ -65,10 +65,13 @@ class Stopped(Exception):
     """The director ended it."""
 
 
+JOINED = "s2"  # how the sound is joined (cut_reel.commands): a file made another way is behind, and is offered to be made again
+
+
 def mark(L, film: dict, cut: dict) -> str:
-    """What a film file is made of: the cut, and the shape and speed of its picture."""
+    """What a film file is made of: the cut, the shape and speed of its picture, and the way its sound is joined."""
     fmt = film_format.of(L.data, film)
-    return f"{cut_reel.mark(cut)} {fmt.get('aspect')} {fmt.get('fps')}"
+    return f"{cut_reel.mark(cut)} {fmt.get('aspect')} {fmt.get('fps')} {JOINED}"
 
 
 class FilmFiles:

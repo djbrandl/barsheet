@@ -388,6 +388,43 @@ def test_ffmpeg_joins_it_to_the_frame_with_its_sound(tmp_path):
     assert [loud(*x) for x in ((0.2, 1.8), (2.3, 3.3), (3.7, 4.3), (4.7, 5.0))] == [True, False, True, False]
 
 
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg is not on this PC")
+def test_a_sound_that_goes_on_is_one_piece_and_one_that_is_cut_goes_out_gently(tmp_path):
+    from array import array
+
+    def make(name, *args):
+        f = tmp_path / name
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", *args, str(f)], check=True)
+        return f
+
+    take = make("t.mp4", "-f", "lavfi", "-i", "color=red:s=320x240:r=24:d=3", "-f", "lavfi", "-i", "sine=440:d=3", "-pix_fmt", "yuv420p")  # it runs on after its piece
+    song = make("song.mp3", "-f", "lavfi", "-i", "sine=660:d=4")
+    row = lambda a, b: {"file": song, "src_s": float(a), "at_s": float(a), "end_s": float(b), "gain_db": -6.0}
+    c = {"fps": 24.0, "length_s": 4.0, "gaps": [[2.0, 4.0, "s02"]], "laid": [{"file": take, "src_s": 0.0, "at_s": 0.0, "end_s": 2.0, "sound": True}],
+         "sounds": [row(0, 2), row(2, 4)]}  # the film's song, laid a scene at a time
+    assert [(x["at_s"], x["end_s"]) for x in cut_reel._unbroken(c["sounds"])] == [(0.0, 4.0)]
+    assert len(cut_reel._unbroken([row(0, 2), {**row(2, 4), "src_s": 0.0}])) == 2 and len(cut_reel._unbroken([row(0, 2), {**row(2, 4), "gain_db": 0.0}])) == 2
+    whole = cut_reel._unbroken(c["sounds"])
+    assert cut_reel._eased([*c["laid"], *whole]) == {id(c["laid"][0]): (False, True), id(whole[0]): (False, True)}
+    two = [{"file": take, "src_s": 0.0, "at_s": 0.0, "end_s": 1.0}, {"file": take, "src_s": 1.0, "at_s": 1.0, "end_s": 2.0}, {"file": take, "src_s": 0.5, "at_s": 2.0, "end_s": 3.0}]
+    assert list(cut_reel._eased(two).values()) == [(False, False), (False, True), (True, True)]  # one file going on is left alone; a jump in it is not
+    out = tmp_path / "cut.mp4"
+    runs = join(c, out)
+    assert sum(x == str(song) for x in runs[0]) == 1 and "afade=t=out:st=1.985:d=0.015" in runs[0][runs[0].index("-filter_complex") + 1]
+
+    def heard(f, *af):  # the built sound as samples
+        r = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(f), *af, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], capture_output=True, check=True)
+        return array("f", r.stdout)
+
+    top = lambda a, at, ms=10: max(abs(x) for x in a[int(at * 48000):int(at * 48000) + ms * 48])  # noqa: E731
+    s = heard(out, "-af", "bandpass=f=660:w=60")  # the song alone
+    assert top(s, 2.0) > 0.6 * top(s, 1.5) and top(s, 2.02) > 0.6 * top(s, 1.5)  # it does not drop where the scenes meet
+    alone = tmp_path / "alone.mp4"
+    join({**c, "sounds": []}, alone)
+    t = heard(alone)
+    assert top(t, 1.5) > 0.05 and top(t, 1.996, 3) < 0.5 * top(t, 1.5) and top(t, 2.1) < 0.1 * top(t, 1.5)  # the take's own sound is down by its cut
+
+
 @pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg is not on this PC")
 def test_a_trimmed_shots_sound_comes_in_under_the_shot_before_it(env, tmp_path):
     """The next shot is heard half a second before it is seen, in the film that is saved as in the edit list's numbers."""

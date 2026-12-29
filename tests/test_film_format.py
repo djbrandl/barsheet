@@ -83,7 +83,7 @@ def test_everything_asks_the_film_of_the_scene(two):
     assert [targets.aspect_of(L, jb, targets.PAID["happywan"]) for jb in jobs] == ["16:9", "9:16"]
     assert targets.aspect_of(L, {**jobs[1], "aspect": "1:1"}, targets.PAID["happywan"]) == "1:1"  # a run's own stays
     assert [cut_reel.layout(L, f)["fps"] for f in (f1, f2)] == [24, 30]
-    assert film_file.mark(L, f1, cut_reel.layout(L, f1)).endswith(" 16:9 24") and film_file.mark(L, f2, cut_reel.layout(L, f2)).endswith(" 9:16 30")
+    assert film_file.mark(L, f1, cut_reel.layout(L, f1)).endswith(f" 16:9 24 {film_file.JOINED}") and film_file.mark(L, f2, cut_reel.layout(L, f2)).endswith(f" 9:16 30 {film_file.JOINED}")
     says = lambda jid: [f.value for part in fp.model.World(fp, L).job(jid).parts() for f in part.facts if f.key == "format"]
     assert (says("j1"), says("j2")) == (["16:9, 24 fps"], ["9:16, 30 fps"])
     lines = [x for x in fp.status_lines(L) if x.startswith("film f0")]

@@ -282,15 +282,16 @@ def commands(ffmpeg: list[str], cut: dict, aspect, cap: int, out: Path, full: tu
     with too many files for one command: its pictures and its sounds in parts, then the parts together. The parts and the text
     files are named without a folder: they are run in a folder of their own. full: the frame of a film to keep (film_file.py), at its
     best and as large as it comes; aspect and cap then say nothing."""
-    sounds = [*cut.get("own", ()), *cut["sounds"], *cut.get("lines", ())]
-    whole = _join(ffmpeg, cut, aspect, cap, _pieces(cut), cut["laid"], sounds, out, full)
+    sounds = _unbroken([*cut.get("own", ()), *cut["sounds"], *cut.get("lines", ())])
+    eased = _eased([*(t for t in cut["laid"] if t["sound"]), *sounds])
+    whole = _join(ffmpeg, cut, aspect, cap, _pieces(cut), cut["laid"], sounds, out, full, eased)
     if len(subprocess.list2cmdline(whole)) <= LINE_MAX:
         return [whole], {}
     pieces, heard = _pieces(cut), [*(t for t in cut["laid"] if t["sound"]), *sounds]
     for n in AT_ONCE:
         some = lambda xs: [xs[i:i + n] for i in range(0, len(xs), n)]  # noqa: B023, E731
         pictures = [_join(ffmpeg, cut, aspect, cap, p, [], [], Path(f"part_{i:03d}.mov"), full) for i, p in enumerate(some(pieces))]
-        sounds = [_join(ffmpeg, cut, aspect, cap, [], [x for x in p if "job" in x], [x for x in p if "job" not in x], Path(f"sound_{i:03d}.wav"), full)
+        sounds = [_join(ffmpeg, cut, aspect, cap, [], [x for x in p if "job" in x], [x for x in p if "job" not in x], Path(f"sound_{i:03d}.wav"), full, eased)
                   for i, p in enumerate(some(heard))]
         if max(len(subprocess.list2cmdline(c)) for c in [*pictures, *sounds]) <= LINE_MAX:
             break
@@ -303,6 +304,33 @@ def commands(ffmpeg: list[str], cut: dict, aspect, cap: int, out: Path, full: tu
 
 
 QUIET = ("-hide_banner", "-loglevel", "error", "-y")
+EASE_S = 0.015  # a sound cut inside its file comes in and goes out over this long: cut dead, it clicks wherever the wave is not at rest
+NEAR_S = 0.002  # two pieces of one file meet when the clock and the file agree this closely
+
+
+def _goes_on(a: dict, b: dict) -> bool:
+    """Whether b is the same file going on where a stops, at the moment a stops."""
+    return (str(a["file"]) == str(b["file"]) and abs(a["end_s"] - b["at_s"]) <= NEAR_S
+            and abs(a["src_s"] + a["end_s"] - a["at_s"] - b["src_s"]) <= NEAR_S)
+
+
+def _unbroken(sounds: list[dict]) -> list[dict]:
+    """The laid sounds, with one that goes on from scene to scene as one piece: the film's song is laid a scene at a time, and a file
+    cut and started again where nothing changes is heard at every such place."""
+    out: list[dict] = []
+    for x in sorted(sounds, key=lambda x: (str(x["file"]), x["at_s"])):
+        if out and _goes_on(out[-1], x) and out[-1].get("gain_db") == x.get("gain_db"):
+            out[-1] = {**out[-1], "end_s": x["end_s"]}
+        else:
+            out.append(x)
+    return sorted(out, key=lambda x: x["at_s"])
+
+
+def _eased(rows: list[dict]) -> dict[int, tuple[bool, bool]]:
+    """For each piece of sound, by its id(): whether it comes in gently, and whether it goes out gently. One that starts where its file
+    starts comes in as the file does; where the same file goes on in the next piece, neither is touched."""
+    return {id(x): (x["src_s"] > NEAR_S and not any(_goes_on(y, x) for y in rows if y is not x),
+                    not any(_goes_on(x, y) for y in rows if y is not x)) for x in rows}
 
 
 def _pieces(cut: dict) -> list[tuple]:
@@ -318,9 +346,11 @@ def _encode(cut: dict, cap: int, sound: bool, full=None) -> list[str]:
             "-maxrate", bits, "-bufsize", bits, "-movflags", "+faststart"]
 
 
-def _join(ffmpeg: list[str], cut: dict, aspect, cap: int, pieces: list[tuple], heard: list[dict], sounds: list[dict], out: Path, full=None) -> list[str]:
+def _join(ffmpeg: list[str], cut: dict, aspect, cap: int, pieces: list[tuple], heard: list[dict], sounds: list[dict], out: Path, full=None,
+          eased: dict | None = None) -> list[str]:
     """One run: the pieces' pictures one after another, and under them, on the cut's whole clock, the own sound of the takes in
-    `heard` and the laid `sounds`. Into a .mov or a .wav it makes a part, whose picture or sound loses next to nothing."""
+    `heard` and the laid `sounds`. Into a .mov or a .wav it makes a part, whose picture or sound loses next to nothing.
+    eased: which pieces of sound come in and go out gently (_eased); without it none does."""
     fps = cut["fps"]
     w, h = full or frame_size(aspect, picture_bits(cut["length_s"], cap))
     frames = lambda s: int(s * fps + 0.5)  # noqa: E731
@@ -333,6 +363,10 @@ def _join(ffmpeg: list[str], cut: dict, aspect, cap: int, pieces: list[tuple], h
         return args.count("-i") - 1
 
     def lay(i: int, x: dict, gain: str) -> None:
+        comes, goes = (eased or {}).get(id(x), (False, False))
+        length = x["end_s"] - x["at_s"]
+        if length > 4 * EASE_S:  # a file that ends before its piece does has ended by itself: the way out then changes nothing
+            gain += (f",afade=t=in:st=0:d={EASE_S:g}" if comes else "") + (f",afade=t=out:st={length - EASE_S:.3f}:d={EASE_S:g}" if goes else "")
         chains.append(f"[{i}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS{gain},"
                       f"adelay={round(x['at_s'] * 1000)}:all=1[a{len(audio)}]")
         audio.append(f"[a{len(audio)}]")
