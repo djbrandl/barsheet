@@ -7364,9 +7364,10 @@ def changed_since(entry: dict, made: dict) -> dict:
     return {} if krea_prompt.words_of(entry).strip() == pictures.plain_of(made).strip() else {"changed": True}
 
 
-def record_still(proj: Path, rid: str, file: Path, made: dict, cost: dict | None = None) -> str:
+def record_still(proj: Path, rid: str, file: Path, made: dict, cost: dict | None = None, onto: str | None = None) -> str:
     """Runner hook: the picture a run made fills its wanted entry, with what made it. cost: what it cost (pictures.spent), in the
-    same save. Never raises: the picture is on disk; the returned line says what happened."""
+    same save. onto: the shot whose own press made it (rough_stills.arrived); no turn of an assistant can say so. Never raises: the
+    picture is on disk; the returned line says what happened."""
     try:
         with ledger_lock(proj):
             L = Ledger(str(proj)).load()
@@ -7380,7 +7381,7 @@ def record_still(proj: Path, rid: str, file: Path, made: dict, cost: dict | None
             entry.pop("style", None)
             take.update({"date": now(), "made_with": {**made, **changed_since(entry, made)}})
             shelf.use(entry, shelf.add(entry, take), now())
-            also = pictures.fill(sys.modules[__name__], L, entry)
+            also = pictures.fill(sys.modules[__name__], L, entry, onto=None if PANEL_MARK in os.environ else onto)
             L.save(f"library {rid} filled by {pictures.maker_said(made)}: {stored}{pictures.spent(L, cost)}{also}")
             return f"ledger: library {rid} registered (draft): {stored}{also}" + (
                 "; its prompt was changed while it was made, and what made it names the one that was sent"

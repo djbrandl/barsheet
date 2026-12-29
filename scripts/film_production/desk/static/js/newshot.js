@@ -53,7 +53,8 @@ export const isRough = (e) => arr(e.tags).includes("rough") && arr(e.tags).some(
 export const pictureWords = (rough) => act("generate_picture", rough ? "Generate Rough Still" : "Generate Picture");
 
 /** Make a shot's picture with the world's model, or on this PC when that one is used by hand: its prompt is shown and can be typed over, or Claude fills in what it leaves out.
-    Nothing is kept of it until one of those is pressed; when the picture is there it is the shot's own, but a real picture the shot has by then stays. */
+    Nothing is kept of it until one of those is pressed; when the picture is there it is the shot's own, in place of the one it has: that is this
+    press's word, given to its run alone (`shot`). Any other run that makes the wanted picture leaves a real one where it is. */
 export async function makePicture(ctx, scene, shot) {
   let begun;
   try {
@@ -84,7 +85,7 @@ export async function makePicture(ctx, scene, shot) {
       problem.textContent = errorText(err);
     }
   };
-  const make = press(({ id }) => openRun(ctx, { kind: "still", item: id, press: true, label: titleOf(`shot:${shot.id}`), title: words.words, told: (run) => {
+  const make = press(({ id }) => openRun(ctx, { kind: "still", item: id, shot: shot.id, press: true, label: titleOf(`shot:${shot.id}`), title: words.words, told: (run) => {
     note(run.outcome);
     ctx.refreshAll().catch(() => {});
   } }));
@@ -100,7 +101,7 @@ export async function makePicture(ctx, scene, shot) {
     askDraft(ctx, "krea-prompt", id, { stay: true });
   });
   const m = modal({ title: words.words, wide: true,
-    body: [h("p", { class: "muted" }, `This is what the picture is made from${begun.rough ? ", as a quick one at half the size" : ""}. ${begun.stays ? "The shot has a picture of its own, which stays: this one goes to Assets only. " : ""}Change anything, or have ${ai()} fill in what is not said, such as the light, the clothes and the background.`), area, problem],
+    body: [h("p", { class: "muted" }, `This is what the picture is made from${begun.rough ? ", as a quick one at half the size" : ""}. ${begun.replaces ? "It replaces the shot's picture; the old one stays among its versions. " : ""}Change anything, or have ${ai()} fill in what is not said, such as the light, the clothes and the background.`), area, problem],
     actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("write_ai", `Have ${ai()} Fill the Gaps`), onClick: () => fill() }, { label: words, kind: "primary", onClick: () => make() }] });
   area.focus();
   area.setSelectionRange(0, 0);

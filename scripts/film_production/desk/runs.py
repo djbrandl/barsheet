@@ -1026,9 +1026,9 @@ class RunManager:
             log.exception("still prepare %s %s failed", project, entry)
             raise RunError(500, "the picture could not be prepared")
 
-    def still_start(self, project: str, quote, confirm) -> dict:
+    def still_start(self, project: str, quote, confirm, shot=None) -> dict:
         try:
-            return self._still_start(project, quote, confirm)
+            return self._still_start(project, quote, confirm, shot)
         except RunError:
             raise
         except Exception:
@@ -2803,7 +2803,8 @@ class RunManager:
                     raise RunError(409, str(e))
         return {"ok": True}
 
-    def _still_start(self, project: str, quote, confirm) -> dict:
+    def _still_start(self, project: str, quote, confirm, shot=None) -> dict:
+        """shot: the one whose own press this is: the picture goes onto it, also over a real one. It is said to this one run and kept nowhere."""
         pdir = self._gate_tool(project, STILL_IN_PANEL)
         key, gone = pdir.name, "that is not a live quote for a picture: prepare it again"
         first = self._tool_quote(self._still_quotes, key, quote, gone)
@@ -2813,6 +2814,8 @@ class RunManager:
             q = self._tool_quote(self._still_quotes, key, quote, gone)
             if not isinstance(confirm, str) or confirm != q["entry"]:
                 raise RunError(400, f"confirm with what was prepared, {q['entry']}")
+            if shot is not None and (not isinstance(shot, str) or not fp.ID_RE.fullmatch(shot) or q["entry"] in LISTS or q["n"]):
+                raise RunError(400, "only one picture for one shot goes onto that shot")
             if sha1(pdir / fp.LEDGER) != q["rev"]:
                 with self._guard:
                     self._still_quotes.pop(key, None)
@@ -2834,7 +2837,7 @@ class RunManager:
                         m["kinds"] = q["kinds"]
                 self._reserve(pdir, m)  # the render slot: one GPU, and one thing that is paid for at a time
                 run = self._launch_tool(pdir, m, q["script"] if sent else "still_run.py", [
-                    *q["args"], f"--rev={q['rev']}", f"--stop-file={stop_path(pdir, m)}", "--go"])
+                    *q["args"], *([f"--onto={shot}"] if shot else []), f"--rev={q['rev']}", f"--stop-file={stop_path(pdir, m)}", "--go"])
         return {"ok": True, "run": self._locked_snapshot(run)}
 
     def still_stop(self, project: str, entry) -> dict:

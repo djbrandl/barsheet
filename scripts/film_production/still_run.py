@@ -324,6 +324,7 @@ def run(argv=None, sent: list | None = None) -> int:
     ap.add_argument("--like", type=int, help="make them from this take of the entry, by its number")
     ap.add_argument("--rev", help="the ledger's sha1 when this was quoted; refuse when it is another one now")
     ap.add_argument("--stop-file", type=Path, help="end the run, and its job in ComfyUI, when this file appears")
+    ap.add_argument("--onto", metavar="SHOT", help="the press was on this shot itself: its picture is replaced, also a real one (said by the desk's start alone, kept nowhere)")
     ap.add_argument("--comfy", default=settings.comfy_url())
     a = ap.parse_args(argv)
     if a.go and "FILM_DESK_PANEL" in os.environ:  # set at all, even to nothing; before anything is read
@@ -459,7 +460,7 @@ def one(L, a, entry: dict, recipe: dict, look: dict, prompt: str, edit: dict | N
             "look": looks.said(look),
             "references": [x["path"] for x in (edit, start) if x], "graph": graph, "seconds": seconds,
             **{k: look[k] for k in ("style",) if look.get(k)}, **({"edit": edit} if edit else {}), **({"start": start} if start else {})}
-    line = pictures.record(fp, L.dir, rid, out, made) if choose is not None else fp.record_still(L.dir, rid, out, made)
+    line = pictures.record(fp, L.dir, rid, out, made) if choose is not None else fp.record_still(L.dir, rid, out, made, onto=a.onto)
     print(f"picture: {fp.posix(out)}")
     print(f"took: {seconds} s")
     print(line, flush=True)

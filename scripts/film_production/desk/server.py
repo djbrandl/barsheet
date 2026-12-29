@@ -96,8 +96,8 @@ GET  /api/price?seconds=&res=&guide=&runs=&route=    {usd_each, usd_total, rates
 GET  /api/projects/<p>/spend        fp.spend_facts (the world's money, film by film, job by job) + each job's cap_usd,
                                     cap_over and runs: {real | stand_in: {kind: {n, seconds, took}}}, what the world's timed
                                     runs took
-GET  /api/projects/<p>/shot-picture?id=   {prompt, rough, stays}: what a shot's own picture would be made from (rough_stills.py), and whether on
-                                    this PC as a rough still; stays: the picture it has stays, and this one is the library's; the op shot.picture.want writes it as a wanted picture
+GET  /api/projects/<p>/shot-picture?id=   {prompt, rough, replaces}: what a shot's own picture would be made from (rough_stills.py), and whether on
+                                    this PC as a rough still; replaces: the shot has a real picture, which this press puts it in place of; the op shot.picture.want writes it as a wanted picture
 GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, review, voice}: every run's state (desk/runs.py);
                                     fetch_time with an unfinished request: what past fetches took
 POST /api/projects/<p>/local/prepare {job, mark?, part?, seed?} | local/start {quote, confirm} (202)   the local H3 render; part: of a chained
@@ -108,7 +108,7 @@ POST /api/projects/<p>/comfy/export {job} | comfy/found {job} | comfy/bring {job
                                     (comfy_hand.py): its workflow and pictures put into ComfyUI, where nothing is queued; the
                                     videos that workflow made; one of them, or a file of the inbox, as the run's next take
 GET  /api/projects/<p>/jobs/<job>/workflow   the same workflow as a file to keep (an attachment): nothing goes into ComfyUI, which has to answer
-POST /api/projects/<p>/still/prepare {id, mark?, n?, like?: the number of a take} | still/start {quote, confirm: id} (202) | still/stop {id} (202)
+POST /api/projects/<p>/still/prepare {id, mark?, n?, like?: the number of a take} | still/start {quote, confirm: id, shot?: the shot whose own press this is, whose picture it replaces} (202) | still/stop {id} (202)
                                     one wanted picture on ComfyUI (Krea 2), or n to choose from; stop ends its own job only.
                                     mark: the assets read's, of what the card showed; one_press only when it is still that,
                                     changed when it is not
@@ -5088,7 +5088,7 @@ class App:
         return self.paid.still_prepare(name, body.get("id"), body.get("mark"), body.get("n"), body.get("like"), body.get("film"))
 
     def still_start(self, name: str, body: dict) -> dict:
-        return self.paid.still_start(name, body.get("quote"), body.get("confirm"))
+        return self.paid.still_start(name, body.get("quote"), body.get("confirm"), body.get("shot"))
 
     def still_not_made(self, name: str, body: dict) -> dict:
         return self.paid.still_not_made(name, body.get("id"), need_take(body))

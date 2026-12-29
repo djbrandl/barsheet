@@ -173,9 +173,9 @@ def land(L, rid: str, route: str, take: int, choose: bool, put, lost: str) -> tu
     return out, size
 
 
-def register(L, rid: str, out: Path, made: dict, choose: bool, cost: dict | None = None) -> tuple[bool, str]:
+def register(L, rid: str, out: Path, made: dict, choose: bool, cost: dict | None = None, onto: str | None = None) -> tuple[bool, str]:
     """The picture into the ledger, with its cost: (whether it did, the ledger's line)."""
-    line = "" if choose else fp.record_still(L.dir, rid, out, made, cost)
+    line = "" if choose else fp.record_still(L.dir, rid, out, made, cost, onto)
     if "registered (draft)" not in line:  # the entry was filled or locked meanwhile: the picture is there, and stays with it
         line = pictures.record(fp, L.dir, rid, out, made, cost=cost)
     print(f"picture: {fp.posix(out)}")
@@ -184,7 +184,7 @@ def register(L, rid: str, out: Path, made: dict, choose: bool, cost: dict | None
     return "registered (draft)" in line, line
 
 
-def bring(L, entry: dict, m, r: store.PaidRequest, url: str, rq, t0: float) -> tuple[bool, str]:
+def bring(L, entry: dict, m, r: store.PaidRequest, url: str, rq, t0: float, onto: str | None = None) -> tuple[bool, str]:
     """The finished picture that was paid for onto this PC and into the ledger, with its cost."""
     rid, kept = entry["id"], r.record.get("sent") or {}
     choose = kept.get("choose") is True
@@ -195,7 +195,7 @@ def bring(L, entry: dict, m, r: store.PaidRequest, url: str, rq, t0: float) -> t
             "usd": r.usd, "request_id": r.id, "seconds": seconds, **({"style": kept["style"]} if kept.get("style") else {})}
     cost = {"date": fp.now(), "usd": r.usd or 0.0, "what": f"a picture made with {m.name}: {one_line(entry.get('about'))[:120]}",
             "route": m.route, "picture": rid, "request_id": r.id}
-    return register(L, rid, out, made, choose, cost)
+    return register(L, rid, out, made, choose, cost, onto)
 
 
 def run(argv=None, sent: list | None = None) -> int:
@@ -210,6 +210,7 @@ def run(argv=None, sent: list | None = None) -> int:
     ap.add_argument("--rev", help="the ledger's sha1 when this was quoted; refuse when it is another one now")
     ap.add_argument("--sends", help="the mark of what the dry run showed; refuse when another one would be sent now")
     ap.add_argument("--stop-file", type=Path, help="ask for no more pictures when this file appears")
+    ap.add_argument("--onto", metavar="SHOT", help="the press was on this shot itself: its picture is replaced, also a real one (said by the desk's start alone, kept nowhere)")
     ap.add_argument("--tool", help="the program that makes it on a plan, in place of this PC's own")
     a = ap.parse_args(argv)
     if a.go and "FILM_DESK_PANEL" in os.environ:  # set at all, even to nothing; before anything is read
@@ -291,7 +292,7 @@ def go_plan(L, a, entry: dict, m, x: dict, files: list, n: int, choose: bool, se
             done, line = register(L, rid, out, {
                 "by": "sent", "plan": True, "date": fp.now(), "route": m.route, "model": got.model, "prompt": got.prompt,
                 "plain": fp.krea_prompt.words_of(entry).strip(), "references": [y["path"] for y in x["references"]], "aspect": m.aspect_of(x["aspect"]),
-                "width": size[0], "height": size[1], "seconds": round(time.monotonic() - t0 - got.waited, 1), **style}, choose)
+                "width": size[0], "height": size[1], "seconds": round(time.monotonic() - t0 - got.waited, 1), **style}, choose, onto=a.onto)
             warns += [w.rstrip(".") for w in got.warns if w.rstrip(".") not in warns]
             if not done:
                 raise Stop(EXIT_UNREGISTERED, "The picture is in the references folder, but the library did not take it")
@@ -327,7 +328,7 @@ def go(L, a, entry: dict, m, provider, folder: Path, x: dict, files: list, waiti
             t0 = time.monotonic()
             r = waiting[i] if waiting else ask(folder, m, provider, body, kept, requests, s, key)
             r, url = wait(r, m, provider, requests, s, key)
-            done, line = bring(L, entry, m, r, url, requests, t0)
+            done, line = bring(L, entry, m, r, url, requests, t0, a.onto)
             if not done:
                 raise Stop(EXIT_UNREGISTERED, "The picture is in the references folder, but the library did not take it")
             made += 1

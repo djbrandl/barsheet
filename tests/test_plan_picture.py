@@ -181,6 +181,20 @@ def test_several_to_choose_from_until_stop(env, tmp_path):
     assert fp.shelf.to_make(e) and [c["n"] for c in e["takes"]] == [1, 2] and len({c["path"] for c in e["takes"]}) == 2
 
 
+@pytest.mark.parametrize("onto", [True, False])
+def test_only_the_press_on_the_shot_puts_it_over_a_real_picture(env, onto):
+    p, sid = env.p, "sx1"
+    for argv in (("scene", "add", "sx", "--name", "The door"), ("shot", "sx", "add", sid, "--range", "0", "2", "--action", "A door opens."),
+                 ("art", sid, "board", "add", str(png(p / "mine.png"))), ("shot", "sx", "picture-want", sid)):
+        assert fp_run(p, *argv) == 0, argv
+    e = fp.rough_stills.begun(ledger(p), sid)["id"]
+    assert fp_run(p, "ref", "set", e, "--route", ROUTE) == 0
+    code, out = env.run(e, "--go", *([f"--onto={sid}"] if onto else []))
+    sh = next(sh for sc in ledger(p)["scenes"] for sh in sc["shots"] if sh["id"] == sid)
+    assert code == 0 and ("in the library only" in out) is not onto, out
+    assert (fp.current(fp.slot("shot", sh, "board"))["path"] != "mine.png") is onto
+
+
 def test_without_the_tool_it_says_how_to_get_it(env, monkeypatch):
     monkeypatch.setenv("FILM_REVIEW_TOOL", str(env.home / "none"))
     r = subprocess.run([sys.executable, str(SEND), str(env.p), "r001"], capture_output=True, text=True, encoding="utf-8", timeout=60)

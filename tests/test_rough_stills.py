@@ -176,6 +176,99 @@ def test_a_real_picture_of_a_shot_is_never_replaced(env, press):
     assert code == 0 and board(env.p, "sh020") == mine and fp.shelf.path(of(env.p, "sh020")[0])
 
 
+def press(env, m, sid, confirm=None):
+    """The shot's own press as the page makes it: its wanted picture, then the run with the shot in its start."""
+    assert fp_run(env.p, "shot", "s01", "picture-want", sid) == 0
+    e = rough.begun(ledger(env.p), sid)["id"]
+    return e, m.still_start("alpha", m.still_prepare("alpha", e)["quote"], e, sid)
+
+
+def test_the_shots_own_press_replaces_a_real_picture_and_undo_brings_it_back(env):
+    m, mine = env.desk(), board(env.p, "sh020")
+    e, _ = press(env, m, "sh020")
+    done = tool_done(m, "alpha", "still")
+    assert done["state"] == "done" and board(env.p, "sh020") == fp.shelf.path(fp.find_ref(ledger(env.p), e)) != mine, done
+    assert mine in [v["path"] for v in fp.slot("shot", shots(env.p)["sh020"], "board")["versions"]]
+    assert fp_run(env.p, "revert", str(next(x["n"] for x in reversed(ledger(env.p)["log"]) if "n" in x))) == 0
+    assert board(env.p, "sh020") == mine
+
+
+def test_a_press_that_was_stopped_leaves_no_consent(env):
+    env.comfy.seconds = 3
+    m, mine = env.desk(), board(env.p, "sh020")
+    e, _ = press(env, m, "sh020")
+    assert "sh020" in json.dumps(fp.find_ref(ledger(env.p), e)) and "onto" not in (env.p / fp.LEDGER).read_text(encoding="utf-8")
+    until(lambda: env.comfy.graphs)
+    m.still_stop("alpha", e)
+    assert tool_done(m, "alpha", "still")["state"] == "stopped" and board(env.p, "sh020") == mine
+    env.comfy.seconds = 0
+    m.still_start("alpha", m.still_prepare("alpha", "all", None, None, None, "f01")["quote"], "all")
+    done = tool_done(m, "alpha", "still")
+    assert done["state"] == "done" and "in the library only" in done["outcome"] and board(env.p, "sh020") == mine, done
+
+
+def test_the_consent_is_for_one_picture_of_one_shot(env):
+    m, mine = env.desk(), board(env.p, "sh020")
+    q = m.still_prepare("alpha", "rough", None, None, None, "f01")
+    refused(400, m.still_start, "alpha", q["quote"], "rough", "sh020")
+    assert fp_run(env.p, "shot", "s01", "picture-want", "sh020") == 0
+    e = rough.begun(ledger(env.p), "sh020")["id"]
+    refused(400, m.still_start, "alpha", m.still_prepare("alpha", e)["quote"], e, "--go")
+    m.still_start("alpha", m.still_prepare("alpha", e)["quote"], e, "sh010")  # another shot than the one it is wanted for
+    assert tool_done(m, "alpha", "still")["state"] == "done" and board(env.p, "sh020") == mine and board(env.p, "sh010") is None
+
+
+def test_no_turn_of_an_assistant_can_give_the_consent(env, monkeypatch, capsys):
+    from film_production.desk import fp_mcp
+    assert fp_run(env.p, "shot", "s01", "picture-want", "sh020") == 0
+    e, mine = rough.begun(ledger(env.p), "sh020")["id"], board(env.p, "sh020")
+    assert "onto" not in Path(fp_mcp.__file__).read_text(encoding="utf-8")
+    monkeypatch.setenv("FILM_DESK_PANEL", "claude")
+    f = png(env.p / "refs" / "turn.png")
+    for argv in (("ref", "fill", e, str(f), "--onto", "sh020"), ("shot", "s01", "picture-want", "sh020", "--onto", "sh020"), ("ref", "set", e, "--onto", "sh020")):
+        try:
+            assert fp_run(env.p, *argv) != 0, argv
+        except SystemExit as e:
+            assert e.code
+    refused(403, press, env, env.desk(), "sh020")
+    for tool in ("still_run.py", "picture_send.py"):
+        r = subprocess.run([sys.executable, str(TOOLS / tool), str(env.p), e, "--go", "--onto=sh020"], text=True, capture_output=True, encoding="utf-8", timeout=100)
+        assert r.returncode == 3 and "conversation" in r.stdout
+    assert "in the library only" in fp.record_still(env.p, e, f, {"by": "x"}, onto="sh020") and board(env.p, "sh020") == mine
+    assert env.comfy.graphs == []
+
+
+@NODE
+def test_the_page_says_it_replaces_and_gives_the_consent_with_that_one_start(page):  # noqa: F811
+    got = page("""
+      const { api } = await import('./js/api.js');
+      const { makePicture } = await import('./js/newshot.js');
+      for (const id of ['overlays', 'toasts']) document.body.appendChild(Object.assign(document.createElement('div'), { id }));
+      const sent = [];
+      api.model = async () => ({});
+      api.shotPicture = async () => ({ prompt: 'A door', rough: true, replaces: DATA.replaces });
+      api.set = async (p, body) => { sent.push(['set', body]); return { names: {}, change: { item: 'library:r007' } }; };
+      api.run = async () => ({ busy: false });
+      api.stillPrepare = async (p, body) => { sent.push(['prepare', body]); return { quote: 'q', entry: 'r007', one_press: true, problems: [], settings: {}, look: {}, references: [] }; };
+      api.stillStart = async (p, body) => { sent.push(['start', body]); out({ sent, said }); };
+      await makePicture({ project: 'alpha', film: 'f01', data: {}, refreshAll: async () => {}, refreshProject: async () => {} }, { id: 's01' }, { id: 'sh020' });
+      const said = text(document.body);
+      find(document.body, 'Generate Rough Still').click();
+      setTimeout(() => out({ sent, said, late: true }), 3000);
+    """, {"replaces": True})
+    assert "It replaces the shot's picture" in got["said"]
+    assert got["sent"][-1] == ["start", {"quote": "q", "confirm": "r007", "shot": "sh020"}], got
+    assert not any("sh020" in json.dumps(body) for what, body in got["sent"] if what == "prepare") and "shot" not in got["sent"][0][1]
+
+
+def test_the_route_hands_the_shot_of_the_start_on(monkeypatch):
+    app, got = server.App.__new__(server.App), []
+    app.paid = SimpleNamespace(still_start=lambda *a: got.append(a))
+    app.still_start("alpha", {"quote": "q", "confirm": "r007", "shot": "sh020"})
+    app.still_start("alpha", {"quote": "q", "confirm": "r007"})
+    assert got == [("alpha", "q", "r007", "sh020"), ("alpha", "q", "r007", None)]
+
+
 def test_a_picture_for_a_shot_replaces_a_rough_still_or_none_and_a_picture_added_meanwhile_stays(env):
     def came(name):
         assert fp_run(env.p, "shot", "s01", "picture-want", "sh010") == 0
@@ -202,7 +295,7 @@ def test_a_prompt_somebody_wrote_is_kept_and_only_the_shots_own_words_are_refres
     L = lambda: fp.Ledger(str(env.p)).load()  # noqa: E731
     assert fp_run(env.p, "shot", "s01", "picture-want", "sh010", "--prompt", "My own words") == 0
     assert fp_run(env.p, "shot", "s01", "picture-want", "sh030") == 0
-    assert rough.view(fp, L(), "sh010") == {"prompt": "My own words", "rough": True, "stays": False} and rough.view(fp, L(), "sh020")["stays"]
+    assert rough.view(fp, L(), "sh010") == {"prompt": "My own words", "rough": True, "replaces": False} and rough.view(fp, L(), "sh020")["replaces"]
     for sid in ("sh010", "sh030"):
         assert fp_run(env.p, "shot", "s01", "set", sid, "--action", "Ada shuts the door.") == 0
     code, out = env.run()
@@ -399,7 +492,7 @@ def test_the_server_tells_what_the_page_needs(desk, beta):  # noqa: F811
     bare = [s for s in story() if not any(f and f["exists"] for f in fp_pictures(s["pictures"]))]
     assert film()["bare"]["shots"] == len(bare)  # one count, the page's own
     status, said, _ = desk.get("/api/projects/beta/shot-picture?id=s01_sh010")
-    assert status == 200 and said["prompt"].startswith("Wide, 35 mm") and said["stays"] is True and desk.get("/api/projects/beta/shot-picture?id=nope")[0] == 404
+    assert status == 200 and said["prompt"].startswith("Wide, 35 mm") and said["replaces"] is True and desk.get("/api/projects/beta/shot-picture?id=nope")[0] == 404
     own = lambda: next(s for s in story() if s["id"] == "s01_sh010")["pictures"]  # noqa: E731
     changed(beta, lambda data: [sc.update(jobs=[]) for sc in data["scenes"]])  # a take is a cover before any picture
     thumb = lambda: desk.get("/api/projects/beta/timeline")[1]["shots"][0]["thumb"]  # noqa: E731

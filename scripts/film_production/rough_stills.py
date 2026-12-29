@@ -2,8 +2,8 @@
 list that "Generate Rough Stills" makes, one quick picture on this PC for every shot of a film that has none (wanted_run.py --rough).
 
 The entry's `fills` is "shot:<id>": the save that brings the picture in (fp.record_still, fp ref fill) makes it the shot's own, so no page has
-to be open for it, but only when the shot has no picture of its own then, or a rough still: a real one is never replaced, whatever was asked
-before. It never outlives its shot (keep), so a later shot of the same id gets none of it. `words` is the mark of the prompt when this file
+to be open for it, but only when the shot has no picture of its own then, or a rough still. A real one is replaced by the
+director's press on that one shot alone: that consent goes with the start of its run (`onto`) and is kept nowhere. The entry never outlives its shot (keep), so a later shot of the same id gets none of it. `words` is the mark of the prompt when this file
 wrote it (first_words): only that one is written anew when the shot changes, any other prompt stays.
 Made on this PC the picture is a rough still: half the size of its look (looks.resolve). That is on record from the moment it is made: with
 what made it (looks.made_rough), as the tag looks.ROUGH in the library, and as `rough` on the shot's version, which is what the pages read.
@@ -101,7 +101,7 @@ def route_of(fp, data: dict) -> str:
 
 
 def its_own(fp, L, sc: dict, sh: dict) -> bool:
-    """Whether the shot has a picture of its own that is no rough still: one that nothing made here replaces."""
+    """Whether the shot has a picture of its own that is no rough still: one that only the press on the shot itself replaces."""
     v = shot_pictures.Scene(fp, L.dir.resolve(), L.data, sc).board(sh)
     return bool(v) and not v.get("rough")
 
@@ -158,19 +158,20 @@ def cmd_want(fp, L, sc: dict, sh: dict, prompt: str | None) -> int:
 
 
 def view(fp, L, sid: str) -> dict:
-    """What the page's dialog opens with: {prompt, rough, stays}. rough: it would be made on this PC. stays: the shot has a picture of its own,
-    so this one goes to the library only."""
+    """What the page's dialog opens with: {prompt, rough, replaces}. rough: it would be made on this PC. replaces: the shot has a real
+    picture of its own, which the dialog's press puts this one in place of."""
     sc, sh = next(((sc, sh) for sc in L.data["scenes"] for sh in sc["shots"] if sh["id"] == sid), (None, None))
     if sh is None:
         raise fp.UserError(f"there is no shot {sid}")
     entry = begun(L.data, sid)
     return {"prompt": prompt_for(fp, L.data, sc, sh, entry), "rough": stills.how(entry["route"] if entry else route_of(fp, L.data)) == stills.LOCAL,
-            "stays": its_own(fp, L, sc, sh)}
+            "replaces": its_own(fp, L, sc, sh)}
 
 
-def arrived(fp, L, entry: dict) -> str | None:
-    """The picture of an entry that stands for a shot is there: it becomes the shot's own, unless that has a real one now. What to add to the
-    change's line; None: it stands for no shot."""
+def arrived(fp, L, entry: dict, onto: str | None = None) -> str | None:
+    """The picture of an entry that stands for a shot is there: it becomes the shot's own, unless that has a real one now. onto: the shot whose
+    own press made it, where it takes the place of a real one too; that stays among the shot's versions. What to add to the change's line; None:
+    it stands for no shot."""
     if looks.made_rough(entry) and looks.ROUGH not in (tags := entry.setdefault("tags", [])):
         tags.append(looks.ROUGH)
     if not str(entry.get("fills") or "").startswith(SHOT):
@@ -180,7 +181,7 @@ def arrived(fp, L, entry: dict) -> str | None:
     sc, sh = next(((sc, sh) for sc in L.data["scenes"] for sh in sc["shots"] if sh["id"] == sid), (None, None))
     if sh is None:
         return f"; its shot is not there any more, so {LIBRARY_ONLY}"
-    if its_own(fp, L, sc, sh):
+    if onto != sid and its_own(fp, L, sc, sh):
         return f"; its shot has a picture of its own, which stays, so {LIBRARY_ONLY}"
     version = fp.new_version(L, fp.slot("shot", sh, "board"), fp.abs_path(L, shelf.path(entry)), "a rough still" if looks.made_rough(entry) else None)
     told_of(L.data, version)

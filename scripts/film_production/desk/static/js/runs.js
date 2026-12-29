@@ -42,7 +42,7 @@ const KIND = {
   still: {
     title: "Make this picture",
     prepare: (p, it) => api.stillPrepare(p, { id: it.item, mark: it.mark, ...(it.n ? { n: it.n } : {}), ...(it.like ? { like: it.like } : {}), ...(it.film ? { film: it.film } : {}) }),
-    start: (p, q) => api.stillStart(p, { quote: q.quote, confirm: q.entry }),
+    start: (p, q, it) => api.stillStart(p, { quote: q.quote, confirm: q.entry, ...(it.shot ? { shot: it.shot } : {}) }), // shot: the press was on that shot itself
     go: (q) => (q.list ? `Make ${q.n === 1 ? "It" : `All ${q.n}`}` : !q.paid ? "Make the Picture" : q.bring ? "Bring It In, for Nothing" : `Make ${q.n > 1 ? `${q.n} Pictures` : "the Picture"}: ${cents(q.usd)}`),
     stop: (p, it) => api.stillStop(p, { id: it.item }),
     mine: (run, it) => run.key === `library:${it.item}`,
@@ -443,7 +443,7 @@ export function runPanel(ctx, it) {
           return paint();
         }
       }
-      const res = await K.start(project, S.quote);
+      const res = await K.start(project, S.quote, it);
       S.run = res && res.run ? res.run : null;
       S.quote = null;
       S.phase = "running";

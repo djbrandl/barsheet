@@ -334,6 +334,20 @@ def test_an_entry_that_was_filled_meanwhile_keeps_its_picture_and_the_paid_one(e
     assert fp.shelf.path(e).endswith("own.png") and [c["made_with"]["request_id"] for c in e["takes"]] == ["req1"] and len(ledger(env.p)["costs"]) == 1
 
 
+@pytest.mark.parametrize("onto", [True, False])
+def test_only_the_press_on_the_shot_puts_it_over_a_real_picture(env, onto):
+    p, sid = env.p, "sx1"
+    for argv in (("scene", "add", "sx", "--name", "The door"), ("shot", "sx", "add", sid, "--range", "0", "2", "--action", "A door opens."),
+                 ("art", sid, "board", "add", str(png(p / "mine.png"))), ("shot", "sx", "picture-want", sid)):
+        assert fp_run(p, *argv) == 0, argv
+    e = fp.rough_stills.begun(ledger(p), sid)["id"]
+    assert fp_run(p, "ref", "set", e, "--route", next(r for r in fp.stills.STILLS if fp.stills.sent(r))) == 0
+    code, out = env.run(e, "--go", *([f"--onto={sid}"] if onto else []))
+    sh = next(sh for sc in ledger(p)["scenes"] for sh in sc["shots"] if sh["id"] == sid)
+    assert code == 0 and ("in the library only" in out) is not onto, out
+    assert (fp.current(fp.slot("shot", sh, "board"))["path"] != "mine.png") is onto
+
+
 def test_what_changed_since_it_was_shown_is_not_sent(env):
     f = facts(env.run("r001")[1])
     assert fp_run(env.p, "ref", "set", "r001", "--size", "4K") == 0
