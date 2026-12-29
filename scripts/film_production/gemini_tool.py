@@ -31,7 +31,8 @@ ACTIONS = ("read_file", "write_file", "command", "escalate_admin", "read_url", "
 NO_RULE = ("unsandboxed", "custom")
 # the programs these lists were compared with (tests/test_gemini_tool.py), by the sha1 of agy.exe. The tool replaces itself without
 # asking; another one is held to the same and is named on the Health page
-CHECKED = {"09ca60282b3425955ff01d05eb949e01748e6ac5": "1.6.2", "a7cfc28d8608c8a289d1da82b29ae56e500aeaed": "1.6.4"}
+CHECKED = {"09ca60282b3425955ff01d05eb949e01748e6ac5": "1.6.2", "a7cfc28d8608c8a289d1da82b29ae56e500aeaed": "1.6.4",
+           "0a452800181318a3c13f06e610984be96298ce3d": "1.6.5"}
 # Held for every session (`--settings`, never saved). `modelProvider` "gemini" would bill an API key in place of the plan's
 # login; a shared server would run on its own settings.
 PINNED = {"useG1Credits": False, "modelProvider": "", "sharedServer": "off", "agentMode": "", "allowNonWorkspaceAccess": False,
