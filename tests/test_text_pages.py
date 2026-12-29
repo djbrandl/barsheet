@@ -276,21 +276,23 @@ def test_the_song_file_is_attached_and_removed(pdesk, page):  # noqa: F811
     data = answers(pdesk)
     code = SET + """
       await show('idea');
-      const two = () => ['Attach', 'Remove'].map((w) => [find(el.querySelector('.st-song'), w).disabled, find(el.querySelector('.st-song'), w).title]);
+      const first = find(el.querySelector('.st-song'), 'Replace Song') ? 'Replace Song' : 'Attach'; // it reads Replace Song once there is one
+      const two = () => [first, 'Remove'].map((w) => [find(el.querySelector('.st-song'), w).disabled, find(el.querySelector('.st-song'), w).title]);
       const was = two();
-      press('Attach', el.querySelector('.st-song')); await settle();
+      press(first, el.querySelector('.st-song')); await settle();
       const over = document.getElementById('overlays');
       press('Attach', over); await settle();
       if (!was[1][0]) { press('Remove', el.querySelector('.st-song')); await settle(); }
       await show('idea', 'song');
-      out({ was, sent, song: words(foot()) });
+      out({ was, first, sent, song: words(foot()) });
       function words(f) { return f.map((x) => x[0]); }
     """
     got = page(code, data)
-    assert got["was"][0][0] is False and got["was"][1] == [True, "No song file is attached."]
+    assert got["first"] == "Attach" and got["was"][0][0] is False and got["was"][1] == [True, "No song file is attached."]
     assert got["sent"] == [{"song": {"film": "f01", "file": "refs/_inbox/tune.wav"}}] and got["song"] == ["Update Song Brief", "Cancel", "Ask AI"]
     data["story"]["film_song"] = {"label": "Tune", "seconds": 61, "file": None}
-    assert page(code, data)["sent"][1] == {"song": {"film": "f01", "file": ""}}
+    got = page(code, data)
+    assert got["first"] == "Replace Song" and got["sent"][1] == {"song": {"film": "f01", "file": ""}}
 
 
 LINE = """

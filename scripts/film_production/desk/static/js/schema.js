@@ -996,6 +996,10 @@ export const ACTS = {
   "words": "Remove",
   "icon": "remove"
  },
+ "replace_song": {
+  "words": "Replace Song",
+  "icon": "upload"
+ },
  "add_shot": {
   "words": "Add New Shot",
   "icon": "add"

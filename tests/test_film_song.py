@@ -60,6 +60,31 @@ def test_it_runs_in_step_under_every_scene_that_has_no_song_of_its_own(bare):
     assert under(p, "s03") == [] and [x["id"] for x in under(p, "s01")] == ["song"]
 
 
+def test_another_song_keeps_the_volume_and_names_what_it_leaves_as_it_was(bare, capsys):
+    p = bare
+    run(p, "film", "set", "f01", "--song", str(touch(p / "audio/waltz.wav", b"RIFF")))
+    run(p, "film", "set", "f01", "--song-gain", "-6")
+    for sid, s in (("s01", 12), ("s02", 8)):
+        scene_with_shot(p, sid, s)
+    run(p, "audio", "s02", "add", str(touch(p / "audio/own.wav", b"RIFF2")), "--kind", "song")
+    led = load(p)  # a take that sends the song's file as its music
+    led.setdefault("library", []).append({"id": "r001", "path": "audio/waltz.wav", "kind": "audio", "tags": [], "about": "", "sha1": led["films"][0]["song"]["sha1"]})
+    led["scenes"][0]["jobs"][0]["refs"] = [{"ref": "r001", "role": "music"}]
+    (p / "production.json").write_text(json.dumps(led), encoding="utf-8")
+    shots = [sc.get("shots") for sc in load(p)["scenes"]]
+    capsys.readouterr()
+    run(p, "film", "set", "f01", "--song", str(touch(p / "audio/waltz2.wav", b"RIFFnew")))
+    out = capsys.readouterr().out
+    song = load(p)["films"][0]["song"]
+    assert (song["label"], song["gain_db"]) == ("waltz2", -6) and [sc.get("shots") for sc in load(p)["scenes"]] == shots
+    assert "notice: s02 has a song of its own and keeps it" in out and "notice: take j_s01 still sends the song it was" in out
+    L = fp.Ledger(str(p)).load()
+    assert fp.song_stays(L, L.data["films"][0], song) == ([], [])  # the very same file again leaves nothing to say
+    run(p, "film", "set", "f01", "--song", "")
+    run(p, "film", "set", "f01", "--song", str(p / "audio/waltz.wav"))
+    assert "gain_db" not in load(p)["films"][0]["song"] and "notice" not in capsys.readouterr().out  # one that was taken off left no volume
+
+
 def test_a_turn_reads_no_song_from_outside_the_world_and_removes_no_film_that_has_one(bare, monkeypatch, capsys):
     p = bare
     run(p, "film", "add", "--title", "Second")
@@ -85,6 +110,20 @@ def test_the_desk_takes_a_dropped_song_and_the_same_file_again(desk):
         assert d.post("/api/projects/alpha/song", {"film": fid, "file": ""})[0] == 200
         assert d.get(f"/api/projects/alpha/story?film={fid}")[1]["film_song"] is None
     assert d.post("/api/projects/alpha/song", {"film": fid, "file": "../../x.wav"})[0] in (400, 404)
+    first = d.post("/api/projects/alpha/song", {"film": fid, "file": up()[1]["file"]["path"]})[1]
+    assert first["replaced"] is False and first["stays"] == {"scenes": [], "takes": []}
+    sent = d.post("/api/projects/alpha/upload?name=waltz2.wav", raw=b"RIFFother", ctype="audio/wav")[1]
+    second = d.post("/api/projects/alpha/song", {"film": fid, "file": sent["file"]["path"]})[1]
+    assert second["replaced"] is True and second["n"] and d.get(f"/api/projects/alpha/story?film={fid}")[1]["film_song"]["label"] == "waltz2"
+
+
+def test_replace_song_stands_where_the_song_is_seen():
+    js = ROOT / "scripts/film_production/desk/static/js"
+    read = lambda name: (js / name).read_text(encoding="utf-8")
+    assert '"replace_song": {' in read("schema.js") and "Replace Song" in read("schema.js")
+    assert 'act(song ? "replace_song" : "attach")' in read("song.js") and "return { el, paint, take, attach };" in read("song.js")
+    assert 'beside("replace_song", () => filmSong(mine, a).attach()' in read("views/cut.js")
+    assert "onSong: () => L.songBox.attach()" in read("views/film.js") and "host.onSong" in read("rehearse.js")
 
 
 def test_what_is_said_after_a_tool_is_a_paragraph_of_its_own():

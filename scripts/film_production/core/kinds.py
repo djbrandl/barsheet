@@ -171,6 +171,7 @@ ACTS = {  # key: (words, icon). A menu has its rows in this order; "remove" is t
     "download_workflow": ("Download Workflow", "download"),
     "attach": ("Attach", "add"),
     "detach": ("Remove", "remove"),
+    "replace_song": ("Replace Song", "upload"),
     "add_shot": ("Add New Shot", "add"),
     "update_shot": ("Update Shot", "check"),
     "delete_shot": ("Delete Shot", "remove"),

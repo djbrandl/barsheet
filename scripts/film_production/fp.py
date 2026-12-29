@@ -4312,6 +4312,25 @@ def film_song(L: Ledger, film: dict, path: str) -> dict:
             "seconds": num(round(seconds, 3)) if seconds else None, "date": now()}
 
 
+def song_stays(L: Ledger, film: dict, was: dict | None) -> tuple[list[str], list[str]]:
+    """What another song on the film leaves as it was: the scenes that have a song of their own, and the takes that send the file
+    the song was. Nothing is listed as out of date for it: a video is held against what it was sent."""
+    if not was or was.get("sha1") == (film_format.song_file(film) or {}).get("sha1"):
+        return [], []
+    own = [sc["id"] for sc in film_scenes(L.data, film) if any(x.get("kind") == "song" for x in cuts.sounds(L.data, sc))]
+    old = {x["id"] for x in library_of(L.data) if was.get("sha1") and x.get("sha1") == was["sha1"]}
+    sends = [jb["id"] for sc in film_scenes(L.data, film) for jb in sc["jobs"]
+             if not jb.get("archived") and any(r.get("ref") in old for r in jb.get("refs") or [])]
+    return own, sends
+
+
+def song_stays_said(own: list[str], sends: list[str]) -> list[str]:
+    """The same, a sentence each."""
+    return ([f"{', '.join(own)} {'has a song' if len(own) == 1 else 'have songs'} of {'its' if len(own) == 1 else 'their'} own and "
+             f"keep{'s' if len(own) == 1 else ''} {'it' if len(own) == 1 else 'them'}"] if own else []) + (
+            [f"take{'' if len(sends) == 1 else 's'} {', '.join(sends)} still send{'s' if len(sends) == 1 else ''} the song it was"] if sends else [])
+
+
 def laid_sounds(L: Ledger, sc: dict) -> list[dict]:
     """The sounds laid on a scene in the cut in use, with their times on its clock."""
     return cut.sounds(L.data, sc, sibling("cut_reel").shots_of(L, sc)[0]) if cuts.sounds(L.data, sc) else []
@@ -8445,10 +8464,13 @@ def cmd_film(a):
     if a.budget is not None:
         film["budget_usd"] = budget(a.budget)
         changed.append(f"budget {money(film['budget_usd']) if film['budget_usd'] is not None else '-'}")
+    stays: list[str] = []
     if a.song is not None:
         if a.song.strip():
+            was = film_format.song_file(film)
             film["song"] = film_format.with_song(film, film_song(L, film, a.song))
             changed.append(f"song \"{film['song']['label']}\"")
+            stays = song_stays_said(*song_stays(L, film, was))
         elif film_format.song_file(film):
             film["song"] = film_format.with_song(film, None)
             changed.append("song - (the file stays)")
@@ -8483,6 +8505,8 @@ def cmd_film(a):
     if a.review_arrivals is not None:
         arrivals.take_back(L.dir, was_go)
     print(f"film {film['id']} set: {', '.join(changed)}")
+    for line in stays:
+        print(f"notice: {line}")
     return 0
 
 

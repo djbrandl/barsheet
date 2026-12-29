@@ -357,7 +357,7 @@ export function rehearsal(host) {
     const song = host.sheet ? D.sounds.filter((x) => x.film_song) : [];
     const others = D.sounds.filter((x) => !song.includes(x));
     body.replaceChildren(ruler,
-      ...(song.length ? [row("Song", "bs-song", song.map((x) => h("div", { class: "tl-block", style: box(x.at_s, x.end_s), title: x.label || "The song" }, songWave(x, (x.end_s - x.at_s) * z))))] : []),
+      ...(song.length ? [row("Song", "bs-song", song.map((x) => songBlock(x, box, z)))] : []),
       ...(host.whole ? [row("Scenes", "rh-scenes", D.scenes.filter((x) => x.length_s).map((x) => h("button", { type: "button", class: "tl-block", style: box(x.start_s, x.start_s + x.length_s), title: `${titleOf(`scene:${x.id}`)}, ${secs(x.length_s)}`, on: { click: () => seek(x.start_s) } }, h("span", { class: "truncate" }, shortTitle(`scene:${x.id}`)))))] : []),
       host.sheet ? row("Shots", "tl-shots", [D.shots.map((s) => sheetShot(s, box, z)), D.scenes.filter((x) => x.length_s).map((x) => moreShots(x, z))]) : row("Shots", "tl-shots", D.shots.map((s) => h("div", { class: "tl-block tl-shot rh-shot", dataset: { id: s.id }, style: box(s.start_s, s.end_s), title: titleOf(`shot:${s.id}`), on: { click: () => seek(s.start_s) } },
         (s.end_s - s.start_s) * z > 110 && s.picture && s.picture.kind === "image" ? h("img", { class: "tl-shot-thumb", src: s.picture.url, alt: "" }) : null,
@@ -379,6 +379,15 @@ export function rehearsal(host) {
     return Array.from({ length: Math.floor(length() / bar_s + 0.003) + 1 }, (_, i) => [
       i % every && !beats ? null : h("span", { class: "tl-tick", style: { left: `${i * bar_s * z}px` } }, i % every ? null : h("span", { class: "tl-tick-label" }, String(i + 1))),
       beats ? Array.from({ length: per - 1 }, (__, k) => (i * bar_s + (k + 1) * beat_s < length() ? h("span", { class: "tl-tick beat", style: { left: `${(i * bar_s + (k + 1) * beat_s) * z}px` } }) : null)) : null]);
+  }
+
+  /** The song on its lane. Where the page has a press for it (host.onSong: another file in its place), the block is that press. */
+  function songBlock(x, box, z) {
+    const name = x.label || "The song";
+    const go = host.onSong;
+    const on = go ? { click: (e) => { e.stopPropagation(); go(); }, keydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); go(); } } } : {};
+    return h("div", { class: `tl-block${go ? " bs-song-press" : ""}`, style: box(x.at_s, x.end_s), title: go ? `${name}. Press to replace the song.` : name,
+      attrs: go ? { role: "button", tabindex: "0", "aria-label": `${name}. Replace Song` } : {}, on }, songWave(x, (x.end_s - x.at_s) * z));
   }
 
   /** How the song sounds where it is heard; its name while that is not read, and for a file too large to read. */

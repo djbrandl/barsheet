@@ -200,6 +200,8 @@ button.tl-block:hover { background: var(--hover); border-color: var(--grey); }
 .bs-song .tl-track { height: 44px; }
 .bs-song .tl-block { padding: 0; background: var(--panel); }
 .bs-song .tl-block > .truncate { padding: 0 6px; }
+.bs-song .bs-song-press { cursor: pointer; }
+.bs-song .bs-song-press:hover, .bs-song .bs-song-press:focus-visible { outline: 1px solid var(--accent); }
 .bs .tl-shots .tl-track { height: 112px; }
 .bs .bs-shot { bottom: 28px; flex-direction: column; align-items: stretch; gap: 0; padding: 0; cursor: pointer; }
 .bs-pic { flex: 1; min-height: 0; background: #0c0d0e; overflow: hidden; }

@@ -3908,6 +3908,8 @@ class App:
         """{film, file}: the film's finished song, from the inbox or the world's own files; file "" takes it off."""
         base = self.proj_dir(name).resolve()
         args = ["film", str(base), "set", need_id(body, "film")]
+        song = lambda L: next((f for f in L.data.get("films") or [] if f["id"] == body["film"]), None)
+        was = fp.film_format.song_file(song(self.load(name)[0]))
         if body.get("file") == "":
             out = {"ok": True, "line": self.write(name, "fp.py", [*args, "--song="])}
         else:
@@ -3920,7 +3922,10 @@ class App:
             out = self.write_claiming(name, [*args, "--song=" + self.claim(base, path, moves, "audio")], moves)
         n = next((e.get("n") for e in reversed(self.load(name)[0].data["log"])
                   if str(e.get("event")).startswith(f"film {body['film']} set: song")), None)
-        return {**out, "n": n}  # n: the change an Undo puts back
+        L = self.load(name)[0]
+        scenes, takes = fp.song_stays(L, song(L), was) if body.get("file") else ([], [])
+        # n: the change an Undo puts back; replaced: it took another's place, which left these scenes and takes as they were
+        return {**out, "n": n, "replaced": bool(was and body.get("file")), "stays": {"scenes": scenes, "takes": takes}}
 
     def audio_add(self, name: str, body: dict) -> dict:
         base = self.proj_dir(name).resolve()

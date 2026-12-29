@@ -114,8 +114,9 @@ def started(data: dict) -> dict:
 
 
 def with_song(film: dict, file: dict | None) -> dict:
-    """The film's song with this file, or with none: its tempo and metre stay."""
-    return {**{k: (film.get("song") or {}).get(k) for k in TEMPO}, **(file or {})}
+    """The film's song with this file, or with none: its tempo and metre stay, and a file that takes another's place is as loud."""
+    was = film.get("song") or {}
+    return {**{k: was.get(k) for k in TEMPO}, **({"gain_db": was["gain_db"]} if file and was.get("gain_db") is not None else {}), **(file or {})}
 
 
 # ----------------------------------------------------------------------------- ledgers from when these were the world's

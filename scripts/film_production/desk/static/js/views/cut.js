@@ -26,6 +26,7 @@ import { titleOf, shortTitle, known, say } from "../names.js";
 import { sizeWords } from "../words.js";
 import { heldKeys } from "../kept.js";
 import { cutWatch } from "../cutwatch.js";
+import { songBox } from "../song.js";
 import { trimmer } from "../trimmer.js";
 import { waveFor, drawWave } from "../wave.js";
 import { voicesHere, readLine, stopReading } from "../speech.js";
@@ -1333,7 +1334,8 @@ function soundFacts(mine, a) {
   const x = soundForm(mine, a);
   const update = formPresses(x, "update_sound", "sound");
   if (a.ofFilm) {
-    return [presses(update, beside("delete_sound", null, "It is the film's song, heard under every scene. Take it off on the film's Idea page."),
+    return [presses(update, beside("replace_song", () => filmSong(mine, a).attach(), "", "Another sound file takes its place under every scene. Every shot keeps its length."),
+      beside("delete_sound", null, "It is the film's song, heard under every scene. Take it off on the film's Idea page."),
       beside("place_by_hand", () => ownSong(mine, a), a.file && a.file.exists ? "" : "Its file is not on this PC.", "The song is laid on this scene alone, to move or change. The other scenes keep the film's"), beside("open_idea", hashTo(mine.project, "idea"))),
     links([LINKS.audio.song, [[sign("song", "The film's song"), hashTo(mine.project, "idea")]]]),
     props(mine.ctx, `film:${mine.film}`, [gainRow(a, { body: (v) => ({ op: "film.set", fid: mine.film, song_gain: v }) })], x.F),
@@ -1388,6 +1390,9 @@ async function arrange(mine, how, said, still = false) {
 }
 
 /** The film's song laid by hand on this scene alone: the other scenes keep the film's. */
+/** The film's song as Idea and the film's home hold it, for the one press on it here. */
+const filmSong = (mine, a) => songBox({ ctx: () => mine.ctx, film: () => mine.film, song: () => ({ label: a.label }), on: () => T === mine, after: () => afterWrite(mine, mine.project) });
+
 async function ownSong(mine, a) {
   const ok = await attempt(() => api.audioAdd(mine.project, { scene: mine.D.scene.id, file: a.file.path, kind: "song", label: a.label, at: a.at, in: a.in }));
   if (!ok) return;

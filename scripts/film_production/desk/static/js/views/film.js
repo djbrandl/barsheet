@@ -514,13 +514,16 @@ function drawLeft(L, at) {
   const f = filmOf(L);
   const key = at ? `shot:${at.shot.id}` : `film:${L.fid}`;
   const other = L.leftOf !== key;
+  const D = L.sheet.data();
+  const begins = L.begins = Boolean(D && !D.length_s);
   if (other && L.leftOf) L.scrolled.set(L.leftOf, L.left.scrollTop);
   L.leftOf = key;
   if (other) L.ctx.setFocus(at ? { view: "story", label: `shot ${at.shot.short} of ${at.scene.id}`, thread: key } : { view: "film", label: f.title || "this film" });
   if (at) redraw(L.left, [key, at.shot, at.scene.location, names(model && model.cast), names(model && model.locations), names(model && model.props), known(key)], () => [
     plainHead(numberOf(key), key), shotProps(L.board, at.scene, at.shot, formFor(L.board, key, "Shot updated.").F)]);
-  else redraw(L.left, [key, d.rev, d.live, L.film.run, L.ctx.builds(), whyNot("")], () => [
-    plainHead(f.title || "This film", key), h("h2", { class: "fl-first" }, "Write with AI"), aiPresses(L), filmProps(L)]);
+  else redraw(L.left, [key, d.rev, d.live, L.film.run, L.ctx.builds(), whyNot(""), begins], () => [
+    plainHead(f.title || "This film", key), h("h2", { class: "fl-first" }, "Write with AI"), aiPresses(L), filmProps(L),
+    begins ? null : [h("h2", {}, "The song"), L.songBox.el]]); // while nothing is on the strip it stands in the first card
   if (other) L.left.scrollTop = L.scrolled.get(key) || 0;
 }
 
@@ -583,8 +586,8 @@ export default {
       project: ctx.project, fid: ctx.film, ctx, film: lastFilm(ctx.project, ctx.film), last: lastSeen(ctx.project, ctx.film), changes: null, song: null, songSig: null, chosen: null, leftOf: null, scrolled: new Map(), busy: false, seq: 0 };
     live = L;
     L.board = { project: L.project, film: L.fid, ctx, model: null, scenes: [], box: L.left, shown: null, on: () => live === L };
-    L.songBox = songBox({ ctx: () => L.ctx, film: () => L.fid, song: () => L.song, on: () => live === L, after: () => L.ctx.refreshAll(), where: "here" });
-    L.sheet = rehearsal({ ctx: () => L.ctx, film: L.fid, whole: true, sheet: true, side: L.side, cards: L.cards,
+    L.songBox = songBox({ ctx: () => L.ctx, film: () => L.fid, song: () => L.song, on: () => live === L, after: () => L.ctx.refreshAll(), get where() { return L.begins ? "here" : ""; } }); // a file is dropped on the first card alone
+    L.sheet = rehearsal({ ctx: () => L.ctx, film: L.fid, whole: true, sheet: true, side: L.side, cards: L.cards, onSong: () => L.songBox.attach(),
       read: () => draw(L), chose: (id) => { L.chosen = id; draw(L); },
       add: (sid) => addAtEnd(L.board, L.sheet, L.board.scenes.find((s) => s.id === sid)) });
     el.classList.add("framed");
