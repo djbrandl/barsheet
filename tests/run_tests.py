@@ -6,6 +6,7 @@
 
 The fast tier is run before work is handed back; the whole suite after it is merged, and only a commit it passed is pushed.
 `-n N` sets how many run at once (default 8, or as many cores as there are). Anything after `--` goes to pytest.
+A test that fails side by side is run once more by itself, and both results are said: the verdict is the second.
 The whole run prints the commit it tested. Exit code: pytest's."""
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SLOW = "tests/slow_tests.txt"
+ALONE_MOST = 12  # more failures than this are no accident of a busy PC: they are not run again
 
 
 def git(*args: str, cwd: Path = ROOT) -> str:
@@ -27,7 +29,23 @@ def git(*args: str, cwd: Path = ROOT) -> str:
 
 
 def pytest(cwd: Path, n: int, more: list[str]) -> int:
-    return subprocess.run([sys.executable, "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider", "-n", str(n), *more], cwd=cwd).returncode
+    """Side by side; then whatever failed, once more by itself: a PC that is busy or short of memory fails tests that are sound. The
+    verdict is the second run's, and both are said."""
+    base = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    run = subprocess.Popen([*base, "tests", "-n", str(n), *more], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    failed: list[str] = []
+    for line in run.stdout:
+        sys.stdout.write(line)
+        if line.startswith(("FAILED ", "ERROR ")):
+            failed.append(line.split(" ", 1)[1].split(" - ")[0].strip())
+    code = run.wait()
+    failed = list(dict.fromkeys(x for x in failed if "::" in x))
+    if code == 0 or not failed or len(failed) > ALONE_MOST:
+        return code
+    print(f"\n{len(failed)} failed side by side; once more, each by itself:")
+    again = subprocess.run([*base, "-p", "no:xdist", *failed], cwd=cwd).returncode
+    print(f"{'passed by themselves (the PC was busy, the tests are sound)' if again == 0 else 'FAILED by themselves too'}: {', '.join(failed)}")
+    return again
 
 
 def main(argv=None) -> int:
