@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import mimetypes
+import math
 import os
 import re
 import subprocess
@@ -51,6 +51,9 @@ TYPES = {".mp4": "video/mp4", ".js": "text/javascript; charset=utf-8", ".css": "
          ".json": "application/json; charset=utf-8", ".html": "text/html; charset=utf-8", ".png": "image/png",
          ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".md": "text/markdown; charset=utf-8", ".wav": "audio/wav",
          ".mp3": "audio/mpeg"}
+MEDIA = {".mp4", ".png", ".jpg", ".jpeg", ".wav", ".mp3"}  # served from the version folders; pages, scripts and data only from the site
+CSP = ("default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
+       "object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 MAX_BODY = 64 * 1024 * 1024
 MAX_THUMB = 400_000  # characters of a JPEG data URL (a 320 px thumbnail is about 20-40 k)
 NOTE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -79,7 +82,7 @@ def empty_doc(data: dict) -> dict:
 
 
 def _num(x, what, lo=0.0):
-    if isinstance(x, bool) or not isinstance(x, (int, float)) or x != x or x < lo:
+    if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or x < lo:
         raise BadRequest(f"{what} must be a number >= {lo}")
     return x
 
@@ -148,7 +151,9 @@ class App:
             raise SystemExit(f"serve: the site {self.site} and the version folder {self.folder} are on different drives")
         self.url_path = "/" + self.site.relative_to(self.root).as_posix().strip("/") + "/"
         self.lock = threading.Lock()
+        self.send_lock = threading.Lock()
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        self.origins = {f"http://{h}" for h in self.hosts}
 
     # ---- notes file
     def read_doc(self) -> dict:
@@ -216,10 +221,10 @@ class App:
             raise BadRequest(info["reason"])
         if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
             raise BadRequest("ids must be a non-empty list of note ids")
-        with self.lock:
-            doc = self.read_doc()
-            by_id = {n["id"]: n for n in doc["notes"]}
-            results, marked = [], False
+        with self.send_lock:  # one send at a time; the notes stay free to be saved while fp runs
+            with self.lock:
+                by_id = {n["id"]: n for n in self.read_doc()["notes"]}
+            results, marks = [], {}
             for nid in ids:
                 n = by_id.get(nid)
                 if n is None:
@@ -246,11 +251,15 @@ class App:
                 ok = r.returncode == 0
                 print(f"LEDGER {'OK' if ok else 'FAIL'} {shown}\n  -> {line}")
                 if ok:
-                    n["sent"] = {"date": now(), "v": info["v"], "line": line}
-                    marked = True
+                    marks[nid] = {"date": now(), "v": info["v"], "line": line}
                 results.append({"id": nid, "ok": ok, "command": shown, "line": line})
-            if marked:
-                self.write_doc(doc)
+            with self.lock:  # the notes as they are now, with what was sent marked
+                doc = self.read_doc()
+                for n in doc["notes"]:
+                    if n["id"] in marks:
+                        n["sent"] = marks[n["id"]]
+                if marks:
+                    self.write_doc(doc)
         return {"results": results, "doc": doc, "ledger": info}
 
 
@@ -267,6 +276,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -277,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
     def _host_ok(self) -> bool:
-        return self.headers.get("Host", "") in self.app.hosts
+        return self.headers.get("Host", "") in self.app.hosts and self.headers.get("Sec-Fetch-Site", "").lower() != "cross-site"
 
     def do_HEAD(self):
         self.do_GET()
@@ -299,8 +309,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._host_ok():
             return self._send(403, b"forbidden host", "text/plain")
-        origin = self.headers.get("Origin")
-        if origin and origin.split("://", 1)[-1] not in self.app.hosts:
+        if self.headers.get("Origin") not in self.app.origins:  # a page always sends it with a POST
             return self._json(403, {"error": "cross-origin request refused"})
         if not self.headers.get("Content-Type", "").startswith("application/json"):
             return self._json(415, {"error": "send JSON"})
@@ -349,14 +358,19 @@ class Handler(BaseHTTPRequestHandler):
         target = (a.root / path.lstrip("/")).resolve()
         if target != a.root and a.root not in target.parents:
             return self._send(404, b"not found", "text/plain")
+        if any(x.startswith(".") for x in target.relative_to(a.root).parts):
+            return self._send(404, b"not found", "text/plain")
         if target.is_dir():
             if not path.endswith("/"):
                 return self._send(301, b"", "text/plain", {"Location": path + "/"})
             target = target / "index.html"
         if not target.is_file():
             return self._send(404, b"not found", "text/plain")
+        suffix = target.suffix.lower()
+        if suffix not in TYPES or (suffix not in MEDIA and target != a.site and a.site not in target.parents):
+            return self._send(404, b"not found", "text/plain")  # no page or script of a version folder is run as this site's
         size = target.stat().st_size
-        ctype = TYPES.get(target.suffix.lower()) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        ctype = TYPES[suffix]
         start, end, code = 0, size - 1, 200
         rng = self.headers.get("Range")
         if rng:
@@ -376,6 +390,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(length))
         self.send_header("Accept-Ranges", "bytes")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if suffix == ".html":
+            self.send_header("Content-Security-Policy", CSP)
         self.send_header("Cache-Control", "no-store" if target.suffix.lower() in (".html", ".js", ".css", ".json", ".md") else "no-cache")
         if code == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")

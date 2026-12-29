@@ -301,9 +301,9 @@ def beside(f: Path) -> Path:
     return f.with_name(f"{f.name}.{os.getpid()}-{threading.get_ident()}.tmp")
 
 
-def pour(f: Path, chunks, sync: bool = True) -> None:
-    """The chunks, one after the other, as `f`; sync: they are on the disk when this returns."""
-    with f.open("wb") as fh:
+def pour(f: Path, chunks, sync: bool = True, private: bool = False) -> None:
+    """The chunks, one after the other, as `f`; sync: they are on the disk when this returns; private: no other user of the computer reads it."""
+    with (os.fdopen(os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600), "wb") if private else f.open("wb")) as fh:
         for x in chunks:
             fh.write(x)
         if sync:
@@ -321,9 +321,10 @@ def _part(f: Path):
             tmp.unlink(missing_ok=True)
 
 
-def swap_in(f: Path, data: bytes, was: bytes | None | bool = False, wait_s: float = 10.0, sync: bool = True) -> bool:
+def swap_in(f: Path, data: bytes, was: bytes | None | bool = False, wait_s: float = 10.0, sync: bool = True, private: bool = False) -> bool:
     """`data` as the file `f`: written beside it, then swapped, so whatever is killed, the power included, leaves the old file or the new one.
-    was: write only while `f` still holds these bytes (None: while it is not there); False is the answer when it does not."""
+    was: write only while `f` still holds these bytes (None: while it is not there); False is the answer when it does not.
+    private: the file is its owner's alone to read (a key)."""
     with _part(f) as tmp:
         def swap() -> bool:
             if was is not False:
@@ -335,7 +336,7 @@ def swap_in(f: Path, data: bytes, was: bytes | None | bool = False, wait_s: floa
                         return False
             os.replace(tmp, f)
             return True
-        pour(tmp, [data], sync)
+        pour(tmp, [data], sync, private)
         return base.retry(swap, wait_s)
 
 
@@ -404,10 +405,26 @@ def copy_new(src: Path, to: Path) -> None:
 
 
 def move_new(src: Path, to: Path) -> None:
-    """`src` under the name `to`, never over a file that is there."""
+    """`src` under the name `to`, never over a file that is there: the name is taken in one step, so two that move to it at once
+    cannot both land."""
+    src, to = Path(src), Path(to)
     if to.exists():
         raise FileExistsError(str(to))
-    place(src, to)
+    if os.name == "nt":  # a rename refuses a name that is taken
+        base.retry(lambda: os.rename(src, to), 10.0)
+    elif src.is_dir():  # no one step for a folder there: a rename only lands on an empty one
+        os.rename(src, to)
+    else:
+        try:
+            os.link(src, to)
+        except FileExistsError:
+            raise
+        except OSError:  # a disk without hard links
+            if to.exists():
+                raise FileExistsError(str(to))
+            os.replace(src, to)
+        else:
+            os.unlink(src)
 
 
 def place(part: Path, to: Path) -> None:

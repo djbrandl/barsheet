@@ -35,9 +35,13 @@ def tool(name: str) -> str:
 
 def facts(clip: Path) -> dict:
     """{width, height, fps, frames or None, audio, audio_s: how long its sound is, or None} of a video."""
-    r = subprocess.run([tool("ffprobe"), "-v", "error", "-show_streams", "-of", "json", str(clip)], capture_output=True, creationflags=NO_WINDOW)
     try:
-        streams = json.loads(r.stdout)["streams"]
+        out = subprocess.run([tool("ffprobe"), "-v", "error", "-show_streams", "-of", "json", str(clip)], capture_output=True, creationflags=NO_WINDOW,
+                             timeout=120).stdout
+    except subprocess.TimeoutExpired:
+        out = b""  # read below as a file that is no video
+    try:
+        streams = json.loads(out)["streams"]
         v = next(s for s in streams if s["codec_type"] == "video")
         num, _, den = v["avg_frame_rate"].partition("/")
         return {"width": int(v["width"]), "height": int(v["height"]), "fps": int(num) / int(den or 1),

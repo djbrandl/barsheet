@@ -340,3 +340,23 @@ def test_the_panel_mark_allows_reads_prices_and_a_pending_take(tmp_path, capsys,
     assert run("log", p, "show") == 0 and run("log", p, "find", "hand") == 0
     assert run("check", p, "--job", "j1", "--seconds", "5", "--cap-takes", "3") in (0, 1)  # a lower cap is allowed
     assert "that is the director's" not in capsys.readouterr().err
+
+
+def test_plan_refuses_a_cap_that_is_no_figure_and_runs_that_are_no_count(tmp_path, capsys):
+    assert run("plan", plan_file(tmp_path, cap_usd=True)) == 1  # true is no dollar
+    assert "dollar cap" in capsys.readouterr().out
+    for runs in (-40, 0, 1.5, True):
+        bad = plan_file(tmp_path, generations=[{"id": "g1", "label": "action", "delivers": "x", "seconds": 5, "guide": 5, "runs": runs}])
+        assert run("plan", bad) == 1
+        assert "'runs' must be a whole number of 1 or more" in capsys.readouterr().out
+
+
+def test_a_record_is_never_joined_to_a_line_that_was_cut_short(tmp_path):
+    proj = tmp_path / "p"
+    takes.append_record(proj, {"kind": "cap", "job": "j", "usd": 5})
+    path = takes.log_path(proj)
+    with open(path, "ab") as fh:
+        fh.write(b'{"kind": "cap", "job": "j", "us')  # a write the power cut
+    takes.append_record(proj, {"kind": "cap", "job": "j", "usd": 9})
+    lines = path.read_bytes().split(b"\n")
+    assert json.loads(lines[0])["usd"] == 5 and json.loads(lines[2])["usd"] == 9 and lines[3] == b""

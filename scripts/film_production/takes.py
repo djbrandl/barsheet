@@ -361,8 +361,15 @@ def cmd_log_find(a) -> int:
 def append_record(proj: Path, record: dict) -> None:
     path = log_path(proj)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with log_lock(proj), open(path, "a", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    with log_lock(proj), open(path, "ab+") as fh:
+        fh.seek(0, os.SEEK_END)
+        cut = False
+        if fh.tell():  # a line cut short by a crash is closed, so this record is never joined to it
+            fh.seek(-1, os.SEEK_END)
+            cut = fh.read(1) != b"\n"
+        fh.write((b"\n" if cut else b"") + json.dumps(record, ensure_ascii=False).encode("utf-8") + b"\n")
+        fh.flush()
+        os.fsync(fh.fileno())  # a charge or a cap on record is on the disk when this returns
 
 
 def cmd_log_judge(a) -> int:
@@ -423,8 +430,9 @@ def cmd_plan(a) -> int:
     problems: list[str] = []
     if not gens:
         problems.append("the plan has no generations")
-    cap = plan.get("cap_usd")
-    if not isinstance(cap, (int, float)) or cap <= 0:
+    cap = real_num(plan.get("cap_usd"))
+    if cap is None or cap <= 0:
+        cap = None
         problems.append("cap_usd is missing: the director sets a dollar cap with the plan")
     seen, total, rows = set(), 0.0, []
     for i, g in enumerate(gens, 1):
@@ -438,19 +446,26 @@ def cmd_plan(a) -> int:
             problems.append(f"{gid}: 'delivers' is empty: say what this generation must deliver")
         runs = g.get("runs", 1)
         res = g.get("res", "480p")
+        if type(runs) is not int or runs < 1:
+            problems.append(f"{gid}: 'runs' must be a whole number of 1 or more")
+            continue
+        seconds, guide = real_num(g.get("seconds", 0)), real_num(g.get("guide", 0))
+        if seconds is None or guide is None or seconds < 0 or guide < 0:
+            problems.append(f"{gid}: 'seconds' and 'guide' must be numbers of 0 or more")
+            continue
         try:
-            each = price(float(g.get("seconds", 0)), res, float(g.get("guide", 0)), route)
+            each = price(float(seconds), res, float(guide), route)
         except UserError as e:
             problems.append(f"{gid}: {e}")
             continue
         total += each * runs
-        rows.append(f"  {gid:<10} {str(g.get('label')):<12} {float(g['seconds']):>4g} s  {res:<6} "
-                    f"guide {float(g.get('guide', 0)):>3g} s  x{runs}  {money(each)} each  {money(each * runs)}")
+        rows.append(f"  {gid:<10} {str(g.get('label')):<12} {seconds:>4g} s  {res:<6} "
+                    f"guide {guide:>3g} s  x{runs}  {money(each)} each  {money(each * runs)}")
     print(f"plan {path.name} ({plan.get('scene', 'no scene named')}), route {route}, rates of {rates_date(route)}")
     for r in rows:
         print(r)
-    print(f"  total {money(total)}" + (f" against a cap of {money(cap)}" if isinstance(cap, (int, float)) else ""))
-    if isinstance(cap, (int, float)) and total > cap:
+    print(f"  total {money(total)}" + (f" against a cap of {money(cap)}" if cap is not None else ""))
+    if cap is not None and total > cap:
         problems.append(f"the plan costs {money(total)}, over its cap of {money(cap)}")
     for p in problems:
         print(f"REFUSED: {p}")

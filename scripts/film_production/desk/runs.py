@@ -386,13 +386,20 @@ def proc_created(pid: int) -> int | None:
     return _probe(pid)[1]
 
 
+END_S = 30.0  # how long the system's own ending of a process is waited for
+
+
 def end_tree(pid: int) -> None:
     """End a tool process and what it started."""
     if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=END_S)
+        except subprocess.TimeoutExpired:
+            print(f"desk: taskkill did not end process {pid} within {END_S:g} s", file=sys.stderr)
     else:
         try:
-            os.killpg(pid, 9)
+            if os.getpgid(pid) == pid:  # every tool is started as the head of its own group: any other process is not one of ours
+                os.killpg(pid, 9)
         except OSError:
             pass
 

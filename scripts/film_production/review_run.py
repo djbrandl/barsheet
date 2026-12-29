@@ -1162,7 +1162,10 @@ def slug(key: str) -> str:
 
 def kill_tree(proc: subprocess.Popen) -> None:
     if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
+        try:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW, timeout=30)
+        except subprocess.TimeoutExpired:
+            pass  # proc.kill() below ends the process itself
     else:
         try:
             os.killpg(proc.pid, 9)

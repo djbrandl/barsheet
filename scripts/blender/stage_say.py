@@ -14,6 +14,9 @@ import socket
 import sys
 
 
+MOST = 64 << 20  # bytes of an answer
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog="stage_say.py")
     ap.add_argument("file", nargs="?")
@@ -25,19 +28,22 @@ def main(argv):
         ap.error("give a .py file or -c \"code\" (one of them)")
     code = a.code if a.code else open(a.file, encoding="utf-8").read()
     try:
-        s = socket.create_connection(("127.0.0.1", a.port), timeout=5)
-        s.settimeout(a.timeout)
-        s.sendall(json.dumps({"type": "execute_code", "params": {"code": code}}).encode("utf-8"))
-        buf, doc = b"", None
-        while doc is None:
-            chunk = s.recv(1 << 20)
-            if not chunk:
-                break
-            buf += chunk
-            try:
-                doc = json.loads(buf.decode("utf-8"))
-            except ValueError:
-                continue
+        with socket.create_connection(("127.0.0.1", a.port), timeout=5) as s:
+            s.settimeout(a.timeout)
+            s.sendall(json.dumps({"type": "execute_code", "params": {"code": code}}).encode("utf-8"))
+            buf, doc = b"", None
+            while doc is None:
+                chunk = s.recv(1 << 20)
+                if not chunk:
+                    break
+                buf += chunk
+                if len(buf) > MOST:
+                    print(f"STAGE SAY: the answer is over {MOST >> 20} MB; print less")
+                    return 2
+                try:
+                    doc = json.loads(buf.decode("utf-8"))
+                except ValueError:
+                    continue
     except OSError as e:
         print(f"STAGE SAY: Blender did not answer on 127.0.0.1:{a.port} ({e}). Is the stage open "
               "(scripts/blender/stage_open.py) and the MCP for Blender addon running on that port?")

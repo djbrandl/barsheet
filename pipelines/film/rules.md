@@ -47,7 +47,7 @@
 6. Session end: `fp board`, `fp handoff --note "..."`, a lesson for every correction (`fp learn`; the method's in
    `pipelines/film/references/lessons.md`), memory for canon changes.
 
-## Two tracks
+## Three tracks
 - **full** (the default): plan, stills, pre-vis, blockout. The director judges idea and rhythm on cheap stills before
   anyone animates.
 - **quick**: plan, stills, blockout. It skips the `previs` rung only, never `stills`. Allowed only when the scene is at

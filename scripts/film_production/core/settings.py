@@ -32,6 +32,11 @@ def local() -> dict:
 def change(how) -> None:
     """how(settings) in the file, with whatever else it holds kept. A file that does not read is not written over."""
     f = local_file()
+    with base.FileLock(f.with_name(f.name + ".lock"), "the settings are being written by another press; try again"):
+        _change(f, how)  # one writer at a time, of this program's threads and of every other program
+
+
+def _change(f: Path, how) -> None:
     while True:
         try:
             was = f.read_bytes()
@@ -56,7 +61,7 @@ def save_key(file: Path, key: str) -> None:
         raise ValueError("That is no key: a key is one long word with no space in it.")
     if key:
         file.parent.mkdir(parents=True, exist_ok=True)
-        files.swap_in(file, key.encode("ascii"))
+        files.swap_in(file, key.encode("ascii"), private=True)
     else:
         file.unlink(missing_ok=True)
 

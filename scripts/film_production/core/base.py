@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -54,7 +55,7 @@ LOCK_WAIT_S = 30.0
 LEDGER_BUSY = "the ledger is in use by another command; try again"
 
 
-HELD: set[str] = set()  # the lock files this process holds, normcased absolute paths
+HELD: dict[str, int] = {}  # the lock files this process holds, normcased absolute paths, each with the thread that took it
 
 
 class FileLock:
@@ -80,7 +81,7 @@ class FileLock:
                     import fcntl
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 self.fd = fd
-                HELD.add(os.path.normcase(str(self.path.resolve())))
+                HELD[os.path.normcase(str(self.path.resolve()))] = threading.get_ident()
                 return True
             except OSError:
                 if time.monotonic() >= deadline:
@@ -92,7 +93,7 @@ class FileLock:
         fd, self.fd = self.fd, None
         if fd is None:
             return
-        HELD.discard(os.path.normcase(str(self.path.resolve())))
+        HELD.pop(os.path.normcase(str(self.path.resolve())), None)
         try:
             if os.name == "nt":
                 import msvcrt
@@ -126,6 +127,7 @@ def retry(fn, wait_s: float):
             time.sleep(0.05)
 
 
-def is_held(path: Path) -> bool:
-    """Whether this process holds the lock file."""
-    return os.path.normcase(str(Path(path).resolve())) in HELD
+def is_held(path: Path, mine: bool = False) -> bool:
+    """Whether this process holds the lock file; mine: whether this thread took it."""
+    by = HELD.get(os.path.normcase(str(Path(path).resolve())))
+    return by is not None and (not mine or by == threading.get_ident())

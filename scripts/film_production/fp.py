@@ -358,7 +358,7 @@ class Ledger:
         mark goes, so a write that is cut short is seen at the next look (sessions.mend). recorded: False for the
         conversion of a world (naming.convert), which keeps its own copy and is no change to undo. same_words: a text written here is
         no other text: what it was made from stays as it was noted."""
-        if os.path.normcase(str((self.dir / (LEDGER + ".lock")).resolve())) not in HELD:
+        if not base.is_held(self.dir / (LEDGER + ".lock"), mine=True):  # held by another thread of the desk is not held here
             # a read runs without the lock (main: READS), so a write that reached here unlocked is a bug in fp itself
             raise UserError(f"internal: a save of {posix(self.path)} without the ledger lock; nothing written")
         here = sys.modules[__name__] if outside else None  # a paid runner loads this file by its path: it is no module there

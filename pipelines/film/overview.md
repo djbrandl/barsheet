@@ -8,7 +8,7 @@ calls a still, a take, a pre-vis or a blockout good or bad.
 The process is the director's own, 2026-12-21: "I have an idea, I chat it out and generate a script. From here, we
 storyboard. Define the required assets needed for references. This may be images, this may be audio, this may be
 blockout. Some of those assets might be a separate workflow/task entirely to get right. After we have our assets and
-scripts we need to start refining the prompt, doing drafts." With the picking of takes and the cut, those are the seven
+scripts we need to start refining the prompt, doing drafts." With the picking of takes and the cut, those are the six
 steps. Beats, plan, stills, pre-vis, blockout, look refs, the review site and the runners are tools used inside a step.
 
 A **world** is one project folder and its one ledger: the cast, the places, the look, the locks, the reference library,

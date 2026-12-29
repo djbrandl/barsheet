@@ -267,3 +267,63 @@ def test_other_bytes_than_the_checked_ones_are_not_sent(tmp_path):
     assert (p.data, p.name, p.mime) == (b"one", "a.png", "image/png")
     with pytest.raises(SystemExit, match="not the file that was checked any more"):
         sends.piece(f, files._read_sha1(touch(tmp_path / "b.png", "one")))
+
+
+def test_two_that_move_to_one_name_at_once_never_both_land(tmp_path):
+    import threading
+    to, landed, refused = tmp_path / "out.bin", [], []
+
+    def move(k):
+        src = tmp_path / f"src{k}"
+        src.write_bytes(bytes([k]) * 1000)
+        try:
+            files.move_new(src, to)
+            landed.append(k)
+        except FileExistsError:
+            refused.append(k)
+    threads = [threading.Thread(target=move, args=(k,)) for k in range(16)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert len(landed) == 1 and len(refused) == 15
+    assert to.read_bytes() == bytes([landed[0]]) * 1000
+
+
+def test_a_folder_moves_to_a_new_name_and_never_over_one(tmp_path):
+    (tmp_path / "a").mkdir()
+    touch(tmp_path / "a/x.txt", "x")
+    files.move_new(tmp_path / "a", tmp_path / "b")
+    assert (tmp_path / "b/x.txt").read_text() == "x" and not (tmp_path / "a").exists()
+    (tmp_path / "c").mkdir()
+    touch(tmp_path / "c/y.txt", "y")
+    with pytest.raises(FileExistsError):
+        files.move_new(tmp_path / "c", tmp_path / "b")
+    assert (tmp_path / "c/y.txt").is_file()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps a file to its user by the folder it is in")
+def test_a_key_file_is_its_owners_alone_to_read(tmp_path):
+    from film_production.core import settings
+    settings.save_key(tmp_path / "tools/key.txt", "k" * 40)
+    assert (tmp_path / "tools/key.txt").stat().st_mode & 0o777 == 0o600
+
+
+def test_settings_written_by_many_at_once_all_stay(tmp_path, monkeypatch):
+    import threading
+    from film_production.core import settings
+    monkeypatch.setenv("BARSHEET_LOCAL", str(tmp_path / "local.json"))
+    threads = [threading.Thread(target=settings.change, args=(lambda s, k=k: s.update({f"k{k}": k}),)) for k in range(24)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert settings.local() == {f"k{k}": k for k in range(24)}
+
+
+def test_the_ledger_lock_of_another_thread_is_not_held_here(tmp_path):
+    import threading
+    from film_production.core import base
+    lock, seen = base.FileLock(tmp_path / "x.lock"), []
+    with lock:
+        t = threading.Thread(target=lambda: seen.append((base.is_held(lock.path), base.is_held(lock.path, mine=True))))
+        t.start()
+        t.join()
+        assert base.is_held(lock.path, mine=True)
+    assert seen == [(True, False)] and not base.is_held(lock.path)
