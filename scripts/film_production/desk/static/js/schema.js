@@ -918,6 +918,10 @@ export const ACTS = {
   "words": "Generate Video",
   "icon": "start"
  },
+ "part_again": {
+  "words": "Make this part again",
+  "icon": "start"
+ },
  "mark_final": {
   "words": "Mark Final",
   "icon": "finish"

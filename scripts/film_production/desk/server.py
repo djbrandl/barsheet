@@ -95,7 +95,8 @@ GET  /api/projects/<p>/spend        fp.spend_facts (the world's money, film by f
                                     runs took
 GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, review, voice}: every run's state (desk/runs.py);
                                     fetch_time with an unfinished request: what past fetches took
-POST /api/projects/<p>/local/prepare {job, mark?} | local/start {quote, confirm} (202)   the local H3 render
+POST /api/projects/<p>/local/prepare {job, mark?, part?, seed?} | local/start {quote, confirm} (202)   the local H3 render; part: of a chained
+     take only this part is made again, with a new seed; the answer's change is what Undo takes back
 POST /api/projects/<p>/local/stop {job} (202)   ends the local render of this run and its own job in ComfyUI only
 POST /api/projects/<p>/own/bring {job, file, usd?}   the director's own video, a file of the inbox, as the run's next take
 POST /api/projects/<p>/comfy/export {job} | comfy/found {job} | comfy/bring {job, name | file}   an H3 run made by hand
@@ -1113,12 +1114,12 @@ def job_price_route(jb: dict) -> str | None:
 def made_with_view(t: dict) -> dict | None:
     """What a take was made from, as it was then: {prompt, duration_s, target, refs: [{id, role, sha1}], shots}; None for one added by hand.
     settings: by the job's fields, those the take recorded and no others; guide: the sha1 of its guide video; parts: of a chain;
-    carries: the version it continued from."""
+    carries: the version it continued from; again: {part, from} where only that part was made, the others being version `from`'s."""
     m = t.get("made_with")
     if not m:
         return None
     sent = m.get("settings") or (versions.settings_of_inputs(m) if "draft" in m else {})  # a paid one from before settings were kept
-    more = {"carries": (m.get("carries") or {}).get("take"), "settings": {k: x for k, x in sent.items() if x not in (None, [])}, "guide": m.get("guide_sha1"),
+    more = {"carries": (m.get("carries") or {}).get("take"), "again": m.get("again"), "settings": {k: x for k, x in sent.items() if x not in (None, [])}, "guide": m.get("guide_sha1"),
             "parts": [{k: x[k] for k in ("panel", "seed") if x.get(k) is not None} for x in m.get("segments") or []]}
     return {**{k: x for k, x in more.items() if x}, "then": bool(m.get("names")), "prompt": (m.get("prompt") or {}).get("v"), "duration_s": m.get("duration_s"), "target": t.get("target"), "grade": t.get("grade"),
             "by_hand": bool(m.get("by_hand")), "own": bool(m.get("own")),
@@ -4522,6 +4523,7 @@ class App:
                 jobs.append({"id": jb["id"], "target": jb.get("target"), "archived": bool(jb.get("archived")), "rehearses": jb.get("rehearses"), "grade": fp.job_grade(jb),
                              "duration": jb.get("duration_s"), "shots": jb.get("shots") or [],
                              "route": jb.get("route"), "refs": jb.get("refs") or [], "held": fp.casting.pinned(fp, L, sc, jb), "h3": jb.get("h3"),
+                             **({"again": self.paid.part_view(L, sc, jb)} if jb.get("target") == "h3" and ((jb.get("h3") or {}).get("continuity") or fp.motion(sc)["mode"]) == "chain" else {}),
                              "inputs": jb.get("inputs") or {}, "by_hand": self.by_hand(reg, L, jb), "sends_hand": reg.sends_hand(L, jb),
                              "takes": [{"n": t.get("n"), "refs": [r.get("id") for r in (t.get("made_with") or {}).get("refs") or []]} for t in jb["takes"]]})
             shots = [{"id": sh["id"], "beats": beat_rows.shown(sc, sh.get("beats")) or None, **{k: sh.get(k) for k in ("range_s", "beat", "size", "lens", "height",
@@ -4946,7 +4948,7 @@ class App:
 
     # the local render, the Gemini review and the voice run: every check and refusal is runs.py's
     def local_prepare(self, name: str, body: dict) -> dict:
-        return self.paid.local_prepare(name, body.get("job"), body.get("mark"))
+        return self.paid.local_prepare(name, body.get("job"), body.get("mark"), **{k: body[k] for k in ("part", "seed") if body.get(k) is not None})
 
     def local_start(self, name: str, body: dict) -> dict:
         return self.paid.local_start(name, body.get("quote"), body.get("confirm"))

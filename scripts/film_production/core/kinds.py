@@ -159,6 +159,7 @@ ACTS = {  # key: (words, icon). A menu has its rows in this order; "remove" is t
     "add_take": ("Add New Take", "add"),
     "update_take": ("Update Take", "check"),
     "generate": ("Generate Video", "start"),
+    "part_again": ("Make this part again", "start"),
     "mark_final": ("Mark Final", "finish"),
     "back_to_draft": ("Back to Draft", "revert"),
     "archive_take": ("Archive Take", "inbox"),

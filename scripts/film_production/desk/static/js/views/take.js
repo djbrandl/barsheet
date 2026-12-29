@@ -299,6 +299,7 @@ function sentView(job, take, m) {
         { key: "model", node: said([w && w.own ? "Your own video" : MODELS[target] || target, w && w.by_hand ? "by hand in ComfyUI" : "", fmt.date(take.date), take.usd ? fmt.money(take.usd) : w && w.own ? "" : "free"].filter(Boolean).join(", ")) },
         w && w.duration_s ? { key: "duration", of: "job", node: said(`${w.duration_s} s`) } : null,
         w && w.carries ? { key: "context_from", of: "job", node: said(inWords(`take:${w.carries}`)) } : null,
+        w && w.again ? { key: "again", label: "Made again", node: said(`Part ${w.again.part} alone${w.again.from ? `; the other parts are those of ${inWords(`take:${job.id}/${w.again.from}`)}` : ""}`) } : null,
         ...set.map(([k, x]) => ({ key: k, of: "job", node: said(x) })),
         set.length || (w && w.own) ? null : { key: "settings", label: "Settings", node: said("Its settings were not recorded.") },
         { key: "refs", of: "job", node: files.length ? h("ol", { class: "tk-files" }, files) : said("No files") },

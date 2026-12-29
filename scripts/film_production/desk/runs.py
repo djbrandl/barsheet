@@ -687,6 +687,11 @@ KINDS = {
 }
 
 
+def part_size(pixels: str, frames, steps) -> str:
+    """One part of a chained take in words, the size its time is kept under."""
+    return f"one part of a chain, {pixels}, {frames} frames, {steps} steps"
+
+
 def write_marker(path: Path, data: dict, exclusive: bool) -> None:
     body = json.dumps({k: v for k, v in data.items() if not k.startswith("_")}, indent=2).encode("utf-8")
     if exclusive:
@@ -976,9 +981,10 @@ class RunManager:
             log.exception("closing the request of %s %s take %s failed", project, job, take)
             raise RunError(500, "that could not be saved")
 
-    def local_prepare(self, project: str, job, mark=None) -> dict:
+    def local_prepare(self, project: str, job, mark=None, part=None, seed=None) -> dict:
+        """part: only this part of a chained take is made again, with `seed`, or a random one."""
         try:
-            return self._local_prepare(project, job, mark)
+            return self._local_prepare(project, job, mark, part, seed)
         except RunError:
             raise
         except Exception:
@@ -2387,6 +2393,7 @@ class RunManager:
         text = lambda x: x if isinstance(x, str) else None  # noqa: E731
         return {"target": text(pkg.get("target")), "grade": text(pkg.get("grade")),
                 "mode": "chain" if chain else text(h3.get("mode")), "chain": chain,
+                "pixels": f"{h3.get('width')}x{h3.get('height')}", "frames": h3.get("frames"), "steps": h3.get("steps"),
                 "size": ", ".join(str(x) for x in (
                     f"{h3['duration_s']} s" if h3.get("duration_s") else None, "chain" if chain else h3.get("mode"),
                     f"{h3['width']}x{h3['height']}" if h3.get("width") and h3.get("height") else None,
@@ -2403,7 +2410,24 @@ class RunManager:
             return "none"
         return digest({k: pkg.get(k) for k in ("target", "duration_s", "h3", "continuity")}) if isinstance(pkg, dict) else "none"
 
-    def _local_prepare(self, project: str, job, mark) -> dict:
+    def part_view(self, L: fp.Ledger, sc: dict, jb: dict) -> dict:
+        """What can be made again of a chained take: {time, parts: [{k, from: the version whose other parts are kept, or null, why_not}]}. The kept
+        files are only looked for here; the press reads them."""
+        s, rows = targets.settings_now(L, jb), []
+        for k in range(1, len((jb.get("h3") or {}).get("segments") or []) + 1):
+            try:
+                rows.append({"k": k, "from": fp.part_again(L, sc, jb, k, whole=False)["n"], "why_not": None})
+            except fp.UserError as e:
+                rows.append({"k": k, "from": None, "why_not": f"{str(e)[:1].upper()}{str(e)[1:]}."})
+        return {"time": self._part_time(part_size(s["h3_size"], s["frames_per_segment"], s["steps"])), "parts": rows}
+
+    def _part_time(self, size: str) -> str:
+        """What one part took before: a whole take's time says nothing about it."""
+        return run_times.said([r for r in self.times() if r["size"] == size], "local", self.local_kind(), size)
+
+    def _local_prepare(self, project: str, job, mark, part=None, seed=None) -> dict:
+        if part is not None and (not _int(part) or part < 1) or seed is not None and (part is None or not _int(seed) or not 0 <= seed < 2 ** 48):
+            raise RunError(400, "that is not a part of the take, or not a seed")
         pdir = self._gate_tool(project, LOCAL_IN_PANEL)
         with self._op:
             with self._guard:
@@ -2418,8 +2442,11 @@ class RunManager:
         if not g["gate"]["ok"]:
             raise RunError(409, g["gate"]["line"])
         rev, pkg_sha = sha1(pdir / fp.LEDGER), sha1(jdir / "package.json")
-        facts = self._package_facts(jdir)
-        code, text = self._dry("h3_run.py", [str(jdir), *self._local_args()])
+        facts, again = self._package_facts(jdir), []
+        if part is not None:
+            facts["size"] = part_size(facts["pixels"], facts["frames"], facts["steps"])
+            again = [f"--part={part}", f"--from={self._part_from(pdir, job, part)}"]
+        code, text = self._dry("h3_run.py", [str(jdir), *self._local_args(), *again])
         clean = Cleaner(pdir).text(text)
         if code != 0:
             raise RunError(409, self._refusal(clean))
@@ -2429,7 +2456,7 @@ class RunManager:
         canvas = comfy_canvas.read(comfy_canvas.address(self))
         out = {"job": job, "target": facts["target"], "grade": facts["grade"], "mode": facts["mode"], "lines": clean,
                "problems": canvas["lines"], **writes_fields(pdir, text, "version"), "sends": g["sends"], "gate_line": g["gate"]["line"],
-               "notices": g["notices"], "time": self.time_said("local", facts["size"], self.local_kind())}
+               "notices": g["notices"], "time": self._part_time(facts["size"]) if again else self.time_said("local", facts["size"], self.local_kind())}
         s = g["sends"] or {"prompt": None, "files": []}
         pr = s["prompt"] or {}
         called = fp.named_in(pdir, fp.files_.named(pdir, pr["path"]).file) if pr.get("path") and pr.get("exists") else {}
@@ -2441,7 +2468,7 @@ class RunManager:
         changed = [x for x in changed if not x.startswith(NOTICES_MARK)] or changed  # said only when nothing else says it
         out |= {"mark": sent, "changed": changed}
         q = {"id": secrets.token_urlsafe(24), "job": job, "dir": jdir, "rev": rev, "pkg": pkg_sha,
-             "size": facts["size"], "canvas": canvas["id"], "unread": canvas["holds"] is None,
+             "size": facts["size"], "canvas": canvas["id"], "unread": canvas["holds"] is None, "again": again, "part": part, "seed": seed,
              "expires": time.monotonic() + LOCAL_QUOTE_S}
         with self._op:
             self._reconcile()
@@ -2463,6 +2490,8 @@ class RunManager:
                     self._local_quotes.pop(key, None)
                 raise RunError(409, "the ledger or the package changed since the dry run: prepare the render again")
             lost = comfy_canvas.lost(canvas, q["canvas"], q["unread"], "render")
+            if q["again"] and not canvas["reachable"]:  # the run would refuse too, but after the seed was changed
+                lost = "ComfyUI does not answer. Start it, then make the part."
             if lost:
                 with self._guard:
                     self._local_quotes.pop(key, None)
@@ -2476,9 +2505,40 @@ class RunManager:
             with self._lock_for(key):
                 m = self._tool_marker(pdir, "local", job=q["job"], size=q["size"])
                 self._reserve(pdir, m)  # the render slot, shared with the paid take
+                change = self._new_seed(pdir, m, q) if q["again"] else None
                 run = self._launch_tool(pdir, m, "h3_run.py", [
-                    str(q["dir"]), *self._local_args(), f"--stop-file={stop_path(pdir, m)}", "--go"])
-        return {"ok": True, "run": self._locked_snapshot(run)}
+                    str(q["dir"]), *self._local_args(), *q["again"], f"--stop-file={stop_path(pdir, m)}", "--go"])
+        return {"ok": True, "run": self._locked_snapshot(run), **({"change": change} if change else {})}
+
+    def _part_from(self, pdir: Path, job: str, part: int) -> int:
+        """The version whose other parts are kept, its files read; RunError: none, and why."""
+        L = self._ledger(pdir)
+        sc, jb = cut.job_of(L.data, job)
+        try:
+            return fp.part_again(L, sc, jb, part)["n"]
+        except fp.UserError as e:
+            raise RunError(409, f"{str(e)[:1].upper()}{str(e)[1:]}.")
+
+    def _new_seed(self, pdir: Path, m: dict, q: dict) -> dict | None:
+        """Part q["part"] gets its new seed, one change of the ledger, and the package is written with it: {"n": the change}. The run's place is
+        taken already, so a second press changes nothing; it is given back when this fails."""
+        try:
+            L = self._ledger(pdir)
+            sc, _ = cut.job_of(L.data, q["job"])
+            before = fp.history(L.data)[0]["n"]
+            code, text = self._tool("fp.py", ["job", str(pdir), sc["id"], "segment", q["job"], "again", str(q["part"]), q["again"][1],
+                                              *([f"--seed={q['seed']}"] if q["seed"] is not None else [])])
+            if code != 0:
+                raise RunError(409, self._refusal(Cleaner(pdir).text(text)))
+            n = fp.history(self._ledger(pdir).data)[0]["n"]
+            if stuck := self._write_package(pdir, q["job"]):
+                raise RunError(409, stuck[0], stuck)
+            return {"n": n} if n != before else None  # the seed was a new one already
+        except BaseException:
+            remove_marker(marker_path(pdir))
+            with self._guard:
+                self._watching.discard(m["run_id"])
+            raise
 
     def _still_prepare(self, project: str, entry, mark, many=None, like=None, film=None) -> dict:
         """mark: what the page showed (pictures.mark). One press is enough only for that; anything else is shown first. entry ALL: every

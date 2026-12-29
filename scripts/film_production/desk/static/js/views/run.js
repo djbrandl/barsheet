@@ -260,7 +260,7 @@ function buildJobPane(job, runSig) {
   add(clear(S.runHost), P.name, P.basics, P.model, P.settings, P.head, P.clash, P.text, P.money, P.attached,
     kind ? fold("Exactly what is sent", sends) : null,
     fold("What must stay the same", P.locks),
-    fold("Other models, and the package", P.out, P.pkg.el, P.count, h("div", { class: "row" }, button(act("settings", "Every setting"), { small: true, onClick: () => openJobForm(S.ctx, job.id) }))));
+    fold("Other models, and the package", P.out, P.pkg.el, P.count, h("div", { class: "row" }, button(act("settings", "Every setting"), { small: true, onClick: () => openJobForm(S.ctx, job.id, () => (S && S.pane && S.pane.jobId === job.id ? S.pane.local : null)) }))));
   if (P.price) P.price();
 }
 

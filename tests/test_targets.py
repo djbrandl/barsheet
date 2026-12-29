@@ -232,6 +232,7 @@ def test_an_h3_job_without_settings_runs_in_the_mode_its_pictures_need(proj, ref
     (dict(refs=[("r001", "first")], duration=22), "22 s is too long for one H3 take, which is 15 s at most"),
     (dict(refs=[("r001", "first")], duration=None), "this take has no length yet"),
     (dict(refs=[("r001", "first"), ("r002", "anchor")]), "r002 is held at a set time, and no time is set"),
+    (dict(refs=[("r001", "first"), ("r002", "anchor", 5.125)]), "r002 is held on the take's very last frame, which ComfyUI crashes on"),
     (dict(refs=[("r001", "first"), ("r002", "anchor", 9)]), "r002 is held at 9 s, past the end of the take (frame 216 of 0..123"),
     (dict(refs=[("r001", "first"), ("r004", "music"), ("r008", "sound")]), "H3 takes one soundtrack: r004 and r008 are all sound"),
     (dict(refs=[("r001", "first"), ("r005", "guide")]), "H3 takes no guide video: r005 would not be sent"),

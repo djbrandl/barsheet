@@ -778,6 +778,9 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
             if frames is not None and not 0 <= frame < frames:
                 problems.append(f"{e['id']} is held at {num_text(e['at_s'])} s, past the end of the take "
                                 f"(frame {frame} of 0..{frames - 1}, {H3_RENDER})")
+            elif frames is not None and frame == frames - 1:
+                problems.append(f"{e['id']} is held on the take's very last frame, which ComfyUI crashes on: hold it earlier "
+                                f"(fp job {L.cli} {sid} ref {jid} set {e['id']} --at SEC), or use it as the last picture")
             args += ["--anchor", f"{e['file']}@{frame}"]
         if sound:
             sound[0]["label"] = "soundtrack"

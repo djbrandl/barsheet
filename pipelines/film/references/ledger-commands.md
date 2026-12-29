@@ -131,6 +131,8 @@ fp job <p> <sid> grade <jid> draft|final              # a label: what its takes 
 fp job <p> <sid> segment <jid> add --panel rNNN [--seed N] [--pos k] | set <k> [--panel rNNN] [--seed N] | remove <k> | clear
     # a chained H3 job's panels (2 to 6, pictures from the library); the first sets frames_per_segment 209, steps 20
     # and, on a job with no H3 settings yet, continuity chain
+fp job <p> <sid> segment <jid> again <k> [--from N] [--seed N]   # a new seed (without --seed the one set since that version, else a random one) for part k alone, to be made again with version N's other
+    # parts (without --from the newest that fits); refused when no version kept its parts or anything but that seed changed since. It renders nothing: h3_run.py --part k does
 fp ref <p> add <file> [--tags a,b] [--about T] [--cast a,b] [--location a,b] [--prop a,b] [--scene s01,s02] [--route R] [--surface T] [--prompt T | --prompt-file F] [--uses N]
     # library entry rNNN; --route krea2|nano-banana-3-plan|nano-banana-3|seedream-5.5|blender|elevenlabs|by-hand|other
 fp ref <p> want --kind image|video|audio|text --about T [--tags ..] [--cast N] [--location N] [--prop N] [--scene S] [--route R] [--prompt T | --prompt-file F]

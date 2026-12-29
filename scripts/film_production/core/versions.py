@@ -12,6 +12,7 @@ import re
 from . import cut, files, idents, kinds, names, shelf
 
 NO_VIDEO = "no_video"  # the state of a current version that nothing was made of yet
+PARTS = "its parts"  # what changed of a chained take: a panel, a seed, or how many
 SETTINGS = ("h3_mode", "quality", "h3_final", "aspect", "h3_size", "sound", "steps", "h3_seed", "h3_loras", "frames_per_segment")  # fields of a job
 
 
@@ -111,7 +112,7 @@ def _changed(fp, L, sc: dict, jb: dict, t: dict) -> list[str]:
     parts = lambda rows: [(x.get("panel"), x.get("seed")) for x in rows or []]  # noqa: E731
     now = targets.settings_now(L, jb)
     if now.get("h3_mode") == "chain" and parts(mw.get("segments")) != parts((jb.get("h3") or {}).get("segments")):
-        out.append("its parts")
+        out.append(PARTS)
     if (held := cut.filmed(t)) and {x for x, _ in held.short(sc)} != {cut.short_id(sc, s) for s in jb.get("shots") or []}:
         out.append("the shots")
     if aimed == "h3" and "the model" not in out:

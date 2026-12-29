@@ -411,9 +411,12 @@ export function runPanel(ctx, it) {
     S.error = null;
     paint();
     try {
-      S.quote = await K.prepare(project, it);
+      const quote = await K.prepare(project, it);
+      if (S.phase !== "preparing") return;
+      S.quote = quote;
       S.phase = "ready";
     } catch (e) {
+      if (S.phase !== "preparing") return; // a part of this take was started meanwhile, from its settings
       S.quote = null;
       S.error = e;
       S.phase = "refused";
@@ -495,7 +498,7 @@ export function runPanel(ctx, it) {
     if (!S.other && el.isConnected && !filled() && (S.phase === "idle" || S.earlier)) prepare(!!it.press);
     else if (it.press) paint();
   });
-  return { el, now, start: () => start(), prepare: () => prepare(), halt, stop: () => { clearTimeout(S.timer); clearInterval(S.tick); S.tick = 0; } };
+  return { el, now, start: () => start(), prepare: () => prepare(), look: () => poll(), halt, stop: () => { clearTimeout(S.timer); clearInterval(S.tick); S.tick = 0; } };
 }
 
 /** A dialog holding one run panel. `title` defaults to the kind's own words; `it.closed()` when it closes. `it.told(run)`:

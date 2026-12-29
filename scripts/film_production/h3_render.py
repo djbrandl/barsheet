@@ -3,7 +3,7 @@
     python scripts/film_production/h3_render.py video --prompt-file p.txt --out take.mp4 [--first a.png] [--last b.png]
         [--ref who.png ...] [--anchor still.png@FRAME ...] [--audio track.wav] [--ref-audio voice.wav ...] [--pin-audio line.wav@FRAME+SECONDS ...]
         [--carry-on earlier.mp4] [--duration 5] [--width 1344 --height 768] [--final] [--steps N] [--seed N] [--lora NAME[:STRENGTH] ...]
-    python scripts/film_production/h3_render.py chain spec.json --out take.mp4
+    python scripts/film_production/h3_render.py chain spec.json --out take.mp4 [--parts take.parts] [--again K --kept earlier.parts]
     python scripts/film_production/h3_render.py check [--ref] [--final]     # what this ComfyUI lacks for one, and nothing else
 
 --comfy URL (env COMFY_URL): the address of ComfyUI. Any ComfyUI with H3's own nodes will do: every node used is ComfyUI's, and a model
@@ -23,7 +23,11 @@ with stills held inside it, which is several shots by design.
 
 chain: every part is a clip from reference pictures, its own panel. A later part opens on the last CARRY frames of the one before, picture and
 sound, held; in the finished take those frames are faded one into the other, so nothing is seen twice. The spec is what targets.py writes:
-{width, height, frames_per_scene, steps, header, footer, scenes: [{panel, seed, beat}]}; @panelN in a part's words is its panel."""
+{width, height, frames_per_scene, steps, header, footer, scenes: [{panel, seed, beat}]}; @panelN in a part's words is its panel.
+
+--parts: the parts are kept there as they were joined, with PARTS_FILE. --again K makes part K again and no other: the rest come from the folder
+--kept, unchanged. It opens as it does in a whole run and is held, picture only, on the first END_HOLD frames of the part after it; END_CUT
+frames into those the picture cuts to that part, and the sound is faded across the cut."""
 from __future__ import annotations
 
 import argparse
@@ -31,6 +35,7 @@ import functools
 import json
 import random
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -48,6 +53,12 @@ MAX_S = 15  # longer is past what H3 was trained on
 SNAP = 32
 CARRY = 39  # frames a later part of a chain, and a clip that goes on from another, opens on
 CARRY_S = CARRY / FPS
+END_HOLD = 22  # frames of the part after it that a part made again is held on, where they come in it
+END_CUT = 17  # frames into those, the picture cuts to the part after it
+CUT_FADE_S = 0.125  # the sound is faded across that cut
+PARTS_FILE = "parts.json"  # beside the parts of a long take: what they are and how they are joined
+NOT_KEPT = "its parts were not kept"
+FADE, CUT = "fade", "cut"  # the two joins
 CARRY_MAX_S = MAX_S - CARRY_S  # the longest clip that goes on from another: the frames it opens on are made with it
 SHAPE_TOL = 0.01  # a picture whose shape is further off than this would be stretched or cropped
 PREFIX = "barsheet_h3"  # the folder of its clips in ComfyUI's output
@@ -174,6 +185,7 @@ class Take:
         return self.g.out(self.g.add("LoadAudio", title, audio=self.c.upload(path)))
 
     def words(self, prompt: str, w: int, h: int, frames: int, refs=(), sounds=(), first=None, last=None) -> None:
+        self.frames = frames
         size = {"prompt": prompt, "width": w, "height": h, "length": frames}
         if self.ref:
             given = {f"ref_images.ref_image_{i}": self.picture(p, f"Picture {i + 1}") for i, p in enumerate(refs)}
@@ -185,8 +197,12 @@ class Take:
             at = self.g.add("MiniMaxH3ImageToVideo", "Prompt and Pictures", clip=self.clip, vae=self.vae, **size, **given)
         self.positive, self.latent = self.g.out(at, 0), self.g.out(at, 1)
 
-    def pin(self, title: str, frame: int, image=None, audio=None) -> None:
-        """A still, frames or a sound held at a frame of the clip."""
+    def pin(self, title: str, frame: int, image=None, audio=None, long: int = 1) -> None:
+        """A still, frames or a sound held at a frame of the clip. long: how many frames the picture is; one that reaches the clip's last
+        frame ends ComfyUI itself, so it is never sent."""
+        if image and frame + long >= self.frames:
+            raise Refused(f"a picture is held up to frame {frame + long - 1}, and nothing can be held on the last of the clip's {self.frames} frames: "
+                          "ComfyUI crashes on it. Hold it earlier")
         given = {**({"vae": self.vae, "image": image} if image else {}), **({"audio_vae": self.audio_vae, "audio": audio} if audio else {})}
         self.positive = self.g.out(self.g.add("MiniMaxH3AddGuide", title, positive=self.positive, latent=self.latent, frame_idx=frame, **given))
 
@@ -278,14 +294,18 @@ def carried_clip(path: Path, w: int, h: int) -> dict:
     return f
 
 
+def video_of(t: Take, path, name: str) -> str:
+    return t.g.add("GetVideoComponents", f"The {name}", video=t.g.out(t.g.add("LoadVideo", f"Load the {name}", file=t.c.upload(path))))
+
+
 def open_on(t: Take, path, frames: int, start: int, sound: bool, name: str, size: tuple[int, int] | None = None) -> None:
     """The clip opens on this video's frames from `start`, held, with their sound. size: what they are scaled to."""
-    got = t.g.add("GetVideoComponents", f"The {name}", video=t.g.out(t.g.add("LoadVideo", f"Load the {name}", file=t.c.upload(path))))
+    got = video_of(t, path, name)
     image = t.g.out(t.g.add("ImageFromBatch", "Its Last Frames", image=t.g.out(got, 0), batch_index=start, length=frames))
     if size:
         image = t.g.out(t.g.add("ImageScale", "At This Size", image=image, upscale_method="lanczos", width=size[0], height=size[1], crop="disabled"))
     heard = t.g.out(t.g.add("TrimAudioDuration", "Their Sound", audio=t.g.out(got, 1), start_index=start / FPS, duration=frames / FPS)) if sound else None
-    t.pin("Open on Them", 0, image=image, audio=heard)
+    t.pin("Open on Them", 0, image=image, audio=heard, long=frames)
 
 
 def video_graph(c: Comfy, a, whole: bool = True) -> tuple[dict, str, dict]:
@@ -442,8 +462,9 @@ def part_words(spec: dict, k: int) -> str:
     return "\n\n".join(str(x).strip() for x in words if str(x or "").strip())
 
 
-def part_graph(c: Comfy, spec: dict, k: int, before: Path | None) -> tuple[dict, str]:
-    """Part k's graph. before: the part that went before it, whose last frames it opens on."""
+def part_graph(c: Comfy, spec: dict, k: int, before: Path | None, after: Path | None = None) -> tuple[dict, str]:
+    """Part k's graph. before: the part that went before it, whose last frames it opens on. after: the part that is there already behind it,
+    whose first frames it is held on; the sound held there would not come back, so none is."""
     scene, frames = spec["scenes"][k - 1], spec["frames_per_scene"]
     t = Take(c, True, True, [])
     t.words(part_words(spec, k), spec["width"], spec["height"], frames, [scene["panel"]])
@@ -451,15 +472,33 @@ def part_graph(c: Comfy, spec: dict, k: int, before: Path | None) -> tuple[dict,
         t.pin("Open on the Panel", 0, image=t.picture(scene["panel"], "Opening Picture"))
     else:
         open_on(t, before, CARRY, frames - CARRY, True, "Part Before")
+    if after is not None:
+        assert (frames - CARRY) % 17 == 0, frames  # H3 holds frames only from where one of its own steps begins
+        image = t.g.out(t.g.add("ImageFromBatch", "Its First Frames", image=t.g.out(video_of(t, after, "Part After"), 0), batch_index=0, length=END_HOLD))
+        t.pin("End on Them", frames - CARRY, image=image, long=END_HOLD)
     return t.finish(scene["seed"], spec["steps"], f"part_{k}")
 
 
-def join(parts: list[Path], frames: int, to: Path) -> None:
-    """The parts as one take: the frames two of them share are faded from the one into the other, and so is their sound."""
-    s, graph, v, a = CARRY / FPS, [], "0:v", "0:a"
-    for i in range(1, len(parts)):
-        at = i * (frames - CARRY) / FPS
-        graph += [f"[{v}][{i}:v]xfade=transition=fade:duration={s}:offset={at}[v{i}]", f"[{a}][{i}:a]acrossfade=d={s}:c1=tri:c2=tri[a{i}]"]
+def join(parts: list[Path], frames: int, to: Path, joins: list[str] | None = None) -> None:
+    """The parts as one take. joins: how each goes over into the next (none: all by FADE). FADE: the frames the two share are faded from the one into
+    the other, and so is their sound. CUT: the one plays END_CUT of the frames they share, the other goes on from there."""
+    s, graph, v, a, step = CARRY / FPS, [], "0:v", "0:a", frames - CARRY
+    joins = joins or [FADE] * (len(parts) - 1)
+    even = f",fps={FPS},settb=1/{FPS}" if CUT in joins else ""  # what is cut and what is faded must run on one clock
+    if even:
+        graph += [f"[{i}:v]setpts=PTS-STARTPTS{even}[p{i}]" for i in range(len(parts))]
+        v = "p0"
+    for i, how in enumerate(joins, 1):
+        if how == CUT:
+            at, half = i * step + END_CUT, CUT_FADE_S / 2
+            graph += [f"[{v}]trim=end_frame={at},setpts=PTS-STARTPTS{even}[l{i}]", f"[p{i}]trim=start_frame={END_CUT},setpts=PTS-STARTPTS{even}[r{i}]",
+                      f"[l{i}][r{i}]concat=n=2:v=1:a=0{even}[v{i}]",
+                      f"[{a}]apad,atrim=end={at / FPS + half},asetpts=PTS-STARTPTS[la{i}]",
+                      f"[{i}:a]atrim=start={END_CUT / FPS - half},asetpts=PTS-STARTPTS[ra{i}]",
+                      f"[la{i}][ra{i}]acrossfade=d={CUT_FADE_S}:c1=tri:c2=tri[a{i}]"]
+        else:
+            graph += [f"[{v}][{f'p{i}' if even else f'{i}:v'}]xfade=transition=fade:duration={s}:offset={i * step / FPS}{even}[v{i}]",
+                      f"[{a}][{i}:a]acrossfade=d={s}:c1=tri:c2=tri[a{i}]"]
         v, a = f"v{i}", f"a{i}"
     r = subprocess.run([colour_hold.tool("ffmpeg"), "-v", "error", "-y", *(x for p in parts for x in ("-i", str(p))), "-filter_complex", ";".join(graph),
                         "-map", f"[{v}]", "-map", f"[{a}]", "-c:v", "libx264", "-crf", colour_hold.CRF, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
@@ -467,6 +506,58 @@ def join(parts: list[Path], frames: int, to: Path) -> None:
     if r.returncode:
         print(r.stderr.decode("utf-8", "replace")[-2000:])
         raise Refused("ffmpeg did not join the parts")
+
+
+def parts_folder(take: Path) -> Path:
+    """Where the parts of a long take are kept: beside its file."""
+    return Path(take).with_suffix(".parts")
+
+
+def read_parts(folder: Path, whole: bool = True) -> dict:
+    """What PARTS_FILE says of a long take's kept parts, with `files`, their paths. Refused: they cannot be used, and why. whole: each file is
+    read too, so that one that was changed is found."""
+    folder = Path(folder)
+    try:
+        got = json.loads((folder / PARTS_FILE).read_text(encoding="utf-8"))
+        rows, joins = got["parts"], got["joins"]
+        ok = len(rows) >= 2 and len(joins) == len(rows) - 1 and set(joins) <= {FADE, CUT} \
+            and all(isinstance(got[k], int) for k in ("width", "height", "frames")) and isinstance(got["take_sha1"], str) \
+            and all(isinstance(x["sha1"], str) and Path(x["file"]).name == x["file"] for x in rows)
+    except FileNotFoundError:
+        raise Refused(NOT_KEPT) from None
+    except (OSError, ValueError, KeyError, TypeError):
+        ok = False
+    if not ok:
+        raise Refused("the list of its parts does not read")
+    got["files"] = [folder / x["file"] for x in rows]
+    for k, (f, x) in enumerate(zip(got["files"], rows), 1):
+        try:
+            if whole and files.sha1(f) != x["sha1"]:
+                raise Refused(f"its part {k} is not the one it was made of: the file changed")
+            f.stat()
+        except OSError:
+            raise Refused(f"its part {k} is not there any more") from None
+    return got
+
+
+def keep_parts(folder: Path, parts: list[Path], joins: list[str], spec: dict, take: Path, again: int | None, kept: Path | None) -> None:
+    """The parts beside their take, whole or not at all. The take is there already, and stands without them."""
+    folder = Path(folder)
+    tmp = folder.with_name(f".{folder.name}.{uuid.uuid4().hex[:8]}")
+    try:
+        tmp.mkdir()
+        rows = []
+        for k, p in enumerate(parts, 1):
+            files.copy_new(p, tmp / f"part_{k}.mp4")
+            rows.append({"file": f"part_{k}.mp4", "sha1": files.sha1(tmp / f"part_{k}.mp4")})
+        (tmp / PARTS_FILE).write_text(json.dumps({
+            "width": spec["width"], "height": spec["height"], "frames": spec["frames_per_scene"], "take_sha1": files.sha1(take), "parts": rows, "joins": joins,
+            "again": again, "kept": Path(kept).name if kept else None}, indent=2) + "\n", encoding="utf-8")
+        files.move_new(tmp, folder)
+        print(f"parts: kept in {folder.name}", flush=True)
+    except OSError as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        print(f"parts: not kept, so none of them can be made again: {type(e).__name__}", flush=True)
 
 
 def read_spec(path: str) -> dict:
@@ -485,23 +576,56 @@ def read_spec(path: str) -> dict:
 
 def cmd_chain(a) -> None:
     spec = read_spec(a.spec)
+    n, frames, had = len(spec["scenes"]), spec["frames_per_scene"], None
+    if (a.again is None) != (a.kept is None):
+        raise Refused("--again and --kept go together: which part is made again, and the folder the others come from")
+    if a.again is not None:
+        if not 1 <= a.again <= n:
+            raise Refused(f"there is no part {a.again}: the take has {n}")
+        try:
+            had = read_parts(a.kept)
+        except Refused as e:
+            raise Refused(f"the take in {Path(a.kept).name} cannot be made again in part: {e}") from None
+        if (len(had["files"]), had["width"], had["height"], had["frames"]) != (n, spec["width"], spec["height"], frames):
+            raise Refused(f"the parts in {Path(a.kept).name} are {len(had['files'])} of {had['frames']} frames, {had['width']}x{had['height']}, and this take is another")
     try:
         colour_hold.tool("ffmpeg")
     except colour_hold.NotHeld as e:
         raise Refused(f"a long take is joined with ffmpeg, and {e}") from None
     c = ready(a.comfy, a.out)
-    n, frames = len(spec["scenes"]), spec["frames_per_scene"]
-    print(f"H3 long take: {n} parts of {frames} frames, {spec['width']}x{spec['height']}, {spec['steps']} steps", flush=True)
+    print(f"H3 long take: {n} parts of {frames} frames, {spec['width']}x{spec['height']}, {spec['steps']} steps"
+          + (f"; part {a.again} is made again, the others come from {Path(a.kept).name}" if had else ""), flush=True)
+    parts, joins = (list(had["files"]), list(had["joins"])) if had else ([], [FADE] * (n - 1))
     c.free()
-    parts: list[Path] = []
     with tempfile.TemporaryDirectory(prefix="barsheet_h3_") as tmp:
-        for k in range(1, n + 1):
-            clip = make(c, *part_graph(c, spec, k, parts[-1] if parts else None), Path(tmp) / f"part_{k}.mp4", f"part {k} of {n}", a.timeout)
-            parts.append(steady(clip, Path(tmp) / f"part_{k}_held.mp4"))  # before the next one opens on it, so that no drift adds up
+        for k in [a.again] if had else range(1, n + 1):
+            before, after = parts[k - 2] if k > 1 else None, parts[k] if had and k < n else None
+            clip = make(c, *part_graph(c, spec, k, before, after), Path(tmp) / f"part_{k}.mp4", f"part {k} of {n}", a.timeout)
+            clip = steady(clip, Path(tmp) / f"part_{k}_held.mp4")  # before the next one opens on it, so that no drift adds up
+            if not had:
+                parts.append(clip)
+                continue
+            parts[k - 1] = clip
+            if before:
+                joins[k - 2] = FADE
+            if after:
+                joins[k - 1] = CUT
+                say_end(after, clip, frames - CARRY)
         whole = Path(tmp) / "whole.mp4"
-        join(parts, frames, whole)
+        join(parts, frames, whole, joins)
         files.copy_new(whole, Path(a.out))
+        if a.parts:
+            keep_parts(a.parts, parts, joins, spec, Path(a.out), a.again, a.kept)
     print(f"take: {a.out}")
+
+
+def say_end(after: Path, clip: Path, start: int) -> None:
+    """How far the held end of a part made again is from the part after it: a fact for the log, and never a judgement."""
+    try:
+        print(f"end: its {END_HOLD} held frames are {colour_hold.apart(clip, start, after, END_HOLD):.1f} grey levels of 255 from the first of the part after "
+              "it, on average", flush=True)
+    except colour_hold.NotHeld as e:
+        print(f"end: not held against the part after it, because {e}", flush=True)
 
 
 def cmd_check(a) -> None:
@@ -535,6 +659,9 @@ def arguments() -> argparse.ArgumentParser:
     k = sp.add_parser("chain", help="one long take of several parts", allow_abbrev=False)
     k.add_argument("spec")
     k.add_argument("--out", required=True)
+    k.add_argument("--parts", metavar="FOLDER", help="keep the parts there")
+    k.add_argument("--again", type=int, metavar="K", help="make this part again, and no other")
+    k.add_argument("--kept", metavar="FOLDER", help="with --again: the parts of the take it starts from")
     k.set_defaults(fn=cmd_chain)
     q = sp.add_parser("check", help="what this ComfyUI lacks", allow_abbrev=False)
     q.add_argument("--ref", action="store_true")
