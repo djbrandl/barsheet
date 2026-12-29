@@ -157,7 +157,7 @@ CUT = SET + """
   const lane = (key) => el.querySelector('.tl-rows').all.find((x) => x.dataset.key === key);
   const besides = () => { const r = el.querySelectorAll('.tl-facts').flatMap((x) => x.all).filter((x) => /^(beside|sound):/.test(x.dataset.key || '')); return r.map((x) => [text(x), Boolean(x.disabled), x.title || '']); };
 """
-CUT_BAR = ["Update Cut", "Cancel", "Add New Cut", "Add New Sound", "Save Film", "Finish film", "Delete Cut", "Ask AI"]
+CUT_BAR = ["Update Cut", "Cancel", "Add New Cut", "Add New Sound", "Save Film", "Finish Film", "Delete Cut", "Ask AI"]
 
 
 def cut_answers(d) -> dict:
@@ -222,7 +222,7 @@ def test_a_cut_is_named_noted_chosen_added_and_deleted(pdesk, page):  # noqa: F8
       hit('Add New Cut');
       hit('Add New Cut', document.getElementById('overlays'));
       await settle();
-      hit('Finish film');
+      hit('Finish Film');
       await settle();
       hit('Delete Cut');
       await settle();
@@ -306,7 +306,7 @@ def test_nothing_is_made_of_the_film_while_a_sound_or_the_cut_is_changed_and_not
     now = next(c["id"] for c in data["timeline"]["cuts"] if c["in_use"])
     got = page(CUT + f"""
       const f = (k) => `f:audio:${{DATA.timeline.scene.id}}/a01:${{k}}`;
-      const makes = () => [...foot().filter(([w]) => ['Save Film', 'Finish film'].includes(w)), ...bar.querySelectorAll('.more-list .btn').filter((x) => text(x) === 'Save Edit List').map((x) => [text(x), Boolean(x.disabled), x.title || ''])];
+      const makes = () => [...foot().filter(([w]) => ['Save Film', 'Finish Film'].includes(w)), ...bar.querySelectorAll('.more-list .btn').filter((x) => text(x) === 'Save Edit List').map((x) => [text(x), Boolean(x.disabled), x.title || ''])];
       const press = () => {{ lane('audio:a01').fire('keydown', {{ key: 'Enter' }}); }};
       const row = () => text(el.querySelectorAll('.tl-audio-label')[1]);
       await settled(view.mount(el, ctx()));
@@ -325,13 +325,13 @@ def test_nothing_is_made_of_the_film_while_a_sound_or_the_cut_is_changed_and_not
       out({{ clean, dirty, away, back, cut, after: makes() }});
     """, data)
     finish = lambda rows: {w: (off, why) for w, off, why in rows}  # noqa: E731
-    assert not finish(got["clean"][0])["Finish film"][0] and not finish(got["clean"][0])["Save Edit List"][0]
+    assert not finish(got["clean"][0])["Finish Film"][0] and not finish(got["clean"][0])["Save Edit List"][0]
     for rows in (got["dirty"][0], got["away"][0]):
-        assert all(finish(rows)[w] == (True, "Changed and not saved: Rain. Update or Cancel there first.") for w in ("Finish film", "Save Edit List"))
+        assert all(finish(rows)[w] == (True, "Changed and not saved: Rain. Update or Cancel there first.") for w in ("Finish Film", "Save Edit List"))
         assert finish(rows)["Save Film"][0]
     assert "Changed, not saved" not in got["clean"][1] + got["dirty"][1] + got["back"][1] and "Changed, not saved" in got["away"][1] and got["away"][2]
     assert got["back"] == got["clean"] and got["after"] == got["clean"][0]
-    assert finish(got["cut"])["Finish film"][0] and "Changed and not saved: " in finish(got["cut"])["Finish film"][1]
+    assert finish(got["cut"])["Finish Film"][0] and "Changed and not saved: " in finish(got["cut"])["Finish Film"][1]
 
 
 def test_a_sound_dragged_while_its_form_is_changed_asks_about_its_start_alone(pdesk, page):  # noqa: F811
@@ -359,8 +359,8 @@ def test_a_sound_dragged_while_its_form_is_changed_asks_about_its_start_alone(pd
 def test_a_finished_film_is_opened_again(pdesk, page):  # noqa: F811
     data = cut_answers(pdesk)
     data["project"]["films"][0]["finish"] = {"state": "passed", "date": "2026-12-28"}
-    got = page(CUT + "await settled(view.mount(el, ctx())); hit('Reopen film'); await settle(); out({ foot: words(), sent });", data)
-    assert got["foot"] == ["Reopen film" if w == "Finish film" else w for w in CUT_BAR]
+    got = page(CUT + "await settled(view.mount(el, ctx())); hit('Reopen Film'); await settle(); out({ foot: words(), sent });", data)
+    assert got["foot"] == ["Reopen Film" if w == "Finish Film" else w for w in CUT_BAR]
     assert got["sent"] == [{"op": "gate.finish", "fid": "f01", "state": "pending"}]
 
 

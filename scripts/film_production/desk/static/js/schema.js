@@ -659,11 +659,11 @@ export const ACTS = {
   "icon": "aside"
  },
  "finish": {
-  "words": "Finish film",
+  "words": "Finish Film",
   "icon": "finish"
  },
  "reopen": {
-  "words": "Reopen film",
+  "words": "Reopen Film",
   "icon": "film"
  },
  "write": {

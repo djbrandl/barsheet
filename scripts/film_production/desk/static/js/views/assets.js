@@ -1078,7 +1078,7 @@ function personForm(kind, x) {
   return h("div", {}, plainHead(x.name, keyOf(kind, x)), props(L.ctx, keyOf(kind, x), recordRows(L.ctx, record, item, kind, rows)), whoKey(rows.some((r) => r.by === "ai")));
 }
 
-const fixedChips = (ids, preset, title) => [...arr(ids).map((id) => { const k = arr(live.data.assets.locks).find((y) => y.id === id); return [k ? k.title || LOCK_WORDS[k.kind] || k.kind : id, () => openLockForm(formCtx(), id), k ? k.text : ""]; }),
+const fixedChips = (ids, preset, title) => [...arr(ids).map((id) => { const k = arr(live.data.assets.locks).find((y) => y.id === id); return [k ? k.title || LOCK_WORDS[k.kind] || k.kind : id, () => goTo(`lock:${id}`), k ? k.text : ""]; }),
   [act("add"), () => openLockForm(formCtx(), null, preset), title]].map(chip);
 
 function personView(kind, x) {

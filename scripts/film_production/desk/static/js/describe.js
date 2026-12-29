@@ -128,7 +128,7 @@ export async function openDescribe(ctx, kind, name) {
         const shown = k && find(await reading, "library", arr(k.refs)[0]);
         entry = k && { ...k, picture: shown && shown.file };
         if (k) [key, label] = [`library:${arr(k.refs)[0]}`, `The style ${k.title}`];
-        if (k && !shown) throw new Told("The style has no example picture. Edit adds one.");
+        if (k && !shown) throw new Told("The style has no example picture. Attach, on the style's page, adds one.");
       }
       const [model, d] = await Promise.all([reading, api.reviews(ctx.project, key)]);
       if (!isStyle) entry = arr(model && model[K.list]).find((e) => e[K.id] === name);
