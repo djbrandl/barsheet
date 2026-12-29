@@ -25,7 +25,7 @@ function row(title, sub, acts, tip = "", is = flag("ready", "Behind a change", {
 }
 
 /** The press that says things still fit as they are; they then leave the list, and Activity can undo it. */
-const leave = (L, items, again) => button(act("dismiss", "Leave it"), {
+const leave = (L, items, again) => button(act("dismiss", "Leave It"), {
   kind: "small ghost", title: "It still fits as it is, and leaves this list",
   onClick: async (e) => {
     const b = e.currentTarget;
@@ -60,7 +60,7 @@ function filmRows(L, f, again) {
     out.push(row(causes.length ? `${cap(list(causes))} changed` : "Some texts are behind",
       `${list(kinds)} ${steps.length === 1 ? "was" : "were"} written before that.${f.press && f.press.n < f.press.of ? ` ${ai()} rewrites the first ${f.press.n} now.` : ""}`,
       [roots.length ? leave(L, roots.map((s) => s.key), again) : null,
-        f.press ? ask(L, steps.length === 1 ? "Rewrite it" : "Rewrite them", f.press.message, `${ai()} writes each again, in order. The earlier ones stay. Nothing is started.`) : null],
+        f.press ? ask(L, steps.length === 1 ? "Rewrite It" : "Rewrite Them", f.press.message, `${ai()} writes each again, in order. The earlier ones stay. Nothing is started.`) : null],
       steps.map((s) => say(s.label)).join("\n")));
   }
   const voices = new Map();
@@ -71,17 +71,17 @@ function filmRows(L, f, again) {
     if (voice) voices.set(voice[1], (voices.get(voice[1]) || 0) + 1);
     else if (x.kind === "length" && x.item.startsWith("job:")) {
       const n = /runs ([\d.]+) s; its shots span ([\d.]+) s/.exec(x.text || "");
-      out.push(row(cap(inWords(x.item)), n ? `It makes ${n[1]} s, and its shots last ${n[2]} s now.` : dot(cap(told(x.text))), open("Open the take", x.item)));
-    } else out.push(row(dot(cap(told(x.text))), "", open("Open it", x.item)));
+      out.push(row(cap(inWords(x.item)), n ? `It makes ${n[1]} s, and its shots last ${n[2]} s now.` : dot(cap(told(x.text))), open("Open the Take", x.item)));
+    } else out.push(row(dot(cap(told(x.text))), "", open("Open It", x.item)));
   }
-  for (const [who, n] of voices) out.push(row(`${who} has no voice`, `${n} spoken ${n === 1 ? "line waits" : "lines wait"} for it.`, h("a", { class: "btn small", href: stepHref(L.project, f.id, "assets", `voice:${who}`) }, face(act("add", "Add it"))), "", flag("none", "No voice yet")));
+  for (const [who, n] of voices) out.push(row(`${who} has no voice`, `${n} spoken ${n === 1 ? "line waits" : "lines wait"} for it.`, h("a", { class: "btn small", href: stepHref(L.project, f.id, "assets", `voice:${who}`) }, face(act("add", "Add It"))), "", flag("none", "No voice yet")));
   const guides = arr(f.held).filter((x) => x.act === "guide");
   if (guides.length) out.push(row(`${cap(list(guides.map((x) => say(x.label))))} ${guides.length === 1 ? "is" : "are"} from before a change`, "It is made again in a session with Claude Code.", leave(L, guides.map((x) => x.key), again)));
   return out;
 }
 
 const pictureRows = (L, pictures, again) => pictures.map((x) => row(dot(cap(told(x.text))), "Most still fit.",
-  [leave(L, [x.item], again), h("a", { class: "btn small", href: itemHref(L.project, x.item, L.film.model) }, face(act("open", "Open it")))]));
+  [leave(L, [x.item], again), h("a", { class: "btn small", href: itemHref(L.project, x.item, L.film.model) }, face(act("open", "Open It")))]));
 
 /** The section of a film's page (`fid`) or the world's; nothing while everything agrees. */
 export function outOfDateSec(L, fid = null) {

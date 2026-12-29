@@ -607,7 +607,7 @@ ONLINE_LINE = ("The director switched on looking things up online for this messa
                "stands above what you remember; where it does not, say that the point is open, and do not fill it from memory "
                "as if it were found. Never say that you cannot go online in this turn.")
 OFFLINE_LINE = ("You cannot look things up online in this turn. When the message needs that, say so in one sentence at the start: the director "
-                "can switch on Look things up online beside the message box and send it again.")
+                "can switch on Look Things Up Online beside the message box and send it again.")
 NOBODY_LOOKS_UP = "Nothing on this PC can look things up online: that takes Claude Code or Google's Antigravity CLI."
 NO_LOOK_UP = "{model} cannot use tools, so it cannot look things up online. Choose another model, or switch that off."
 REPLIERS = tuple(assistants.ASSISTANTS)  # who answers in a thread; its other author is the director

@@ -61,8 +61,8 @@ function setUp(t, again) {
     body = [s.env ? h("p", { class: "warn" }, `The variable ${s.env} is set on this PC, and it goes before a key saved here.`) : null,
       field("Key", key, h("span", {}, "Kept in a file of its own on this PC, never in a world or a backup. ", h("a", { href: s.page, target: "_blank", rel: "noopener noreferrer" }, "Get a key")))];
     save = () => (key.value.trim() ? send({ key: key.value.trim() }, `${t.name}: saved.`) : void (problem.textContent = "Type the key first."));
-    if (s.key) foot = [button(act("remove", "Remove the key"), { kind: "ghost small", onClick: async () => {
-      if (await confirmDialog({ title: "Remove this key?", text: `The key for ${t.name} is deleted from this PC. It still works at ${t.name} until you withdraw it there.`, confirmLabel: "Remove the key", kind: "reject" })) send({ key: "" }, "The key is removed.");
+    if (s.key) foot = [button(act("remove", "Remove the Key"), { kind: "ghost small", onClick: async () => {
+      if (await confirmDialog({ title: "Remove this key?", text: `The key for ${t.name} is deleted from this PC. It still works at ${t.name} until you withdraw it there.`, confirmLabel: "Remove the Key", kind: "reject" })) send({ key: "" }, "The key is removed.");
     } })];
   } else {
     const folder = input(s.folder, "C:/Users/you/Documents/ComfyUI");
@@ -84,7 +84,7 @@ function toolRows(t, again) {
       h("td", { attrs: { "data-label": COLUMNS[1] } }, h("span", { class: "st" }, flag(t.wired === "live" ? "done" : t.wired === "none" ? "none" : "ready", WIRED[t.wired] || "not known", { alone: t.wired !== "test" }), t.wired === "test" ? WIRED.test : null)),
       fact(COLUMNS[2], t.reach),
       fact(COLUMNS[3], t.key),
-      h("td", { class: "hp-set" }, t.sets ? button(act("settings", t.sets.key || t.sets.folder ? "Change" : "Set up"), { small: true, onClick: () => setUp(t, again) }) : null)),
+      h("td", { class: "hp-set" }, t.sets ? button(act("settings", t.sets.key || t.sets.folder ? "Change" : "Set Up"), { small: true, onClick: () => setUp(t, again) }) : null)),
     t.build ? h("tr", { class: "hp-plan" }, h("td", { attrs: { colspan: "5" }, class: "small warn" }, t.build)) : null,
     t.plan ? h("tr", { class: "hp-plan" }, h("td", { attrs: { colspan: "5" }, class: "small" }, planWords(t.plan))) : null,
     blocked.map((b) => h("tr", { class: "hp-blocked" }, h("td", { attrs: { colspan: "5" } }, h("b", {}, `Cannot run now: ${b.work}. `), b.why.join(" ")))));
@@ -114,7 +114,7 @@ async function look(L) {
     if (live !== L || mine !== L.seq) return;
     clear(L.el).appendChild(h("div", { class: "col" },
       h("div", { class: "banner red" }, errorText(e)),
-      h("div", {}, button(act("refresh", "Check again"), { kind: "small", onClick: () => look(L) }))));
+      h("div", {}, button(act("refresh", "Check Again"), { kind: "small", onClick: () => look(L) }))));
     return;
   }
   if (live !== L || mine !== L.seq) return;
@@ -127,7 +127,7 @@ async function look(L) {
       h("h2", { class: "section-title" }, headline(tools)),
       h("span", { class: "spacer" }),
       h("span", { class: "small faint" }, `checked ${fmt.datetime(new Date().toISOString())}`),
-      button(act("refresh", "Check again"), { kind: "small", onClick: () => look(L) })),
+      button(act("refresh", "Check Again"), { kind: "small", onClick: () => look(L) })),
     h("table", { class: "hp" },
       h("thead", {}, h("tr", {}, COLUMNS.map((c) => h("th", { attrs: { scope: "col" } }, c)))),
       tools.map((t) => toolRows(t, () => { if (live === L) look(L); }))),

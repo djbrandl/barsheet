@@ -680,7 +680,7 @@ function worldMenu() {
     }))),
     menuGroup("Go to", [
       menuItem("All worlds", { lead: "all", on: state.tab === "board", href: "#/", act: close }),
-      menuItem("Find and go to", { lead: "find", act: jump, end: h("kbd", {}, "J") }),
+      menuItem("Find and Go To", { lead: "find", act: jump, end: h("kbd", {}, "J") }),
     ]),
     menuGroup("Do", [
       menuItem(act("add_world").words, { lead: "add", act: () => { close(); newProject(ctx()); } }),
@@ -744,8 +744,8 @@ function settingsMenu() {
       menuItem("Tools and keys", { lead: "health", on: state.tab === "health", href: "#/health", act: close }),
     ]),
     menuGroup("Do", [
-      d ? menuItem("Undo the last change", { lead: "revert", act: () => { close(); openUndo(ctx(), { item: "project", label: worldTitle() }); } }) : null,
-      menuItem("What the marks mean", { lead: "ready", act: () => { close(); modal({ title: "What the marks mean", body: marksKey(), actions: [{ label: act("cancel", "Close"), kind: "ghost" }] }); } }),
+      d ? menuItem("Undo the Last Change", { lead: "revert", act: () => { close(); openUndo(ctx(), { item: "project", label: worldTitle() }); } }) : null,
+      menuItem("What the Marks Mean", { lead: "ready", act: () => { close(); modal({ title: "What the Marks Mean", body: marksKey(), actions: [{ label: act("cancel", "Close"), kind: "ghost" }] }); } }),
       menuItem(noticesOn() ? "Turn notices off" : "Notify me when I am away", { lead: "waiting", sub: noticesOn() ? "" : `When ${ai()} asks or is done, or a take, a review or a recording ends`, act: async () => { close(); toast(await setNotices(!noticesOn())); renderTop(); } }),
     ]),
     toolLines(),

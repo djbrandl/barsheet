@@ -711,7 +711,7 @@ def pair(capsys, shot_world):
 
 
 def undo(capsys, w):
-    """Undo the last change: what the run sends is as before it."""
+    """Undo the Last Change: what the run sends is as before it."""
     ok(capsys, "revert", w, last(w))
     return of(w)["jobs"][0]
 

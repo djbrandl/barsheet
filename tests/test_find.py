@@ -317,7 +317,7 @@ def test_a_start_says_so_at_once_and_its_button_is_gone(tmp_path):
         const quote = { quote: 'q', job: 'j1', scene: 's01', chars: 5, lines: [], notices: [], changed: [], mark: {} };
         waits.at(-1)(quote);
         await settle();
-        const go = kind === 'local' ? 'Start the render' : 'Speak the lines';
+        const go = kind === 'local' ? 'Start the Render' : 'Speak the Lines';
         const before = !!named(go);
         await press(go);
         got[kind] = [before, !!named(go), p.el.textContent.includes('Starting...')];

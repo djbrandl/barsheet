@@ -74,7 +74,7 @@ function mendOf(job, mend = false) {
     if (has || !unsent.length) return null;
   }
   return {
-    label: unsent.length ? (has ? byAi : (x) => x)(act("attach", "Attach what is missing")) : act("write_ai", unnamed.length ? `Have ${ai()} name the pictures` : `Have ${ai()} fix the prompt`),
+    label: unsent.length ? (has ? byAi : (x) => x)(act("attach", "Attach What Is Missing")) : act("write_ai", unnamed.length ? `Have ${ai()} Name the Pictures` : `Have ${ai()} Fix the Prompt`),
     onClick: async (e) => {
       const b = e.currentTarget;
       b.disabled = true;
@@ -162,8 +162,8 @@ export function showNoRun(sel, tests) {
       : shots ? "No takes yet. A take films some or all of the scene's shots in one go: it sends one prompt and its pictures to a video model, and keeps each video that comes back as a version."
         : "It has no shots yet, so there is nothing to film. Its shots are made on the Storyboard."), tests)));
   const open = { label: act("add_take"), onClick: () => openJobAdd(S.ctx, scene ? scene.id : null, (jid) => S && S.ctx.navigate(jobHref(S.ctx, { id: jid })), sel.shot ? [sel.shot] : undefined) };
-  setBar(!shots ? { main: { label: act("open", "Go to the storyboard"), href: hrefOf("storyboard", scene ? scene.id : null) } }
-    : sel.shot ? { main: open } : { main: { label: act("write_ai", `Have ${ai()} write a take`), onClick: () => askDraft(S.ctx, "scenes-to-prompt", scene.id) }, others: [open] });
+  setBar(!shots ? { main: { label: act("open", "Go to the Storyboard"), href: hrefOf("storyboard", scene ? scene.id : null) } }
+    : sel.shot ? { main: open } : { main: { label: act("write_ai", `Have ${ai()} Write a Take`), onClick: () => askDraft(S.ctx, "scenes-to-prompt", scene.id) }, others: [open] });
 }
 
 function formFor(job) {
@@ -272,7 +272,7 @@ function buildJobPane(job, runSig) {
   add(clear(S.runHost), P.name, P.basics, P.model, P.settings, P.head, P.clash, P.text, P.money, P.attached,
     kind ? fold("Exactly what is sent", sends) : null,
     fold("What must stay the same", P.locks),
-    fold("Other models, and the package", P.out, P.pkg.el, P.count, h("div", { class: "row" }, button(act("settings", "Every setting"), { small: true, onClick: () => openJobForm(S.ctx, job.id, () => (S && S.pane && S.pane.jobId === job.id ? S.pane.local : null)) }))));
+    fold("Other models, and the package", P.out, P.pkg.el, P.count, h("div", { class: "row" }, button(act("settings", "Every Setting"), { small: true, onClick: () => openJobForm(S.ctx, job.id, () => (S && S.pane && S.pane.jobId === job.id ? S.pane.local : null)) }))));
   if (P.price) P.price();
 }
 
@@ -306,7 +306,7 @@ function settingRows(job, set, made) {
     row("steps", { kind: "num", value: h3.steps_set ? h3.steps : "", placeholder: `${h3.steps}, the usual`, parse: whole("The number of steps") }),
     h3.chain ? null : row("h3_seed", { kind: "num", value: h3.seed, placeholder: "Another each time", parse: whole("A seed") }),
     h3.chain ? null : { key: "h3_loras", by: made.h3_loras, node: h("div", { class: "props-say" }, h3.loras.map((x) => h("div", {}, `${loraWords(x.lora)}, ${x.strength}`)),
-      h("button", { type: "button", class: "linkish", dataset: { key: "loras" }, on: { click: () => openLoras(job, h3.loras) } }, h3.loras.length ? "Change them" : "None. Add one")) },
+      h("button", { type: "button", class: "linkish", dataset: { key: "loras" }, on: { click: () => openLoras(job, h3.loras) } }, h3.loras.length ? "Change Them" : "None. Add One")) },
   ];
   if (!quality) return [];
   return [
@@ -449,7 +449,7 @@ function openSent(job, r, called) {
       }
       if (S) await afterWrite(S.project);
     } } }, h("img", { src: x.file.url, alt: "", loading: "lazy" }), h("span", {}, pictureName(x.id), inUse.has(x.path) ? h("span", { class: "faint" }, ", in use now") : null))))] : h("p", { class: "muted" }, "There is no other picture of it."), out],
-  actions: [{ label: act("open", "Open it on Assets"), onClick: (close) => { close(); S.ctx.navigate(hrefOf("assets", `library:${e.id}`)); } }, { label: act("cancel", "Close"), kind: "ghost" }] });
+  actions: [{ label: act("open", "Open It on Assets"), onClick: (close) => { close(); S.ctx.navigate(hrefOf("assets", `library:${e.id}`)); } }, { label: act("cancel", "Close"), kind: "ghost" }] });
 }
 
 /** Choose what else the take sends, by its picture. */
@@ -550,9 +550,9 @@ async function showPrompt(job, P, sig, key) {
   add(clear(P.head), h("div", { class: "row wrap prompt-head" }, h("h2", {}, fieldOf("job", "prompt").label),
     p ? versionMenu(S.project, { scope: job.id, kind: "prompt", text: true, what: `the prompt of ${titleOf(thread(job))}` }, p, promptMoved)
       : arr(job.earlier).length ? versionMenu(S.project, { scope: job.id, kind: "prompt", text: true, what: `the prompt of ${titleOf(thread(job))}` }, { v: null, versions: job.earlier }, promptMoved) : null,
-    prev ? P.look = button(act("compare", "What changed"), { small: true, kind: "ghost", title: `Against ${prev}, the version before it`, onClick: () => showChanges(job, prev, P.changes.hidden) }) : null,
+    prev ? P.look = button(act("compare", "What Changed"), { small: true, kind: "ghost", title: `Against ${prev}, the version before it`, onClick: () => showChanges(job, prev, P.changes.hidden) }) : null,
     P.build = button(byAi(act("build_prompt")), { small: true, kind: "ghost", title: `${ai()} writes this model's prompt from the scene, its beats, its shots and what is attached, as a new version. The one before it is kept.`, onClick: () => buildPressed(currentJob()) }),
-    P.look2 = button(byAi(act("check", "Review my prompt")), { small: true, kind: "ghost", title: `${ai()} reads it against the model's guide and your shots, and suggests changes. You apply the ones you want.`, onClick: () => reviewPrompt(currentJob()) }),
+    P.look2 = button(byAi(act("check", "Review My Prompt")), { small: true, kind: "ghost", title: `${ai()} reads it against the model's guide and your shots, and suggests changes. You apply the ones you want.`, onClick: () => reviewPrompt(currentJob()) }),
     madeBy(S.ctx, thread(job), "prompt", (job.made || {}).prompt)), p ? lookedUp(p.looked_up) : null);
   P.changes.hidden = true;
   P.area.hidden = false;
@@ -705,7 +705,7 @@ function paintTips() {
     paintTips();
   };
   add(P.tips, h("div", { class: "tips-head" }, h("b", {}, t.rows.length ? `${t.rows.length} ${t.rows.length === 1 ? "suggestion" : "suggestions"}` : "Nothing to change. The chat says how it stands."),
-    open.length > 1 ? button(act("accept", `Apply all ${open.length}`), { small: true, onClick: () => apply(open) }) : null, shut),
+    open.length > 1 ? button(act("accept", `Apply All ${open.length}`), { small: true, onClick: () => apply(open) }) : null, shut),
   t.rows.length ? h("ol", {}, t.rows.map((x) => h("li", { class: x.done ? "done" : "" }, h("div", { class: "tip" }, h("div", {}, h("p", {}, x.why),
     x.done ? null : h("p", { class: "tip-words" }, h("del", { class: "old" }, x.old), " ", x.new ? h("ins", { class: "new" }, x.new) : null),
     x.gone && !x.done ? h("p", { class: "small warn" }, "The prompt does not have these words any more.") : null),
@@ -752,12 +752,12 @@ const busyElsewhere = (rs) => (rs.elsewhere && rs.other ? `Another video is bein
 
 const rehearsalsOf = (job) => arr(S.data && S.data.jobs).filter((j) => j.rehearses === job.id);
 /** A take that costs money can be seen first, made here. */
-const rehearseRow = (job) => [byAi(act("rehearse", "Rehearse in H3 first")), () => rehearseRun(S.ctx, job),
+const rehearseRow = (job) => [byAi(act("rehearse", "Rehearse in H3 First")), () => rehearseRun(S.ctx, job),
   job.rehearses ? "This take is a rehearsal." : job.target === "h3" ? "It is made in H3 already, free." : job.target === "own" ? "Nothing is made here: its videos are your own."
     : !job.shots.length ? "It has no shots yet." : !job.duration_s ? "It has no length yet." : ""];
 
 /** A sentence that is a reason, in the bar's state line, with the press that looks again. */
-const looks = (words, again) => h("span", {}, h("span", { class: "red" }, words), " ", h("button", { type: "button", class: "linkish", on: { click: again } }, "Check again"));
+const looks = (words, again) => h("span", {}, h("span", { class: "red" }, words), " ", h("button", { type: "button", class: "linkish", on: { click: again } }, "Check Again"));
 const sentence = (x) => cap(String(x)).replace(/([^.!?])$/, "$1.");
 
 /**
@@ -975,7 +975,7 @@ const askUpload = (f) => new Promise((done) => {
   const n = f.upload_count;
   modal({ title: "Get the exact price?", onClose: () => setTimeout(() => done(false)),
     body: h("p", {}, `To get its price, its ${n === 1 ? "file is" : `${n} files are`} uploaded to ${routeWords(f.route)}. Nothing is charged.`),
-    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("price", "Upload and get the price"), kind: "primary", onClick: (close) => { close(); done(true); } }] });
+    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("price", "Upload and Get the Price"), kind: "primary", onClick: (close) => { close(); done(true); } }] });
 });
 
 /** The model of a take and what its next video costs, in words: "H3 on this PC, free". */
@@ -1008,12 +1008,12 @@ export function takeActs(job) {
   const at = waits.findIndex((r) => r.world === S.project && r.job === job.id);
   return {
     write: [byAi(act("build_prompt")), () => buildPressed(job), own ? noPrompt : ""],
-    length: behind && behind.seconds ? [byAi(act("update", `Make it ${behind.seconds} s, as its shots are`)), () => { awaitRewrite(S.project, job); return catchUp(S.ctx, [{ key, seconds: behind.seconds, target: job.target }]); }] : null,
-    file: p && p.matches_registered === false ? [act("save", "Save the edited file as a version"), () => saveFile(job)] : null,
-    review: [byAi(act("check", "Review my prompt")), () => reviewPrompt(currentJob()), own ? noPrompt : has ? "" : "It has no prompt yet."],
+    length: behind && behind.seconds ? [byAi(act("update", `Make It ${behind.seconds} s, as Its Shots Are`)), () => { awaitRewrite(S.project, job); return catchUp(S.ctx, [{ key, seconds: behind.seconds, target: job.target }]); }] : null,
+    file: p && p.matches_registered === false ? [act("save", "Save the Edited File as a Version"), () => saveFile(job)] : null,
+    review: [byAi(act("check", "Review My Prompt")), () => reviewPrompt(currentJob()), own ? noPrompt : has ? "" : "It has no prompt yet."],
     rehearse: rehearseRow(job),
-    queue: at >= 0 ? [act("queue", `In the queue, ${at + 1} of ${waits.length}`), () => S.ctx.navigate(QUEUE_HREF)] : null,
-    own: [act("upload", "Use my own video"), () => openOwnVideo(S.ctx, job, () => finishRun()), own ? "Drop it in on the left: this take's videos are your own." : ""],
+    queue: at >= 0 ? [act("queue", `In the Queue, ${at + 1} of ${waits.length}`), () => S.ctx.navigate(QUEUE_HREF)] : null,
+    own: [act("upload", "Use My Own Video"), () => openOwnVideo(S.ctx, job, () => finishRun()), own ? "Drop it in on the left: this take's videos are your own." : ""],
     workflow: [act("download_workflow"), () => downloadWorkflow(job), notH3],
     comfy: [act("by_hand", "Open in ComfyUI"), () => openByHand(S.ctx, job, () => finishRun()), notH3],
     copy: copyItem(S.ctx, { op: "job.copy", scene: job.scene, id: job.id }, (id) => jobHref(S.ctx, { id })),
@@ -1480,7 +1480,7 @@ function openView(jobId, unfinished, open, again, rs) {
 /** One request without an answer: what is known of it, and the two answers the director can give after a look at the provider's page. */
 function openRow(jobId, u, again, rs) {
   const said = h("div", { class: "rev-line warn", attrs: { role: "status" } }, u.said);
-  const look = button(act("refresh", "Read again"), { small: true, onClick: () => loadRun() });
+  const look = button(act("refresh", "Read Again"), { small: true, onClick: () => loadRun() });
   if (u.running || u.unread === "held") return h("div", { class: "col" }, said, h("div", { class: "row wrap" }, look));
   if (u.unread) return h("div", { class: "col" }, said, h("div", { class: "row wrap" }, look, notMadeButton(jobId, u, null, rs)));
   return h("div", { class: "col" }, said, madeForm(jobId, u, rs), paidRow(again && again.budget, notMadeButton(jobId, u, again, rs)));
@@ -1493,7 +1493,7 @@ function madeForm(jobId, u, rs) {
   const typed = Object.hasOwn(mine.typedIds, key) ? mine.typedIds[key] : u.request_id || "";
   const input = h("input", { class: "input mono", type: "text", value: typed, autocomplete: "off", spellcheck: false, maxlength: "120",
     placeholder: "Request id, from the provider's page", attrs: { "aria-label": `Request id of version ${u.take}, from the provider's page` } });
-  const fetchIt = button(act("fetch", "It was made: fetch it (no new charge)"), { disabled: rs.elsewhere || mine.resuming !== null || mine.clearing, onClick: () => {
+  const fetchIt = button(act("fetch", "It Was Made: Fetch It (No New Charge)"), { disabled: rs.elsewhere || mine.resuming !== null || mine.clearing, onClick: () => {
     const id = input.value.trim();
     if (!id) { input.focus(); toast("Paste the request's id from the provider's page first.", "info"); return; }
     fetchResult(jobId, id, fetchIt, u.take);
@@ -1517,7 +1517,7 @@ function renderEarlier() {
 
 function notMadeButton(jobId, u, again, rs) {
   if (S.clearing && again && again.usd !== null) return h("span", { class: "muted" }, spinner(), " Starting...");
-  const label = u.unread ? "It was not made: set the record aside" : !again ? "It was not made" : again.usd === null ? "It was not made: ask the price again" : `It was not made: generate again for ${money(again.usd)}`;
+  const label = u.unread ? "It Was Not Made: Set the Record Aside" : !again ? "It Was Not Made" : again.usd === null ? "It Was Not Made: Ask the Price Again" : `It Was Not Made: Generate Again for ${money(again.usd)}`;
   const first = again ? unsavedIn(S.project, jobId) : ""; // to settle the record alone needs nothing saved
   return button(act("accept", label), { kind: again && again.usd !== null ? "pays rev-spend" : "", disabled: rs.elsewhere || S.clearing || Boolean(first), title: first,
     onClick: () => (again && again.usd !== null ? askPaid(currentJob(), S.tk.facts.data, () => notMade(jobId, u, again)) : notMade(jobId, u, again)) });
@@ -1630,7 +1630,7 @@ async function fetchResult(jobId, requestId, btn, take) {
 function askButton(f, rs) {
   const first = unsavedIn(S.project, S.tk.jobId);
   const n = f.upload_count || 0;
-  return button(act("price", n ? `Upload ${n} ${n === 1 ? "file" : "files"} to ${routeWords(f.route)} and get the exact price` : "Get the exact price"), { small: f.usd !== null, disabled: rs.elsewhere || Boolean(first), title: first, onClick: () => doPrepare(null, true) });
+  return button(act("price", n ? `Upload ${n} ${n === 1 ? "File" : "Files"} to ${routeWords(f.route)} and Get the Exact Price` : "Get the Exact Price"), { small: f.usd !== null, disabled: rs.elsewhere || Boolean(first), title: first, onClick: () => doPrepare(null, true) });
 }
 
 /** What the video sends, read offline before anything is pressed. Generated files that are out of date are written first. */

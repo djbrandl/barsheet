@@ -52,12 +52,12 @@ export function rehearsal(host) {
   const tc = h("span", { class: "tl-tc mono" });
   const total = h("span", { class: "faint small" });
   const playBtn = button(act("play"), { small: true, kind: "small tl-playbtn", onClick: () => toggle() });
-  const loopBtn = button(act("loop", "Loop this shot"), { small: true, onClick: () => { R.loop = !R.loop; press(); } });
-  const aloudBtn = button(act("unmute", "Read the lines"), { small: true, onClick: () => { R.aloud = !R.aloud; if (!R.aloud) quiet(); press(); } });
-  const musicBtn = button("Music and effects", { small: true, onClick: () => { R.music = !R.music; if (!R.music) hush(); press(); } });
+  const loopBtn = button(act("loop", "Loop This Shot"), { small: true, onClick: () => { R.loop = !R.loop; press(); } });
+  const aloudBtn = button(act("unmute", "Read the Lines"), { small: true, onClick: () => { R.aloud = !R.aloud; if (!R.aloud) quiet(); press(); } });
+  const musicBtn = button("Music and Effects", { small: true, onClick: () => { R.music = !R.music; if (!R.music) hush(); press(); } });
   const show = (acted) => { if (R.playing) pause(); R.acted = acted; shown = null; press(); paint(); };
   const picBtn = button("Pictures", { small: true, onClick: () => show(false) });
-  const actBtn = button("H3 rehearsal", { small: true, title: "Each shot as it came in the newest H3 rehearsal, cut to the length it has now", onClick: () => show(true) });
+  const actBtn = button("H3 Rehearsal", { small: true, title: "Each shot as it came in the newest H3 rehearsal, cut to the length it has now", onClick: () => show(true) });
   const which = h("div", { class: "tl-seg", attrs: { role: "group", "aria-label": "What is shown" } }, picBtn, actBtn);
   const facts = h("div", { class: "rh-facts" });
   const panel = h("div", {});
@@ -67,7 +67,7 @@ export function rehearsal(host) {
   const el = h("div", { class: "tl-view" },
     h("div", { class: "tl-top" }, h("div", { class: "col-p tl-watch" }, h("div", { class: "tl-stage" }, monitor, now)), h("div", { class: "col-p tl-facts" }, facts, panel)),
     h("div", { class: "tl-low" }, h("div", { class: "row wrap tl-run" }, h("div", { class: "row wrap tl-transport" }, playBtn,
-      button(act("to_start", "To start"), { small: true, onClick: () => seek(0) }), tc, total, loopBtn, aloudBtn, musicBtn, which)), lanes));
+      button(act("to_start", "To Start"), { small: true, onClick: () => seek(0) }), tc, total, loopBtn, aloudBtn, musicBtn, which)), lanes));
 
   const length = () => (R.D ? R.D.length_s : 0);
   const zoom = () => Math.max(LEAST_PX[host.whole ? "film" : "scene"], (lanes.clientWidth || 900) - LABEL_W - 16) / Math.max(length(), 1);
@@ -256,7 +256,7 @@ export function rehearsal(host) {
     const back = D.scene ? D.scene.id : null;
     const where = (x) => [host.whole ? shortTitle(`scene:${x.scene}`) : "", x.shot ? shortTitle(`shot:${x.shot}`) : host.whole ? "" : fmt.tc(x.at_s)].filter(Boolean).join(", ");
     redraw(facts, [D.reading, D.scene, D.scenes, D.target_s, D.shots.map((s) => !!s.picture), D.lines.map((x) => [x.who, x.id, x.text])], () => [
-      h("div", { class: "tl-facts-head" }, h("h1", { class: "th-name plain" }, host.whole ? "The whole film" : "Rehearsal"), h("a", { class: "btn small ghost", href: stepHref(host.ctx().project, host.film, "storyboard", back) }, back ? "Back to the scene" : "Back to the storyboard")),
+      h("div", { class: "tl-facts-head" }, h("h1", { class: "th-name plain" }, host.whole ? "The whole film" : "Rehearsal"), h("a", { class: "btn small ghost", href: stepHref(host.ctx().project, host.film, "storyboard", back) }, back ? "Back to the Scene" : "Back to the Storyboard")),
       host.whole ? filmFacts() : null,
       D.reading.length ? [h("h2", {}, "What the clock says"), h("ul", { class: "rh-list" }, D.reading.map((x) => h("li", {}, h("button", { type: "button", class: "linkish", title: "Go to this moment", on: { click: () => seek(x.at_s) } }, `${where(x)}: `, say(x.words)))))]
         : D.shots.length ? h("p", { class: "muted" }, "Every line, pause and reaction has the time it needs. Whether it plays well is yours to see.") : null,
@@ -399,7 +399,7 @@ export function rehearsal(host) {
     if (R.playing) pause();
     const [t, s, project] = [R.t, shotAt(R.t), host.ctx().project];
     if (!s) return;
-    const text = await promptDialog({ title: "Write a note", label: `${titleOf(`shot:${s.id}`)}, ${secs(tenth(t - s.start_s))} in`, multiline: true, required: true, confirmLabel: "Add note" });
+    const text = await promptDialog({ title: "Write a Note", label: `${titleOf(`shot:${s.id}`)}, ${secs(tenth(t - s.start_s))} in`, multiline: true, required: true, confirmLabel: "Add note" });
     if (typeof text !== "string") return;
     if (await attempt(() => api.note(project, { scope: s.id, text: `At ${secs(tenth(t - s.start_s))} into it: ${text}` }), "Note added. It stands on the shot.")) await host.ctx().refreshAll().catch(() => {});
   }
@@ -425,9 +425,9 @@ export function rehearsal(host) {
     const more = host.bar(D);
     setBar({
       state: `${D.shots.length} ${D.shots.length === 1 ? "shot" : "shots"}, ${secs(D.length_s)}`, what: "the rehearsal", main: more.main,
-      others: [...arr(more.others), { label: act("ask", `Tell ${ai()} what you see`), onClick: tell }],
-      more: [[act("note", "Write a note at this moment"), noteHere],
-        D.reading.length ? [act("write_ai", `Have ${ai()} mend the timing`), mend] : null,
+      others: [...arr(more.others), { label: act("ask", `Tell ${ai()} What You See`), onClick: tell }],
+      more: [[act("note", "Write a Note at This Moment"), noteHere],
+        D.reading.length ? [act("write_ai", `Have ${ai()} Mend the Timing`), mend] : null,
         ...arr(more.more)],
     });
   }

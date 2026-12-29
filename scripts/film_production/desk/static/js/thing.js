@@ -55,7 +55,7 @@ const ADDRESS = () => location.hash;
 const fit = (el) => { el.style.height = "auto"; el.style.height = `${el.scrollHeight + 2}px`; };
 
 /** An address that something was pressed on, as the way back to it. */
-const wayBack = (from) => [h("a", { class: "btn small", href: from }, face(act("open", "Go back to it")))];
+const wayBack = (from) => [h("a", { class: "btn small", href: from }, face(act("open", "Go Back to It")))];
 
 /** What stands at a field whose saved value became another one after the director changed it. saved: that value in words; typed: the change
     was typed, not chosen; take(), keep(): the saved one stands there again, or the director's is to be saved over it. */
@@ -63,7 +63,7 @@ export function changedUnder(saved, typed, take, keep) {
   const short = saved.length > 160 ? `${saved.slice(0, 160)}...` : saved;
   const way = (words, fn) => h("button", { type: "button", class: "linkish", on: { click: fn } }, words);
   return [`This was changed ${typed ? "while you were typing" : "after you chose"}: yours is shown, the saved one is ${saved ? `\u201c${short}\u201d` : "empty"}. Yours is not saved until you say so. `,
-    way("Take the saved one", take), " ", way("Keep mine", keep)];
+    way("Take the Saved One", take), " ", way("Keep Mine", keep)];
 }
 /** The fields whose words wait for that choice, in a sentence; "" with none. */
 export const chooseFirst = (labels) => (labels.length ? `Changed meanwhile: ${labels.join(", ")}. Choose there first: yours, or the saved one.` : "");

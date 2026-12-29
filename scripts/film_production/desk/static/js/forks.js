@@ -24,7 +24,7 @@ export async function filmMade(ctx, fid, here, words, step) {
   if (here) toast(words, "ok");
   await ctx.refreshAll().catch(() => {});
   if (here && fid && location.hash === at) return ctx.navigate(stepHref(ctx.project, fid, step));
-  if (fid) toast(h("span", {}, `${words} `, h("a", { href: stepHref(ctx.project, fid) }, "Open it")), "ok", 15000);
+  if (fid) toast(h("span", {}, `${words} `, h("a", { href: stepHref(ctx.project, fid) }, "Open It")), "ok", 15000);
   else if (!here) toast(words, "ok");
   return null;
 }

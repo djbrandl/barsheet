@@ -86,7 +86,7 @@ def test_an_earlier_shot_is_only_read(desk, beta, page):  # noqa: F811
       await settle();
       out({ foot: foot(), fields: el.querySelectorAll('.f').length, cols: cols() });
     """, answers(desk))
-    assert words(got["foot"]) == ["Back to the scene"] and got["fields"] == 0
+    assert words(got["foot"]) == ["Back to the Scene"] and got["fields"] == 0
     assert "Generate Picture" not in got["cols"][1]
 
 

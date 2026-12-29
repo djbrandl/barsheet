@@ -67,7 +67,7 @@ Camera: [the coverage needed].
 
 One entry per take:
 
-- **What changed** since the previous take: one variable.
+- **What Changed** since the previous take: one variable.
 - **WIN:** the part of the prompt that worked and what it got right (camera, staging, performance, timing).
 - **FAIL:** what went wrong and the likely cause.
 - **FLAG:** the exact words that tripped a content filter. Flags are not always the words expected.

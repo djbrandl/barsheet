@@ -152,7 +152,7 @@ def test_the_presses_of_a_picture_say_why_they_are_off(pdesk, page):  # noqa: F8
         await view.update({ ...at(`library:${id}`), arrival: id });
         await settle();
         const attach = find(el, 'Attach Picture');
-        seen[id] = { words: [...foot(), ...more()].map(([w]) => w), make: why('Generate Picture'), del: why('Delete Picture'), hand: why('Make by hand'), lock: why('Lock'), attach: attach.disabled ? attach.title : '' };
+        seen[id] = { words: [...foot(), ...more()].map(([w]) => w), make: why('Generate Picture'), del: why('Delete Picture'), hand: why('Make by Hand'), lock: why('Lock'), attach: attach.disabled ? attach.title : '' };
       }
       await view.update({ ...at('library:r002'), arrival: 9 });
       put('f:library:r002:about', 'other words');
@@ -160,7 +160,7 @@ def test_the_presses_of_a_picture_say_why_they_are_off(pdesk, page):  # noqa: F8
       await view.update({ ...at('library:r001'), arrival: 10 });
       put('f:library:r001:about', 'other words');
       const box = (k) => [field(`f:library:r001:${k}`).disabled, field(`f:library:r001:${k}`).title];
-      out({ seen, dirty, locked: why('Update Picture'), held: ['route', 'prompt', 'surface', 'uses'].map(box), free: ['name', 'about', 'tags', 'real'].map((k) => box(k)[0]), waits: [why('Generate Picture'), why('Describe picture')] });
+      out({ seen, dirty, locked: why('Update Picture'), held: ['route', 'prompt', 'surface', 'uses'].map(box), free: ['name', 'about', 'tags', 'real'].map((k) => box(k)[0]), waits: [why('Generate Picture'), why('Describe Picture')] });
     """, answers(d))
     seen = got["seen"]
     assert len({tuple(x["words"]) for x in seen.values()}) == 1  # one bar and one menu, whatever is open
@@ -247,14 +247,14 @@ def test_locked_words_stay_until_they_are_unlocked_and_a_recipe_in_use_until_it_
       await view.update({ ...at('look:LK001'), arrival: 2 });
       await settle();
       const recipe = why('Delete Recipe');
-      const uses = () => el.querySelectorAll('.as-used').map((x) => [text(x), !find(x, 'Use this').disabled, !find(x, 'Remove').disabled]);
+      const uses = () => el.querySelectorAll('.as-used').map((x) => [text(x), !find(x, 'Use This').disabled, !find(x, 'Remove').disabled]);
       const used = uses();
       find(el.querySelectorAll('.as-used')[0], 'Remove').click();
       await settle();
       await view.update({ ...at(DATA.style), arrival: 3 });
       await settle();
       const style = [why('Delete Style'), uses()[0].slice(1)];
-      find(el.querySelectorAll('.as-used')[1], 'Use this').click();
+      find(el.querySelectorAll('.as-used')[1], 'Use This').click();
       await settle();
       out({ lock, update, recipe, used, style, sent });
     """, {**answers(d), "at": f"lock:{lock_id(d)}", "style": address(d, "style:ST01")})

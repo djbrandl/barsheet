@@ -197,11 +197,11 @@ def test_a_prompt_written_meanwhile_is_never_written_over_unasked(desk, beta, pa
       await settle();
       out({ said, state, first, only, box, then: sent });
     """
-    got = page(code.replace("CHOICE", "'Keep mine'"), takes(desk))
+    got = page(code.replace("CHOICE", "'Keep Mine'"), takes(desk))
     assert "This was changed while you were typing: yours is shown, the saved one is “Written by the chat.”" in got["said"]
     assert got["state"].startswith("Changed meanwhile: Prompt.") and got["first"] == ["job.set"] and got["only"]
     assert got["box"] == "Mine." and [x["text"] for x in got["then"]] == ["Mine."]
-    got = page(code.replace("CHOICE", "'Take the saved one'"), takes(desk))
+    got = page(code.replace("CHOICE", "'Take the Saved One'"), takes(desk))
     assert got["box"] == "Written by the chat." and got["then"] == []
 
 
@@ -225,7 +225,7 @@ def test_no_paid_video_starts_while_the_form_is_not_saved(desk, beta, page):  # 
     got = page(PAID + """
       run.unanswered = [{ job: 'j_b', take: 5, said: 'No answer came.', request_id: '' }];
       await open('j_b');
-      const again = () => el.all.find((x) => x.tagName === 'BUTTON' && text(x).startsWith('It was not made'));
+      const again = () => el.all.find((x) => x.tagName === 'BUTTON' && text(x).startsWith('It Was Not Made'));
       const clean = [text(again()), again().disabled];
       put(BOX, 'Mine.');
       const dirty = [again().disabled, again().title, press('generate').disabled, press('generate').title];
@@ -236,7 +236,7 @@ def test_no_paid_video_starts_while_the_form_is_not_saved(desk, beta, page):  # 
       await settle();
       out({ clean, dirty, asked: priced(), note: note() });
     """, takes(desk))
-    assert got["clean"][0] == "It was not made: generate again for $3.00" and got["clean"][1] is False
+    assert got["clean"][0] == "It Was Not Made: Generate Again for $3.00" and got["clean"][1] is False
     assert got["dirty"] == [True, "Update Take first, or Cancel."] * 2
     assert got["asked"] == [] and got["note"].startswith("Nothing was started. Update Take first, or Cancel.")
 
@@ -308,11 +308,11 @@ def test_back_to_draft_and_a_verdict_are_undone_by_their_own_number(desk, beta, 
       await go('j_b', 1);
       press('final').click();
       await settle();
-      out({ draft, none, final: await back(), undone, menu: el.all.filter((x) => x.tagName === 'BUTTON').map(text).filter((x) => x.startsWith('Remove this')) });
+      out({ draft, none, final: await back(), undone, menu: el.all.filter((x) => x.tagName === 'BUTTON').map(text).filter((x) => x.startsWith('Remove This')) });
     """, takes(desk))
     assert got["draft"] and got["final"] and not got["none"]
     assert got["undone"] == ["n=7", "n=41"]
-    assert got["menu"] == ["Remove this version"]
+    assert got["menu"] == ["Remove This Version"]
 
 
 def test_a_deleted_take_says_so_with_its_undo_after_the_page_has_moved(desk, beta, page):  # noqa: F811
@@ -438,7 +438,7 @@ def test_what_a_version_cannot_do_now_stays_in_its_place_with_the_reason(desk, b
       const { versionActs } = await import('./js/views/take.js');
       const { takeActs } = await import('./js/views/run.js');
       const said = (x) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, v && [v[0].words, v[2] || '']]));
-      const menus = () => el.all.filter((x) => x.tagName === 'BUTTON' && ['Check with Gemini', 'Save the file', 'Remove this version'].includes(text(x))).map((x) => [text(x), x.disabled, x.title || '']);
+      const menus = () => el.all.filter((x) => x.tagName === 'BUTTON' && ['Check with Gemini', 'Save the File', 'Remove This Version'].includes(text(x))).map((x) => [text(x), x.disabled, x.title || '']);
       await open('j_b', 2);
       const final = said(versionActs(job('j_b'), job('j_b').takes.find((t) => t.n === 2)));
       await go('j_b', 1);
@@ -449,10 +449,10 @@ def test_what_a_version_cannot_do_now_stays_in_its_place_with_the_reason(desk, b
     """, takes(desk))
     assert got["final"]["back"] == ["Back to Draft", ""] and got["draft"] == [True, "Nothing was said of this version yet: it is a draft."]
     none = "This version has no video yet."
-    assert got["none"]["back"] == ["Back to Draft", none] and got["none"]["wrong"] == ["Say what is wrong", none] and got["none"]["compare"][1]
+    assert got["none"]["back"] == ["Back to Draft", none] and got["none"]["wrong"] == ["Say What Is Wrong", none] and got["none"]["compare"][1]
     assert got["h3"]["workflow"][1] == "" and got["h3"]["rehearse"][1]
     assert got["paid"]["workflow"] == ["Download Workflow", "Only a take on H3 has a ComfyUI workflow."] and got["paid"]["review"][1] == "It has no prompt yet."
-    assert got["menus"] == [[w, True, none] for w in ("Check with Gemini", "Save the file", "Remove this version")]
+    assert got["menus"] == [[w, True, none] for w in ("Check with Gemini", "Save the File", "Remove This Version")]
 
 
 def test_a_notice_and_a_heading_name_a_version_by_its_take(desk, beta, page):  # noqa: F811

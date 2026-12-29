@@ -134,7 +134,7 @@ export function showNoTake(job) {
 
 /** The versions of these shots side by side, over the whole page. */
 export function showCompare(job) {
-  setBar({ state: "Space plays them together.", main: { label: act("open", "One version at a time"), href: jobHref(S.ctx, job) } });
+  setBar({ state: "Space plays them together.", main: { label: act("open", "One Version at a Time"), href: jobHref(S.ctx, job) } });
   if (S.compare && S.compare.key === job.id) return S.compare.view.update(S.data.jobs, job);
   closeTakePart();
   const view = compareView({
@@ -208,13 +208,13 @@ function factsView(job, take, m) {
     links([LINKS.take.shot, refList(arr(w ? w.shots : job.shots).map((id) => `shot:${id}`), (k) => `${hrefOf("storyboard", job.scene)}/${enc(k.slice(5))}`)],
       [LINKS.take.cut, isIn(key, "in_cut") ? [[sign("cut", "The cut"), hrefOf("cut", job.scene)]] : []]),
     run && !take.failed ? h("div", { class: "row wrap" },
-      button(byAi(act("ask", "Say what to change")), { small: true, title: `${ai()} changes the shots, their acting or the wording. You start the next one.`, onClick: () => tellRehearsal(job, take, run) }),
-      button(byAi(act("open", `Take it to ${numberOf(`job:${run.id}`)}`)), { small: true, title: `${ai()} brings that take's prompt up to what the rehearsal settled. You start it there.`, onClick: () => carryOver(job, take, run) })) : null];
+      button(byAi(act("ask", "Say What to Change")), { small: true, title: `${ai()} changes the shots, their acting or the wording. You start the next one.`, onClick: () => tellRehearsal(job, take, run) }),
+      button(byAi(act("open", `Take It to ${numberOf(`job:${run.id}`)}`)), { small: true, title: `${ai()} brings that take's prompt up to what the rehearsal settled. You start it there.`, onClick: () => carryOver(job, take, run) })) : null];
   if (isTurned(key)) return h("div", {}, head, wrongView(job, take));
   const mine = arr(take.notes).filter((n) => !isWriter(n.by));
   const theirs = arr(take.notes).filter((n) => isWriter(n.by));
   const f = take.file;
-  S.rev.noteBtn = S.noting || take.failed ? null : button(act("note", S.player ? `Note at ${mmss(S.rev.t)}` : "Write a note"), { small: true, onClick: () => startNote(job, take) });
+  S.rev.noteBtn = S.noting || take.failed ? null : button(act("note", S.player ? `Note at ${mmss(S.rev.t)}` : "Write a Note"), { small: true, onClick: () => startNote(job, take) });
   return h("div", {}, head,
     arr(take.symptoms).length || routes(job, take).length ? props(S.ctx, key, [
       arr(take.symptoms).length ? { key: "wrong", node: h("div", { class: "props-say" }, take.symptoms.map(wrongWords).join(", ")) } : null,
@@ -348,7 +348,7 @@ function noteBox(job, take) {
     if (e.key === "Escape") { e.stopPropagation(); drop(); }
   });
   return h("div", { class: "note-new" }, at === null ? null : h("div", { class: "small muted" }, `At ${mmss(at)}`), area,
-    h("div", { class: "row" }, button(act("note", "Add the note"), { small: true, onClick: send }), button(act("cancel"), { small: true, kind: "ghost", onClick: drop })));
+    h("div", { class: "row" }, button(act("note", "Add the Note"), { small: true, onClick: send }), button(act("cancel"), { small: true, kind: "ghost", onClick: drop })));
 }
 
 function startNote(job, take) {
@@ -372,8 +372,8 @@ function wrongView(job, take) {
     h("div", { class: "wrong", attrs: { role: "group", "aria-label": "What is wrong with it" } }, S.symptoms.map((x) => h("button", { type: "button", title: x.label, dataset: { key: `w:${x.key}` }, attrs: { "aria-pressed": T.why.has(x.key) ? "true" : "false" },
       on: { click: (e) => { if (T.why.has(x.key)) T.why.delete(x.key); else T.why.add(x.key); e.currentTarget.setAttribute("aria-pressed", String(T.why.has(x.key))); keep(); } } }, wrongWords(x.key)))),
     h("h2", {}, "In your words"), area,
-    h("div", { class: "row wrap" }, button(act("save", "Save what is wrong"), { small: true, onClick: () => setAside(job, take, false) }),
-      button(act("write_ai", `Have ${ai()} fix the prompt`), { small: true, title: `Saves it, and ${ai()} rewrites the prompt with what you say here. You start the next video.`, onClick: () => setAside(job, take, true) }),
+    h("div", { class: "row wrap" }, button(act("save", "Save What Is Wrong"), { small: true, onClick: () => setAside(job, take, false) }),
+      button(act("write_ai", `Have ${ai()} Fix the Prompt`), { small: true, title: `Saves it, and ${ai()} rewrites the prompt with what you say here. You start the next video.`, onClick: () => setAside(job, take, true) }),
       button(act("cancel"), { small: true, kind: "ghost", onClick: () => { letGo(typedKey("wrong", job, take)); S.turning = null; redrawPage(); } }))];
 }
 
@@ -387,7 +387,7 @@ export function turnDown(job, take) {
 
 const ASIDE = () => STATES.take.aside.words;
 /** One press sets it aside; what is wrong with it can be said after. */
-const asideNow = (job, take) => decide(job, take, (project) => setTakeAside(project, job.id, take.n), `is ${ASIDE()}`, [button(act("note", "Say what is wrong"), { small: true, onClick: () => { note(null); if (S) turnDown(job, take); } })]);
+const asideNow = (job, take) => decide(job, take, (project) => setTakeAside(project, job.id, take.n), `is ${ASIDE()}`, [button(act("note", "Say What Is Wrong"), { small: true, onClick: () => { note(null); if (S) turnDown(job, take); } })]);
 
 /** Set aside with its reasons; `again`: Claude rewrites the prompt with them, shown on the take when it is done. */
 async function setAside(job, take, again) {
@@ -436,8 +436,8 @@ export const asksWords = (job, take) => (take && isIn(takeKey(job, take), "waits
 export function versionActs(job, take) {
   const off = notMade(take);
   return {
-    compare: [act("compare", "Compare versions"), () => S.ctx.navigate(compareHref(S.ctx, job)), takesOfShots(S.data.jobs, job).length > 1 ? "" : "There are no two videos of these shots to compare yet."],
-    wrong: [act("write_ai", "Say what is wrong"), () => turnDown(S.sel.job, S.sel.take), off],
+    compare: [act("compare", "Compare Versions"), () => S.ctx.navigate(compareHref(S.ctx, job)), takesOfShots(S.data.jobs, job).length > 1 ? "" : "There are no two videos of these shots to compare yet."],
+    wrong: [act("write_ai", "Say What Is Wrong"), () => turnDown(S.sel.job, S.sel.take), off],
     back: [act("back_to_draft"), () => decide(job, take, (project) => attempt(() => api.set(project, { op: "take.draft", job: job.id, n: take.n })), "is back to draft"), off || (isIn(takeKey(job, take), "in_cut", "not_shown", "was_in_cut", "aside") ? "" : "Nothing was said of this version yet: it is a draft.")],
   };
 }
@@ -468,8 +468,8 @@ function versionMore(job, take) {
   const noFile = none || (f && f.exists && f.url ? "" : "This version has no file on disk.");
   return [
     [act("check_gemini"), () => openRun(S.ctx, { kind: "review", item: key, label: titleOf(key) }), noFile],
-    [act("export", "Save the file"), () => { const a = h("a", { href: f.url, download: f.name }); document.body.appendChild(a); a.click(); a.remove(); }, noFile],
-    [act("note", "Write what worked in the take log"), () => openCall(job, take), none],
+    [act("export", "Save the File"), () => { const a = h("a", { href: f.url, download: f.name }); document.body.appendChild(a); a.click(); a.remove(); }, noFile],
+    [act("note", "Write What Worked in the Take Log"), () => openCall(job, take), none],
     [...activityItem(S.ctx, key, titleOf(key)), none],
     [...removeItem(S.ctx, KINDS.take.word.toLowerCase(), key, { op: "take.remove", id: job.id, n: take && take.n }, jobHref(S.ctx, job), spentStays(take ? [take] : [])), none]];
 }
@@ -522,7 +522,7 @@ function openCall(job, take) {
     body: [
       h("p", { class: "muted" }, `${ai()} reads it before it writes the next prompt. It picks nothing.`),
       field("What worked", win), field("What did not", fail)],
-    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("note", "Save to the take log"), kind: "primary", onClick: async (close) => {
+    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("note", "Save to the Take Log"), kind: "primary", onClick: async (close) => {
       const body = { job: job.id, take: take.n };
       if (win.value.trim()) body.win = win.value.trim();
       if (fail.value.trim()) body.fail = fail.value.trim();
@@ -641,7 +641,7 @@ function buildPlayer({ takeUrl, guideUrl, fps, onTick }) {
   const range = h("input", { class: "rev-scrub", type: "range", min: 0, max: 0, step: "any", value: 0, attrs: { "aria-label": "Position in the video" } });
   const timeEl = h("span", { class: "rev-time mono" }, `${fmt.tc(0)} / ${fmt.tc(0)}`);
   const speedBtns = SPEEDS.map((r) => button(`${r}x`, { small: true, onClick: () => setRate(r) }));
-  const loopBtn = button(act("loop", "Loop: off"), { small: true, onClick: () => setLoop(!take.loop) });
+  const loopBtn = button(act("loop", "Loop: Off"), { small: true, onClick: () => setLoop(!take.loop) });
   const soundOptions = guide ? [["take", "The video"], ["guide", "The guide"], ["none", "None"]] : [["take", "The video"], ["none", "None"]];
   const soundBtns = soundOptions.map(([id, label]) => button(label, { small: true, onClick: () => setSound(id) }));
 
@@ -649,7 +649,7 @@ function buildPlayer({ takeUrl, guideUrl, fps, onTick }) {
     SPEEDS.forEach((r, i) => speedBtns[i].setAttribute("aria-pressed", String(r === rate)));
     soundOptions.forEach(([id], i) => soundBtns[i].setAttribute("aria-pressed", String(id === sound)));
     loopBtn.setAttribute("aria-pressed", String(take.loop));
-    relabel(loopBtn, act("loop", take.loop ? "Loop: on" : "Loop: off"));
+    relabel(loopBtn, act("loop", take.loop ? "Loop: On" : "Loop: Off"));
     relabel(playBtn, act(take.paused ? "play" : "pause"));
   };
 

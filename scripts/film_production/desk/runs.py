@@ -117,7 +117,7 @@ LOCAL_END = {  # h3_run.py's exit meanings, one sentence each
     "done": "The render finished. The version is ready to review on Shoot.",
     "refused": "Not started: something stands in its way.",
     "failed": "The render ended without a video. No version was made.",
-    "unregistered": "The video was made but did not become a version. It is in the take's folder: Use my own video brings it in.",
+    "unregistered": "The video was made but did not become a version. It is in the take's folder: Use My Own Video brings it in.",
     "error": "Not started: the take could not be read.",
     "stopped": "You stopped the render; no version was made.",
     "unknown": "The render ended without saying how. Look at the take's versions: one may be there.",

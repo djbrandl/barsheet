@@ -160,7 +160,7 @@ export function openJump(here, go) {
   });
   const problem = h("div", {});
   const m = modal({
-    title: "Find and go to",
+    title: "Find and Go To",
     body: [
       input,
       unsavedText() ? h("p", { class: "small warn" }, "What you typed on this page and did not save is lost when you go.") : null,

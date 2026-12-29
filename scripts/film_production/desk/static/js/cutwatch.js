@@ -38,7 +38,7 @@ export function cutWatch(ctx, film, goTo) {
     if (sc) goTo(sc.id, Math.min(t - sc.at_s, sc.length_s));
   };
   const reports = reportsBlock(ctx, `film:${film}`, { title: "Reports on the whole cut", seek: go });
-  const item = [act("check_gemini", "Have Gemini watch the whole cut"), () => openRun(ctx, { kind: "review", item: `film:${film}`, title: "Watch the whole cut with Gemini" })]; // lists what would go to Google first
+  const item = [act("check_gemini", "Have Gemini Watch the Whole Cut"), () => openRun(ctx, { kind: "review", item: `film:${film}`, title: "Watch the whole cut with Gemini" })]; // lists what would go to Google first
 
   const row = (s) => {
     const off = offWords(s);

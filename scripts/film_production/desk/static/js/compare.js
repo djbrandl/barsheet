@@ -45,7 +45,7 @@ export function textRows(rows) {
 
 /** The entry that opens the comparison, or null while there are fewer than two versions. `v`: the one on screen. */
 export function compareItem(ctx, { scope, kind, what, count, v = null }) {
-  return count > 1 ? [act("compare", "Compare versions"), () => openCompare(ctx.project, { scope, kind, what, v })] : null;
+  return count > 1 ? [act("compare", "Compare Versions"), () => openCompare(ctx.project, { scope, kind, what, v })] : null;
 }
 
 function openCompare(project, { scope, kind, what, v }) {
@@ -53,7 +53,7 @@ function openCompare(project, { scope, kind, what, v }) {
   const body = h("div", {});
   let seq = 0;
   let closed = false;
-  modal({ title: `Compare versions of ${what}`, wide: true, body: [head, body], onClose: () => { closed = true; } });
+  modal({ title: `Compare Versions of ${what}`, wide: true, body: [head, body], onClose: () => { closed = true; } });
 
   async function show(a, b, from = null) {
     const mine = ++seq;

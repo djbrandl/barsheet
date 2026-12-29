@@ -56,7 +56,7 @@ def test_the_arrow_lists_who_can_do_it_and_the_one_chosen_does_that_press_alone(
 def test_a_choice_holds_through_the_dialog_the_press_opened_and_no_longer(page):  # noqa: F811
     got = page(SET + """
       let m;
-      const b = put(byAi('Say what to change'), () => { m = modal({ title: 'What?', body: 'x', actions: [{ label: act('write_ai', 'Send'), onClick: (close) => { close(); log.push([models.chosenNow(), models.ai()]); } }] }); });
+      const b = put(byAi('Say What to Change'), () => { m = modal({ title: 'What?', body: 'x', actions: [{ label: act('write_ai', 'Send'), onClick: (close) => { close(); log.push([models.chosenNow(), models.ai()]); } }] }); });
       open(b); tab('House'); choose('m-1');
       await rest(20);
       const meanwhile = models.ai();

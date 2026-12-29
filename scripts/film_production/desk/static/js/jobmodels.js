@@ -11,7 +11,7 @@ import { told } from "./names.js";
 const arr = (x) => (Array.isArray(x) ? x : []);
 export const shortName = (m) => m.label.replace(/ \(.*$/, "");
 /** How H3 will use the job's pictures, when the job does not say it itself. */
-export const h3Works = (m) => `H3 works ${m.uses}, going by the pictures of the take. More, Every setting changes that.`;
+export const h3Works = (m) => `H3 works ${m.uses}, going by the pictures of the take. More, Every Setting changes that.`;
 const list = (rows, cls) => h("ul", { class: "pk-problems" }, rows.map((x) => h("li", { class: cls }, told(x))));
 
 function cost(m) {
@@ -26,7 +26,7 @@ function promptLine(p) {
 
 function aimPart(m, aim) {
   return h("div", { class: "md-aim" },
-    button(act("use", "Use it for this take"), { small: true, title: `Make ${m.label} the model of this take. Nothing is sent or made.`, onClick: () => aim(m) }),
+    button(act("use", "Use It for This Take"), { small: true, title: `Make ${m.label} the model of this take. Nothing is sent or made.`, onClick: () => aim(m) }),
     m.uses ? h("div", { class: "small faint" }, h3Works(m)) : null);
 }
 

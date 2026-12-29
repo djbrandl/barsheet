@@ -27,15 +27,15 @@ const KIND = {
     prepare: (p, it, mark) => api.localPrepare(p, { job: it.item, mark }),
     start: (p, q) => api.localStart(p, { quote: q.quote, confirm: q.job }),
     stop: (p, it) => api.localStop(p, { job: it.item }),
-    go: () => "Start the render",
+    go: () => "Start the Render",
     mine: (run, it) => run.job === it.item,
-    link: (p, it, model) => [itemHref(p, `job:${it.item}`, model), "Open the take"],
+    link: (p, it, model) => [itemHref(p, `job:${it.item}`, model), "Open the Take"],
   },
   voice: {
     title: "Speak these lines",
     prepare: (p, it, mark) => api.voicePrepare(p, { scene: it.item, lines: it.lines, mark }),
     start: (p, q) => api.voiceStart(p, { quote: q.quote, confirm_chars: q.chars }),
-    go: (q) => `Speak the lines: ${q.chars} characters`,
+    go: (q) => `Speak the Lines: ${q.chars} Characters`,
     mine: (run, it) => run.scene === it.item,
     link: (p, it, model) => [itemHref(p, `timeline:${it.item}`, model), "Open the scene's cut and its placed sounds"],
   },
@@ -43,7 +43,7 @@ const KIND = {
     title: "Make this picture",
     prepare: (p, it) => api.stillPrepare(p, { id: it.item, mark: it.mark, ...(it.n ? { n: it.n } : {}), ...(it.like ? { like: it.like } : {}), ...(it.film ? { film: it.film } : {}) }),
     start: (p, q) => api.stillStart(p, { quote: q.quote, confirm: q.entry }),
-    go: (q) => (q.list ? `Make ${q.n === 1 ? "it" : `all ${q.n}`}` : !q.paid ? "Make the picture" : q.bring ? "Bring it in, for nothing" : `Make ${q.n > 1 ? `${q.n} pictures` : "the picture"}: ${cents(q.usd)}`),
+    go: (q) => (q.list ? `Make ${q.n === 1 ? "It" : `All ${q.n}`}` : !q.paid ? "Make the Picture" : q.bring ? "Bring It In, for Nothing" : `Make ${q.n > 1 ? `${q.n} Pictures` : "the Picture"}: ${cents(q.usd)}`),
     stop: (p, it) => api.stillStop(p, { id: it.item }),
     mine: (run, it) => run.key === `library:${it.item}`,
     link: (p, it, model) => (it.item === "all" ? [null] : [itemHref(p, `library:${it.item}`, model), "Open the picture"]),
@@ -310,7 +310,7 @@ export function runPanel(ctx, it) {
         toolLines(own));
     }
     if ((S.phase === "idle" || S.phase === "ended" || S.phase === "refused") && !filled() && !S.opening) {
-      const prep = button(act("check", S.phase === "idle" ? "Check" : "Check again"), { kind: "primary small", onClick: () => prepare() });
+      const prep = button(act("check", S.phase === "idle" ? "Check" : "Check Again"), { kind: "primary small", onClick: () => prepare() });
       prep.dataset.rn = "prepare";
       add(body,
         S.phase === "idle" ? h("p", { class: "small muted" }, "Check shows exactly what would run, what it costs and how long such runs took. Nothing starts until you press the button that starts it.") : null,
@@ -378,10 +378,10 @@ export function runPanel(ctx, it) {
     if (S.phase === "starting") return h("div", { class: "muted small", attrs: { role: "status" } }, spinner(), " Starting...");
     const open = it.kind === "still" && !S.quote.bring ? arr(S.quote.open) : []; // asked for and not answered: no other goes out before that is settled
     if (open.length) return h("div", { class: "rn-confirm" }, open.map((r) => h("div", { class: "rn-line warn" }, h("div", {}, r.said),
-      r.running ? null : h("div", { class: "row" }, button(act("accept", "It was not made"), { small: true, title: "Closes this request, so the picture can be asked for again. Look at the provider's own page first.", onClick: () => notMade(r.take) })))));
+      r.running ? null : h("div", { class: "row" }, button(act("accept", "It Was Not Made"), { small: true, title: "Closes this request, so the picture can be asked for again. Look at the provider's own page first.", onClick: () => notMade(r.take) })))));
     const fix = it.fix ? it.fix() : null; // what mends a notice comes first, and the start stands behind it
     const first = unsaved();
-    const go = button(act("start", fix ? `${K.go(S.quote)} as it is` : K.go(S.quote)), { disabled: Boolean(first), title: first, kind: `${fix ? "run-go" : "primary run-go"}${S.quote.paid && S.quote.usd > 0 ? " pays" : ""}`, onClick: () => start() });
+    const go = button(act("start", fix ? `${K.go(S.quote)} as It Is` : K.go(S.quote)), { disabled: Boolean(first), title: first, kind: `${fix ? "run-go" : "primary run-go"}${S.quote.paid && S.quote.usd > 0 ? " pays" : ""}`, onClick: () => start() });
     go.dataset.rn = "start";
     const moved = arr(S.quote.changed);
     return h("div", { class: "rn-confirm" },

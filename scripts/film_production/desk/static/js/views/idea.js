@@ -351,7 +351,7 @@ function paintBar(L, x, version, earlier) {
       row(act("save_version"), () => saveNew(x), off),
       row(act("protect_version"), protect, noVersion || (guarded ? "This version is protected already." : "")),
       row(act("unprotect_version"), protect, noVersion || (guarded ? "" : "This version is not protected.")),
-      compareItem(L.ctx, { ...at, count: versions.length, v: version && version.v }) || row(act("compare", "Compare versions"), none, "There are no two versions to compare."),
+      compareItem(L.ctx, { ...at, count: versions.length, v: version && version.v }) || row(act("compare", "Compare Versions"), none, "There are no two versions to compare."),
       undoItem(L.ctx, thread, W.words), activityItem(L.ctx, thread, W.words),
       row(act("delete_older"), () => remove(L, kind, "older", older, `Deleted ${older.length} older ${older.length === 1 ? "version" : "versions"} of ${W.words}.${stay.length ? ` ${nums(stay)} ${stay.length === 1 ? "stays: it is" : "stay: they are"} protected.` : ""}`),
         older.length ? "" : stay.length ? "Every older version is protected." : "There is no older version."),
@@ -449,7 +449,7 @@ function attachSong(L) {
   const picker = h("input", { type: "file", accept: ".wav,.mp3,.flac,.ogg,.m4a", class: "lib-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" },
     on: { change: () => { const files = [...picker.files]; m.close(); takeSong(L, files); } } });
   const m = modal({ title: "Attach the film's song", body: [
-    h("div", { class: "row wrap" }, button(act("upload", "Choose a file"), { onClick: () => picker.click() }), h("span", { class: "muted" }, "or drop one anywhere on the page"), picker), waiting],
+    h("div", { class: "row wrap" }, button(act("upload", "Choose a File"), { onClick: () => picker.click() }), h("span", { class: "muted" }, "or drop one anywhere on the page"), picker), waiting],
   actions: [{ label: act("cancel"), kind: "ghost" }] });
   soundsWaiting(L).then((found) => {
     if (found.length) add(waiting, h("div", { class: "small muted" }, "Sound already in this world's inbox"),

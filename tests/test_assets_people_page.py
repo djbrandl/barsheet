@@ -90,7 +90,7 @@ def test_what_cannot_be_done_now_is_off_and_says_why(ana, page):  # noqa: F811
       await page.mount(el, at('cast:Ana'));
       const say = () => [words(), at_bar('Delete Character') ? at_bar('Delete Character').title : at_bar('Delete Place').title, more()];
       seen.ana = say();
-      seen.cards = el.querySelectorAll('.pic-card').map((c) => ['Use this', 'Remove Picture'].map((w) => [press(c, w).disabled, press(c, w).title]));
+      seen.cards = el.querySelectorAll('.pic-card').map((c) => ['Use This', 'Remove Picture'].map((w) => [press(c, w).disabled, press(c, w).title]));
       await page.update({ ...at('place:Mill'), arrival: 2 });
       seen.mill = say();
       seen.attach = [press(cols()[2], 'Attach').disabled, press(cols()[2], 'Attach').title];
@@ -110,7 +110,7 @@ def test_the_rows_of_more_are_the_same_in_every_state(ana, page):  # noqa: F811
     code = SET + "await page.mount(el, at('cast:Ana')); out(more().map(([w]) => w));"
     free = page(code, answers(ana))
     ok(ana, {"op": "cast.state", "name": "Ana", "state": "locked"})
-    assert page(code, answers(ana)) == free and {"Lock", "Unlock", "Make a copy", "Choose What to Redo"} <= set(free)
+    assert page(code, answers(ana)) == free and {"Lock", "Unlock", "Make a Copy", "Choose What to Redo"} <= set(free)
     assert not any("details" in w or "Remove" in w for w in free)
 
 
@@ -123,12 +123,12 @@ def test_pictures_have_fixed_presses_and_one_is_taken_off_without_being_deleted(
       const shown = cards.map((c) => [c.dataset.item, c.all.filter((y) => y.tagName === 'BUTTON' && !y.classList.contains('pic-open')).map(text)]);
       press(cards[1], 'Remove Picture').click();
       await settle();
-      press(cards[1], 'Use this').click();
+      press(cards[1], 'Use This').click();
       await settle();
       out({ shown, sent, right: text(cols()[2]), block: ['Generate Picture', 'Attach Picture'].map((w) => !!press(cols()[2], w)) });
     """, data)
     assert [x[0] for x in got["shown"]] == ["library:r001", "library:r002", "library:r003"]
-    assert len({tuple(x[1]) for x in got["shown"]}) == 1 and got["shown"][0][1][:3] == ["Open", "Use this", "Remove Picture"]
+    assert len({tuple(x[1]) for x in got["shown"]}) == 1 and got["shown"][0][1][:3] == ["Open", "Use This", "Remove Picture"]
     assert got["sent"] == [{"op": "guise.picture.remove", "of": "cast:Ana/g01", "picture": "r002"}, {"op": "guise.set", "of": "cast:Ana/g01", "picture": "r002"}]
     assert got["block"] == [True, True]
     ok(ana, got["sent"][0])
@@ -326,7 +326,7 @@ def test_what_reads_the_saved_thing_waits_until_the_form_is_saved(ana, page):  #
       location.replace = () => {}; // a look's address moves on to its owner's
       const off = () => { const rows = Object.fromEntries(more().map(([w, , why]) => [w, why]));
         const make = press(cols()[2], 'Generate Picture');
-        return [make.disabled ? make.title : '', rows['Plan Its Pictures'], rows['Propose Six Designs'], rows['Make a copy']]; };
+        return [make.disabled ? make.title : '', rows['Plan Its Pictures'], rows['Propose Six Designs'], rows['Make a Copy']]; };
       const seen = [];
       for (const item of ['cast:Ana', 'place:Mill', 'prop:Lamp']) {
         if (!seen.length) await page.mount(el, at(item)); else await page.update({ ...at(item), arrival: item });

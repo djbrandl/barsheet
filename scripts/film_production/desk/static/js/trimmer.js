@@ -190,8 +190,8 @@ export function trimmer(opts) {
     parts.sound.addEventListener("pointerdown", (e) => looked(((e.clientX - parts.sounds.getBoundingClientRect().left) / parts.sounds.getBoundingClientRect().width) * now.len));
     add(clear(el),
       h("div", { class: "row wrap tl-trimhead" }, h("b", {}, "Trim"), parts.says,
-        parts.from, parts.to, button(act("play", "Play it"), { small: true, title: "From just before it to just after it", onClick: () => { flush(); opts.playIt(); } }),
-        next.trim.set ? button(act("put_back", "Put back as planned"), { small: true, kind: "ghost", onClick: () => { clearTimeout(timer); timer = 0; opts.whole(); } }) : null),
+        parts.from, parts.to, button(act("play", "Play It"), { small: true, title: "From just before it to just after it", onClick: () => { flush(); opts.playIt(); } }),
+        next.trim.set ? button(act("put_back", "Put Back as Planned"), { small: true, kind: "ghost", onClick: () => { clearTimeout(timer); timer = 0; opts.whole(); } }) : null),
       h("div", { class: "tl-trimgrid" },
         h("span", {}, face(sign("take", "Picture"))), h("div", { class: "tl-trimbox" }, parts.pictures),
         h("span", {}, face(sign("speaker", "Its sound"))), h("div", { class: "tl-trimbox" }, parts.sounds), h("div", { class: "tl-trimlines", attrs: { "aria-hidden": "true" } }, parts.line)));

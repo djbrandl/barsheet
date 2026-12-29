@@ -72,7 +72,7 @@ export function consistencyBody(ctx) {
     const reader = checks();
     const to = destination(reader);
     const why = whyNot(reader) ? whyNot(reader) : !d.ready ? "No film of this world has a script that can be read yet." : "";
-    const press = button(byAi(act("check_gemini", `Check for contradictions${to ? ` (sends to ${to})` : ""}`), { reads: true }), { small: true, disabled: !!why || d.running, onClick: () => {
+    const press = button(byAi(act("check_gemini", `Check for Contradictions${to ? ` (Sends to ${to})` : ""}`), { reads: true }), { small: true, disabled: !!why || d.running, onClick: () => {
       const said = ctx().checkWorld((refused) => { // it has ended: a refusal has no line in the conversation's file
         if (gone) return;
         if (refused) problem.textContent = refused;

@@ -125,9 +125,9 @@ def test_a_look_that_fails_keeps_what_was_typed_and_a_save_offers_undo(tmp_path)
   await wait(80);
   const shown = [box().value, page()];
   box().value = 'x'.repeat(3012); for (const f of box().on.input) f();
-  const long = [page(), find('button', 'Use these words').disabled];
+  const long = [page(), find('button', 'Use These Words').disabled];
   box().value = 'My own words.'; for (const f of box().on.input) f();
-  await press('Use these words');
+  await press('Use These Words');
   const closed = page();
   out([typed, shown, closed, long, calls, told]);""")
     assert typed[0] == shown[0] == "My own words." and "The desk could not read that." in typed[1] and "The desk could not read that." not in shown[1]
@@ -146,7 +146,7 @@ UNDO = """
   await openDescribe(ctx, 'cast', 'Ana');
   let undo; const shows = toasts.appendChild; // its toast is gone at once here
   toasts.appendChild = (x) => { undo ||= x.all().find((b) => b.tag === 'button'); return shows(x); };
-  await press('Use these words');
+  await press('Use These Words');
   desk['/model'] = holding(SINCE);
   for (const f of undo.on.click) f({});
   await wait(60);
@@ -178,7 +178,7 @@ CLIP = """
   await wait(200);
   overlays.appendChild(clipLine(ctx, [])); await wait(120);
   const line = page();
-  if (READ && !TICKED) await press('Write the idea');
+  if (READ && !TICKED) await press('Write the Idea');
   out([quiet, line, asked, told]);"""
 ASKED = 'Write a new idea for The Dog (f01) from the clip r002, the way Gemini read it.'
 

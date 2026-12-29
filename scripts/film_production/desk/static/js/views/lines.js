@@ -142,8 +142,8 @@ export function linesPart(ctx, title = "Lines", who = null) {
       on: { change: () => { const f = input.files[0]; m.close(); addSound(ln, had, waiting, f); } } });
     const way = (label, words, onClick) => h("div", { class: "row wrap" }, button(label, { onClick }), h("span", { class: "muted" }, words));
     const m = modal({ title: "Attach a sound to this line", body: [
-      way(act("upload", "Choose a file"), "It holds this line alone.", () => input.click()), input,
-      way(act("cut_line", "Cut it from a recording"), "Opens the recordings: you mark where the line is said.", () => { m.close(); cutFor(key); assets("recording"); })],
+      way(act("upload", "Choose a File"), "It holds this line alone.", () => input.click()), input,
+      way(act("cut_line", "Cut It from a Recording"), "Opens the recordings: you mark where the line is said.", () => { m.close(); cutFor(key); assets("recording"); })],
     actions: [{ label: act("cancel"), kind: "ghost" }] });
   }
 

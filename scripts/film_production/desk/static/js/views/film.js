@@ -201,9 +201,9 @@ export function flagRow(L, f, asTask) {
       f.note ? h("span", { class: "small muted" }, `note: ${f.note}`) : null),
     h("div", { class: "fl-row-acts" },
       states.includes("addressed") ? button(act("accept", "Done"), { small: true, onClick: () => setState(L, "flag.set", f.id, "addressed") }) : null,
-      button(act("write_ai", `Have ${ai()} fix it`), { small: true, onClick: () => L.ctx.discuss(threadOf(key), label, { mode: "do", text: f.text || "" }) }),
+      button(act("write_ai", `Have ${ai()} Fix It`), { small: true, onClick: () => L.ctx.discuss(threadOf(key), label, { mode: "do", text: f.text || "" }) }),
       moreMenu("this reminder", [
-        states.includes("task") ? [act("accept", "Make it a task"), () => setState(L, "flag.set", f.id, "task"), asTask ? "It is a task already." : ""] : null,
+        states.includes("task") ? [act("accept", "Make It a Task"), () => setState(L, "flag.set", f.id, "task"), asTask ? "It is a task already." : ""] : null,
         states.includes("ignored") ? [act("dismiss", "Ignore"), async () => {
           const note = await promptDialog({ title: "Ignore this reminder", label: "Note (optional)", multiline: true, confirmLabel: "Ignore" });
           if (note !== null) setState(L, "flag.set", f.id, "ignored", note);
@@ -230,7 +230,7 @@ export function learnComposer(L) {
   const platform = h("input", { type: "checkbox" });
   const out = h("div", { class: "fm-out" });
   let busy = false;
-  const save = button(act("remind", "Note it"), {
+  const save = button(act("remind", "Note It"), {
     kind: "primary small",
     onClick: async () => {
       if (busy) return;
@@ -453,7 +453,7 @@ function madeOf(L) {
   const has = (who) => arr(m.scenes).every((s) => [...arr(s.lines), ...arr(s.script_lines)].every((ln) => ln.who !== who || lineHeard(s, ln, arr(m.cast).find((x) => x.name === who))));
   const row = (name, chips, none) => [h("dt", {}, name), h("dd", {}, chips.length ? chips.map(chip) : none ? chip(none) : h("span", { class: "faint" }, "none yet"))];
   return h("dl", { class: "th-links" },
-    row("Text", [f.has_story ? [sign("idea", "Idea"), at("idea")] : null, f.has_script ? [sign("script", "Script"), at("script")] : null, L.song ? [sign("song", L.song.label), at("idea")] : null].filter(Boolean), [act("write", "Write the idea"), at("idea")]),
+    row("Text", [f.has_story ? [sign("idea", "Idea"), at("idea")] : null, f.has_script ? [sign("script", "Script"), at("script")] : null, L.song ? [sign("song", L.song.label), at("idea")] : null].filter(Boolean), [act("write", "Write the Idea"), at("idea")]),
     row(KINDS.cast.plural, mine(m.cast).map((x) => ref(`cast:${x.name}`, at("assets", `cast:${x.name}`)))),
     row(KINDS.location.plural, mine(m.locations).map((x) => ref(`location:${x.name}`, at("assets", `place:${x.name}`)))),
     arr(m.props).length ? row(KINDS.prop.plural, mine(m.props).map((x) => ref(`prop:${x.name}`, at("assets", `prop:${x.name}`)))) : null,

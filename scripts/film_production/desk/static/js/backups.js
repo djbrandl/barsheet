@@ -59,7 +59,7 @@ export function backupBody(ctx) {
         : "Nothing that was removed is kept here."} ${keptWords(d.days)}`),
       d.edits && d.edits.count ? h("p", { class: "small muted wd-note" }, `Also kept: the words before ${d.edits.count} ${d.edits.count === 1 ? "edit" : "edits"} in place, ${fmt.bytes(d.edits.bytes)}. Undo in the text's Activity puts them back.`) : null,
       (all ? removed : removed.slice(0, SHOWN)).map((r) => removedRow(ctx, r)),
-      removed.length > SHOWN && !all ? button(sign("all", `Show all ${removed.length}`), { small: true, onClick: () => { all = true; paint(d); } }) : null);
+      removed.length > SHOWN && !all ? button(sign("all", `Show All ${removed.length}`), { small: true, onClick: () => { all = true; paint(d); } }) : null);
   }
 
   async function run(d) {
@@ -97,7 +97,7 @@ function archiveRow(ctx, a) {
       h("b", {}, a.error ? a.file : `Saved ${fmt.datetime(a.saved)}`),
       h("span", { class: "small muted" }, a.error || `${files(a.files)}, ${fmt.bytes(a.bytes)} · ${a.file.split("/").pop()}`),
       leftOut(a.left_out)),
-    a.error ? null : h("div", { class: "fl-row-acts" }, button(act("copy", "Open as a new world"), { small: true, onClick: () => openArchive(ctx(), a) })));
+    a.error ? null : h("div", { class: "fl-row-acts" }, button(act("copy", "Open as a New World"), { small: true, onClick: () => openArchive(ctx(), a) })));
 }
 
 /** How long what was removed is kept, in words; `days` 0 is for good, null could not be read. */
@@ -193,7 +193,7 @@ export async function openArchive(ctx, chosen = null) {
       field("Folder name of the new world", name, "The title stays the saved one; change it on the world's page."),
       out, broken, where,
     ],
-    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("open", "Open it"), kind: "primary", onClick: () => submit() }],
+    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("open", "Open It"), kind: "primary", onClick: () => submit() }],
   });
   name.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
 }

@@ -45,7 +45,7 @@ export function openByHand(ctx, job, came) {
     if (mine !== looking) return;
     add(clear(list), videos.length ? videos.map((v) => h("div", { class: "bh-row" },
       h("div", {}, h("b", {}, v.name), h("div", { class: "small muted" }, `${fmt.datetime(new Date(v.at * 1000).toISOString())}, ${fmt.bytes(v.bytes)}`)),
-      button(act("upload", "Bring it in"), { small: true, onClick: () => bring({ name: v.name }) })))
+      button(act("upload", "Bring It In"), { small: true, onClick: () => bring({ name: v.name }) })))
       : h("p", { class: "muted small" }, "Videos made with this take's workflow are listed here by themselves."));
   }
 
@@ -55,7 +55,7 @@ export function openByHand(ctx, job, came) {
     if (came) came();
     add(clear(back),
       h("div", { class: "bh-row" }, h("b", {}, `It is Version ${r.take} of this take.`), h("a", { class: "btn small primary", href: jobHref(ctx, job, r.take), on: { click: () => box.close() } }, `Watch Version ${r.take}`)),
-      r.prompt ? [h("div", { class: "bh-row" }, h("span", {}, "You changed its prompt in ComfyUI. The take still has its own."), button(act("accept", "Use the changed prompt"), { small: true, onClick: (e) => useWords(r.prompt, e.currentTarget) })),
+      r.prompt ? [h("div", { class: "bh-row" }, h("span", {}, "You changed its prompt in ComfyUI. The take still has its own."), button(act("accept", "Use the Changed Prompt"), { small: true, onClick: (e) => useWords(r.prompt, e.currentTarget) })),
         h("details", {}, h("summary", { class: "small" }, "Read the changed prompt"), h("pre", { class: "as-prompt" }, r.prompt))] : null,
       r.known ? null : h("p", { class: "small muted" }, "The file does not say which prompt and settings made it, so the version cannot either."));
     look();
@@ -75,7 +75,7 @@ export function openByHand(ctx, job, came) {
     body: h("div", { class: "bh" },
       h("section", {}, h("h3", {}, "1. Change it and run it there"),
         h("p", { class: "muted" }, "ComfyUI gets a workflow that is set up exactly as this take is. Change what you like and press Run there."),
-        h("div", {}, button(act("by_hand", "Put it in ComfyUI"), { kind: "primary", onClick: exportIt })), put),
+        h("div", {}, button(act("by_hand", "Put It in ComfyUI"), { kind: "primary", onClick: exportIt })), put),
       h("section", {}, h("h3", {}, "2. Bring the video back"),
         h("p", { class: "muted" }, "It becomes the take's next version, to watch and use like any other."), list,
         dropBox("video", (f) => { if (f) bring({ file: f }); }), back)),

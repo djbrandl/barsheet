@@ -30,7 +30,7 @@ export function packagePanel(ctx, jid, out, counted = () => {}) {
   // the facts are repainted; the Write package action stays put, so its result and the keyboard focus survive a reread
   const body = h("div", {}, h("div", { class: "muted small" }, spinner(), " Compiling the package..."));
   const write = opAction({
-    project: ctx.project, label: act("export", "Write the package"), kind: "small primary", body: { op: "package.write", job: jid },
+    project: ctx.project, label: act("export", "Write the Package"), kind: "small primary", body: { op: "package.write", job: jid },
     onDone: async () => { await refreshAll(ctx).catch(() => {}); await reload(); },
   });
   write.el.hidden = true;

@@ -58,8 +58,8 @@ const MODES = [
   ["revise", "Revise", "Makes a new version, or proposes the change for you to accept."],
   ["do", "Do", "May take the free steps."],
 ];
-const MODE_TAG = { ask: "Ask", review: "Check", revise: "Revise", apply: "Apply", decline: "Do not apply", ramify: "Agent review", polish: "Prompt review", check: "Contradictions" };
-const LEARN_ACTIONS = [["keep", act("accept", "Keep for this world")], ["platform", act("send", "Send to the platform")], ["drop", act("dismiss", "Drop")]];
+const MODE_TAG = { ask: "Ask", review: "Check", revise: "Revise", apply: "Apply", decline: "Do Not Apply", ramify: "Agent Review", polish: "Prompt Review", check: "Contradictions" };
+const LEARN_ACTIONS = [["keep", act("accept", "Keep for This World")], ["platform", act("send", "Send to the Platform")], ["drop", act("dismiss", "Drop")]];
 const APPLY_TEXT = "Apply the proposed change.";
 
 const BUILD_KEY = "film-desk.builds";
@@ -236,7 +236,7 @@ export function mountPanel(el, shell) {
   });
   modelSel.el.classList.add("rev-cl-model");
   const modelsLink = h("a", { class: "small", title: "The model each step starts with, on the world's page" }, "Who answers each step");
-  const hideBtn = button(act("hide_chat", "Hide the conversation"), { kind: "ghost small", title: "The / key opens it again", onClick: () => { closeMore(); if (shell.setDock) shell.setDock(false); } });
+  const hideBtn = button(act("hide_chat", "Hide the Conversation"), { kind: "ghost small", title: "The / key opens it again", onClick: () => { closeMore(); if (shell.setDock) shell.setDock(false); } });
 
   // Follow: the screen moves to the item of a turn's first change (default on, remembered)
   const followBox = h("input", { type: "checkbox", checked: store("get", FOLLOW_KEY) !== "0" });
@@ -244,11 +244,11 @@ export function mountPanel(el, shell) {
   const followLabel = h("label", { class: "rev-cl-follow", title: "Open the item a turn changes first, unless you moved during the turn" }, followBox, " Follow");
 
   const threadLabel = h("span", { class: "rev-cl-thread-name truncate" });
-  const threadsBtn = button(act("history", "Other conversations"), { kind: "small ghost", onClick: () => { closeMore(); openThreadList(); } });
+  const threadsBtn = button(act("history", "Other Conversations"), { kind: "small ghost", onClick: () => { closeMore(); openThreadList(); } });
   threadsBtn.setAttribute("aria-haspopup", "dialog");
   const newBtn = button(act("new"), { kind: "small ghost", onClick: () => newConversation() });
   newBtn.setAttribute("aria-label", "New conversation");
-  const noteBtn = button(act("new", "Note a learning"), { kind: "small ghost", onClick: () => { closeMore(); noteLearning(); } });
+  const noteBtn = button(act("new", "Note a Learning"), { kind: "small ghost", onClick: () => { closeMore(); noteLearning(); } });
   const routinesBtn = button(sign("list", "Routines"), { kind: "small ghost", title: "Named procedures; one runs as a Do turn in the world conversation", onClick: () => { closeMore(); openRoutines((name) => runRoutineHere(name)); } });
   routinesBtn.setAttribute("aria-haspopup", "dialog");
   noteBtn.setAttribute("aria-haspopup", "dialog");
@@ -298,7 +298,7 @@ export function mountPanel(el, shell) {
 
   // one line per running turn: the open project's first, then any other world's
   const unsentWords = h("span", { class: "rev-cl-status-words", attrs: { role: "status" } });
-  const unsentLine = h("div", { class: "rev-cl-status", hidden: true }, unsentWords, button(act("open", "Go to it"), { kind: "small ghost", onClick: () => { const m = unsentElsewhere(); if (m) goTo(m.t); } }));
+  const unsentLine = h("div", { class: "rev-cl-status", hidden: true }, unsentWords, button(act("open", "Go to It"), { kind: "small ghost", onClick: () => { const m = unsentElsewhere(); if (m) goTo(m.t); } }));
   const statusHost = h("div", { class: "rev-cl-statuses", hidden: true }, unsentLine);
   let ticking = 0;
   // the same in the top bar while the panel is not on screen; nothing there otherwise
@@ -312,7 +312,7 @@ export function mountPanel(el, shell) {
   const nextHead = h("div", { class: "rev-cl-next-head small" });
   const nextText = h("div", { class: "rev-cl-next-text" });
   const nextWhy = h("div", { class: "small muted", attrs: { role: "status" } });
-  const nextSend = button(act("send", "Send now"), { kind: "small", onClick: () => sendHeld() });
+  const nextSend = button(act("send", "Send Now"), { kind: "small", onClick: () => sendHeld() });
   const nextBar = h("div", { class: "rev-cl-next", hidden: true, attrs: { role: "group", "aria-label": "Next message" } },
     nextHead,
     nextText,
@@ -342,8 +342,8 @@ export function mountPanel(el, shell) {
   const ends = new Map(); // world -> what the last turn there did, for its pages: {words, t, bad, read, href, go}; gone when they move on
   const reviews = new Map(); // world -> [{change} or {note}, and who does it when that was chosen]: saves whose review waits for the running turn
   const carrying = new Map(); // world -> {text, who}: the message that carries out what a review suggested, waiting likewise
-  const applyBtn = button(act("accept", "Apply this change"), { kind: "small primary", onClick: () => applyProposal() });
-  const declineBtn = button(act("dismiss", "Do not apply"), { kind: "small", onClick: () => declineProposal() });
+  const applyBtn = button(act("accept", "Apply This Change"), { kind: "small primary", onClick: () => applyProposal() });
+  const declineBtn = button(act("dismiss", "Do Not Apply"), { kind: "small", onClick: () => declineProposal() });
   const proposalBar = h("div", { class: "rev-cl-proposal", hidden: true, attrs: { role: "group", "aria-label": "Proposed change" } },
     h("span", { class: "rev-cl-proposal-text" }, "A change is proposed."),
     h("span", { class: "spacer" }),
@@ -496,7 +496,7 @@ export function mountPanel(el, shell) {
   function statusLine(t) {
     const words = h("span", { attrs: { role: "status" } });
     const time = h("span", { class: "rev-cl-status-time", title: "How long this turn has run", attrs: { "aria-hidden": "true" } });
-    const go = button(act("open", "Go to it"), { kind: "small ghost", onClick: () => goTo(t) });
+    const go = button(act("open", "Go to It"), { kind: "small ghost", onClick: () => goTo(t) });
     const stopBtn = button(act("stop"), { kind: "small", onClick: () => stop(t) });
     const mark = spinner();
     mark.removeAttribute("role"); // the words beside it are the status
@@ -714,7 +714,7 @@ export function mountPanel(el, shell) {
     threadsBtn.hidden = plat;
     // a change Claude proposed in another conversation waits there for an answer
     const waits = plat || !shell.threads ? 0 : shell.threads().filter((x) => x.proposal && x.key !== t.key).length;
-    relabel(threadsBtn, sign("chat", waits ? `Other conversations (${waits} ${waits === 1 ? "waits" : "wait"} for you)` : "Other conversations"));
+    relabel(threadsBtn, sign("chat", waits ? `Other Conversations (${waits} ${waits === 1 ? "waits" : "wait"} for you)` : "Other Conversations"));
     moreSummary.classList.toggle("waits", waits > 0);
     noteBtn.hidden = plat;
     routinesBtn.hidden = plat;
@@ -733,12 +733,12 @@ export function mountPanel(el, shell) {
     loadedLine.hidden = !loaded;
     if (loadedLine.dataset.said !== loaded) {
       loadedLine.dataset.said = loaded;
-      add(clear(loadedLine), loaded, " ", button(act("open", "Read it"), { kind: "small ghost", onClick: () => readLoaded(cur()) }));
+      add(clear(loadedLine), loaded, " ", button(act("open", "Read It"), { kind: "small ghost", onClick: () => readLoaded(cur()) }));
     }
     box.placeholder = `${plat ? "Ask the platform specialist" : open ? "Say what to change, or ask" : general ? `Ask ${who} about this world` : `Ask ${who} about ${labelOf(t)}`}  ( / to write here)`;
     const r = runningT(t.project);
     const full = going || (!!r && !!next.of(t.project));
-    relabel(sendBtn, act("send", r || going ? "Send next" : "Send"));
+    relabel(sendBtn, act("send", r || going ? "Send Next" : "Send"));
     sendBtn.disabled = !found || full || !!(r && r.stopping);
     sendBtn.title = !found ? missingNow : full ? "One next message is held already: edit it, or remove it." : r ? "Held until the running turn ends, then sent" : "";
     const looks = assistantOf(model).looks_up || "";
@@ -872,7 +872,7 @@ export function mountPanel(el, shell) {
     if (turn.ended !== "done" || !turn.at || typeof turn.text !== "string" || !turn.text.trim()) return el;
     const other = otherThan(turn.role);
     if (!other) return el;
-    const ask = button(byAi(act("ask", `${had.length ? "Another" : "Second"} opinion from ${whoOf(other)}`), { reads: true, not: turn.role }), { kind: "small ghost", onClick: () => secondOpinion(t, turn, el) });
+    const ask = button(byAi(act("ask", `${had.length ? "Another" : "Second"} Opinion from ${whoOf(other)}`), { reads: true, not: turn.role }), { kind: "small ghost", onClick: () => secondOpinion(t, turn, el) });
     ask.classList.add("rev-cl-opinion-ask");
     ask.dataset.who = other;
     el.appendChild(h("div", { class: "rev-cl-opinion-foot" }, ask));
@@ -1127,7 +1127,7 @@ export function mountPanel(el, shell) {
         f.cause ? h("div", { class: "small faint" }, f.cause) : null,
         h("div", { class: "row wrap" },
           button(act("accept", "Address"), { kind: "small", onClick: () => discuss(item, label, { mode: "revise", text: f.text || "" }) }),
-          states.includes("task") && f.state !== "task" ? button(act("accept", "Make it a task"), { kind: "small", onClick: () => set("task") }) : null,
+          states.includes("task") && f.state !== "task" ? button(act("accept", "Make It a Task"), { kind: "small", onClick: () => set("task") }) : null,
           states.includes("ignored")
             ? button(act("dismiss", "Ignore"), {
                 kind: "small ghost",
@@ -1388,7 +1388,7 @@ export function mountPanel(el, shell) {
       if (halted) carrying.delete(t.project);
       else if (actions.length && store("get", CARRY_KEY) === "1") carrying.set(t.project, { text: carryText(actions, true), who: t.picked });
       if (!halted && mode === "ramify" && ends.has(t.project)) Object.assign(ends.get(t.project), actions.length
-        ? { words: `${who} suggests ${plural(actions.length, "thing", "things")} to do about your change.`, read: "See them" } : { words: "Your change touches nothing else." });
+        ? { words: `${who} suggests ${plural(actions.length, "thing", "things")} to do about your change.`, read: "See Them" } : { words: "Your change touches nothing else." });
       if (!destroyed) paintStatus();
       if (drawn) drawn.then(() => onward(t.project, halted));
     }
@@ -1534,10 +1534,10 @@ export function mountPanel(el, shell) {
       left = left.filter((a) => !some.includes(a));
       for (const a of some) asks.get(a).replaceWith(h("span", { class: "small muted" }, "Asked for"));
       if (all && left.length < 2) all.remove();
-      else if (all) relabel(all, byAi(act("accept", `Do all ${left.length}`)));
+      else if (all) relabel(all, byAi(act("accept", `Do All ${left.length}`)));
     };
-    const all = left.length > 1 ? button(byAi(act("accept", `Do all ${left.length}`)), { kind: "primary small", onClick: () => press(left) }) : null;
-    for (const a of left) asks.set(a, button(byAi(act("accept", "Do it")), { kind: "small", onClick: () => press([a]) }));
+    const all = left.length > 1 ? button(byAi(act("accept", `Do All ${left.length}`)), { kind: "primary small", onClick: () => press(left) }) : null;
+    for (const a of left) asks.set(a, button(byAi(act("accept", "Do It")), { kind: "small", onClick: () => press([a]) }));
     const by = h("input", { type: "checkbox", checked: store("get", CARRY_KEY) === "1" });
     by.addEventListener("change", () => store("set", CARRY_KEY, by.checked ? "1" : "0"));
     return h("div", { class: "rev-cl-actions", attrs: { role: "group", "aria-label": "What the review suggests" } },
@@ -1665,7 +1665,7 @@ export function mountPanel(el, shell) {
     modal({
       title: `Note a learning (${labelOf(t)})`,
       body: [area, h("label", { class: "small row" }, plat, " Also send it to the platform's inbox"), problem],
-      actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("remind", "Note it"), kind: "primary", onClick: (close) => save(close) }],
+      actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("remind", "Note It"), kind: "primary", onClick: (close) => save(close) }],
     });
   }
 

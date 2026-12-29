@@ -415,7 +415,7 @@ function paintFiles(host, path, list) {
   if (!list.length) return host.appendChild(h("div", { class: "small faint" }, "No files in this version."));
   const limit = L.showAll.has(path) ? list.length : SHOW_FIRST;
   host.appendChild(fileGrid(list.slice(0, limit), { project: L.project }));
-  if (list.length > limit) host.appendChild(button(sign("all", `Show all ${list.length}`), { small: true, onClick: () => { L.showAll.add(path); paintFiles(host, path, list); } }));
+  if (list.length > limit) host.appendChild(button(sign("all", `Show All ${list.length}`), { small: true, onClick: () => { L.showAll.add(path); paintFiles(host, path, list); } }));
   return null;
 }
 

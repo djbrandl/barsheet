@@ -47,7 +47,7 @@ function voicesBlock(again) {
   };
   paint();
   let busy = false;
-  const fetchBtn = button(act("fetch", "Fetch my voices"), {
+  const fetchBtn = button(act("fetch", "Fetch My Voices"), {
     small: true,
     onClick: async () => {
       if (busy) return;
@@ -136,7 +136,7 @@ const sceneOf = (data, sid) => arr(data.model.scenes).find((s) => s.sid === sid)
 export function openSceneAdd(ctx, onAdded) {
   const name = h("input", { class: "input", type: "text", attrs: { maxlength: "120" } });
   const purpose = h("textarea", { class: "textarea", rows: 2 });
-  smallForm({ title: "New scene", body: [field(fieldOf("scene", "name").label, name), field(fieldOf("scene", "purpose").label, purpose)], first: name, needs: "Say what the scene is called.", label: act("new", "Add the scene"), send: async () => {
+  smallForm({ title: "New scene", body: [field(fieldOf("scene", "name").label, name), field(fieldOf("scene", "purpose").label, purpose)], first: name, needs: "Say what the scene is called.", label: act("new", "Add the Scene"), send: async () => {
     const { next } = await api.model(ctx.project, ctx.film);
     const res = await api.set(ctx.project, { op: "scene.add", sid: next.scene, name: name.value.trim(), ...(purpose.value.trim() ? { purpose: purpose.value.trim() } : {}), ...(ctx.film ? { film: ctx.film } : {}) });
     afterSave(ctx, res, `${name.value.trim()} is added.`);
@@ -581,7 +581,7 @@ function refsBlock(ctx, data, sc, jb, again) {
     })));
   };
   const clearAll = opAction({
-    project: ctx.project, label: act("remove", "Remove all"), kind: "small ghost", body: { op: "job.ref.clear", scene: sc.sid, id: jb.id },
+    project: ctx.project, label: act("remove", "Remove All"), kind: "small ghost", body: { op: "job.ref.clear", scene: sc.sid, id: jb.id },
     onDone: async (res) => {
       toastUndo(ctx, `${titleOf(`job:${jb.id}`)} sends no pictures or sounds any more. They stay in Assets.`, { n: res.change && res.change.n, after: again });
       await again();
@@ -676,7 +676,7 @@ function segmentsBlock(ctx, data, sc, jb, again, local, close) {
     list,
     segOut,
     h("div", { class: "row wrap" }, addPanel.el, addSeed,
-      button(act("new", "New part"), {
+      button(act("new", "New Part"), {
         small: true, kind: "small primary",
         onClick: async () => {
           clear(addOut);
@@ -692,13 +692,13 @@ function segmentsBlock(ctx, data, sc, jb, again, local, close) {
         },
       })),
     addOut,
-    opAction({ project: ctx.project, label: act("clear", "Clear the chain"), kind: "small ghost", body: { op: "job.segment.clear", scene: sc.sid, id: jb.id }, onDone: async (res) => { toastUndo(ctx, `The chain of ${titleOf(`job:${jb.id}`)} is cleared.`, { n: res.change && res.change.n, after: again }); await again(); } }).el);
+    opAction({ project: ctx.project, label: act("clear", "Clear the Chain"), kind: "small ghost", body: { op: "job.segment.clear", scene: sc.sid, id: jb.id }, onDone: async (res) => { toastUndo(ctx, `The chain of ${titleOf(`job:${jb.id}`)} is cleared.`, { n: res.change && res.change.n, after: again }); await again(); } }).el);
   return { el: host, refresh: (d, j) => { model = d.model; job = j; paint(); } };
 }
 
 /** Edit a job: basics (job.set), references (job.ref.*), H3 (job.set), segments (job.segment.*). local(): the take's render on the page, for the press on one part of a chain. */
 export function openJobForm(ctx, jid, local = null) {
-  return formDialog(ctx, `Every setting of ${titleOf(`job:${jid}`)}`, {
+  return formDialog(ctx, `Every Setting of ${titleOf(`job:${jid}`)}`, {
     build: (data, again, close) => {
       const found = findJob(data, jid);
       if (!found) return { el: h("p", { class: "red" }, "This take is not in the world any more.") };
@@ -843,7 +843,7 @@ export function openJobAdd(ctx, scene, onAdded, only) {
 // ----------------------------------------------------------------------------- flags
 /** File a flag on an item (flag.add, by the director). `item` is its thread key ("project", "job:j1", ...). */
 export function openFlagAdd(ctx, item) {
-  return formDialog(ctx, item === "project" ? "Remind me" : `Remind me: ${titleOf(item)}`, {
+  return formDialog(ctx, item === "project" ? "Remind Me" : `Remind Me: ${titleOf(item)}`, {
     build: (data, again, close, added) => {
       const form = fieldForm({
         project: ctx.project, op: "flag.add", fixed: { item }, saveLabel: "Add", review: false, model: data.model,
@@ -894,7 +894,7 @@ export function openTextForm(ctx, scope, kind, { textUrl = null, version = null,
           await refreshAll(ctx).catch(() => {});
         }
       };
-      const save = button(act("save", "Save as a new version"), { kind: "primary small", onClick: () => store(false) });
+      const save = button(act("save", "Save as a New Version"), { kind: "primary small", onClick: () => store(false) });
       return {
         el: h("div", { class: "fm" },
           h("p", { class: "small muted" }, version ? `${textUrl ? `Starts from ${version}. ` : ""}Saving adds a version, which is then the one in use; the earlier ones stay.` : start ? "Write over the outline, or draft it another way: the headings are what the desk reads. Saving adds the first version." : "Saving adds the first version."),

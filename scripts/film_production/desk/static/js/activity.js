@@ -64,7 +64,7 @@ export const undoItem = (ctx, key, label) => [act("undo"), () => openUndo(ctx, {
 export async function openUndo(ctx, { n = "last", item, label }) {
   const body = h("div", { class: "act-list" }, spinner());
   let closed = false;
-  const m = modal({ title: n === "last" ? `Undo the last change: ${label}` : `Put back: ${label}`, wide: true, body, onClose: () => { closed = true; } });
+  const m = modal({ title: n === "last" ? `Undo the Last Change: ${label}` : `Put back: ${label}`, wide: true, body, onClose: () => { closed = true; } });
   let p;
   try {
     p = await api.revertPreview(ctx.project, n, item);
@@ -128,7 +128,7 @@ function openActivity(ctx, key, label) {
     add(list, out.changes.map(row));
     const old = out.changes.filter((c) => c.n === null).length;
     if (!out.next && out.older > old) add(list, h("div", { class: "small faint" }, `${out.older - old} more from before changes were kept.`));
-    if (out.next) add(list, h("div", { class: "act-more" }, button(act("history", "Show earlier changes"), { small: true, onClick: () => load(out.next) })));
+    if (out.next) add(list, h("div", { class: "act-more" }, button(act("history", "Show Earlier Changes"), { small: true, onClick: () => load(out.next) })));
   }
 
   function row(c) {

@@ -368,7 +368,7 @@ def test_a_change_is_a_closed_row_that_opens_to_before_after_why_and_undo(page):
       const r = rows(b);
       out({ all: text(b), heads: r.map((x) => text(x.firstChild)), open: r.map((x) => x.open), icons: r.map((x) => x.firstChild.firstChild.tagName), links: r.map((x) => (x.all.find((y) => y.tagName === 'A') || { attrs: { href: null } }).attrs.href),
         terms: r[0].all.filter((x) => x.tagName === 'DT').map(text), was: r[0].all.filter((x) => x.tagName === 'DEL').map(text), now: r[0].querySelectorAll('.rev-cl-now').map(text),
-        why: r.map((x) => text(x.querySelector('.rev-cl-why') || document.createElement('i'))), bold: r[0].all.filter((x) => x.tagName === 'B').length, undo: r.map((x) => !undo(x).disabled), more: r.map((x) => text(x.lastChild)), whole: !!find(r[1], 'Show all'),
+        why: r.map((x) => text(x.querySelector('.rev-cl-why') || document.createElement('i'))), bold: r[0].all.filter((x) => x.tagName === 'B').length, undo: r.map((x) => !undo(x).disabled), more: r.map((x) => text(x.lastChild)), whole: !!find(r[1], 'Show All'),
         none: block([]), live: !!undo(rows(block([{ item: 'cast:Ann', fields: [f('about', '', 'x')] }], { live: true }))[0]) });
     """)
     assert got["heads"] == ["Scene 1, Shot 1. The door Action, Time in scene", "Scene 1, Take 2. All of it Prompt", "The beats of Scene 1 (The hall) Written", "Ann Added", "Bob Removed"]
@@ -387,8 +387,8 @@ def test_the_seventh_change_and_on_wait_behind_a_press(page):  # noqa: F811
       const many = Array.from({ length: 9 }, (_, i) => ({ item: `cast:P${i}`, undo: [i + 1], fields: [f('about', 'a', 'b')] }));
       const b = block(many), six = rows(block(many.slice(0, 6)));
       const before = rows(b).length;
-      find(b, 'Show all 9').click();
-      out({ before, after: rows(b).length, gone: !find(b, 'Show all 9'), six: six.length, done: doneWords(many) });
+      find(b, 'Show All 9').click();
+      out({ before, after: rows(b).length, gone: !find(b, 'Show All 9'), six: six.length, done: doneWords(many) });
     """)
     assert got == {"before": 6, "after": 9, "gone": True, "six": 6, "done": "changed 9 characters"}
 
@@ -401,10 +401,10 @@ def test_show_all_compares_the_versions_of_the_change_and_opens_long_values(page
       const long = 'x'.repeat(500);
       const r = rows(block([{ item: 'film:f01/script', undo: [3], fields: [f('script', 'v1', 'v2')] }, { item: 'cast:Ann', undo: [4], yours: true, fields: [f('about', long + ' red', long + ' blue')] },
         { item: 'cast:Zed', undo: [5], fields: [f('name', 'Ann', 'Zed')] }, { item: 'scene:s77', is: 'passed', undo: [6, 7], fields: [] }]));
-      find(r[0], 'Show all').click();
+      find(r[0], 'Show All').click();
       await settle();
       const now = r[1].querySelectorAll('.rev-cl-now')[0], first = text(now);
-      find(r[1], 'Show all').click();
+      find(r[1], 'Show All').click();
       out({ asked: asked.map(String), shown: text(document.getElementById('overlays')), first, whole: text(now) === long + ' blue', yours: text(r[1]), heads: r.map((x) => text(x.firstChild)) });
     """)
     assert len(got["asked"]) == 1 and "a=v1" in got["asked"][0] and "b=v2" in got["asked"][0] and "new" in got["shown"]

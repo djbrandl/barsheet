@@ -28,7 +28,7 @@ Open **Settings, Tools and keys**. "Who answers" lists what the desk can work wi
 
 The desk asks each one you set up which models it has, so the list you choose from is always its current one: the newest of each family, older ones below, and how hard the model should think. Every button that hands work to the AI has a small arrow: it picks another model for that one action.
 
-The AI does not go online by itself. "Look things up online" under the message box lets it, for that one message: a separate search gets a few short questions and nothing of your film, and the pages it used are kept with what was written. It needs Claude Code or Google's Antigravity CLI.
+The AI does not go online by itself. "Look Things Up Online" under the message box lets it, for that one message: a separate search gets a few short questions and nothing of your film, and the pages it used are kept with what was written. It needs Claude Code or Google's Antigravity CLI.
 
 A model on your own computer has to be able to use tools to write into a film; one that cannot still answers questions. It also needs room: the desk's own instructions take about 6,000 tokens before you say a word, so give it 32,000 or more. A world can name another assistant for a step, and you can choose one in any conversation.
 

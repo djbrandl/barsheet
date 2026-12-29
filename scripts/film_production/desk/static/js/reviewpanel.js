@@ -82,7 +82,7 @@ export function reviewPanel(ctx, it) {
       h("div", { class: `rn-end ${endLook(r.state)}`, attrs: { role: "status" } }, r.outcome || r.state),
       r.state === "refused" && r.said ? h("p", { class: "small" }, r.said.replace(/^refused: ./, (m) => m.slice(-1).toUpperCase())) : null,
       r.state === "turned" && toolWords(r.said) ? h("p", { class: "small" }, `Its words for it: "${toolWords(r.said)}".`) : null,
-      r.state === "done" && where ? h("div", {}, h("a", { class: "btn small", href: where }, face(act("open", "Go to the report")))) : null,
+      r.state === "done" && where ? h("div", {}, h("a", { class: "btn small", href: where }, face(act("open", "Go to the Report")))) : null,
       log.length ? h("details", { class: "rn-tool" }, h("summary", {}, "Details of the run"), h("pre", { class: "rn-lines" }, log.join("\n"))) : null,
     ];
   }
@@ -111,7 +111,7 @@ export function reviewPanel(ctx, it) {
         h("div", { class: "row wrap" }, go, h("span", { class: "small muted" }, "Nothing is sent before this press.")));
     }
     if (S.error) add(body, refused(S.error));
-    if (S.phase === "ended" || S.phase === "refused") add(body, h("div", { class: "row" }, button(act("refresh", S.phase === "ended" ? "Send it again" : "Read again"), { small: true, title: "Lists what would go first", onClick: () => { S.notice = ""; list(); } })));
+    if (S.phase === "ended" || S.phase === "refused") add(body, h("div", { class: "row" }, button(act("refresh", S.phase === "ended" ? "Send It Again" : "Read Again"), { small: true, title: "Lists what would go first", onClick: () => { S.notice = ""; list(); } })));
   }
 
   /** Make the list. Nothing is sent. */

@@ -28,7 +28,7 @@ One panel for each part, in the shape of the film: the same person, clothes, pla
 
 ## Making one part again
 
-A whole run keeps its parts beside its video (`take_N.parts`). One of them can be made again with a new seed, and nothing else: "Make this part again" on the part's row under Every setting, or `fp job <p> <sid> segment <jid> again <k> [--from N] [--seed N]`, `fp package <p> <jid> --write` and `h3_run.py <job folder> --part <k> --go`. The result is a new version of the take, as long as the old one; the version it started from stays.
+A whole run keeps its parts beside its video (`take_N.parts`). One of them can be made again with a new seed, and nothing else: "Make This Part Again" on the part's row under Every setting, or `fp job <p> <sid> segment <jid> again <k> [--from N] [--seed N]`, `fp package <p> <jid> --write` and `h3_run.py <job folder> --part <k> --go`. The result is a new version of the take, as long as the old one; the version it started from stays.
 
 - **What is held.** The new part opens as it does in a whole run: part 1 on its panel, a later one on the last 39 frames of the part before it, picture and sound. When a part follows, it is also held, picture only, on the first 22 frames of that part.
 - **It cannot change how it ends.** The part after it is kept, so the new one has to arrive in the same pose, place and framing. Another ending is a new whole take.

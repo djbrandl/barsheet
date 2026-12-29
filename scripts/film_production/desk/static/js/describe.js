@@ -101,7 +101,7 @@ export async function openDescribe(ctx, kind, name) {
     words.value = read.words;
     const out = h("div", {});
     const said = h("div", { class: "small", attrs: { role: "status" } });
-    const go = button(act("accept", "Use these words"), { kind: "primary small", onClick: () => use(words, out) });
+    const go = button(act("accept", "Use These Words"), { kind: "primary small", onClick: () => use(words, out) });
     S.tell = () => {
       const f = fits(words.value, S.about, K.max);
       if (said.textContent !== f.words) said.textContent = f.words;
@@ -114,7 +114,7 @@ export async function openDescribe(ctx, kind, name) {
     add(step,
       h("div", { class: "small muted" }, `Written by Gemini${read.date ? `, ${fmt.datetime(read.date)}` : ""}. Change what you like.`),
       words, said, h("div", { class: "row wrap" }, go,
-        button(act("describe", "Have it described again"), { small: true, kind: "small ghost", title: "Lists what would go first", onClick: () => { S.again = read.id; look(); } })), out);
+        button(act("describe", "Have It Described Again"), { small: true, kind: "small ghost", title: "Lists what would go first", onClick: () => { S.again = read.id; look(); } })), out);
   }
 
   async function look() {

@@ -54,7 +54,7 @@ function going(x) {
 function asks(x) {
   return [h("div", { class: "work-words", attrs: { role: "status" } }, h("b", {}, `${x.who} asks: `), told(x.text)),
     h("div", { class: "work-answers" }, arr(x.answers).map((a, i) => button(byAi(told(a)), { small: true, kind: i ? "" : "primary", onClick: () => x.onAnswer(a) })),
-      button(byAi(act("accept", "You decide")), { small: true, title: `${x.who} takes what it thinks fits best, and goes on`, onClick: () => x.onAnswer("You decide: take what you think fits best, and go on.") }), button(act("ask", "Answer in my own words"), { small: true, onClick: x.onOwn }), button(act("cancel", "Close"), { kind: "ghost small", onClick: x.onClose }))];
+      button(byAi(act("accept", "You Decide")), { small: true, title: `${x.who} takes what it thinks fits best, and goes on`, onClick: () => x.onAnswer("You decide: take what you think fits best, and go on.") }), button(act("ask", "Answer in My Own Words"), { small: true, onClick: x.onOwn }), button(act("cancel", "Close"), { kind: "ghost small", onClick: x.onClose }))];
 }
 
 const ended = (x) => [h("div", { class: `work-words${x.bad ? " warn" : ""}`, attrs: { role: "status" } }, x.words), arr(x.acts), button(act("cancel", "Close"), { kind: "ghost small", onClick: x.onClose })];
@@ -262,20 +262,20 @@ function wholeOf(ctx, c, f) {
   const [was, now] = [f.before, f.after].map((v) => (/^v\d+/.exec(String(v || "")) || [""])[0]);
   if (was && now && was !== now && COMPARED.includes(text)) {
     const scope = text === "prompt" ? idOf(c.item) : c.item.includes("/") ? (c.kind === "film" ? `film:${idOf(c.item).split("/")[0]}` : idOf(c.item).split("/")[0]) : "project";
-    return button(act("compare", "Show all"), { kind: "small ghost", title: "The version before and the version after this change, side by side", onClick: () => compareOf(ctx.project, scope, text, was, now, c.name) });
+    return button(act("compare", "Show All"), { kind: "small ghost", title: "The version before and the version after this change, side by side", onClick: () => compareOf(ctx.project, scope, text, was, now, c.name) });
   }
   if (was && was === now) {
     const open = activityItem(ctx, c.item, c.name);
-    if (open) return button(act("history", "Show all"), { kind: "small ghost", title: "The history of it, with the words that were replaced", onClick: open[1] });
+    if (open) return button(act("history", "Show All"), { kind: "small ghost", title: "The history of it, with the words that were replaced", onClick: open[1] });
   }
-  return c.link && now ? h("a", { class: "small", href: c.link, title: "Its page, with the version in use" }, "Open it") : null;
+  return c.link && now ? h("a", { class: "small", href: c.link, title: "Its page, with the version in use" }, "Open It") : null;
 }
 
 function sidesOf(ctx, c, f) {
   const [was, now] = [valueOf(f.field, f.before), valueOf(f.field, f.after)];
   const less = shortened(was, now);
   const [del, ins] = [h("del", {}, less ? less[0] : was), h("span", { class: "rev-cl-now" }, less ? less[1] : now)];
-  const all = less ? button("Show all", { kind: "small ghost", title: "The whole words", onClick: () => { del.textContent = was; ins.textContent = now; all.remove(); } }) : null;
+  const all = less ? button("Show All", { kind: "small ghost", title: "The whole words", onClick: () => { del.textContent = was; ins.textContent = now; all.remove(); } }) : null;
   return h("dd", {}, del, h("span", { class: "rev-cl-to", attrs: { role: "img", "aria-label": "becomes" } }, "\u2192"), ins, " ", all || wholeOf(ctx, c, f));
 }
 
@@ -316,7 +316,7 @@ export function changesBlock(ctx, changes, { saidOnly = [], saidLoose = [], live
     return more;
   };
   const rest = rows.slice(SHOWN);
-  const all = rest.length ? button(`Show all ${rows.length}`, { kind: "small ghost", onClick: () => { open.add("*"); const its = rest.map(row); all.replaceWith(h("div", { class: "rev-cl-change-rest" }, its)); its[0].firstChild.focus(); } }) : null;
+  const all = rest.length ? button(`Show All ${rows.length}`, { kind: "small ghost", onClick: () => { open.add("*"); const its = rest.map(row); all.replaceWith(h("div", { class: "rev-cl-change-rest" }, its)); its[0].firstChild.focus(); } }) : null;
   return h("section", { class: "rev-cl-changed", attrs: { "aria-label": "Changes" } },
     rows.length ? h("div", { class: "rev-cl-changed-head" }, `Changes: ${rows.length}`) : null,
     rows.slice(0, SHOWN).map(row), rest.length && open.has("*") ? rest.map(row) : all,

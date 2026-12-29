@@ -94,6 +94,6 @@ export function continuityBlock(ctx, sc, { open, film, hasText }) {
         c.cast.map((e) => h("tr", {}, h("th", { attrs: { scope: "row" } }, e.name), FIELDS.map(([k]) => cell(e[k], e[`${k}_why`], clash.has(`${e.name}/${k}`))),
           h("td", {}, mark(button(act("write"), { small: true, title: `Edit the continuity of ${e.name}`, onClick: () => editPerson(ctx, sc, e) }), e.name))))))),
     c.cast.length ? null : h("p", { class: "small muted" }, c.others.length ? "No cast member is in this scene's shots or lines yet." : "This world has no cast member yet."),
-    c.others.length ? h("div", { class: "row wrap" }, mark(button(act("add", "Add someone"), { small: true, title: `Add a cast member to the continuity of ${sc.name || sc.id}`, onClick: () => addPerson(ctx, sc, c) }), "add")) : null,
+    c.others.length ? h("div", { class: "row wrap" }, mark(button(act("add", "Add Someone"), { small: true, title: `Add a cast member to the continuity of ${sc.name || sc.id}`, onClick: () => addPerson(ctx, sc, c) }), "add")) : null,
     !said && hasText ? h("div", { class: "row wrap" }, draftButton(ctx, "continuity-from-script", film, "Draft the film's continuity from the script")) : null);
 }

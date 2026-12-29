@@ -66,7 +66,7 @@ function draw() {
     list.length ? h("div", { class: "face-grid" }, list.map(projectCard)) : h("p", { class: "muted" }, "No worlds yet. A world holds the films that share its people and places."),
     othersFold(data && data.others)));
   setBar({ state: list.length ? `${list.length} ${list.length === 1 ? "world" : "worlds"}` : "", main: { label: act("add_world"), onClick: () => newProject(L.ctx) }, what: "the worlds",
-    more: [[act("upload", "Open an archive as a world"), () => openArchive(L.ctx)]] });
+    more: [[act("upload", "Open an Archive as a World"), () => openArchive(L.ctx)]] });
   L.el.scrollTop = top;
 }
 

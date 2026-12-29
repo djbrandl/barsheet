@@ -40,7 +40,7 @@ export const lockItems = (ctx, x, key, body, none = "") => {
 };
 
 /** word: what it is ("run"). to: where its page goes when it is gone. */
-export const removeItem = (ctx, word, key, body, to, more = "") => [act("remove", `Remove this ${word}`), async () => {
+export const removeItem = (ctx, word, key, body, to, more = "") => [act("remove", `Remove This ${word.replace(/\b[a-z]/g, (c) => c.toUpperCase())}`), async () => {
   const name = inWords(key);
   const res = await attempt(() => api.set(ctx.project, body));
   if (!res) return;

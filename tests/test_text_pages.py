@@ -142,7 +142,7 @@ def test_words_typed_over_one_version_never_replace_another_ones(pdesk, page):  
       Object.assign(DATA.story.story, { text: 'Theirs.', current: 'v2', versions: [...DATA.story.story.versions, { v: 'v2', path: 'x', seen: 'abc' }] });
       await view.update(at()); await settle();
       const waits = [foot()[0], field('text:story').value, text(el.querySelector('.st-editor')).includes('Theirs.')];
-      press('Keep mine', el);
+      press('Keep Mine', el);
       const says = state();
       press('Update Idea', bar); await settle();
       out({ before, waits, says, sent, kept: Object.keys(kept).length });
@@ -159,7 +159,7 @@ def test_words_typed_before_the_first_draft_came_are_a_version_of_their_own(pdes
       put('text:story', 'Mine.');
       Object.assign(DATA.story.story, { text: 'Drafted.', current: 'v1', versions: [{ v: 'v1', path: 'x', seen: 'abc' }] });
       await view.update(at()); await settle();
-      press('Keep mine', el);
+      press('Keep Mine', el);
       const says = state();
       press('Update Idea', bar); await settle();
       Object.assign(DATA.story.story, { text: 'Mine.', current: 'v2', versions: [...DATA.story.story.versions, { v: 'v2', path: 'y', seen: 'def' }] });
@@ -299,7 +299,7 @@ LINE = """
   const acts = (n) => row(n).all.filter((x) => x.tagName === 'BUTTON' && x.classList.contains('btn') && !x.closest('.more')).map((x) => [text(x), x.disabled, x.title]);
   const open = (n) => row(n).querySelector('.ln-open').click();
 """
-ACTS = ["Copy text", "Update Line", "Cancel", "Delete Line", "Attach", "Remove", "Trim", "Put on the Cut", "Send with the Takes"]
+ACTS = ["Copy Text", "Update Line", "Cancel", "Delete Line", "Attach", "Remove", "Trim", "Put on the Cut", "Send with the Takes"]
 
 
 def spoken(d) -> tuple[dict, str, str]:
@@ -334,7 +334,7 @@ def test_a_line_is_a_record_in_its_place(pdesk, page):  # noqa: F811
       press('Delete Line', row(0)); await settle();
       out({{ closed, clean, dirty, shut, back, quiet, sent, asked, foot: foot() }});
     """, data)
-    assert words(got["closed"]) == ["Copy text"]
+    assert words(got["closed"]) == ["Copy Text"]
     assert words(got["clean"]) == words(got["dirty"]) == ACTS
     assert [off for _, off, _ in got["clean"]] == [False, True, True, False, False, True, True, True, True]
     assert all(title for _, off, title in got["clean"] if off)
@@ -356,14 +356,14 @@ def test_a_lines_sound_goes_on_and_off_by_the_same_presses(pdesk, page):  # noqa
       const over = document.getElementById('overlays');
       press('Attach', row(0));
       const ways = over.all.filter((x) => x.tagName === 'BUTTON').map(text);
-      press('Cut it from a recording', over);
+      press('Cut It from a Recording', over);
       for (const w of ['Remove', 'Send with the Takes', 'Trim']) if (!find(row(0), w).disabled) { press(w, row(0)); await settle(); }
       out({ was, ways, sent, went });
     """
     ln["recording"] = {"id": "r009", "file": {"url": "/f/a.wav", "exists": True, "path": "audio/a.wav"}, "seconds": 2}
     got = page(code, data)
     assert words(got["was"]) == ACTS[4:] and [off for _, off, _ in got["was"]] == [False, False, False, False, True]
-    assert got["ways"][1:] == ["Choose a file", "Cut it from a recording", "Cancel"]
+    assert got["ways"][1:] == ["Choose a File", "Cut It from a Recording", "Cancel"]
     assert got["sent"] == [{"op": "line.set", "scene": sid, "id": line, "clip": ""}] and got["went"][1].replace("%3A", ":").endswith("library:r009")
     ln["recording"] = None
     data["model"]["scenes"][0]["audio"] = [{"id": "a1", "at_s": 1, "mute": False, "made_from": {"line": line, "current": True}, "file": {"url": "/f/b.wav", "exists": True, "path": "audio/b.wav"}}]
@@ -398,7 +398,7 @@ def test_nothing_sends_a_lines_words_while_they_are_changed_and_not_saved(pdesk,
     data["model"]["scenes"][0]["lines"][0]["recording"] = {"id": "r009", "file": {"url": "/f/a.wav", "exists": True, "path": "audio/a.wav"}, "seconds": 2}
     key = f"line:{sid}/{line}"
     got = page(SET + LINE + f"""
-      const names = ['Speak These Lines', 'Copy text', 'Put on the Cut'];
+      const names = ['Speak These Lines', 'Copy Text', 'Put on the Cut'];
       const now = () => names.map((w) => {{ const b = el.all.find((x) => x.tagName === 'BUTTON' && text(x) === w); return b && [b.disabled, b.title]; }});
       open(0);
       const clean = now();
@@ -448,7 +448,7 @@ def test_a_line_moved_while_its_form_is_open_is_saved_as_itself(pdesk, page):  #
       open(0);
       put('f:line:{sid}/{line}:text', 'It was early.');
       answer = (body) => {{ if (body.pos) DATA.model.scenes[0].lines.reverse(); return {{ change: {{ n: 7 }} }}; }};
-      press('Move later', row(0)); await settle();
+      press('Move Later', row(0)); await settle();
       const order = [row(0), row(1)].map((r) => [r.dataset.line, r.classList.contains('open')]);
       const typed = field('f:line:{sid}/{line}:text').value;
       press('Update Line', row(1)); await settle();

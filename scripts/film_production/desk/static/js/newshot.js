@@ -122,7 +122,7 @@ export async function makePicture(ctx, scene, shot) {
   });
   const m = modal({ title: act("generate_picture").words, wide: true,
     body: [h("p", { class: "muted" }, `This is what the picture is made from. Change anything, or have ${ai()} fill in what is not said, such as the light, the clothes and the background.`), area, problem],
-    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("write_ai", `Have ${ai()} fill the gaps`), onClick: () => fill() }, { label: act("generate_picture"), kind: "primary", onClick: () => make() }] });
+    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("write_ai", `Have ${ai()} Fill the Gaps`), onClick: () => fill() }, { label: act("generate_picture"), kind: "primary", onClick: () => make() }] });
   area.focus();
   area.setSelectionRange(0, 0);
   area.scrollTop = 0;

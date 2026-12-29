@@ -651,7 +651,7 @@ export const ACTS = {
   "icon": "start"
  },
  "use": {
-  "words": "Use this",
+  "words": "Use This",
   "icon": "use"
  },
  "aside": {
@@ -687,7 +687,7 @@ export const ACTS = {
   "icon": "upload"
  },
  "by_hand": {
-  "words": "Make by hand",
+  "words": "Make by Hand",
   "icon": "model"
  },
  "fetch": {
@@ -695,27 +695,27 @@ export const ACTS = {
   "icon": "inbox"
  },
  "copy": {
-  "words": "Make a copy",
+  "words": "Make a Copy",
   "icon": "copy"
  },
  "move_earlier": {
-  "words": "Move earlier",
+  "words": "Move Earlier",
   "icon": "earlier"
  },
  "move_later": {
-  "words": "Move later",
+  "words": "Move Later",
   "icon": "later"
  },
  "leave_out": {
-  "words": "Leave out",
+  "words": "Leave Out",
   "icon": "strike"
  },
  "put_back": {
-  "words": "Put back",
+  "words": "Put Back",
   "icon": "backup"
  },
  "again": {
-  "words": "Use it again",
+  "words": "Use It Again",
   "icon": "copy"
  },
  "choose_take": {
@@ -727,11 +727,11 @@ export const ACTS = {
   "icon": "cut"
  },
  "start_here": {
-  "words": "Start it here",
+  "words": "Start It Here",
   "icon": "startHere"
  },
  "end_here": {
-  "words": "End it here",
+  "words": "End It Here",
   "icon": "endHere"
  },
  "lock": {
@@ -759,7 +759,7 @@ export const ACTS = {
   "icon": "find"
  },
  "describe": {
-  "words": "Describe picture",
+  "words": "Describe Picture",
   "icon": "picture"
  },
  "update": {
@@ -767,11 +767,11 @@ export const ACTS = {
   "icon": "refresh"
  },
  "price": {
-  "words": "Get price",
+  "words": "Get Price",
   "icon": "money"
  },
  "budget": {
-  "words": "Set budget",
+  "words": "Set Budget",
   "icon": "money"
  },
  "queue": {
@@ -787,11 +787,11 @@ export const ACTS = {
   "icon": "compare"
  },
  "note": {
-  "words": "Write note",
+  "words": "Write Note",
   "icon": "note"
  },
  "remind": {
-  "words": "Remind me",
+  "words": "Remind Me",
   "icon": "flag"
  },
  "undo": {
@@ -799,11 +799,11 @@ export const ACTS = {
   "icon": "revert"
  },
  "history": {
-  "words": "See history",
+  "words": "See History",
   "icon": "history"
  },
  "settings": {
-  "words": "See settings",
+  "words": "See Settings",
   "icon": "settings"
  },
  "export": {
@@ -811,7 +811,7 @@ export const ACTS = {
   "icon": "download"
  },
  "clear": {
-  "words": "Clear text",
+  "words": "Clear Text",
   "icon": "clear"
  },
  "accept": {
@@ -835,7 +835,7 @@ export const ACTS = {
   "icon": "refresh"
  },
  "copy_text": {
-  "words": "Copy text",
+  "words": "Copy Text",
   "icon": "copy"
  },
  "send": {
@@ -843,15 +843,15 @@ export const ACTS = {
   "icon": "send"
  },
  "look_up": {
-  "words": "Look things up online",
+  "words": "Look Things Up Online",
   "icon": "world"
  },
  "show_chat": {
-  "words": "Show chat",
+  "words": "Show Chat",
   "icon": "panel"
  },
  "hide_chat": {
-  "words": "Hide chat",
+  "words": "Hide Chat",
   "icon": "panel"
  },
  "more": {
@@ -863,7 +863,7 @@ export const ACTS = {
   "icon": "start"
  },
  "rehearse": {
-  "words": "Rehearse it",
+  "words": "Rehearse It",
   "icon": "start"
  },
  "pause": {
@@ -871,15 +871,15 @@ export const ACTS = {
   "icon": "pause"
  },
  "to_start": {
-  "words": "Back to start",
+  "words": "Back to Start",
   "icon": "toStart"
  },
  "frame_back": {
-  "words": "Frame back",
+  "words": "Frame Back",
   "icon": "back"
  },
  "frame_forward": {
-  "words": "Frame forward",
+  "words": "Frame Forward",
   "icon": "forward"
  },
  "loop": {
@@ -895,15 +895,15 @@ export const ACTS = {
   "icon": "speaker"
  },
  "zoom_in": {
-  "words": "Zoom in",
+  "words": "Zoom In",
   "icon": "zoomIn"
  },
  "zoom_out": {
-  "words": "Zoom out",
+  "words": "Zoom Out",
   "icon": "zoomOut"
  },
  "zoom_fit": {
-  "words": "Fit scene",
+  "words": "Fit Scene",
   "icon": "fit"
  },
  "add_take": {
@@ -919,7 +919,7 @@ export const ACTS = {
   "icon": "start"
  },
  "part_again": {
-  "words": "Make this part again",
+  "words": "Make This Part Again",
   "icon": "start"
  },
  "mark_final": {
@@ -943,11 +943,11 @@ export const ACTS = {
   "icon": "remove"
  },
  "show_archived": {
-  "words": "Show archived takes",
+  "words": "Show Archived Takes",
   "icon": "inbox"
  },
  "hide_archived": {
-  "words": "Hide archived takes",
+  "words": "Hide Archived Takes",
   "icon": "inbox"
  },
  "restore_version": {

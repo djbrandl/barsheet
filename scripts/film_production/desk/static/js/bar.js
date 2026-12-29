@@ -170,11 +170,11 @@ export function afterSave(ctx, res, said = "Saved.", { review = false, after, ac
   if (!n && res.no_undo) words.push(` No undo for this: ${res.no_undo}.`);
   const busy = (fn) => async (e) => { const b = e.currentTarget; b.disabled = true; try { await fn(); } catch (err) { toast(errorText(err), "error"); } b.disabled = false; };
   const acts = [...more];
-  if (runs.length) acts.push(button(act("write_ai", `Have ${ai()} rewrite ${runs.length === 1 ? "it" : "them"}`), { small: true, onClick: busy(async () => { note(null); await catchUp(ctx, runs); }) }));
-  else if (rest.length && ctx.project) acts.push(h("a", { class: "btn small", href: `#/p/${encodeURIComponent(ctx.project)}/out-of-date` }, "See them"));
+  if (runs.length) acts.push(button(act("write_ai", `Have ${ai()} Rewrite ${runs.length === 1 ? "It" : "Them"}`), { small: true, onClick: busy(async () => { note(null); await catchUp(ctx, runs); }) }));
+  else if (rest.length && ctx.project) acts.push(h("a", { class: "btn small", href: `#/p/${encodeURIComponent(ctx.project)}/out-of-date` }, "See Them"));
   if (n) acts.push(button(act("undo"), { small: true, onClick: busy(async () => { if (await undo(ctx, n) && after) after(); }) }));
   if (res.change && review) toast(startReview(res.change));
-  else if (res.change && res.change.item) acts.push(button(byAi(sign("touches", "What else does it touch?")), { kind: "ghost small", title: `${ai()} reads what this was made from and what is made from it, and suggests what to do`, onClick: () => toast(startReview(res.change)) }));
+  else if (res.change && res.change.item) acts.push(button(byAi(sign("touches", "What Else Does It Touch?")), { kind: "ghost small", title: `${ai()} reads what this was made from and what is made from it, and suggests what to do`, onClick: () => toast(startReview(res.change)) }));
   note(words, acts);
 }
 

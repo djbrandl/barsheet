@@ -152,7 +152,7 @@ def test_the_by_hand_press_copies_first_and_says_what_happened(pdesk, page):  # 
       let answer = { folder: 'C:/x/by_hand/r001', opened: true, references: ["Mara's sheet"] };
       serve([['/hand/prepare', (body) => { sent.push(body); return answer; }], ['/assets', DATA.assets], ['/refs', DATA.refs], ['/model', DATA.model]]);
       await page.mount(el, ctx('library:r001'));
-      const press = async () => { find(bar(), 'Make by hand').click(); await settle(); said.push(text(el)); };
+      const press = async () => { find(bar(), 'Make by Hand').click(); await settle(); said.push(text(el)); };
       await press();
       copies = false;
       answer = { folder: 'C:/x/by_hand/r001', opened: false, references: [] };
@@ -175,7 +175,7 @@ QUOTE = {"quote": "q1", "entry": "r001", "expires_s": 600, "problems": [], "one_
     ({"one_press": False, "problems": ["A render replaces what the ComfyUI canvas holds"]}, "stays", ["prepare"], "Problems A render replaces what the ComfyUI canvas holds"),
     ({"one_press": False, "changed": True}, "stays", ["prepare"], "Its words or recipe changed since the page was read"),
     ({}, "closed", ["prepare"], None),                                                               # closed while it prepared: nothing starts
-    ({}, "refused", ["prepare", "start"], "Check again"),
+    ({}, "refused", ["prepare", "start"], "Check Again"),
 ])
 def test_the_press_on_a_card_makes_the_picture_or_says_what_stands_first(page, quote, how, calls, said):
     got = page("""
@@ -209,11 +209,11 @@ def test_only_the_press_on_the_card_starts_by_itself(page, first):
       document.body.appendChild(p.el);
       const opening = text(p.el);
       await settle(60);
-      if (find(p.el, 'Make the picture')) { find(p.el, 'Make the picture').click(); await settle(60); }
+      if (find(p.el, 'Make the Picture')) { find(p.el, 'Make the Picture').click(); await settle(60); }
       const at = calls.length;
-      find(p.el, 'Check again').click();
+      find(p.el, 'Check Again').click();
       await settle(60);
-      out({ opening, later: calls.slice(at), mark: calls[0], make: !!find(p.el, 'Make the picture') });
+      out({ opening, later: calls.slice(at), mark: calls[0], make: !!find(p.el, 'Make the Picture') });
     """, {"quote": QUOTE, "first": first})
     assert got == {"opening": "Checking...", "later": ["prepare m1"], "mark": "prepare m1", "make": True}
 
@@ -513,7 +513,7 @@ def test_a_character_has_its_pictures_side_by_side_with_the_same_presses_on_each
     assert got["head"] == "Pictures" and got["bar"][:4] == ["Update Character", "Cancel", "Add New Character", "Delete Character"]
     assert [(c["item"], c["used"], c["mark"]) for c in got["cards"]] == [("library:r001", True, "In use"), ("library:r002", False, None), ("library:r003", False, "not made yet")]
     assert [c["name"] for c in got["cards"]][1:] == ["From the side", "Her face, from the front"]
-    assert got["cards"][0]["presses"][:3] == ["Open", "Use this", "Remove Picture"] and "Make New Version" in got["cards"][0]["presses"]
+    assert got["cards"][0]["presses"][:3] == ["Open", "Use This", "Remove Picture"] and "Make New Version" in got["cards"][0]["presses"]
     assert all(c["presses"] == got["cards"][0]["presses"] for c in got["cards"]) and got["rows"] == ["Ana3"]  # her row counts them
 
 
@@ -554,8 +554,8 @@ def test_add_picture_asks_what_it_shows_and_what_makes_it(pdesk, page):  # noqa:
     assert got["title"].startswith("Add New Picture: Ana") and len(got["makers"]) == len(stills.rows())
     assert [m for m in got["makers"] if "No charge" in m][:2] == [f"{x['label']}{x['means']}" for x in stills.rows() if x["how"] in ("local", "plan")]
     assert "not sent along" in got["first"] and "reads words only" in got["krea"] and "is sent along" in got["google"]
-    same = ["Cancel", "Attach Picture", "Make by hand", "Generate 4 Pictures", "Generate Picture"]  # whatever makes it, off when it is not for that one
-    assert got["offered"] == [[w, w == "Make by hand"] for w in same] and got["byHand"] == [[w, w.startswith("Generate")] for w in same]
+    same = ["Cancel", "Attach Picture", "Make by Hand", "Generate 4 Pictures", "Generate Picture"]  # whatever makes it, off when it is not for that one
+    assert got["offered"] == [[w, w == "Make by Hand"] for w in same] and got["byHand"] == [[w, w.startswith("Generate")] for w in same]
     assert got["sent"] == [{"op": "cast.set", "name": "Ana", "about": "a tall woman in a red coat"},
                            {"op": "cast.picture", "name": "Ana", "route": "nano-banana-3-plan", "about": "Her face, from the front"}]
     assert got["asked"] == ["r002"]  # the same press goes on to make it; what would be sent is shown first

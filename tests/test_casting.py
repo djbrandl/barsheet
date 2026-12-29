@@ -182,7 +182,7 @@ def test_a_job_that_starts_from_a_frame_or_was_written_by_hand_is_not_asked_for_
 
 def test_a_take_attaches_what_its_shots_have_and_it_does_not():
     shots = (ROOT / "scripts/film_production/desk/static/js/views/run.js").read_text(encoding="utf-8")
-    assert 'op: "job.ref.fill"' in shots and 'label: unsent.length ? (has ? byAi : (x) => x)(act("attach", "Attach what is missing"))' in shots
+    assert 'op: "job.ref.fill"' in shots and 'label: unsent.length ? (has ? byAi : (x) => x)(act("attach", "Attach What Is Missing"))' in shots
     assert "const mend = unsent ? mendOf(job) : null;" in shots  # it stands beside Attach, under the list it adds to
 
 

@@ -72,7 +72,7 @@ function paint(L) {
     h("div", { class: "row wrap pf-top" },
       h("p", { class: "small muted" }, "The platform conversation sits in the dock: the inbox, the capability list and the rules, outside any world."),
       h("span", { class: "spacer" }),
-      button(act("ask", "Discuss with the platform specialist"), { kind: "small", onClick: () => L.ctx.discuss && L.ctx.discuss("platform", "Film platform") })),
+      button(act("ask", "Discuss with the Platform Specialist"), { kind: "small", onClick: () => L.ctx.discuss && L.ctx.discuss("platform", "Film platform") })),
     section("Inbox: waiting on a ruling", { count: waiting.length },
       waiting.length ? h("div", { class: "col" }, waiting.map((x) => itemCard(L, x))) : emptyState("Nothing is waiting on a ruling.")),
     rest.length ? section("Ruled and closed", { count: rest.length }, h("div", { class: "col" }, [...rest].reverse().map((x) => itemCard(L, x)))) : null,

@@ -46,7 +46,7 @@ export const useVersion = (project, at, v) => attempt(() => api.review(project, 
  */
 export function versionActs(project, at, x, inUse, done) {
   const send = sender(project, at, x, done);
-  const keep = button(act(isKept(x) ? "unlock" : "lock"), {
+  const keep = button(act(isKept(x) ? "unprotect_version" : "protect_version"), {
     small: true, kind: "ghost", title: `A mark for a version you like: ${ai()} does not write over it. Nothing waits for it.`, onClick: send(isKept(x) ? "unkeep" : "keep"),
   });
   const line = h("input", { class: "input", type: "text", placeholder: "One line, then Enter", attrs: { "aria-label": `Note on ${x.v} of ${at.what}` } });
@@ -54,7 +54,7 @@ export function versionActs(project, at, x, inUse, done) {
   line.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && line.value.trim()) send("note", () => line.value.trim())();
   });
-  return [inUse ? null : button(act("use"), { small: true, onClick: send("use") }), keep, note];
+  return [inUse ? null : button(act("use_version"), { small: true, onClick: send("use") }), keep, note];
 }
 
 /** "v3" or "v3, kept": the button (with its caret) that opens every version of a thing, to read one, go back to it or

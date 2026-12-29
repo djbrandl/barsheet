@@ -125,7 +125,7 @@ def test_the_world_is_one_form_with_a_bar_that_stays(pdesk, page):  # noqa: F811
       box.querySelector('input').value = 'Second';
       hit('Add New Film', box);
       await settle();
-      out({ clean, dirty, kept, saved, back, dialog, added: sent, asked, gone, labels: el.querySelectorAll('.props-l').map(text), budgets: presses(el).filter((x) => text(x) === 'Set budget').length });
+      out({ clean, dirty, kept, saved, back, dialog, added: sent, asked, gone, labels: el.querySelectorAll('.props-l').map(text), budgets: presses(el).filter((x) => text(x) === 'Set Budget').length });
     """, answers(pdesk))
     assert [x[:2] for x in got["clean"]] == [["Update World", True], ["Cancel", True], ["Add New Film", False], ["Ask AI", False]]
     assert [x[0] for x in got["dirty"]] == [x[0] for x in got["clean"]] and not any(x[1] for x in got["dirty"])
@@ -190,8 +190,8 @@ def test_the_bar_of_the_cut_is_the_cuts_whatever_is_chosen(pdesk, page):  # noqa
     """, data)
     assert all(foot == CUT_BAR for foot, _ in got["seen"])
     of_shots = [x for _, x in got["seen"][1:1 + len(shots)]]
-    assert {tuple(w for w, _, _ in x) for x in of_shots} == {("Move earlier", "Move later", "Leave out", "Use it again", "Choose Version", "Open Storyboard")}
-    assert of_shots[0][0] == ["Move earlier", True, "It is the first shot already."] and of_shots[-1][1] == ["Move later", True, "It is the last shot already."]
+    assert {tuple(w for w, _, _ in x) for x in of_shots} == {("Move Earlier", "Move Later", "Leave Out", "Use It Again", "Choose Version", "Open Storyboard")}
+    assert of_shots[0][0] == ["Move Earlier", True, "It is the first shot already."] and of_shots[-1][1] == ["Move Later", True, "It is the last shot already."]
     song, take = got["seen"][-2][1], got["seen"][-1][1]
     assert [w for w, _, _ in song] == ["Update Sound", "Cancel", "Delete Sound", "Place in This Scene", "Open Idea"] and song[2][1] and song[2][2]
     assert [w for w, _, _ in take] == ["Open Take", "Open Version"]
@@ -268,7 +268,7 @@ def test_a_sound_has_its_own_form_beside_it_and_goes_in_one_request(pdesk, page)
       await settle();
       out({ clean, dirty, back, saved, refused, removed: wrote, asked });
     """, cut_answers(pdesk))
-    assert [x[:2] for x in got["clean"]] == [["Update Sound", True], ["Cancel", True], ["Delete Sound", False], ["See history", False]]
+    assert [x[:2] for x in got["clean"]] == [["Update Sound", True], ["Cancel", True], ["Delete Sound", False], ["See History", False]]
     dirty, foot, wrote = got["dirty"]
     assert [x[0] for x in dirty] == [x[0] for x in got["clean"]] and not any(x[1] for x in dirty) and wrote == 0
     assert [x[0] for x in foot] == CUT_BAR and foot[0][1] and foot[1][1]  # a sound's words are no part of the cut's form
@@ -343,11 +343,11 @@ def test_a_sound_dragged_while_its_form_is_changed_asks_about_its_start_alone(pd
       put(f('label'), 'Storm'); put(f('at'), '4'); await settle();
       DATA.timeline.audio[0] = { ...DATA.timeline.audio[0], at_s: 2.5 }; // it was dragged
       await settled(view.update(ctx()));
-      const asks = el.querySelectorAll('.linkish').map(text).filter((x) => x === 'Keep mine').length;
+      const asks = el.querySelectorAll('.linkish').map(text).filter((x) => x === 'Keep Mine').length;
       const off = field('sound:update').disabled;
       field('sound:update').click(); await settle();
       const first = wrote.splice(0);
-      el.querySelectorAll('.linkish').find((x) => text(x) === 'Keep mine').click(); await settle();
+      el.querySelectorAll('.linkish').find((x) => text(x) === 'Keep Mine').click(); await settle();
       field('sound:update').click(); await settle();
       out({ asks, off, first, then: wrote, said: text(document.getElementById('note')) });
     """, cut_answers(pdesk))

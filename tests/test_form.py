@@ -138,8 +138,8 @@ def test_a_value_saved_by_another_meanwhile_is_said_at_the_field_and_not_written
       const ok = await F.save();
       const first = sent.splice(0);
       const left = [F.ready(), F.dirty(), await F.save(), sent.length];
-      press('Keep mine').click();
-      for (let b = press('Take the saved one'); b; b = press('Take the saved one')) b.click();
+      press('Keep Mine').click();
+      for (let b = press('Take the Saved One'); b; b = press('Take the Saved One')) b.click();
       const now = [fields().map((f) => f.value), F.clashes()];
       await F.save();
       out({ shown, ok, first, left, now, then: sent, dirty: F.dirty() });
@@ -179,7 +179,7 @@ def test_a_field_that_saves_itself_does_not_write_over_a_newer_value_when_it_is_
       fields()[0].fire('blur');
       await settle();
       const left = sent.length;
-      box.all.find((x) => x.tagName === 'BUTTON' && text(x) === 'Keep mine').click();
+      box.all.find((x) => x.tagName === 'BUTTON' && text(x) === 'Keep Mine').click();
       await settle();
       out({ left, sent: sent.map((x) => x.about) });
     """)

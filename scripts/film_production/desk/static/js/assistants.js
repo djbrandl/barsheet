@@ -51,7 +51,7 @@ function row(a, changed) {
     a.why ? flag("none", service ? "Not set up" : a.why) : flag("done", "Ready"),
     h("div", { class: "wa-who" }, h("b", {}, a.title), a.model ? h("span", { class: "small muted" }, `${modelName(a.id)}${asItStands(a.id)}`) : null),
     h("div", { class: "small wa-state" }, a.why && !service ? h("div", {}, a.why) : null, h("div", { class: "muted" }, a.cost)),
-    opens ? button(act("settings", a.why ? "Set up" : "Change"), { small: true, onClick: () => setUp(a, changed) }) : h("span", {}));
+    opens ? button(act("settings", a.why ? "Set Up" : "Change"), { small: true, onClick: () => setUp(a, changed) }) : h("span", {}));
 }
 
 /** The dialog that sets `a` up; `changed` when it closes. */
@@ -129,7 +129,7 @@ export function setUp(a, changed) {
     toast(`${a.title}: saved.`, "ok");
   });
   const forget = run(async () => {
-    if (!await confirmDialog({ title: "Remove this key?", text: `The key for ${a.title} is deleted from this PC. It still works at ${a.goes_to || "its service"} until you withdraw it there.`, confirmLabel: "Remove the key", kind: "reject" })) return;
+    if (!await confirmDialog({ title: "Remove this key?", text: `The key for ${a.title} is deleted from this PC. It still works at ${a.goes_to || "its service"} until you withdraw it there.`, confirmLabel: "Remove the Key", kind: "reject" })) return;
     await api.assistantSet("key", { who: a.id, key: "" });
     box.close();
     toast("The key is removed.", "ok");
@@ -143,11 +143,11 @@ export function setUp(a, changed) {
       a.moves ? field("Address", url, a.id === "ollama" || a.id === "lmstudio" ? "Change it when it runs on another PC of your home network." : "Where it listens, up to and with /v1.") : null,
       a.needs_key || a.moves ? field(a.needs_key ? "Key" : "Key, if it asks for one", key, h("span", {}, "Kept in a file of its own on this PC, never in a world or a backup. ",
         a.key_page ? h("a", { href: a.key_page, target: "_blank", rel: "noopener noreferrer" }, "Get a key") : null)) : null,
-      h("div", {}, button(act("refresh", "Find its models"), { small: true, onClick: connect })),
+      h("div", {}, button(act("refresh", "Find Its Models"), { small: true, onClick: connect })),
       field("Model", pick.el), kept, said,
       a.context ? field("Room to work in, in tokens", room, a.id === "other" ? "As much as the server was started with." : "More holds a longer talk and more of the script, and takes more memory of the graphics card.") : null,
       problem),
-    foot: [a.key ? button(act("remove", "Remove the key"), { kind: "ghost small", onClick: forget }) : null],
+    foot: [a.key ? button(act("remove", "Remove the Key"), { kind: "ghost small", onClick: forget }) : null],
     actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("save"), kind: "primary", onClick: save }],
     onClose: () => { changed(); },
   });

@@ -633,7 +633,7 @@ function paint(mine) {
   const t = Math.min(clockNow(E), D.length);
   setText(els.tc, fmt.tc(t));
   setText(els.barBeat, barBeat(D, t));
-  relabel(els.momentBtn, act("ask", `Tell ${ai()} about ${fmt.tc(t)}`));
+  relabel(els.momentBtn, act("ask", `Tell ${ai()} About ${fmt.tc(t)}`));
   setText(els.now, E.nowText);
   setText(els.msg, E.msg || "");
   els.msg.classList.toggle("red", !!E.msgRed);
@@ -995,13 +995,13 @@ function build(mine) {
   els.speedBtns = SPEEDS.map((r) => button(`${r}x`, { small: true, onClick: () => setRate(mine, r) }));
   els.transport = h("div", { class: "row wrap tl-transport" },
     els.playBtn,
-    button(act("to_start", "To start"), { small: true, onClick: () => seek(mine, 0) }),
+    button(act("to_start", "To Start"), { small: true, onClick: () => seek(mine, 0) }),
     button(act("frame_back"), { small: true, onClick: () => frameStep(mine, -1) }),
     button(act("frame_forward"), { small: true, onClick: () => frameStep(mine, 1) }),
     els.tc, els.length, els.barBeat);
 
   els.source = h("select", { class: "select", attrs: { "aria-label": "What the picture shows" }, on: { change: () => setSource(mine, els.source.value) } }, SOURCES.map(([id, label]) => h("option", { value: id }, label)));
-  els.soundBtn = button(act("mute", "Versions' own sound: on"), {
+  els.soundBtn = button(act("mute", "Versions' Own Sound: On"), {
     small: true,
     onClick: () => {
       E.ownSound = !E.ownSound;
@@ -1009,7 +1009,7 @@ function build(mine) {
       reflect(mine);
     },
   });
-  els.momentBtn = button(act("ask", `Tell ${ai()} about 00:00.00`), { kind: "tl-momentbtn", small: true, onClick: () => tellMoment(mine) });
+  els.momentBtn = button(act("ask", `Tell ${ai()} About 00:00.00`), { kind: "tl-momentbtn", small: true, onClick: () => tellMoment(mine) });
   const opts = h("div", { class: "row wrap tl-opts" },
     els.source, els.soundBtn, h("div", { class: "tl-seg", attrs: { role: "group", "aria-label": "Speed" } }, els.speedBtns), els.momentBtn);
 
@@ -1028,7 +1028,7 @@ function build(mine) {
     h("div", { class: "tl-seg", attrs: { role: "group", "aria-label": "Zoom" } },
       button(act("zoom_out", "Out"), { small: true, onClick: () => zoomBy(mine, 1 / ZOOM_STEP) }),
       button(act("zoom_in", "In"), { small: true, onClick: () => zoomBy(mine, ZOOM_STEP) }),
-      button(act("zoom_fit", "Whole scene"), { small: true, onClick: () => { fitZoom(mine); renderRows(mine); els.lanes.scrollLeft = 0; paint(mine); } })));
+      button(act("zoom_fit", "Whole Scene"), { small: true, onClick: () => { fitZoom(mine); renderRows(mine); els.lanes.scrollLeft = 0; paint(mine); } })));
   mine.trim = trimmer({
     show: (at) => {
       const s = chosen(mine);
@@ -1206,7 +1206,7 @@ function shotFacts(mine, s) {
     beside("again", move("again", "It plays a second time, right after."), "", "It plays a second time, right after"),
     beside("choose_take", () => chooseTake(mine, s), s.takes.some((key) => key !== s.plays) ? "" : s.takes.length ? "The only version that shows this shot plays here." : "No version shows this shot yet."),
     beside("open_storyboard", hashTo(mine.project, "storyboard", mine.D.scene.id, s.shot))),
-  mine.D.trims.has(s.id) ? h("p", { class: "muted" }, "Trim it above the timeline: drag its ends, or play and press Start it here and End it here.") : h("p", { class: "muted" }, "Once a version of it is in use, it can be trimmed here."),
+  mine.D.trims.has(s.id) ? h("p", { class: "muted" }, "Trim it above the timeline: drag its ends, or play and press Start It Here and End It Here.") : h("p", { class: "muted" }, "Once a version of it is in use, it can be trimmed here."),
     links([LINKS.shot.scene, [ref(`scene:${mine.D.scene.id}`, hashTo(mine.project, "storyboard", mine.D.scene.id))]], [LINKS.shot.job, refList([...new Set(on.map((j) => `job:${j.id}`))], (k) => hashTo(mine.project, "shoot", k.slice(4))), "no take yet"]),
     props(mine.ctx, `shot:${s.shot}`, [sayRow("Plays", s.plays ? ref(`take:${s.plays}`, takeHref(mine, s.plays)) : "No version yet."), sayRow(fieldOf("shot", "range_s").label, span(s)), s.size ? sayRow(fieldOf("shot", "size").label, sizeWords(s.size)) : null, s.lens ? sayRow("Lens", lensWords(s.lens)) : null, s.move ? sayRow(fieldOf("shot", "move").label, s.move === "HOLD" ? "Holds still" : s.move) : null])];
 }
@@ -1218,7 +1218,7 @@ const takeHref = (mine, key) => `${hashTo(mine.project, "shoot", key.slice(0, ke
 function chooseTake(mine, s) {
   const m = modal({ title: `Which version plays for ${shotName(mine.D, s)}?`, body: h("div", { class: "col" }, s.takes.map((key) => h("div", { class: "row wrap tl-choice" },
     h("span", {}, ref(`take:${key}`, takeHref(mine, key))),
-    key === s.plays ? h("span", { class: "muted" }, "Plays here now.") : button(act("use", "Use this version"), { small: true, onClick: async () => { m.close(); await arrange(mine, { step: "take", ...pieceOf(s), take: key }, `${titleOf(`take:${key}`)} plays here now.`, true); } })))) });
+    key === s.plays ? h("span", { class: "muted" }, "Plays here now.") : button(act("use", "Use This Version"), { small: true, onClick: async () => { m.close(); await arrange(mine, { step: "take", ...pieceOf(s), take: key }, `${titleOf(`take:${key}`)} plays here now.`, true); } })))) });
 }
 
 /** What a sound's number takes, from low to high. */
@@ -1456,7 +1456,7 @@ async function saveFilm(mine) {
     a.click();
     a.remove();
     if (T !== mine) return void note(`${r.name} is saved.`);
-    said(h("p", {}, h("b", {}, `${r.name} is saved. `), `${fmt.tc(r.length_s)}, with its sound. It is in your downloads, and in the world's folder. `, h("a", { class: "btn small", href: r.file.url, target: "_blank" }, face(act("watch", "Watch it")))),
+    said(h("p", {}, h("b", {}, `${r.name} is saved. `), `${fmt.tc(r.length_s)}, with its sound. It is in your downloads, and in the world's folder. `, h("a", { class: "btn small", href: r.file.url, target: "_blank" }, face(act("watch", "Watch It")))),
       r.left_out.length ? h("ul", { class: "muted" }, r.left_out.map((x) => h("li", {}, say(x)))) : null);
   }
   if (T === mine) renderBar(mine);
@@ -1864,7 +1864,7 @@ function renderSound(mine) {
       },
     },
       h("span", { class: "muted" }, "Drop a song, a voice line or a sound here"),
-      button(act("upload", "Choose a file"), { small: true, onClick: () => input.click() }),
+      button(act("upload", "Choose a File"), { small: true, onClick: () => input.click() }),
       input);
     mine.els.pickSound = input;
     mine.els.report = h("div", { class: "tl-report" });
