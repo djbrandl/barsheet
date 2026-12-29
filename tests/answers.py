@@ -182,7 +182,7 @@ def stand_in():
             continue
     else:
         raise ToolError(f"none of the ports {PORTS[0]} to {PORTS[-1]} is free")
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
     try:
         yield port
     finally:

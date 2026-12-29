@@ -241,7 +241,7 @@ class Desk:
         self.app = server.App(self.projects, 0, claude_cmd=claude_cmd if claude_cmd is not None else [],
                               media_root=kw.pop("media_root", tmp_path), **kw)
         self.httpd = server.make_server(self.app)
-        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
         self.thread.start()
         self.port = self.app.port
 

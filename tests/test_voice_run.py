@@ -108,7 +108,7 @@ def server():
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Stub)
     srv.daemon_threads = True
     srv.calls, srv.modes = [], ["ok"]
-    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
     t.start()
     yield srv
     srv.shutdown()

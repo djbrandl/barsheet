@@ -1633,7 +1633,7 @@ def vw(tmp_path, monkeypatch):
     srv = ThreadingHTTPServer(("127.0.0.1", 0), VoiceStub)
     srv.daemon_threads = True
     srv.calls, srv.modes = [], ["ok"]
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
     projects = tmp_path / "projects"
     p = projects / "proj"
     voice_ledger(p)

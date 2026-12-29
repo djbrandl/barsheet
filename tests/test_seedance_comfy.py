@@ -113,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
 @pytest.fixture
 def ui(tmp_path, monkeypatch):
     stand = Stand()
-    threading.Thread(target=stand.serve_forever, daemon=True).start()
+    threading.Thread(target=stand.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
     monkeypatch.setenv("COMFY_URL", stand.url)
     monkeypatch.delenv("FILM_DESK_PANEL", raising=False)
     p = build(tmp_path)
