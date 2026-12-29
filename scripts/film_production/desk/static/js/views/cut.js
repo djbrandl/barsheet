@@ -247,7 +247,7 @@ function buildSegments(D, mode, lens) {
         const b = Math.min(e, sh.end);
         if (b - a <= 1e-6) continue;
         if (a > c) none(c, a);
-        push({ start: a, end: b, kind: "still", url: sh.thumb.url, mediaAt: 0, label: `the picture of ${titleOf(`shot:${sh.shot}`)}` });
+        push({ start: a, end: b, kind: "still", url: sh.thumb.url, mediaAt: 0, label: `the picture of ${titleOf(`shot:${sh.shot}`)}${sh.thumb.rough ? ", a rough still" : ""}` });
         c = b;
       }
       if (c < e) none(c, e);
@@ -1669,7 +1669,7 @@ function rowsSig(mine) {
   const recs = [...E.audio.values()].map((r) => [r.id, round(r.at, 3), r.in, r.gainDb, r.mute, r.dur > 0 ? round(r.dur, 2) : 0, r.wave ? 1 : r.wave === null ? 0 : -1, r.failed, !!r.url]);
   return JSON.stringify([
     mine.zoom, D.length, D.barS, D.structure, mine.selected, recs,
-    D.shots.map((s) => [s.id, s.shot, s.start, s.end, s.size, s.lens, s.move, s.thumb && s.thumb.url]),
+    D.shots.map((s) => [s.id, s.shot, s.start, s.end, s.size, s.lens, s.move, s.thumb && s.thumb.url, s.thumb && s.thumb.rough]),
     D.jobs.map((j) => [j.id, j.start, j.end, j.take && [j.take.n, j.take.verdict], j.newest && [j.newest.n, j.newest.verdict], j.counts]),
     D.audio.map((a) => [a.id, a.kind, a.label, a.file && a.file.name, soundUnsaved(mine, a)]),
     D.notes, gapsOf(D, mine.source, mine.lens),
@@ -1747,10 +1747,11 @@ function rowsView(mine) {
         const key = `shot:${s.id}`;
         return h("button", {
           class: `tl-block tl-shot${mine.selected === key ? " selected" : ""}`, type: "button", style: place(s.start, s.end), dataset: { key: `shot:${s.id}` },
-          title: `${shotName(D, s)}, ${span(s)}`,
+          title: `${shotName(D, s)}, ${span(s)}${s.thumb && s.thumb.rough ? ", its picture is a rough still" : ""}`,
           on: { click: () => select(mine, key) },
         },
           w >= 110 && playable(s.thumb, "image") ? h("img", { class: "tl-shot-thumb", src: s.thumb.url, alt: "", loading: "lazy", on: { error: (e) => e.currentTarget.remove() } }) : null,
+          w >= 110 && playable(s.thumb, "image") && s.thumb.rough ? h("span", { class: "bs-rough" }, "rough") : null,
           h("span", { class: "tl-shot-text" },
             h("span", { class: "truncate" }, shortTitle(`shot:${s.shot}`)),
             facts ? h("span", { class: "faint truncate" }, facts) : null));
