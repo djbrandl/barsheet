@@ -185,8 +185,10 @@ def register(L, rid: str, out: Path, made: dict, choose: bool, cost: dict | None
 
 
 def bring(L, entry: dict, m, r: store.PaidRequest, url: str, rq, t0: float, onto: str | None = None) -> tuple[bool, str]:
-    """The finished picture that was paid for onto this PC and into the ledger, with its cost."""
+    """The finished picture that was paid for onto this PC and into the ledger, with its cost. onto: the shot this press was on; one that an
+    earlier press on its shot asked for, and that comes in only now, goes where that press said (kept with that one paid request, nowhere else)."""
     rid, kept = entry["id"], r.record.get("sent") or {}
+    onto = onto or kept.get("onto")
     choose = kept.get("choose") is True
     out, size = land(L, rid, m.route, r.take, choose, lambda part: sends.download(rq, url, part), "the next press brings it in for nothing")
     seconds = round(time.monotonic() - t0, 1)
@@ -210,7 +212,7 @@ def run(argv=None, sent: list | None = None) -> int:
     ap.add_argument("--rev", help="the ledger's sha1 when this was quoted; refuse when it is another one now")
     ap.add_argument("--sends", help="the mark of what the dry run showed; refuse when another one would be sent now")
     ap.add_argument("--stop-file", type=Path, help="ask for no more pictures when this file appears")
-    ap.add_argument("--onto", metavar="SHOT", help="the press was on this shot itself: its picture is replaced, also a real one (said by the desk's start alone, kept nowhere)")
+    ap.add_argument("--onto", metavar="SHOT", help="the press was on this shot itself: its picture is replaced, also a real one (said by the desk's start alone; kept with the one paid request it asks for, so that a picture that comes in later still goes there)")
     ap.add_argument("--tool", help="the program that makes it on a plan, in place of this PC's own")
     a = ap.parse_args(argv)
     if a.go and "FILM_DESK_PANEL" in os.environ:  # set at all, even to nothing; before anything is read
@@ -315,7 +317,8 @@ def go(L, a, entry: dict, m, provider, folder: Path, x: dict, files: list, waiti
         return EXIT_REFUSED
     s, made, code, why, line = requests.Session(), 0, EXIT_OK, None, ""
     kept = {**{k: x[k] for k in ("prompt", "references", "size", "width", "height", "usd")}, "choose": choose,
-            "over": provider.name, "plain": fp.krea_prompt.words_of(entry).strip(), **pictures.style_mark(fp, L.data, entry)}
+            "over": provider.name, "plain": fp.krea_prompt.words_of(entry).strip(), **pictures.style_mark(fp, L.data, entry),
+            **({"onto": a.onto} if a.onto else {})}
     unsure = f"{provider.name} gave no answer. The picture may have been charged: look at its own page before you make another"
     try:
         body = None

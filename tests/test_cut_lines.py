@@ -106,6 +106,16 @@ def test_what_says_a_line_already(env, how, heard):  # noqa: F811
     assert [(y["take"], y["at_s"]) for y in x["l02"]["said_by"]] == {"another take has it": [("j_a/2", 6.5)], "laid": [], "nothing": [], "a silent take": []}.get(how, [("j_a/1", 6.5)])
 
 
+@pytest.mark.parametrize("streams, heard", [(["video", "audio"], "take"), (["video"], None), ([], "take")])
+def test_a_take_whose_file_holds_no_sound_says_nothing(env, monkeypatch, tmp_path, streams, heard):  # noqa: F811
+    """It was sent the line, but its file came with no sound: the line is read or played. A file ffprobe cannot read is taken at its word."""
+    film_of(env.p, sent)
+    rows = [{"codec_type": k, **({"width": 64, "height": 36} if k == "video" else {})} for k in streams]
+    monkeypatch.setenv("FILM_FFPROBE", str(touch(tmp_path / "probe.py", f"print({json.dumps(json.dumps({'streams': rows, 'format': {'duration': '8'}}))})\n")))
+    x = lines(env.p)["l02"]
+    assert x["heard_in"] == heard and [y["take"] for y in x["said_by"]] == (["j_a/1"] if heard else [])
+
+
 def sent(d):
     """The second line's recording was sent to the take that plays both shots."""
     said(d)

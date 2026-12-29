@@ -4,6 +4,9 @@ preview's sound. Reads a loaded ledger and the files it names; writes nothing.""
 from __future__ import annotations
 
 import functools
+import os
+import shutil
+from pathlib import Path
 
 from film_production import fp, review_run
 from film_production.core import cut, cuts, idents, pace, shelf
@@ -13,6 +16,23 @@ GAP_S = 0.3  # between two lines whose times were never set, and before the firs
 
 def flat(text) -> str:
     return fp.model.flat(text or "").strip(" .,!?")
+
+
+@functools.lru_cache(maxsize=4096)
+def _sound(tool: str | None, path: str, size: int, changed: int) -> bool | None:
+    """Whether a video file holds sound, read once for the file as it is now; None when ffprobe is not there or cannot read it."""
+    got = review_run.probe(review_run.tool_cmd(tool), Path(path)) if tool else None
+    return got["sound"] if got and got["size"] else None
+
+
+def soundless(L, t: dict) -> bool:
+    """Whether a take's file is known to hold no sound at all: such a take says nothing, whatever it was sent."""
+    try:
+        f = fp.abs_path(L, t["path"])
+        at = f.stat()
+    except (OSError, KeyError, TypeError, ValueError):
+        return False
+    return _sound(os.environ.get("FILM_FFPROBE") or shutil.which("ffprobe"), str(f), at.st_size, at.st_mtime_ns) is False
 
 
 def spans(shots: list[dict]) -> list[dict]:
@@ -71,10 +91,11 @@ def sent(L, sc: dict):
         made = t.get("made_with") or {}
         if made.get("own") or jb.get("sound") is False or (made.get("settings") or {}).get("sound") is False:
             return False  # the director's own file was sent nothing, and a silent take says nothing
-        if ln.get("clip") and any(r.get("id") == ln["clip"] for r in made.get("refs") or []):
-            return True
-        words, marks = told(jb["id"], t.get("n"))
-        return f"{sc['id']}/{ln['id']}" in marks or bool(flat(ln["text"])) and flat(ln["text"]) in words
+        if not (ln.get("clip") and any(r.get("id") == ln["clip"] for r in made.get("refs") or [])):
+            words, marks = told(jb["id"], t.get("n"))
+            if f"{sc['id']}/{ln['id']}" not in marks and not (flat(ln["text"]) and flat(ln["text"]) in words):
+                return False
+        return not soundless(L, t)  # it was sent the line, but a file with no sound in it says nothing
     return says
 
 
