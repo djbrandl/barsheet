@@ -4,7 +4,8 @@ ledger, its rules and the command's arguments (fp picture ...); every function t
 
 On a library entry:
   fills   "cast:Ada" or "location:Hall": what fills the entry also becomes that sheet or plate, if it has none; of the look
-          that the entry's `guises` says it shows (core/guises.py), else of the first one
+          that the entry's `guises` says it shows (core/guises.py), else of the first one. "shot:s01_sh010": the shot's own
+          picture, over the version `over` (rough_stills.py)
   parent      {of: "library:r005", path, change, sheet_of?: "Ada"}: the picture this one is a change of, and whose sheet it was
 Stdlib only, but for the size of a parent picture."""
 from __future__ import annotations
@@ -400,6 +401,8 @@ def said_of(fp, data, kind: str, name: str, gid: str = guises.FIRST) -> bool:
 def fill(fp, L, entry, before: str | None = None) -> str:
     """Make an entry's new picture the sheet or plate it stands for; what to add to the change's line. One that is there is
     never replaced, except the one that came from this entry (`before`: the entry's file until now)."""
+    if (of_shot := fp.rough_stills.arrived(fp, L, entry)) is not None:
+        return of_shot
     what = fills(entry)
     if not what:
         return ""

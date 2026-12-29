@@ -2,10 +2,11 @@
 
     python scripts/film_production/wanted_run.py <project folder> [--film F]          # dry run: what would be made, what is left out
     python scripts/film_production/wanted_run.py <project folder> [--film F] --go     # makes them
-    add --rev SHA1 (refuse when the ledger is not the one with this mark), --mark MARK (refuse when the list is not the one that was
+    add --rough for a quick picture of every shot of the film that has none, in place of what is wanted (rough_stills.py),
+    --rev SHA1 (refuse when the ledger is not the one with this mark), --mark MARK (refuse when the list is not the one that was
     shown), --comfy URL, --tool PATH (the program that makes pictures on a plan), --stop-file FILE (end the run when FILE appears)
 
-The list and its order are wanted_list.py's. Each picture is made by the program that makes it alone, still_run.py or picture_send.py,
+The list and its order are wanted_list.py's, or rough_stills.py's. Each picture is made by the program that makes it alone, still_run.py or picture_send.py,
 in this process, so whatever holds for one holds here. One that cannot be made is left out with its reason and the next one goes on.
 Two failures of one maker one after another, ComfyUI closed or busy, or paid credits used on a plan end that maker's part of the list.
 Lines the desk reads: `making: {json}` before each picture, theirs, `left: {json}` for each that is left out, `end of list: ...`.
@@ -24,12 +25,13 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from film_production import fp, picture_send, still_run, wanted_list  # noqa: E402
+from film_production import fp, picture_send, rough_stills, still_run, wanted_list  # noqa: E402
 from film_production.core import settings, stills  # noqa: E402
 from film_production.still_run import (EXIT_FAILED, EXIT_INPUT, EXIT_LEDGER, EXIT_OK, EXIT_REFUSED, EXIT_STOPPED,  # noqa: E402
                                        EXIT_UNREGISTERED, PANEL_REFUSAL, one_line)
 
 FAILS = 2  # of one maker, one after another: the rest would fail too
+NO_SHOT = "Every shot of the film has a picture, or nothing is written yet about the ones that have none."
 SAID = ("end: ", "refused: ", "failed: ", "stopped: ", "error: ")
 
 
@@ -67,6 +69,7 @@ def run(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="wanted_run.py", description="Make every wanted picture that costs nothing.", allow_abbrev=False)
     ap.add_argument("project", help="the project folder")
     ap.add_argument("--film", help="what this film wants; without it, what the world wants")
+    ap.add_argument("--rough", action="store_true", help="a rough still of every shot of the film that has no picture")
     ap.add_argument("--go", action="store_true", help="make them (the director's go); without it, a dry run")
     ap.add_argument("--rev", help="the ledger's sha1 when this was quoted; refuse when it is another one now")
     ap.add_argument("--mark", help="the mark of the list that was shown; refuse when it is another one now")
@@ -82,28 +85,34 @@ def run(argv=None) -> int:
     L.load()
     marks.add(still_run.file_mark(L))
     film = fp.find_film(L.data, a.film)["id"] if a.film else None
-    listed = wanted_list.rows(fp, L, film, a.tool)
+    listed = source(a).rows(fp, L, film, a.tool)
     todo, now = listed["make"], wanted_list.mark(listed)
+    none = NO_SHOT if a.rough else "Nothing that is wanted can be made by this press."
     n = len(todo)
     if a.go and (a.rev and marks != {a.rev} or a.mark and a.mark != now):
         print("refused: The project changed since this was prepared: prepare the pictures again.")
         return EXIT_REFUSED
-    print(f"every picture still wanted of {film or one_line(L.data.get('project'))}: {n} to make, {len(listed['left'])} left out")
+    print(f"{'a rough still of every shot without a picture' if a.rough else 'every picture still wanted'} of {film or one_line(L.data.get('project'))}: {n} to make, {len(listed['left'])} left out")
     print("facts: " + json.dumps({**listed, "film": film, "n": n, "mark": now}))
     print(f"writes: {n} picture{'' if n == 1 else 's'} in {fp.posix(L.dir / 'refs')}, each into its own library entry")
     if not n:
-        print("  blocked: Nothing that is wanted can be made by this press.")
+        print(f"  blocked: {none}")
     if not a.go:
         print("dry run: nothing started, nothing written")
         return EXIT_OK
     if not n:
-        print("refused: Nothing that is wanted can be made by this press.")
+        print(f"refused: {none}")
         return EXIT_REFUSED
     try:
         return make_all(a, L.dir, todo)
     finally:
         if a.stop_file:
             a.stop_file.unlink(missing_ok=True)
+
+
+def source(a):
+    """Whose list this run makes."""
+    return rough_stills if a.rough else wanted_list
 
 
 def make_all(a, proj: Path, todo: list[dict]) -> int:
@@ -120,7 +129,7 @@ def make_all(a, proj: Path, todo: list[dict]) -> int:
         else:
             before = len(mine)
             try:
-                rid, why = wanted_list.take_up(fp, proj, row, a.tool)
+                rid, why = source(a).take_up(fp, proj, row, a.tool)
                 if rid:
                     print("making: " + json.dumps({k: row[k] for k in ("item", "label", "how")} | {"id": rid, "size": size_now(proj, rid)}), flush=True)
                     code, said = make(a, rid, row, mine)

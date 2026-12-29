@@ -1789,7 +1789,7 @@ def test_timeline_has_the_cut_the_guide_the_animatic_jobs_audio_and_notes(desk, 
                               {"id": "D2", "title": "TURNS", "part": "turn", "start_s": 4, "end_s": 8}]
     assert [(s["id"], s["short"], s["start_s"], s["end_s"], s["size"], s["lens"], s["move"]) for s in t["shots"]] == [
         ("s01_sh010", "sh010", 0, 4, "wide", 35, "HOLD"), ("s01_sh020", "sh020", 4, 8, "cu", 50, "HOLD")]
-    assert t["shots"][0]["thumb"]["name"] == "sh010_door.png" and t["shots"][1]["thumb"]["name"] == "s01_sh020_eyes.png"
+    assert t["shots"][0]["thumb"]["name"] == "seed.png" and t["shots"][1]["thumb"]["name"] == "s01_sh020_eyes.png"
     assert t["guide"]["v"] == "v1"
     assert t["guide"]["file"]["url"] == "/media/beta/blockout/s01/guide_v001.mp4"
     assert t["animatic"]["file"]["name"] == "animatic_v002.mp4" and t["animatic"]["v"] == "v1"   # not burn-in, not env

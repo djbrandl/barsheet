@@ -13,7 +13,7 @@ import { h, clear, fmt, button, errorText, attempt, openFile, lightbox, spinner,
 import { activityItem, undoItem } from "../activity.js";
 import { assumedCard } from "../assumed.js";
 import { versionMenu } from "../verdicts.js";
-import { openSceneAdd, openTextForm, openFlagAdd, openJobAdd } from "../forms.js";
+import { openSceneAdd, openTextForm, openFlagAdd, openJobAdd, worldMaker } from "../forms.js";
 import { reportsBlock } from "../panels.js";
 import { reviewItem } from "../runs.js";
 import { askDraft, boardPress } from "../routines.js";
@@ -25,7 +25,8 @@ import { redraw, control, formOf, props, whoKey, plainHead, links, refList, colu
 import { ref, fieldOf } from "../kinds.js";
 import { titleOf, inWords, known, numberOf } from "../names.js";
 import { addBeat, moveBeat, removeBeat, copyItem, removeItem, spentStays, rehearseRun } from "../things.js";
-import { addShot, makePicture, ownPicture, chooseFile, PICTURES } from "../newshot.js";
+import { roughStillsPress } from "../roughstills.js";
+import { addShot, makePicture, pictureWords, ownPicture, chooseFile, PICTURES } from "../newshot.js";
 import { SIZES, LENSES, HEIGHTS, MOVES } from "../words.js";
 import { lastFilm, readFilm } from "../filmdata.js";
 import { frameOf } from "../sceneview.js";
@@ -45,6 +46,8 @@ const filmFacts = (L) => arr(L.ctx.data && L.ctx.data.films).find((f) => f.id ==
 const sceneNow = (L) => L.scenes.find((s) => s.id === L.ctx.params[0]) || L.scenes[0] || null;
 const inTime = (shots) => [...shots].sort((a, b) => ((a.range_s || [1e9])[0] - (b.range_s || [1e9])[0]));
 const at = (L, sid, shot) => `${stepHref(L.project, L.film, "storyboard", sid)}${shot ? `/${enc(shot)}` : ""}`;
+/** A quick picture for every shot of the film that has none, as a row of More. */
+const roughItem = (L) => { const r = roughStillsPress(L.ctx, L.film); return r && [r.label, r.onClick, r.disabled ? r.title : ""]; };
 const go = (L, step, item) => stepHref(L.project, L.film, step, item);
 
 /** The scenes of the board as this page and the film's home read them: the shots in their order, no list missing. */
@@ -173,7 +176,7 @@ function pictureOf(L, sc, shot) {
   const i = Math.max(0, all.findIndex(([k, x]) => `${k} ${x.url}` === L.pic.get(shot.id)));
   const [kind, file] = all[i];
   const looked = all.filter(([k]) => k !== "filmed").map(([, x]) => x);
-  const words = (k) => (k === "filmed" ? `As it came in ${inWords(`take:${f.job}/${f.n}`)}` : PIC_WORDS[k]);
+  const words = (k) => (k === "filmed" ? `As it came in ${inWords(`take:${f.job}/${f.n}`)}` : k === "board" && shot.pictures.rough ? "Rough still" : PIC_WORDS[k]);
   return [kind === "filmed" ? h("video", { class: "pic-big", src: `${file.url}#t=${num(f.at)}`, preload: "metadata", muted: true, title: `Open ${inWords(`take:${f.job}/${f.n}`)}`, on: { click: () => L.ctx.navigate(`${go(L, "shoot", f.job)}/${f.n}`) } })
     : file.kind === "video" ? h("video", { class: "pic-big", src: file.url, controls: true, preload: "metadata" })
       : h("img", { class: "pic-big", src: file.url, alt: `The picture of ${titleOf(`shot:${shot.id}`)}`, on: { click: () => (looked.every((x) => x.kind === "image") ? lightbox(looked, looked.indexOf(file)) : openFile(file, L.project, looked)) } }),
@@ -198,7 +201,7 @@ function pictureBlock(L, sc, shot, old) {
   return h("section", { class: "st-pic" }, h("h2", {}, "Picture"), pictureOf(L, sc, shot),
     old ? null : [h("p", { class: "pic-say" }, `Optional. A storyboard frame for you: no take sends it by itself. A generated one goes with a take only when you attach it there, under "${fieldOf("job", "refs").label}".`),
       h("div", { class: "row wrap" },
-        button(act("generate_picture"), { small: true, title: "Opens its prompt first. Nothing starts yet.", onClick: () => makePicture(L.ctx, sc, shot) }),
+        button(pictureWords(["local", "hand"].includes((worldMaker(L.model) || {}).how)), { small: true, title: "Opens its prompt first. Nothing starts yet.", onClick: () => makePicture(L.ctx, sc, shot) }),
         button(act("attach_picture"), { small: true, title: "A picture file of yours", onClick: () => chooseFile(PICTURES, (f) => ownPicture(L.ctx, shot, f)) }),
         removePicture(L, sc, shot))]);
 }
@@ -319,6 +322,7 @@ export function shotBar(L, sc, shot, x, stays = null) {
       i > 0 ? [act("move_earlier"), step("earlier")] : null,
       i >= 0 && i < row.length - 1 ? [act("move_later"), step("later")] : null,
       [byAi(act("check", "Check What It Needs"), { reads: true }), () => L.ctx.discuss(key, titleOf(key), { mode: "review", send: true, text: `List what shot ${shot.short} of ${sc.id} still needs before its take: facts only.` })],
+      roughItem(L),
       has ? reviewItem(L.ctx, key, `the picture of ${titleOf(key)}`) : null,
       undoItem(L.ctx, key, titleOf(key)),
       activityItem(L.ctx, key, titleOf(key)),
@@ -521,7 +525,7 @@ function paintScene(L, sc) {
     state: sc.shots.length ? `${sc.shots.length} ${sc.shots.length === 1 ? "shot" : "shots"}, ${num(span)} s` : "", what: titleOf(key),
     others: [{ label: act("add_shot"), onClick: () => addShot(L.ctx, sc) }, { label: act("add_beat"), onClick: () => addBeat(L.ctx, sc) }],
     ask: () => L.ctx.askAi(key, titleOf(key), { title: "this scene", fields: [...x.F.fields(), ...sc.beats.flatMap((b) => formFor(L, `beat:${sc.id}/${b.n}`, "Beat updated.").F.fields())] }),
-    more: [span > 0 ? [act("rehearse"), () => L.ctx.navigate(at(L, sc.id, "rehearse"))] : null, draft,
+    more: [span > 0 ? [act("rehearse"), () => L.ctx.navigate(at(L, sc.id, "rehearse"))] : null, roughItem(L), draft,
       all && !all.disabled ? [all.label, () => all.onClick()] : null, actingItem(L, sc),
       sc.contact && sc.contact.exists ? [act("open", "Open the Contact Sheet"), () => openFile(sc.contact, L.project)] : null,
       [act("remind"), () => openFlagAdd(L.ctx, key)],

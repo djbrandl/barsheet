@@ -28,7 +28,7 @@ import { removeItem, copyItem, lockItems, staysWhy, recordOf, recordRows, setRec
 import { redraw, props, whoKey, plainHead, links, chip, refList, columns } from "../thing.js";
 import { ref, isIn, stateWords, stateSays, flag, mark, lineHeard, fieldOf } from "../kinds.js";
 import { KINDS, LINKS } from "../schema.js";
-import { ofShot } from "../newshot.js";
+import { ofShot, isRough } from "../newshot.js";
 import { inLook, isFirst, lookKey, looksBlock, openLookAdd } from "../guises.js";
 import { OF, SUBJECTS } from "../subjects.js";
 import { titleOf, nameOf, known, setNames, say, told, placed } from "../names.js";
@@ -1439,7 +1439,7 @@ function picturesView(d) {
   const lib = arr(a.library).filter((e) => e.kind !== "audio" || e.to_make);
   const cell = (e) => h("a", { class: "as-cell", href: href("assets", `library:${e.id}`), title: e.about || "" },
     !e.to_make && e.file && e.file.exists && e.file.kind === "image" ? h("img", { src: e.file.url, alt: "", loading: "lazy" }) : h("span", { class: "as-cell-none" }, e.to_make ? (isIn(`library:${e.id}`, "to_choose") ? mark(`library:${e.id}`, true) : flag("none", "Not made yet", { drawn: "picture" })) : e.kind),
-    h("span", {}, nameOf(`library:${e.id}`)));
+    h("span", {}, nameOf(`library:${e.id}`)), isRough(e) ? h("span", { class: "small muted" }, "Rough still") : null);
   const grid = (list) => h("div", { class: "as-cells" }, list.map(cell));
   const wanted = lib.filter((e) => e.to_make);
   const there = lib.filter((e) => !e.to_make);

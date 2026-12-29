@@ -2191,6 +2191,7 @@ recordings = sibling("recordings")
 things = sibling("things")
 cutting = sibling("cutting")
 naming = sibling("naming")
+rough_stills = sibling("rough_stills")
 
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
@@ -4115,12 +4116,16 @@ def cmd_shot(a):
     L = Ledger(a.project).load()
     sc = find_scene(L.data, a.sid)
     shot = next((x for x in sc["shots"] if x["id"] == a.shot_id), None)
-    if a.op in ("set", "remove", "copy", "picture-remove") and shot is None:
+    if a.op != "add" and shot is None:
         raise UserError(f"scene {sc['id']} has no shot {a.shot_id}")
+    if a.prompt is not None and a.op != "picture-want":
+        raise refusal("A prompt is given when a shot's picture is wanted.", f"fp shot {L.cli} {sc['id']} picture-want {a.shot_id} --prompt T")
     if a.op == "remove":
         return things.remove_shot(sys.modules[__name__], L, sc, shot)
     if a.op == "picture-remove":
         return _picture_off(L, shot)
+    if a.op == "picture-want":
+        return rough_stills.cmd_want(sys.modules[__name__], L, sc, shot, a.prompt)
     if a.op == "copy":
         return things.copy_shot(sys.modules[__name__], L, sc, shot)
     if a.op == "add":
@@ -9913,8 +9918,9 @@ def build_parser() -> Parser:
     asked_flag(s)
 
     s = sub("shot", cmd_shot, "sid")
-    s.add_argument("op", choices=["add", "set", "copy", "remove", "picture-remove"])
+    s.add_argument("op", choices=["add", "set", "copy", "remove", "picture-remove", "picture-want"])
     s.add_argument("shot_id")
+    s.add_argument("--prompt", help="picture-want: what its picture is made from (default: the shot's own words); nothing is made by it")
     s.add_argument("--range", nargs=2, type=finite, metavar=("A", "B"), help="required on add")
     s.add_argument("--name", help="what it is called on the page, in a few words")
     s.add_argument("--after", help="add: after this shot; the ones behind it move along")

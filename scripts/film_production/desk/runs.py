@@ -169,6 +169,8 @@ REVIEW_END = {  # review_run.py's exit meanings, one sentence each
 STILL_IN_PANEL = "a picture cannot be made from a conversation: the director starts it on the desk"
 LIST_END = "end of list: "  # wanted_run.py's
 ALL = "all"  # in place of a library entry: every picture that is wanted
+ROUGH = "rough"  # the same: a rough still of every shot of a film that has no picture (rough_stills.py)
+LISTS = (ALL, ROUGH)
 ONE_PRESS_S = 300  # what is known to take longer, all its pictures together, is quoted first (one_press)
 STILL_END = {  # still_run.py's exit meanings, one sentence each
     "done": "The picture is made and in the library.",
@@ -2670,9 +2672,9 @@ class RunManager:
 
     def _still_prepare(self, project: str, entry, mark, many=None, like=None, film=None) -> dict:
         """mark: what the page showed (pictures.mark). One press is enough only for that; anything else is shown first. entry ALL: every
-        picture that is wanted (of `film`), as one run."""
+        picture that is wanted (of `film`), as one run; ROUGH: a rough still of every shot of `film` without a picture."""
         pdir = self._gate_tool(project, STILL_IN_PANEL)
-        if entry == ALL and many is None and like is None and (film is None or isinstance(film, str) and re.fullmatch(r"f\d{1,6}", film)):
+        if entry in LISTS and (film or entry == ALL) and many is None and like is None and (film is None or isinstance(film, str) and re.fullmatch(r"f\d{1,6}", film)):
             pass
         elif not isinstance(entry, str) or not re.fullmatch(r"r\d{1,9}", entry):
             raise RunError(409, "that is not a library entry")
@@ -2686,8 +2688,8 @@ class RunManager:
             self._reconcile()
             self._refuse_if_busy()
         rev = sha1(pdir / fp.LEDGER)
-        if entry == ALL:
-            return self._all_prepare(pdir, mark, film, rev)
+        if entry in LISTS:
+            return self._all_prepare(pdir, mark, film, rev, entry)
         x = next((x for x in fp.library_of(self._ledger(pdir).data) if x.get("id") == entry), None)
         if x and stills.away(x.get("route")):
             return self._sent_prepare(pdir, entry, x["route"], mark, many, like, rev)
@@ -2748,9 +2750,9 @@ class RunManager:
                 "changed": mark is not None and mark != facts["mark"], "one_press": plan and one_press(mark == facts["mark"], [], took and took * facts["n"]),
                 "time": self.time_said("still", size, kind)}
 
-    def _all_prepare(self, pdir: Path, mark, film, rev) -> dict:
-        """The same for everything that is wanted and costs nothing (wanted_run.py)."""
-        args = [str(pdir), *([f"--film={film}"] if film else []), *([f"--comfy={self.comfy}"] if self.comfy else []),
+    def _all_prepare(self, pdir: Path, mark, film, rev, entry: str = ALL) -> dict:
+        """The same for one of LISTS (wanted_run.py): everything that is wanted and costs nothing, or the rough stills."""
+        args = [str(pdir), *(["--rough"] if entry == ROUGH else []), *([f"--film={film}"] if film else []), *([f"--comfy={self.comfy}"] if self.comfy else []),
                 *([f"--tool={self.reviewer_tool}"] if self.reviewer_tool else [])]
         code, text = self._dry("wanted_run.py", args)
         clean = Cleaner(pdir).text(text)
@@ -2766,13 +2768,13 @@ class RunManager:
             canvas = comfy_canvas.read(comfy_canvas.address(self))
             warns = canvas["lines"] if canvas["reachable"] else [
                 f"ComfyUI does not answer. Start it first, or {'the picture' if here == 1 else f'the {here} pictures'} of this PC will be left out."]
-        q = {"id": secrets.token_urlsafe(24), "entry": ALL, "rev": rev, "size": None, "script": "wanted_run.py", "kind": self.still_kind(), "paid": False,
+        q = {"id": secrets.token_urlsafe(24), "entry": entry, "rev": rev, "size": None, "script": "wanted_run.py", "kind": self.still_kind(), "paid": False,
              "n": facts["n"], "kinds": kinds, "args": [*args, f"--mark={facts['mark']}"], "expires": time.monotonic() + LOCAL_QUOTE_S,
              **({"canvas": canvas["id"], "unread": canvas["holds"] is None} if canvas and canvas["reachable"] else {})}
         with self._guard:
             self._still_quotes[pdir.name] = q
         took, said = self.list_time(facts["make"])
-        return {"quote": q["id"], "expires_s": LOCAL_QUOTE_S, "entry": ALL, "list": facts["make"], "left": facts["left"], "n": facts["n"], "mark": facts["mark"],
+        return {"quote": q["id"], "expires_s": LOCAL_QUOTE_S, "entry": entry, "list": facts["make"], "left": facts["left"], "n": facts["n"], "mark": facts["mark"],
                 "paid": False, **writes_fields(pdir, text, "pictures"), "problems": warns, "changed": mark is not None and mark != facts["mark"],
                 "one_press": took is not None and one_press(mark == facts["mark"], warns, took), "time": said}
 
@@ -2827,8 +2829,8 @@ class RunManager:
                 m = self._tool_marker(pdir, "still", key=f"library:{q['entry']}", size=q["size"], n=q["n"],
                                       runner=q["kind"] if sent else None)
                 if sent:
-                    m["away"], m["paid"] = q["entry"] != ALL, q["paid"]
-                    if q["entry"] == ALL:
+                    m["away"], m["paid"] = q["entry"] not in LISTS, q["paid"]
+                    if q["entry"] in LISTS:
                         m["kinds"] = q["kinds"]
                 self._reserve(pdir, m)  # the render slot: one GPU, and one thing that is paid for at a time
                 run = self._launch_tool(pdir, m, q["script"] if sent else "still_run.py", [

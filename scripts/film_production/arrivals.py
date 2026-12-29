@@ -161,7 +161,10 @@ def arrived(data, film: dict, world: Path) -> list[dict]:
                     lay[path[1]] = was.get(field) if len(path) == 2 and isinstance(was, dict) else was if len(path) == 3 else None
     known, out = {m for m, n in held.items() if n > 0}, {}
     for (e, changes), hits in zip(saves, reversed(adds)):
+        own = {path for key, path in hits if key.startswith("shot:")}
         for key, path in hits:
+            if key.startswith("library:") and path in own:
+                continue  # one file that came in as a shot's own picture and as the library's goes once, as the shot's
             place = next(c["path"] for c in changes if _added(c["path"], c.get("after")) == (key, path))
             its = {path, *(m for c in changes if c["path"][:len(place)] == place or c["path"] == [*place[:-1], "sha1"]
                            for m in _marks(c["path"], c.get("after")))}
