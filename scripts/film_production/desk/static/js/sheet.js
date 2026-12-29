@@ -1,6 +1,7 @@
 // barsheet: what stands around the strip on a film's home (views/film.js; the strip itself is rehearse.js): the panel beside the picture, which
 // says what the film still needs, or the shot that is chosen; the three ways to begin, shown while no shot has a time; and Tap Tempo.
 
+import { roughStillsPress } from "./roughstills.js";
 import { act, sign, face } from "./icons.js";
 import { h, button } from "./ui.js";
 import { titleOf } from "./names.js";
@@ -14,13 +15,10 @@ import { addTake, filesOf } from "./views/storyboard.js";
 const arr = (x) => (Array.isArray(x) ? x : []);
 const count = (n, one, more) => `${n} ${n === 1 ? one : more}`;
 
-/**
- * The place of "Generate Rough Stills", one press for a rough picture of every shot that has none. It stands in the panel while nothing is chosen, and
- * on the card "Then Play". Whoever builds it answers a node here (a button, say), or null, which shows nothing.
- * at: {film: its id, bare: [{scene, shot}], the shots with no picture, as the storyboard has them}.
- */
-export function roughStills(ctx, at) {
-  return null;
+/** "Generate Rough Stills", one press for a rough picture of every shot of the film that has none: in the panel while nothing is chosen, and on the card "Then Play". */
+function roughStills(ctx, film) {
+  const press = roughStillsPress(ctx, film);
+  return press && button(press.label, { small: true, disabled: press.disabled, title: press.title, onClick: press.onClick });
 }
 
 const shotsOf = (B) => B.scenes.flatMap((scene) => scene.shots.map((shot) => ({ scene, shot })));
@@ -60,7 +58,7 @@ function ofFilm(B, sheet, jobs) {
     h("div", { class: "row wrap bs-acts" },
       button(act("add_shot"), { small: true, disabled: !last, title: last ? `At the end of ${titleOf(`scene:${last.id}`)}` : "The film has no scene yet. Add one first.", onClick: () => addAtEnd(B, sheet, last) }),
       last ? null : button(act("add_scene"), { small: true, onClick: () => openSceneAdd(B.ctx, () => B.ctx.refreshAll()) }),
-      roughStills(B.ctx, { film: B.film, bare })),
+      roughStills(B.ctx, B.film)),
     clock ? [h("h2", {}, "What the clock says"), clock] : null];
 }
 
@@ -93,7 +91,7 @@ export function startCards(B, { song, hasSong, toTempo, write }) {
   return [first,
     card("Start From a Script", h("p", { class: "muted" }, "Its scenes and shots come from the script, each shot with a length."), h("div", { class: "row wrap" }, pressTo(act("open", "Go to the Script"), stepHref(B.project, B.film, "script")), write)),
     card("Then Play", h("p", { class: "muted" }, "Play shows each shot for its length, reads the lines out and plays the song under them. A shot shows its video, else its picture, else its words. Nothing is rendered."),
-      roughStills(B.ctx, { film: B.film, bare: bareOf(B) }))];
+      roughStills(B.ctx, B.film))];
 }
 
 const PAUSE_MS = 3000; // the first tap after a longer rest begins anew

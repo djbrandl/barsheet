@@ -134,7 +134,7 @@ def test_the_world_is_one_form_with_a_bar_that_stays(pdesk, page):  # noqa: F811
     (body,) = got["saved"]
     assert body | {"op": "project.set", "title": "North", "bin_days": 0, "background": "It rains."} == body
     assert got["back"] == [True, 0] and got["dialog"] == ["Cancel", "Add New Film"]
-    assert got["added"] == [{"op": "film.add", "title": "Second"}] and got["gone"] == ["#/p/beta/f/f09/idea"]
+    assert got["added"] == [{"op": "film.add", "title": "Second"}] and got["gone"] == ["#/p/beta/f/f09"]  # a new film opens on its bar sheet
     assert got["asked"][0][0] == "project" and ["Title", "North", True] in got["asked"][0][1]
     assert {"Title", "Folder", "Background", "Video model", "Made for", "Picture model", "Pre-vis route", "Campaign file", "Keep removed for", "Budget",
             "Aspect ratio", "Frames per second", "Length", "Tempo", "Metre"} <= set(got["labels"])

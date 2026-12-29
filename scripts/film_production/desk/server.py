@@ -3425,7 +3425,7 @@ class App:
             seen = next(((jb, t, at) for jb, t, starts in played if (at := starts.get(s["id"])) is not None), None)
             shots.append({"id": s["id"], "played": seen and {"job": seen[0]["id"], "n": seen[1]["n"], "in_s": seen[2], "file": self.file_obj(name, base, seen[1].get("path"))},
                           "take": self.shown_by(L, name, base, sc, story["shots"], s["id"]),
-                          "start_s": s["range_s"][0], "end_s": s["range_s"][1], "picture": self.shot_face(p), **{k: s.get(k) for k in ("action", *fp.model.ACTING)}})
+                          "start_s": s["range_s"][0], "end_s": s["range_s"][1], "picture": self.shot_face(p), "rough": bool(p.get("rough")), **{k: s.get(k) for k in ("action", *fp.model.ACTING)}})
         length = shots[-1]["end_s"] if shots else 0
         lines = [{**{k: x["line"].get(k) for k in ("id", "who", "text", "note")}, **{k: x[k] for k in ("placed", "at_s", "len_s", "timed", "in_s")},
                   "sound": self.file_obj(name, base, x["path"])} for x in spoken.placed(L, sc, shots)]  # its recording is what the runs are sent

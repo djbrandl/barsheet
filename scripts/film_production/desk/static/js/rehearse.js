@@ -386,9 +386,9 @@ export function rehearsal(host) {
   function sheetShot(s, box, z) {
     const key = `shot:${s.id}`;
     const pic = s.picture && s.picture.exists !== false && s.picture.kind === "image" ? s.picture.url : null;
-    const b = h("div", { class: "tl-block tl-shot bs-shot", dataset: { id: s.id, key }, style: box(s.start_s, s.end_s), title: [titleOf(key), secs(s.end_s - s.start_s), stateWords(key), pic ? "" : "no picture yet"].filter(Boolean).join(", "),
+    const b = h("div", { class: "tl-block tl-shot bs-shot", dataset: { id: s.id, key }, style: box(s.start_s, s.end_s), title: [titleOf(key), secs(s.end_s - s.start_s), stateWords(key), pic ? (s.rough ? "a rough still" : "") : "no picture yet"].filter(Boolean).join(", "),
       attrs: { tabindex: "0", role: "button", "aria-label": [titleOf(key), stateWords(key)].filter(Boolean).join(", ") }, on: { click: () => choose(s.id) } },
-    h("span", { class: `bs-pic${pic ? "" : " none"}` }, pic && (s.end_s - s.start_s) * z >= THUMB_PX ? h("img", { src: pic, alt: "", draggable: false }) : null),
+    h("span", { class: `bs-pic${pic ? "" : " none"}` }, pic && (s.end_s - s.start_s) * z >= THUMB_PX ? [h("img", { src: pic, alt: "", draggable: false }), s.rough ? h("span", { class: "bs-rough" }, "rough") : null] : null),
     h("span", { class: "bs-cap" }, mark(key), h("span", { class: "truncate" }, shortTitle(key)), h("span", { class: "faint rh-len" }, secs(s.end_s - s.start_s))),
     endGrip(s));
     b.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === b) { e.preventDefault(); e.stopPropagation(); choose(s.id); } });
