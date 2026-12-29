@@ -95,8 +95,8 @@ def _node(nid: str, n: dict, spec: dict) -> tuple[dict, list]:
                 values.append(given.get(name, more.get("default", first)))
                 if more.get("control_after_generate"):
                     values.append("fixed")
-                if more.get("image_upload") or more.get("audio_upload"):
-                    values.append("image" if more.get("image_upload") else None)
+                if more.get("image_upload") or more.get("video_upload") or more.get("audio_upload"):
+                    values.append(None if more.get("audio_upload") else "image")
     tall = any(len(str(v)) > 200 for v in values)
     size = [520 if tall else 340, 60 + 24 * (len(slots) + len(values)) + (420 if tall else 0) + (260 if n["class_type"] == "LoadImage" else 0)]
     return {"id": int(nid), "type": n["class_type"], "pos": [0, 0], "size": size, "flags": {}, "order": 0, "mode": 0,
@@ -173,7 +173,7 @@ class Unsent(Comfy):
 def build(args: list[str], c: Comfy) -> tuple[dict, str]:
     """(the graph, the id of the node that saves the clip) as h3_render.py makes it for this job; its files are uploaded on the way."""
     try:
-        nodes, save, _ = h3_render.video_graph(c, h3_render.arguments().parse_args(["video", *args, "--out", "-"]))
+        nodes, save, _ = h3_render.video_graph(c, h3_render.arguments().parse_args(["video", *args, "--out", "-"]), whole=False)
     except h3_render.Refused as e:
         raise fp.UserError(str(e))
     except (OSError, ValueError, RuntimeError) as e:
@@ -413,6 +413,7 @@ def bring(L, sc: dict, job: dict, a) -> dict:
     graph = graph_of(there)
     pkg, _ = targets.compile(L, sc, job)
     u = used(graph) if graph else None
+    carries = (pkg.get("continuity") or {}).get("carries")  # its graph holds the words and the frames as they are sent
     jdir = L.dir / "jobs" / job["id"]
     jdir.mkdir(parents=True, exist_ok=True)
     to = h3_run.next_take_path(jdir, job).with_suffix(src.suffix.lower())
@@ -422,6 +423,8 @@ def bring(L, sc: dict, job: dict, a) -> dict:
         take, _ = fp.add_take(job, to, L, usd=0, route=h3_run.ROUTE)
         own = pkg.get("prompt") or {}
         text = fp.files_.text(fp.files_.named(L.dir, own["path"]), data=L.data).strip() if own.get("path") and fp.abs_path(L, own["path"]).is_file() else None
+        if text is not None and carries:
+            text = h3_render.carried_words(text).strip()
         changed = u["prompt"].strip() if u and u["prompt"] and u["prompt"].strip() != text else None
         mw = {**fp.package_facts(pkg), "shots": fp.shots_made(L, job), "by_hand": True}
         if changed or not u:  # its words are not a version of the job's, or are not known
@@ -430,7 +433,7 @@ def bring(L, sc: dict, job: dict, a) -> dict:
             files.swap_in(words, files.as_text(changed + "\n"))
             mw["own_prompt"] = fp.store_path(L, words)
         take["made_with"] = mw
-        facts = said(u, pkg.get("h3") or {}) if u else "what it was made with is not in the file"
+        facts = said(u, {**(pkg.get("h3") or {}), **({"frames": carries["sampled"]} if carries else {})}) if u else "what it was made with is not in the file"
         fp.add_note(take, f"made by hand in ComfyUI: {facts}" + (f"; its prompt was changed there, {words.name}" if changed else ""),
                     None, fp.writer())
         L.save(f"take {job['id']}/{take['n']} added, made by hand in ComfyUI (pending): {take['path']}")

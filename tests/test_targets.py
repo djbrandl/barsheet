@@ -284,14 +284,13 @@ def test_missing_library_file(proj):
     assert has(problems, "r001 is missing on disk: refs/first.png")
 
 
-def test_continuity_context_is_reported_not_built(proj):
+def test_continuing_from_a_version_that_is_not_there_is_a_problem(proj):
     add_job(proj, "j1", refs=[("r001", "first")],
             h3={"mode": "i2v", "continuity": "context", "context_from": "j0/1"})
     pkg, problems = comp(proj, "j1")
-    assert has(problems, "the version this take carries on from does not exist: j0/1")
-    assert has(problems, "carrying on from an earlier version's frames is not built: H3 takes stills only")
-    assert has(problems, "make it one chained take") and has(problems, "--continuity chain")
-    assert pkg["continuity"]["built"] is False
+    assert has(problems, "the version this take continues from does not exist: j0/1") and has(problems, "--context-from none")
+    assert has(problems, "it takes no first or last picture") and has(problems, "remove r001")
+    assert pkg["continuity"]["built"] is True and "carries" not in pkg["continuity"]
 
 
 def test_context_from_an_existing_take_passes_that_check(proj):

@@ -2,7 +2,7 @@
 
     python scripts/film_production/h3_render.py video --prompt-file p.txt --out take.mp4 [--first a.png] [--last b.png]
         [--ref who.png ...] [--anchor still.png@FRAME ...] [--audio track.wav] [--ref-audio voice.wav ...] [--pin-audio line.wav@FRAME+SECONDS ...]
-        [--duration 5] [--width 1344 --height 768] [--final] [--steps N] [--seed N] [--lora NAME[:STRENGTH] ...]
+        [--carry-on earlier.mp4] [--duration 5] [--width 1344 --height 768] [--final] [--steps N] [--seed N] [--lora NAME[:STRENGTH] ...]
     python scripts/film_production/h3_render.py chain spec.json --out take.mp4
     python scripts/film_production/h3_render.py check [--ref] [--final]     # what this ComfyUI lacks for one, and nothing else
 
@@ -14,6 +14,10 @@ pictures (<Picture N> in the prompt is the Nth), which go with neither. --anchor
 the start, both without --ref. --ref-audio is a loose reference (<Audio N>), only beside --ref. --pin-audio holds a recording at a frame:
 it is heard there, in that voice, and the mouth is made to it.
 
+--carry-on: the clip goes on from an earlier video, from words alone or beside --ref. It opens on that video's last CARRY frames, picture and
+sound, held; they are cut off again, so the file begins with the frame after them. Its words' times and the recordings held in it are moved
+later by as much (carried_words), and --duration is what is delivered.
+
 A draft uses a speed LoRA and 10 steps, --final none and 20. After it is made the colours are held steady (colour_hold.py), but for a clip
 with stills held inside it, which is several shots by design.
 
@@ -23,6 +27,7 @@ sound, held; in the finished take those frames are faded one into the other, so 
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import random
 import re
@@ -41,7 +46,10 @@ from film_production.local_comfy import Comfy, G, file_name, offered  # noqa: E4
 FPS = 24
 MAX_S = 15  # longer is past what H3 was trained on
 SNAP = 32
-CARRY = 39  # frames a later part of a chain opens on
+CARRY = 39  # frames a later part of a chain, and a clip that goes on from another, opens on
+CARRY_S = CARRY / FPS
+CARRY_MAX_S = MAX_S - CARRY_S  # the longest clip that goes on from another: the frames it opens on are made with it
+SHAPE_TOL = 0.01  # a picture whose shape is further off than this would be stretched or cropped
 PREFIX = "barsheet_h3"  # the folder of its clips in ComfyUI's output
 JOB = "ComfyUI job: "  # the line that names each job it sends (h3_run.py stops the last one)
 SOURCE = "huggingface.co/Comfy-Org/MiniMax-H3"
@@ -70,6 +78,17 @@ NODES = ("MiniMaxH3ImageToVideo", "MiniMaxH3ReferenceToVideo", "MiniMaxH3AddGuid
 
 class Refused(Exception):
     """The render does not start, or did not make it: the reason, for the log and the director."""
+
+
+class OtherShape(Refused):
+    """The earlier video is of another shape. its: its size; fits: the size nearest the one asked for that has its shape, or None."""
+
+    def __init__(self, name: str, its: tuple[int, int], w: int, h: int):
+        super().__init__(f"the earlier video {name} is {its[0]}x{its[1]} and this one {w}x{h}, which is another shape")
+        shape = its[0] / its[1]
+        near = [(x, y) for y in range(SNAP, w * h // SNAP + 1, SNAP) for x in [round(y * shape / SNAP) * SNAP]
+                if x and x * y <= w * h and abs(x / y - shape) <= SHAPE_TOL * shape]
+        self.its, self.fits = "{}x{}".format(*its), "{}x{}".format(*near[-1]) if near else None
 
 
 def length_of(frames: int) -> int:
@@ -171,8 +190,8 @@ class Take:
         given = {**({"vae": self.vae, "image": image} if image else {}), **({"audio_vae": self.audio_vae, "audio": audio} if audio else {})}
         self.positive = self.g.out(self.g.add("MiniMaxH3AddGuide", title, positive=self.positive, latent=self.latent, frame_idx=frame, **given))
 
-    def finish(self, seed: int, steps: int, name: str) -> tuple[dict, str]:
-        """(the graph, the id of the node that saves the clip)."""
+    def finish(self, seed: int, steps: int, name: str, cut: int = 0) -> tuple[dict, str]:
+        """(the graph, the id of the node that saves the clip). cut: frames taken off its start, with their sound."""
         g = self.g
         noise = g.add("RandomNoise", "Seed", noise_seed=seed)
         guider = g.add("BasicGuider", "Guider", model=self.model, conditioning=self.positive)
@@ -180,8 +199,12 @@ class Take:
         sigmas = g.add("BasicScheduler", "Steps", model=self.model, scheduler="simple", steps=steps, denoise=1.0)
         made = g.out(g.add("SamplerCustomAdvanced", "Sample", noise=g.out(noise), guider=g.out(guider), sampler=g.out(sampler), sigmas=g.out(sigmas),
                            latent_image=self.latent))
-        video = g.add("CreateVideo", "Picture and Sound", images=g.out(g.add("VAEDecode", "Decode Picture", samples=made, vae=self.vae)),
-                      audio=g.out(g.add("VAEDecodeAudio", "Decode Sound", samples=made, vae=self.audio_vae)), fps=float(FPS))
+        images = g.out(g.add("VAEDecode", "Decode Picture", samples=made, vae=self.vae))
+        audio = g.out(g.add("VAEDecodeAudio", "Decode Sound", samples=made, vae=self.audio_vae))
+        if cut:
+            images = g.out(g.add("ImageFromBatch", "Cut Off What It Opens On", image=images, batch_index=cut, length=MAX_S * FPS + SNAP))
+            audio = g.out(g.add("TrimAudioDuration", "Cut Off Its Sound", audio=audio, start_index=cut / FPS, duration=float(MAX_S + 1)))
+        video = g.add("CreateVideo", "Picture and Sound", images=images, audio=audio, fps=float(FPS))
         return g.nodes, g.add("SaveVideo", "Save Clip", video=g.out(video), filename_prefix=f"{PREFIX}/{name}", **saving(self.c))
 
 
@@ -201,8 +224,73 @@ def at_frame(spec: str, flag: str) -> tuple[str, int]:
     return path, int(frame)
 
 
-def video_graph(c: Comfy, a) -> tuple[dict, str, dict]:
-    """(the graph, the node that saves, {what the log says of it, still: the picture its colours are held to, held: whether they are})."""
+CARRIED = ("The video opens on 1.625 seconds that are already filmed: they give the pose, the camera, the motion and the sound, and the same take "
+           "goes on from them without a cut.")
+CLOCK = re.compile(r"(?<![\d:.])(\d{2}):(\d{2})\.(\d{3})(?!\d)")  # MM:SS.mmm
+
+
+def carried_words(words: str) -> str:
+    """A prompt as a clip that goes on from another sends it: every time later by what it opens on, and what that is said first."""
+    def later(m: re.Match) -> str:
+        ms = (int(m[1]) * 60 + int(m[2])) * 1000 + int(m[3]) + round(CARRY_S * 1000)
+        return f"{ms // 60000:02}:{ms // 1000 % 60:02}.{ms % 1000:03}"
+    return f"{CARRIED}\n\n{CLOCK.sub(later, words)}"
+
+
+def carried_frames(seconds: float) -> tuple[int, int]:
+    """(the frames made, the frames delivered) of a clip of so many seconds that goes on from another."""
+    made = length_of(round(seconds * FPS) + CARRY)
+    return made, made - CARRY
+
+
+@functools.lru_cache(maxsize=256)
+def _facts(path: str, stamp: tuple) -> dict:
+    return colour_hold.facts(Path(path))
+
+
+def tail_of(path: Path) -> dict:
+    """The end of a video that a clip can open on: {width, height, frames, start (its first frame that is held), sound: whether it has any
+    there}. Refused: none can, and why."""
+    path = Path(path)
+    try:
+        st = path.stat()
+        f = _facts(str(path), (st.st_mtime_ns, st.st_size))
+    except OSError:
+        raise Refused(f"the earlier video {path.name} is not there any more") from None
+    except colour_hold.NotHeld as e:
+        raise Refused(f"the earlier video {path.name} cannot be read: {e}") from None
+    if abs(f["fps"] - FPS) > 0.01:
+        raise Refused(f"the earlier video {path.name} runs at {f['fps']:.5g} frames a second, and H3 goes on from {FPS} only")
+    if f["frames"] is None:
+        raise Refused(f"the earlier video {path.name} does not say how many frames it has")
+    if f["frames"] < 2 * CARRY:
+        raise Refused(f"the earlier video {path.name} has {f['frames']} frames, and going on from it takes at least {2 * CARRY}")
+    start = f["frames"] - CARRY
+    return {"width": f["width"], "height": f["height"], "frames": f["frames"], "start": start,
+            "sound": f["audio"] and (f["audio_s"] is None or f["audio_s"] > start / FPS)}
+
+
+def carried_clip(path: Path, w: int, h: int) -> dict:
+    """The same, for a clip of w x h: OtherShape where that is not the video's shape."""
+    f = tail_of(path)
+    if abs(f["width"] / f["height"] - w / h) > SHAPE_TOL * w / h:
+        raise OtherShape(Path(path).name, (f["width"], f["height"]), w, h)
+    return f
+
+
+def open_on(t: Take, path, frames: int, start: int, sound: bool, name: str, size: tuple[int, int] | None = None) -> None:
+    """The clip opens on this video's frames from `start`, held, with their sound. size: what they are scaled to."""
+    got = t.g.add("GetVideoComponents", f"The {name}", video=t.g.out(t.g.add("LoadVideo", f"Load the {name}", file=t.c.upload(path))))
+    image = t.g.out(t.g.add("ImageFromBatch", "Its Last Frames", image=t.g.out(got, 0), batch_index=start, length=frames))
+    if size:
+        image = t.g.out(t.g.add("ImageScale", "At This Size", image=image, upscale_method="lanczos", width=size[0], height=size[1], crop="disabled"))
+    heard = t.g.out(t.g.add("TrimAudioDuration", "Their Sound", audio=t.g.out(got, 1), start_index=start / FPS, duration=frames / FPS)) if sound else None
+    t.pin("Open on Them", 0, image=image, audio=heard)
+
+
+def video_graph(c: Comfy, a, whole: bool = True) -> tuple[dict, str, dict]:
+    """(the graph, the node that saves, {what the log says of it, still: the picture its colours are held to, held: whether they are, opens: what
+    it goes on from, carried_clip}). whole False: the graph itself cuts off what the clip opens on."""
     refs, sounds = a.ref or [], a.ref_audio or []
     anchors = [at_frame(x, "--anchor") for x in a.anchor or []]
     if refs and (a.first or a.last or anchors or a.audio):
@@ -211,34 +299,44 @@ def video_graph(c: Comfy, a) -> tuple[dict, str, dict]:
         raise Refused("a last picture needs a first one")
     if sounds and not refs:
         raise Refused("H3 takes a reference sound only beside reference pictures")
+    if a.carry_on and (a.first or a.last or anchors):
+        raise Refused("a clip that goes on from an earlier video opens on its frames: it takes no first or last picture and no still held at a time")
     if not 0 < a.duration <= MAX_S:
         raise Refused(f"an H3 clip lasts more than 0 and at most {MAX_S} s")
+    if a.carry_on and a.duration > CARRY_MAX_S:
+        raise Refused(f"a clip that goes on from an earlier video lasts at most {CARRY_MAX_S:g} s: the {CARRY_S:g} s it opens on are made with it")
     w, h, frames = a.width // SNAP * SNAP, a.height // SNAP * SNAP, length_of(round(a.duration * FPS))
     if w < SNAP or h < SNAP:
         raise Refused(f"{a.width}x{a.height} is too small")
     if late := next((f for _, f in anchors if f >= frames), None):
         raise Refused(f"a still is held at frame {late}, and the clip has {frames}")
+    opens, later = None, 0
+    if a.carry_on:
+        opens, later, frames = carried_clip(a.carry_on, w, h), CARRY, carried_frames(a.duration)[0]
     seed = random.randint(0, 2**48) if a.seed is None else a.seed
     steps = a.steps or (20 if a.final else 10)
     words = Path(a.prompt_file).read_text(encoding="utf-8").strip()
     if left := idents.left_open(words):  # a name or a spoken line that nothing filled in: H3 would be sent the mark
         raise Refused(f"the prompt still holds {left} where a name or a line's words belong: nothing is sent")
     t = Take(c, bool(refs), a.final, a.lora or [])
-    t.words(words, w, h, frames, refs, sounds, a.first, a.last)
+    t.words(carried_words(words) if opens else words, w, h, frames, refs, sounds, a.first, a.last)
+    if opens:
+        open_on(t, a.carry_on, CARRY, opens["start"], opens["sound"], "Earlier Take", None if (opens["width"], opens["height"]) == (w, h) else (w, h))
     for i, (path, frame) in enumerate(anchors, 1):
         t.pin(f"Hold Still {i} at {frame}", frame, image=t.picture(path, f"Still {i}"))
     if a.audio:
-        t.pin("Hold Soundtrack", 0, audio=t.sound(a.audio, "Soundtrack"))
+        t.pin("Hold Soundtrack", later, audio=t.sound(a.audio, "Soundtrack"))
     for i, spec in enumerate(a.pin_audio or [], 1):
         at, _, long = spec.rpartition("+")
         path, frame = at_frame(at, "--pin-audio")
+        frame += later
         # a short piece has silence behind it, which is not to be held
         t.pin(f"Hold Line {i} at {frame}", frame, audio=t.g.out(t.g.add("TrimAudioDuration", f"Line {i}: its own seconds",
                                                                      audio=t.sound(path, f"Line {i}"), start_index=0.0, duration=float(long))))
-    nodes, save = t.finish(seed, steps, "clip")
+    nodes, save = t.finish(seed, steps, "clip", 0 if whole else later)
     made = "reference pictures" if refs else "a first and a last picture" if a.last else "a first picture" if a.first else "words alone"
     return nodes, save, {"says": f"from {made}, {w}x{h}, {frames} frames, {'final' if a.final else 'draft'}, {steps} steps, seed {seed}",
-                         "still": a.first, "held": not any(f for _, f in anchors)}
+                         "still": a.first, "held": not any(f for _, f in anchors), "opens": opens, "frames": frames}
 
 
 def make(c: Comfy, nodes: dict, save: str, to: Path, label: str, timeout: float) -> Path:
@@ -270,6 +368,27 @@ def steady(clip: Path, to: Path, still=None) -> Path:
         return clip
 
 
+def cut_start(clip: Path, to: Path) -> Path:
+    """The clip without the frames it opened on, and without their sound."""
+    sound = ["-af", f"atrim=start={CARRY_S},asetpts=PTS-STARTPTS", "-c:a", "aac", "-b:a", "192k"] if colour_hold.facts(clip)["audio"] else []
+    r = subprocess.run([colour_hold.tool("ffmpeg"), "-v", "error", "-y", "-i", str(clip), "-vf", f"trim=start_frame={CARRY},setpts=PTS-STARTPTS", *sound,
+                        "-c:v", "libx264", "-crf", colour_hold.CRF, "-pix_fmt", "yuv420p", "-movflags", "+faststart+use_metadata_tags", str(to)],
+                       capture_output=True, creationflags=colour_hold.NO_WINDOW)
+    if r.returncode:
+        print(r.stderr.decode("utf-8", "replace")[-2000:])
+        raise Refused("ffmpeg did not cut off the frames the clip opened on")
+    return to
+
+
+def say_apart(earlier: Path, start: int, clip: Path) -> None:
+    """How far what the clip opens on is from the earlier video's end: a fact for the log, and never a judgement."""
+    try:
+        print(f"opening: its first {CARRY} frames are {colour_hold.apart(earlier, start, clip, CARRY):.1f} grey levels of 255 from the earlier video's last "
+              f"{CARRY}, on average", flush=True)
+    except colour_hold.NotHeld as e:
+        print(f"opening: not held against the earlier video, because {e}", flush=True)
+
+
 def ready(url: str, out: str) -> Comfy:
     if Path(out).exists():
         raise Refused(f"{Path(out).name} is there already, and nothing is written over")
@@ -282,16 +401,30 @@ def ready(url: str, out: str) -> Comfy:
 
 
 def cmd_video(a) -> None:
+    if a.carry_on:
+        try:
+            colour_hold.tool("ffmpeg")
+        except colour_hold.NotHeld as e:
+            raise Refused(f"what a clip opens on is cut off with ffmpeg, and {e}") from None
     c = ready(a.comfy, a.out)
     nodes, save, about = video_graph(c, a)
+    opens = about["opens"]
     print("H3 " + about["says"], flush=True)
+    if opens:
+        print(f"goes on from {Path(a.carry_on).name}, {opens['width']}x{opens['height']}, {opens['frames']} frames: its last {CARRY}, "
+              f"{'picture and sound' if opens['sound'] else 'picture alone: it has no sound there'}; {about['frames']} frames made, "
+              f"{about['frames'] - CARRY} delivered", flush=True)
     c.free()
     with tempfile.TemporaryDirectory(prefix="barsheet_h3_") as tmp:
         clip = make(c, nodes, save, Path(tmp) / "clip.mp4", "clip", a.timeout)
+        if opens:
+            say_apart(Path(a.carry_on), opens["start"], clip)
         if about["held"]:
             clip = steady(clip, Path(tmp) / "held.mp4", about["still"])
         else:
             print("colours: left as H3 made them: the clip has stills held inside it")
+        if opens:
+            clip = cut_start(clip, Path(tmp) / "cut.mp4")
         files.copy_new(clip, Path(a.out))
     print(f"take: {a.out}")
 
@@ -317,10 +450,7 @@ def part_graph(c: Comfy, spec: dict, k: int, before: Path | None) -> tuple[dict,
     if before is None:
         t.pin("Open on the Panel", 0, image=t.picture(scene["panel"], "Opening Picture"))
     else:
-        got = t.g.add("GetVideoComponents", "The Part Before", video=t.g.out(t.g.add("LoadVideo", "Load the Part Before", file=c.upload(before))))
-        tail = t.g.add("ImageFromBatch", "Its Last Frames", image=t.g.out(got, 0), batch_index=frames - CARRY, length=CARRY)
-        heard = t.g.add("TrimAudioDuration", "Their Sound", audio=t.g.out(got, 1), start_index=(frames - CARRY) / FPS, duration=CARRY / FPS)
-        t.pin("Open on Them", 0, image=t.g.out(tail), audio=t.g.out(heard))
+        open_on(t, before, CARRY, frames - CARRY, True, "Part Before")
     return t.finish(scene["seed"], spec["steps"], f"part_{k}")
 
 
@@ -390,6 +520,7 @@ def arguments() -> argparse.ArgumentParser:
     v.add_argument("--out", required=True)
     v.add_argument("--first")
     v.add_argument("--last")
+    v.add_argument("--carry-on", metavar="VIDEO", help="the earlier video it goes on from")
     v.add_argument("--audio", help="a soundtrack held from the start")
     for flag, words in (("--ref", "a reference picture"), ("--anchor", "PNG@FRAME, a still held there"), ("--ref-audio", "a reference sound"),
                         ("--pin-audio", "FILE@FRAME+SECONDS, a recording held there"), ("--lora", "NAME[:STRENGTH]")):

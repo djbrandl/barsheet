@@ -11,6 +11,7 @@ Fill one job's fields so the platform can render it on MiniMax H3, on this PC's 
 |---|---|
 | The mode, the prompt, which pictures in what role | `pipelines/film/07-h3-local/prompt.md` |
 | Longer than one job | `pipelines/film/07-h3-local/long-take.md` |
+| A take that continues from another | `pipelines/film/07-h3-local/carry-on.md` |
 | What somebody does and how they say it | `pipelines/film/references/craft/performance-direction.md` |
 
 A draft runs 10 steps with a speed LoRA, a final 20 without. A clip has 17k + 5 frames at 24 a second. A first picture has the shape of the film: another one would be stretched. The colour is held to the first picture, or to the clip's own first half second (`scripts/film_production/colour_hold.py`).

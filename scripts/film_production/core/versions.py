@@ -114,6 +114,10 @@ def _changed(fp, L, sc: dict, jb: dict, t: dict) -> list[str]:
         out.append("its parts")
     if (held := cut.filmed(t)) and {x for x, _ in held.short(sc)} != {cut.short_id(sc, s) for s in jb.get("shots") or []}:
         out.append("the shots")
+    if aimed == "h3" and "the model" not in out:
+        then, ref = mw.get("carries") or {}, fp.carry_of(sc, jb)
+        if then.get("take") != ref or ref and _file_differs(fp, L, then.get("sha1"), (cut.take_ref(L.data, ref) or {}).get("path")):
+            out.append("what it continues from")
     if mw.get("duration_s") is not None and mw["duration_s"] != jb.get("duration_s"):
         out.append("the length")
     if "the model" not in out:  # each model has settings of its own

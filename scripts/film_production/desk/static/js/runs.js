@@ -12,11 +12,12 @@ import { itemHref } from "./form.js";
 import { unsavedIn } from "./shootstate.js";
 import { goesOn } from "./arrivals.js";
 import { reviewPanel } from "./reviewpanel.js";
-import { told, titleOf, nameOf, inWords, numberOf } from "./names.js";
+import { told, say, titleOf, nameOf, inWords, numberOf } from "./names.js";
 import { PAYS } from "./words.js";
 
 const POLL_MS = 2000;
 const arr = (x) => (Array.isArray(x) ? x : []);
+const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 /** A list the server may send as one sentence (local prepare's `writes` is a string). */
 const many = (x) => (Array.isArray(x) ? x : typeof x === "string" && x ? [x] : []);
 
@@ -92,13 +93,14 @@ export function sendsRows(sends, { plain = false } = {}) {
     const mark = plain ? "" : f.changed_since === true ? `added or changed since ${(sends.since && sends.since.what) || "the last version"}`
       : f.changed === true ? (f.exists === false ? "missing on disk" : "differs from the file as registered") : "";
     return [
-      `${f.ref ? nameOf(`library:${f.ref}`) : `${f.role}: ${f.path ? f.path.split("/").pop() : "no file"}`}${f.bytes !== null && f.bytes !== undefined ? `, ${fmt.bytes(f.bytes)}` : ""}`,
+      `${f.says ? cap(say(f.says)) : f.ref ? nameOf(`library:${f.ref}`) : `${f.role}: ${f.path ? f.path.split("/").pop() : "no file"}`}${f.bytes !== null && f.bytes !== undefined ? `, ${fmt.bytes(f.bytes)}` : ""}`,
       mark ? h("span", { class: "rn-mark" }, ` (${mark})`) : null,
     ];
   };
   const after = goesOn(sends) ? h("div", { class: "small warn" }, goesOn(sends)) : null;
   return [
     ["Prompt", plain && sends.prompt ? promptName(sends.prompt) : promptWords(sends.prompt)],
+    sends.prompt && sends.prompt.as_sent ? ["Prompt, as sent", h("div", { class: "as-madewords" }, sends.prompt.as_sent)] : null,
     ["What will be sent", files.length
       ? [listOr(files.map(fileRow), ""), h("div", { class: "small muted" }, `${files.length} ${files.length === 1 ? "file" : "files"}, ${fmt.bytes(total)} in all`), after]
       : [h("span", { class: "faint" }, "nothing: this take sends no files"), after]],

@@ -65,12 +65,14 @@ def state_line(url: str, st: dict) -> str:
 
 
 def changed_files(L, pkg: dict) -> list[str]:
-    """Files whose sha1 differs from the package's (or that are gone): the prompt, the refs, a chain's panels."""
+    """Files whose sha1 differs from the package's (or that are gone): the prompt, the refs, a chain's panels, the video it continues from."""
     items = [("prompt", pkg["prompt"])] if pkg.get("prompt") else []
     items += [(r.get("id"), r) for r in pkg.get("refs") or []]
     cont = pkg.get("continuity") or {}
     if cont.get("mode") == "chain":
         items += [(f"segment {k} panel {s.get('panel')}", s) for k, s in enumerate(cont.get("segments") or [], 1)]
+    if carries := cont.get("carries"):
+        items.append((f"the video of {carries.get('take')}, which it continues from,", carries))
     out = []
     for name, it in items:
         if not it.get("path"):
@@ -227,6 +229,10 @@ def run(argv=None) -> int:
         print(f"job {pkg.get('job')} ({pkg.get('project')} {pkg.get('scene')}), target h3, grade {pkg.get('grade')}, "
               f"mode {h3.get('mode')}, {h3.get('width')}x{h3.get('height')}, {h3.get('frames')} frames, "
               f"{h3.get('steps')} steps{' (final)' if h3.get('final') else ''}")
+        if carries := (pkg.get("continuity") or {}).get("carries"):
+            print(f"goes on from {targets.carried_said(carries['take'], carries['sound'])}: {carries.get('sampled')} frames made, {carries.get('delivered')} delivered")
+            if not shutil.which("ffmpeg"):
+                blockers.append("what a take opens on is cut off with ffmpeg, which is not on this computer")
     st = comfy_state(a.comfy)
     if st["reachable"]:
         blockers += h3_render.missing(a.comfy, chain or h3.get("mode") == "ref2v", chain or bool(h3.get("final")),

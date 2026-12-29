@@ -52,6 +52,8 @@ _NODES = {  # name: (required, optional, what it gives)
                    "format": _choice(("auto", {}), ("mp4", {"codec": _choice(("auto", {}), ("h264", {"encoding": _ENCODING}))}))}, {}, []),
     "GetVideoComponents": ({"video": ["VIDEO", {}]}, {}, ["IMAGE", "AUDIO", "FLOAT"]),
     "ImageFromBatch": ({"image": ["IMAGE"], "batch_index": ["INT", {}], "length": ["INT", {}]}, {}, ["IMAGE"]),
+    "ImageScale": ({"image": ["IMAGE", {}], "upscale_method": [["bilinear", "lanczos"]], "width": ["INT", {}], "height": ["INT", {}],
+                    "crop": [["disabled", "center"]]}, {}, ["IMAGE"]),
     "TrimAudioDuration": ({"audio": ["AUDIO", {}], "start_index": ["FLOAT", {}], "duration": ["FLOAT", {}]}, {}, ["AUDIO"]),
 }
 

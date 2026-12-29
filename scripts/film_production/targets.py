@@ -1,7 +1,8 @@
 """Film platform targets: the video models a job can be compiled for, and the compile (contract 4, Part 3).
 
     compile(L, sc, job) -> (package, problems)      pure: reads the ledger dict and the files' facts; no network,
-                                                     no subprocess; never raises on a bad model, it reports
+                                                     no subprocess but ffprobe, once for the video a take continues
+                                                     from; never raises on a bad model, it reports
     write_package(L, sc, job) -> (paths, problems)  writes jobs/<jid>/package.json; for a paid model, the runner's
                                                      job.json when the job is model-driven; for a chained h3 job,
                                                      the renderer's plan of it (longtake_spec.generated.json)
@@ -56,7 +57,7 @@ H3_SNAP = h3_render.SNAP
 H3_STEPS = {False: 10, True: 20}  # a draft with a speed LoRA, a final without
 H3_MODES = {"t2v": "from the prompt alone", "i2v": "from a first picture", "fl2v": "from a first and a last picture",
             "ref2v": "from reference pictures"}  # no picture / --first / --first --last / --ref
-ASPECT_TOL = 0.01  # a picture whose shape is further off than this would be stretched or cropped
+ASPECT_TOL = h3_render.SHAPE_TOL
 # --- one long take, a chain of parts
 LT_SPEC = "longtake_spec.generated.json"  # written by write_package beside package.json
 LT_MIN, LT_MAX = 2, 6
@@ -597,6 +598,49 @@ def h3_sounds_refused(L, heard: list[dict]) -> list[str]:
     return out
 
 
+def carried_said(what: str, sound: bool) -> str:
+    """What of an earlier version is sent, in words."""
+    return f"the last {h3_render.CARRY_S:.1f} s of {what}, {'picture and sound' if sound else 'picture alone: it has no sound there'}"
+
+
+def compile_carry(L, job: dict, pkg: dict, setp: str, problems: list[str]) -> Path | None:
+    """The version a take continues from, into pkg["continuity"]["carries"]; -> its video. None: it cannot, and the problem says why."""
+    ref, info = pkg["continuity"]["context_from"], pkg["h3"]
+    other = f"choose another version ({setp} --context-from JID/N), or nothing ({setp} --context-from none)"
+    if not ref:
+        problems.append(f"this take is to continue from an earlier version, and none is chosen: {other}")
+        return None
+    t = cut.take_ref(L.data, ref)
+    if t is None:
+        problems.append(f"the version this take continues from does not exist: {ref}. {other[:1].upper()}{other[1:]}")
+        return None
+    if ref.split("/")[0] == job["id"]:
+        problems.append(f"this take is to continue from {ref}, which is a version of itself: {other}")
+        return None
+    f = fp.abs_path(L, t["path"]) if t.get("path") and not cut.no_video(t) else None
+    if f is None or not f.is_file():
+        problems.append(f"{ref}, which this take continues from, {'has no video' if f is None else 'has lost its video: the file is gone'}: {other}")
+        return None
+    w, h = info["width"], info["height"]
+    if w < H3_SNAP or h < H3_SNAP:
+        return None  # said already
+    try:
+        got = h3_render.carried_clip(f, w, h)
+    except h3_render.OtherShape as e:
+        fits = f"give this take the size {e.fits} ({setp} --h3-size {e.fits}), or " if e.fits else ""
+        problems.append(f"{ref}, which this take continues from, is {e.its} and this take {w}x{h}, which is another shape: {fits}{other}")
+        return None
+    except h3_render.Refused as e:
+        problems.append(f"this take cannot continue from {ref}: {e}. {other[:1].upper()}{other[1:]}")
+        return None
+    d = job.get("duration_s")
+    made, delivered = h3_render.carried_frames(d) if info["frames"] is not None else (None, None)
+    info["frames"] = delivered
+    pkg["continuity"]["carries"] = {"take": ref, "path": fp.store_path(L, f), "sha1": sha_of(L, f), "width": got["width"], "height": got["height"],
+                                    "frames": got["frames"], "sound": got["sound"], "held": h3_render.CARRY, "sampled": made, "delivered": delivered}
+    return f
+
+
 def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: list[str]) -> None:
     jid, sid = job["id"], sc["id"]
     setp = f"fp job {L.cli} {sid} set {jid}"
@@ -606,17 +650,11 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
     cont = ((h3 or {}).get("continuity") or motion)
     ctx_from = (h3 or {}).get("context_from")
     pkg["continuity"] = {"mode": cont, "context_from": ctx_from, "segments": (h3 or {}).get("segments"),
-                         "built": cont == "none"}
-    if ctx_from and not find_take_ref(L.data, ctx_from):
-        problems.append(f"the version this take carries on from does not exist: {ctx_from} ({setp} --context-from JID/N)")
-    if cont == "context":
-        problems.append(f"carrying on from an earlier version's frames is not built: H3 takes stills only ({H3_RENDER}). For "
-                        f"one long take, make it one chained take ({setp} --continuity chain); to carry on from a still, "
-                        "add the earlier version's last frame to the library and use it as the first picture")
-    elif cont == "chain":
+                         "built": cont in ("none", "context")}
+    if cont == "chain":
         compile_chain(L, sc, job, pkg, refs, problems)
         return
-    elif cont != "none":
+    if cont not in ("none", "context"):
         problems.append(f"the continuity {cont!r} is not known: it is none, context or chain ({setp} --continuity none)")
 
     for e in refs:
@@ -646,15 +684,19 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
     if sw < H3_SNAP or sh < H3_SNAP:
         problems.append(f"the H3 size {w}x{h} is too small: at least {H3_SNAP} px a side ({setp} --h3-size WxH)")
     info["width"], info["height"] = sw, sh
-    frames = None
     if not isinstance(d, (int, float)) or d <= 0:
         problems.append(f"this take has no length yet ({setp} --duration S)")
     elif d > H3_MAX_SINGLE_S:
         problems.append(f"{num_text(d)} s is too long for one H3 take, which is {H3_MAX_SINGLE_S} s at most: shorten it, "
                         f"split it into takes, or make it one long take, a chain ({H3_RENDER})")
+    elif cont == "context" and d > h3_render.CARRY_MAX_S:
+        problems.append(f"{num_text(d)} s is too long for a take that continues from another, which is {num_text(h3_render.CARRY_MAX_S)} s at most: "
+                        f"the {num_text(h3_render.CARRY_S)} s it opens on are made with it, and H3 makes {H3_MAX_SINGLE_S} s. Shorten it, or "
+                        f"split it into takes ({setp} --duration S)")
     else:
-        frames = h3_frames(d)
-        info["frames"] = frames
+        info["frames"] = h3_frames(d)
+    carried = compile_carry(L, job, pkg, setp, problems) if cont == "context" else None
+    frames = info["frames"]
 
     by_role: dict[str, list[dict]] = {}
     for e in refs:
@@ -665,6 +707,10 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
     voices, sound = [e for e in refs if e["role"] == "voice"], [e for e in refs if e["role"] in ("music", "sound")]
     heard = [e for e in refs if e["role"] in AUDIO_ROLES]
     works = f"H3 is set to work {H3_MODES[mode]}"
+    if cont == "context" and (firsts or lasts or anchors):
+        opening = " and ".join(e["id"] for e in [*firsts, *lasts, *anchors])
+        problems.append(f"a take that continues from another opens on that one's frames, so it takes no first or last picture and none held at a "
+                        f"set time: remove {opening}, or continue from nothing ({setp} --context-from none)")
     if len(firsts) > 1 or len(lasts) > 1:
         problems.append("H3 takes one first and one last picture at most")
     if mode == "i2v" and (len(firsts) != 1 or lasts):
@@ -692,6 +738,8 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
 
     args = ["--prompt-file", str(fp.abs_path(L, pkg["prompt"]["path"])) if pkg.get("prompt") else "",
             "--duration", num_text(d) if isinstance(d, (int, float)) else "", "--width", str(sw), "--height", str(sh)]
+    if carried:
+        args += ["--carry-on", str(carried)]
     if mode == "ref2v":
         for i, e in enumerate(pictures, 1):
             e["label"] = f"Picture {i}"  # h3_render.py: <Picture N> = Nth --ref
@@ -783,6 +831,8 @@ def paid_leaves(L, job: dict, hand: dict | None, m) -> list[str]:
     h3, out, guide = job.get("h3") or {}, [], guide_of(job)
     if h3.get("continuity") == "chain" and h3.get("segments"):
         out.append(f"the chain: its {len(h3['segments'])} segments with their panels")
+    if h3.get("continuity") == "context" and h3.get("context_from"):
+        out.append(f"{carried_said(h3['context_from'], True)}: only H3 continues from another version")
     if not m.by_hand:
         hand = None  # no file written by hand is run on this model
     if h3.get("width") and h3.get("height"):
@@ -1023,8 +1073,9 @@ def fits(L, sc: dict, job: dict, package: dict | None = None) -> list[dict]:
 
 def package_files(pkg: dict) -> list[dict]:
     """Every file a compiled package names with its sha1."""
-    lists = pkg.get("refs"), pkg.get("audio"), (pkg.get("continuity") or {}).get("segments")
-    return [x for x in (pkg.get("prompt"), pkg.get("guide"), *(y for z in lists if isinstance(z, list) for y in z))
+    cont = pkg.get("continuity") or {}
+    lists = pkg.get("refs"), pkg.get("audio"), cont.get("segments")
+    return [x for x in (pkg.get("prompt"), pkg.get("guide"), cont.get("carries"), *(y for z in lists if isinstance(z, list) for y in z))
             if isinstance(x, dict)]
 
 

@@ -1297,6 +1297,57 @@ def job_gaps(L: Ledger, sc: dict, job: dict) -> dict:
     return model.World(sys.modules[__name__], L).job(job["id"]).gaps()
 
 
+def carry_of(sc: dict, job: dict) -> str | None:
+    """The version a take continues from, "<job>/<n>"; None: it continues from nothing. Whether that version is there is not asked."""
+    h3 = job.get("h3") or {}
+    held = (h3.get("continuity") or motion(sc)["mode"]) == "context"
+    return h3.get("context_from") if held and job.get("target") == "h3" else None
+
+
+def carry_in_use(L: Ledger, sc: dict, job: dict, t: dict) -> tuple[dict, dict, str | None]:
+    """(job, version, shot) in use where this version ends: the one of the last shot it films. A take with no place in the film stands for
+    itself, with no shot."""
+    held = {x for x, _ in cut.filmed(t).short(sc)} or {cut.short_id(sc, x) for x in job.get("shots") or []}
+    last = next((s["id"] for s in reversed(names_.in_order(sc)) if cut.short_id(sc, s["id"]) in held), None)
+    if last and not job.get("rehearses") and (on := cut.in_use(L.data, sc, last)):
+        return (*on, last)
+    return job, next(reversed(cut.videos(job)), t), None
+
+
+def carry_choices(L: Ledger, scenes: list[dict], sc: dict, job: dict) -> list[dict]:
+    """The versions of these scenes that a take can continue from: [{take, before}], the version in use of the shot just before the take's
+    first, in its scene, at the top (before), then the others as they come. None of an archived take, nor of the take itself."""
+    rows = [f"{jb['id']}/{t['n']}" for s in scenes for jb in s["jobs"] if jb is not job and not jb.get("archived")
+            for t in reversed(cut.videos(jb)) if t.get("path")]
+    order = [cut.short_id(sc, s["id"]) for s in names_.in_order(sc)]
+    first = min((order.index(x) for x in (cut.short_id(sc, s) for s in job.get("shots") or []) if x in order), default=0)
+    on = cut.in_use(L.data, sc, order[first - 1]) if first else None
+    top = f"{on[0]['id']}/{on[1]['n']}" if on else None
+    return [{"take": x, "before": x == top} for x in sorted(rows, key=lambda x: x != top)]
+
+
+def carry_news(L: Ledger, sc: dict, job: dict) -> list[str]:
+    """Why the version a take continues from is not what it was, as sentences: another one is in use now, or its file changed or is gone."""
+    ref = carry_of(sc, job)
+    if not ref:
+        return []
+    jid, _, n = ref.partition("/")
+    theirs, src = cut.job_of(L.data, jid)
+    t = cut.take_ref(L.data, ref)
+    said = f"version {n} of {jid}"
+    if t is None:
+        return [f"it continues from {said}, which is not there any more"]
+    out, (used, now_, shot) = [], carry_in_use(L, theirs, src, t)
+    if now_ is not t:
+        out.append(f"it continues from {said}; version {now_['n']} of {used['id']} is the one in use" + (f" for {shot}" if shot else ""))
+    sha, _, there = _sha_now(abs_path(L, t["path"])) if t.get("path") else (None, None, False)
+    if not there:
+        out.append(f"it continues from {said}, whose file is gone")
+    elif t.get("sha1") and sha != t["sha1"]:
+        out.append(f"it continues from {said}, whose file changed since it was made")
+    return out
+
+
 def missing_before(L: Ledger, sc: dict, job: dict) -> list[str]:
     """What is missing or older than what is in use when this job runs, as sentences: listed beside the button, never a
     reason to refuse. What the scene simply does not have is one line, the last."""
@@ -1311,6 +1362,7 @@ def missing_before(L: Ledger, sc: dict, job: dict) -> list[str]:
             without.append(RUNG_WORDS[r])
     if said := chosen(slot("job", job, "prompt"))[1]:
         out.append(f"this take's prompt: {said}")
+    out += carry_news(L, sc, job)
     out += job_gaps(L, sc, job)["lines"]
     if not job.get("shots"):
         out.append("this take names no shots, so its video has no place in the cut")
@@ -2019,9 +2071,9 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                     needs.append(_need(f"stills:{sid}", "stills", "the scene's stills", c, None, "stills",
                                        version_words(c) if c else "no version", optional=True))
                 jb = cut.shot_job(data, sc, sh["id"])
-                mode = motion(sc)["mode"]
+                h3 = (jb or {}).get("h3") or {}
+                mode = h3.get("continuity") or motion(sc)["mode"]
                 if mode in ("context", "chain") and jb and jb.get("target") == "h3":
-                    h3 = jb.get("h3") or {}
                     if mode == "context":
                         cf = h3.get("context_from")
                         m = re.fullmatch(r"(.+)/(\d+)", cf or "")
@@ -4989,6 +5041,8 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
             h3["continuity"] = a.continuity
         if a.context_from is not None:
             h3["context_from"] = context_ref(L, a.context_from)
+            if a.continuity is None and h3.get("continuity") != "chain":  # to choose a version is to continue from it, and nothing is not to
+                h3["continuity"] = "context" if h3["context_from"] else "none"
         for key in ("frames_per_segment", "steps"):
             value = getattr(a, key)
             if value is not None:
@@ -5458,6 +5512,20 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
                       "changed": (sha != reg) if exists and reg else (None if exists else True),
                       # a job with a prompt version refuses a new clip (it must be a new job)
                       "changed_since": False if at is not None else None})
+    if ref := carry_of(sc, job):
+        t = cut.take_ref(data, ref) or {}
+        sha, size, exists = _sha_now(abs_path(L, t["path"])) if t.get("path") else (None, None, False)
+        render, says = load_targets().h3_render, None
+        if exists:
+            try:
+                says = load_targets().carried_said(f"version {ref.split('/')[1]} of {ref.split('/')[0]}", render.tail_of(abs_path(L, t["path"]))["sound"])
+            except render.Refused:
+                pass  # the package says why
+        files.append({"role": "opening", "ref": None, "says": says,
+                      "path": t.get("path"), "bytes": size, "exists": exists, "registered_sha1": t.get("sha1"), "sha1_now": sha,
+                      "changed": (sha != t["sha1"]) if exists and t.get("sha1") else (None if exists else True), "changed_since": None})
+        if prompt and prompt["exists"]:
+            prompt["as_sent"] = render.carried_words(sends.decode("utf-8", "replace").strip())
     entries = [(r.get("ref"), r.get("role")) for r in job.get("refs") or []]
     if job.get("target") == "h3":
         entries += [(x.get("panel"), "panel") for x in (job.get("h3") or {}).get("segments") or []]
@@ -6062,17 +6130,20 @@ def package_drift(L: Ledger, sc: dict, job: dict, compiled: dict | None = None) 
 
 def package_facts(pkg: dict) -> dict:
     """The fields of a compiled package a take remembers and `fp affected` compares: prompt version and sha1, each
-    ref's id, sha1 and role, the guide's sha1, the duration, and a chain's segments (panel id, its sha1, seed). settings: read by versions.changed alone."""
+    ref's id, sha1 and role, the guide's sha1, the duration, a chain's segments (panel id, its sha1, seed), and the version it continues
+    from with its sha1 (carries; none: nothing). settings: read by versions.changed alone."""
     prompt = pkg.get("prompt") if isinstance(pkg.get("prompt"), dict) else None
     guide = pkg.get("guide") if isinstance(pkg.get("guide"), dict) else None
     cont = pkg.get("continuity") if isinstance(pkg.get("continuity"), dict) else {}
+    carries = cont.get("carries")
     segs = cont.get("segments") if cont.get("mode") == "chain" and isinstance(cont.get("segments"), list) else []
     return {"prompt": {"v": prompt.get("v"), "sha1": prompt.get("sha1")} if prompt else None,
             "refs": [{"id": r.get("id"), "sha1": r.get("sha1"), "role": r.get("role")}
                      for r in pkg.get("refs") or [] if isinstance(r, dict)],
             "guide_sha1": guide.get("sha1") if guide else None, "duration_s": pkg.get("duration_s"), "settings": versions.settings_of(pkg),
             "segments": [{"panel": x.get("panel"), "sha1": x.get("sha1"), "seed": x.get("seed")}
-                         for x in segs if isinstance(x, dict)]}
+                         for x in segs if isinstance(x, dict)],
+            **({"carries": {"take": carries.get("take"), "sha1": carries.get("sha1")}} if carries else {})}
 
 
 def made_with(L: Ledger, job: dict) -> dict | None:
@@ -6133,6 +6204,11 @@ def facts_drift(then: dict, now_: dict, what: str) -> list[tuple[str, str]]:
                         f"segment {k}"))
     if len(s0) != len(s1):
         out.append((f"{what} was made with {len(s0)} segment(s); the take has {len(s1)} now", "segments"))
+    c0, c1 = then.get("carries") or {}, now_.get("carries") or {}
+    if c0.get("take") != c1.get("take"):
+        out.append((f"{what} was made to continue from {c0.get('take') or 'nothing'}; it is {c1.get('take') or 'nothing'} now", "carries"))
+    elif c0.get("sha1") != c1.get("sha1"):
+        out.append((f"{what} was made to continue from {c0.get('take')} before its file changed", "carries"))
     if then.get("duration_s") != now_.get("duration_s"):
         out.append((f"{what} was made at {then.get('duration_s')} s; the take is {now_.get('duration_s')} s now",
                     "duration"))
@@ -6265,6 +6341,9 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
             if then != now_:
                 add(f"take:{jb['id']}/{t['n']}", "stale-take", f"version {t['n']} of {jb['id']} was made as {said(then)}; "
                     f"its shots are now {said(now_) or 'none'}", "shots")
+    for sc, jb in jobs:  # takes that continue from a version that is not the one in use, or not what it was
+        for text in carry_news(L, sc, jb):
+            add(f"job:{jb['id']}", "carried", f"take {jb['id']}: {text}", "carries")
     for sc, jb in jobs:  # stale takes and packages, against what the model compiles to now
         jid, jdir = jb["id"], L.dir / "jobs" / jb["id"]
         if targets is None:

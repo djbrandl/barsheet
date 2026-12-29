@@ -592,7 +592,7 @@ function h3Values(jb) {
   const x = jb.h3 || {};
   return {
     h3_mode: x.mode,
-    continuity: x.continuity, context_from: x.context_from || "", frames_per_segment: x.frames_per_segment,
+    continuity: x.continuity, frames_per_segment: x.frames_per_segment,
     video: (jb.inputs && jb.inputs.video) || "", images: jb.inputs ? jb.inputs.images : null, audio: jb.inputs ? jb.inputs.audio : null,
   };
 }
@@ -783,7 +783,6 @@ export function openJobForm(ctx, jid) {
           { key: "audio", kind: "int" },
           { key: "h3_mode", kind: "select", options: () => [["", "from its pictures"], ...vocab(cur, "h3_modes")] },
           { key: "continuity", kind: "select", options: () => vocab(cur, "continuity") },
-          { key: "context_from", kind: "text", placeholder: "none" },
           { key: "frames_per_segment", kind: "int" },
         ],
       });

@@ -1360,13 +1360,9 @@ export const FIELDS = {
   "video": {
    "label": "Guide video"
   },
-  "carries": {
-   "label": "Continues from",
-   "help": "The version it goes on from"
-  },
   "context_from": {
    "label": "Continues from",
-   "help": "The version it goes on from"
+   "help": "The take goes on from the last frames of that version"
   },
   "continuity": {
    "label": "Joins on"

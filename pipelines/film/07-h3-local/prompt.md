@@ -1,6 +1,6 @@
 # H3: the prompt
 
-How a prompt for MiniMax H3 is written here. H3 makes picture and sound in one pass, on ComfyUI, 4 to 15 seconds a job (`long-take.md` for more). `fp package <p> <jid>` checks what of this a program can check. Written from the form the model was trained on and from what renders showed, in our own words.
+How a prompt for MiniMax H3 is written here. H3 makes picture and sound in one pass, on ComfyUI, 4 to 15 seconds a job (`long-take.md` for more). A take that continues from another is written by `carry-on.md` as well. `fp package <p> <jid>` checks what of this a program can check. Written from the form the model was trained on and from what renders showed, in our own words.
 
 The job's mode decides the form:
 
