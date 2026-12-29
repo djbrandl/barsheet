@@ -46,9 +46,11 @@ const KIND = {
     go: (q) => (q.list ? `Make ${q.n === 1 ? "It" : `All ${q.n}`}` : !q.paid ? "Make the Picture" : q.bring ? "Bring It In, for Nothing" : `Make ${q.n > 1 ? `${q.n} Pictures` : "the Picture"}: ${cents(q.usd)}`),
     stop: (p, it) => api.stillStop(p, { id: it.item }),
     mine: (run, it) => run.key === `library:${it.item}`,
-    link: (p, it, model) => (it.item === "all" ? [null] : [itemHref(p, `library:${it.item}`, model), "Open the picture"]),
+    link: (p, it, model) => (LISTS.includes(it.item) ? [null] : [itemHref(p, `library:${it.item}`, model), "Open the picture"]),
   },
 };
+
+const LISTS = ["all", "rough"]; // in place of a library entry: many pictures as one run (desk/runs.py)
 
 /** A price of a few cents, with no more figures than it has. */
 export const cents = (usd) => (typeof usd === "number" ? `$${usd.toFixed(4).replace(/0{1,2}$/, "")}` : "not known");
@@ -181,7 +183,7 @@ function quoteView(kind, q) {
     return [
       facts([
         ["Pictures", [q.changed ? h("div", { class: "warn" }, "What is wanted changed since the page was read. This is the list now.") : null, listOr(q.list.map((x) => `${x.label}, ${x.maker}`), "none")]],
-        ["Cost", "none: they are made on this PC and on your Google plan"],
+        ["Cost", `none: they are made on this PC${q.entry === "rough" ? "" : " and on your Google plan"}`],
         timeRow(q.time),
         many(q.problems).length ? tail[1] : null,
         arr(q.left).length ? ["Not part of it", listOr(leftWords(q.left), "")] : null,
@@ -368,7 +370,7 @@ export function runPanel(ctx, it) {
   }
 
   function stopButton() {
-    const b = button(act("stop", S.stopping ? "Stopping..." : "Stop"), { small: true, title: it.item === "all" ? "Nothing more is made after this. What is made stays" : S.run && S.run.away ? "Asks for no more pictures. The one that was asked for is waited for" : "Takes this render out of ComfyUI; anything else there goes on", onClick: halt });
+    const b = button(act("stop", S.stopping ? "Stopping..." : "Stop"), { small: true, title: LISTS.includes(it.item) ? "Nothing more is made after this. What is made stays" : S.run && S.run.away ? "Asks for no more pictures. The one that was asked for is waited for" : "Takes this render out of ComfyUI; anything else there goes on", onClick: halt });
     b.dataset.rn = "stop";
     if (S.stopping) b.setAttribute("aria-disabled", "true");
     return b;

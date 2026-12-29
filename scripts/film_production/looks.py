@@ -41,6 +41,7 @@ TRIGGER_MAX = 200  # a longer first line beside a LoRA is a whole prompt, not it
 LORAS_MAX = 30
 NEGATIVE_MAX = 8000  # characters, as a prompt's in fp.py
 NAME_MAX = 400  # characters of a file or setting name
+ROUGH = "rough"  # the tag of a rough still
 SHIFT_NODE = "ModelSamplingAuraFlow"  # the node that carries a look's shift
 
 
@@ -414,7 +415,25 @@ def film_of(data: dict, entry: dict) -> dict | None:
     return next((films[fid] for fid in (lines or [[]])[0] if fid in films and all(fid in x for x in lines)), None)
 
 
+def is_rough(entry: dict) -> bool:
+    """A quick picture of a shot for the director's eye (rough_stills.py). The word alone, on a picture of nothing else, is the director's own tag."""
+    tags = [str(t) for t in entry.get("tags") or []]
+    return ROUGH in tags and any(t.startswith("shot-") for t in tags)
+
+
+def halved(recipe: dict) -> dict:
+    """A look at half its width and height, in the steps of 32 it is made in and not under 256."""
+    size = as_dict(recipe.get("size"))
+    return {**recipe, "size": {k: max(256, round(v / 64) * 32) if k in ("width", "height") and _number(v) else v for k, v in size.items()}}
+
+
 def resolve(data: dict, entry: dict) -> dict:
+    """chosen_look, and for a rough still half its size. One made like another picture has that one's size already."""
+    look = chosen_look(data, entry)
+    return {**look, "recipe": halved(look["recipe"])} if is_rough(entry) and look["source"] != "like" else look
+
+
+def chosen_look(data: dict, entry: dict) -> dict:
     """The look a wanted picture is made with and where it comes from: {recipe, id, title, source, of}. The first of:
     the picture's own (picture), the picture `of` it was asked to copy (like), its film's (film, `of` the film's id), the
     world's (world), the Krea guide's settings (guide). A name that no look has is passed over."""

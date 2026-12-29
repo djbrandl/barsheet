@@ -8,9 +8,7 @@ import { afterSave, note, carryNote } from "./bar.js";
 import { stepHref } from "./nav.js";
 import { openRun } from "./runs.js";
 import { askDraft } from "./routines.js";
-import { firstMaker, worldMaker } from "./forms.js";
 import { titleOf, setNames } from "./names.js";
-import { sizeWords } from "./words.js";
 import { ai } from "./models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -42,87 +40,63 @@ let adding = false;
 
 /** Whether a tag is the mark of the shot a picture is made for, not a word of the director's. */
 export const ofShot = (tag) => /^shot-/.test(tag);
-const tagOf = (shot) => `shot-${shot.id.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 32);
 
-/** The wanted picture that was begun for a shot and is not made yet, of the world's library. */
-const begun = (library, shot) => arr(library).find((e) => e.to_make && arr(e.tags).includes(tagOf(shot))) || null;
+/** Whether a picture of the library is a quick one of a shot (looks.is_rough). */
+export const isRough = (e) => arr(e.tags).includes("rough") && arr(e.tags).some(ofShot);
 
-/** What a shot's picture shows, from its own properties. */
-const looksLike = (shot) => [[sizeWords(shot.size), shot.lens ? `${shot.lens} mm` : "", shot.height ? `camera ${shot.height}` : ""].filter(Boolean).join(", "), shot.action, shot.staging].filter(Boolean).join(". ").replace(/\.\./g, ".");
-
-/** And who and where it is, as the world describes them: what the prompt starts from. */
-function firstWords(shot, scene) {
-  const said = (kind, names) => arr(names).map((n) => arr(scene.looks).find((x) => x.kind === kind && x.name === n)).filter((x) => x && x.words).map((x) => `${x.name}: ${x.words}`);
-  return [looksLike(shot), ...said("cast", shot.cast), ...said("location", shot.place ? [shot.place] : []), ...said("prop", shot.props)].filter(Boolean).map((x) => x.trim().replace(/([^.!?])$/, "$1.")).join("\n");
-}
+/** The press that makes one shot's picture: on this PC it is a rough still. */
+export const pictureWords = (rough) => act("generate_picture", rough ? "Generate Rough Still" : "Generate Picture");
 
 /** Make a shot's picture with the world's model, or on this PC when that one is used by hand: its prompt is shown and can be typed over, or Claude fills in what it leaves out.
     Nothing is kept of it until one of those is pressed; when the picture is there it is the shot's own. */
 export async function makePicture(ctx, scene, shot) {
-  let model;
+  let begun;
   try {
-    model = await api.model(ctx.project, ctx.film);
+    begun = await api.shotPicture(ctx.project, shot.id);
   } catch (e) {
     return void toast(errorText(e), "error");
   }
-  const maker = ((m) => (m && m.how !== "hand" ? m : firstMaker(model, "local")))(worldMaker(model));
-  const about = looksLike(shot);
-  let e = begun(model.library, shot);
-  const start = e && e.about === about && e.prompt ? e.prompt : firstWords(shot, scene); // begun before the shot was changed: from the start
+  const words = pictureWords(begun.rough);
   const area = h("textarea", { class: "textarea", rows: 11, attrs: { "aria-label": "What the picture shows" } });
-  area.value = start;
+  area.value = begun.prompt;
   const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
 
-  /** The picture as an entry with this prompt; its id. */
+  /** The picture as a wanted one with this prompt; its id. When it comes it is the shot's own, whatever page is open (rough_stills.py). */
   async function kept() {
-    const words = area.value.trim();
-    if (!words) throw new Told("Say what the picture shows.");
-    const who = { cast: shot.cast, locations: shot.place ? [shot.place] : [], ...(arr(shot.props).length ? { props: shot.props } : {}) };
-    if (!e) {
-      const res = await api.set(ctx.project, { op: "ref.want", kind: "image", about, prompt: words, tags: ["storyboard", tagOf(shot)], ...who, scenes: [scene.id], route: maker.route });
-      setNames(res.names);
-      e = { id: String(res.change.item).replace(/^library:/, ""), about, prompt: words };
-    } else if (e.about !== about || e.prompt !== words) {
-      await api.set(ctx.project, { op: "ref.set", id: e.id, about, prompt: words, ...who });
-      e = { ...e, about, prompt: words };
-    }
-    return e.id;
+    const prompt = area.value.trim();
+    if (!prompt) throw new Told("Say what the picture shows.");
+    const res = await api.set(ctx.project, { op: "shot.picture.want", scene: scene.id, id: shot.id, prompt });
+    setNames(res.names);
+    return { id: String(res.change.item).replace(/^library:/, ""), prompt };
   }
   const press = (go) => async () => {
     problem.textContent = "";
     try {
-      const id = await kept();
+      const it = await kept();
       m.close();
-      go(id);
+      go(it);
     } catch (err) {
       problem.textContent = errorText(err);
     }
   };
-  const make = press((id) => openRun(ctx, { kind: "still", item: id, press: true, label: titleOf(`shot:${shot.id}`), title: act("generate_picture").words, told: async () => {
-    try {
-      const now = arr((await api.model(ctx.project, ctx.film)).library).find((x) => x.id === id);
-      if (now && now.path) await api.boardAdd(ctx.project, { shot: shot.id, file: now.path });
-      note("The picture is made. It is this shot's now.");
-    } catch (err) {
-      toast(errorText(err), "error");
-    }
+  const make = press(({ id }) => openRun(ctx, { kind: "still", item: id, press: true, label: titleOf(`shot:${shot.id}`), title: words.words, told: (run) => {
+    note(run.outcome);
     ctx.refreshAll().catch(() => {});
   } }));
-  const fill = press((id) => {
+  const fill = press(({ id, prompt }) => {
     const from = location.hash;
-    const was = e.prompt;
     const again = async (tries) => { // back to the prompt when Claude has written it, if they are still here
       const now = arr((await api.model(ctx.project, ctx.film).catch(() => ({}))).library).find((x) => x.id === id);
       if (location.hash !== from || overlayOpen()) return;
-      if (now && now.prompt !== was) makePicture(ctx, scene, shot);
+      if (now && now.prompt !== prompt) makePicture(ctx, scene, shot);
       else if (tries) ctx.afterTurn(() => again(tries - 1)); // another turn ended first
     };
     ctx.afterTurn(() => again(2));
     askDraft(ctx, "krea-prompt", id, { stay: true });
   });
-  const m = modal({ title: act("generate_picture").words, wide: true,
-    body: [h("p", { class: "muted" }, `This is what the picture is made from. Change anything, or have ${ai()} fill in what is not said, such as the light, the clothes and the background.`), area, problem],
-    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("write_ai", `Have ${ai()} Fill the Gaps`), onClick: () => fill() }, { label: act("generate_picture"), kind: "primary", onClick: () => make() }] });
+  const m = modal({ title: words.words, wide: true,
+    body: [h("p", { class: "muted" }, `This is what the picture is made from${begun.rough ? ", as a quick one at half the size" : ""}. Change anything, or have ${ai()} fill in what is not said, such as the light, the clothes and the background.`), area, problem],
+    actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("write_ai", `Have ${ai()} Fill the Gaps`), onClick: () => fill() }, { label: words, kind: "primary", onClick: () => make() }] });
   area.focus();
   area.setSelectionRange(0, 0);
   area.scrollTop = 0;

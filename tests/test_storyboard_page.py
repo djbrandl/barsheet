@@ -58,7 +58,7 @@ def test_a_shot_is_one_form_and_its_bar_never_changes_its_words(desk, beta, page
     assert got["sent"] == [{"op": "shot.set", "scene": "s01", "id": "s01_sh010", "action": "The doors shut.", "want": "To get home", "size": "cu"}]
     left, right = got["cols"]
     assert "How it is played" in left and "In the frame" in left and "More about this shot" in left
-    assert "Generate Picture" in right and "Attach Picture" in right and "Remove Picture" in right and "no take sends it by itself" in right
+    assert "Generate Rough Still" in right and "Attach Picture" in right and "Remove Picture" in right and "no take sends it by itself" in right
 
 
 def test_a_shots_own_picture_is_removed_by_a_press_that_is_off_without_one(desk, beta, page):  # noqa: F811
@@ -87,7 +87,7 @@ def test_an_earlier_shot_is_only_read(desk, beta, page):  # noqa: F811
       out({ foot: foot(), fields: el.querySelectorAll('.f').length, cols: cols() });
     """, answers(desk))
     assert words(got["foot"]) == ["Back to the Scene"] and got["fields"] == 0
-    assert "Generate Picture" not in got["cols"][1]
+    assert "Generate Rough Still" not in got["cols"][1] and "Generate Picture" not in got["cols"][1]
 
 
 def test_a_scene_and_each_of_its_beats_are_saved_by_their_own_press(desk, beta, page):  # noqa: F811

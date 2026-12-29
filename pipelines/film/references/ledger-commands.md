@@ -85,6 +85,7 @@ fp shot <p> <sid> add|set <shot_id> [--name "..."] [--range a b] [--beats ...] [
     #   --name: what the page calls it, a few words; on set "" clears a field. --asked (also scene, job, cast, location): the director asked for it in words,
     #   so a model may change what they set by hand
 fp shot <p> <sid> copy <shot_id>                            # right after it, as long as it, without its pictures
+fp shot <p> <sid> picture-want <shot_id> [--prompt T]       # its picture as a wanted one, from its own words; made on this PC it is a rough still
 fp shot <p> <sid> remove <shot_id>                          # out of the jobs that make it too; the shots behind it close up
 fp art <p> <scope> <kind> add <path-or-dir> [--note "..."] [--parent vN] [--film F]   # then the one in use
     # a prompt from a file outside the world is copied into jobs/<jid>/ and the copy is registered (adopt too)

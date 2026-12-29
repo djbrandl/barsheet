@@ -95,6 +95,8 @@ GET  /api/price?seconds=&res=&guide=&runs=&route=    {usd_each, usd_total, rates
 GET  /api/projects/<p>/spend        fp.spend_facts (the world's money, film by film, job by job) + each job's cap_usd,
                                     cap_over and runs: {real | stand_in: {kind: {n, seconds, took}}}, what the world's timed
                                     runs took
+GET  /api/projects/<p>/shot-picture?id=   {prompt, rough}: what a shot's own picture would be made from (rough_stills.py), and whether on
+                                    this PC as a rough still; the op shot.picture.want writes it as a wanted picture
 GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, review, voice}: every run's state (desk/runs.py);
                                     fetch_time with an unfinished request: what past fetches took
 POST /api/projects/<p>/local/prepare {job, mark?, part?, seed?} | local/start {quote, confirm} (202)   the local H3 render; part: of a chained
@@ -109,6 +111,8 @@ POST /api/projects/<p>/still/prepare {id, mark?, n?, like?: the number of a take
                                     one wanted picture on ComfyUI (Krea 2), or n to choose from; stop ends its own job only.
                                     mark: the assets read's, of what the card showed; one_press only when it is still that,
                                     changed when it is not
+                                    id "all" (film?): every picture that is wanted and costs nothing. id "rough" (film): a rough still
+                                    of every shot of the film that has no picture of its own, attached to its shot by the run
                                     With a paid picture model (core/stills.py) prepare never starts it: it gives the price and what is
                                     sent, and start is the go for that. still/not-made {id, take}: its request that got no answer
                                     was not made: closed
@@ -1860,6 +1864,8 @@ FIELD_OPS = {
     "shot.remove": Op(("shot", P, "{scene}", "remove", "{id}"), (JOB_SCENE, JOB_ID),
                       lambda v, b, a: f"shot:{v['id']}"),
     "shot.picture.remove": Op(("shot", P, "{scene}", "picture-remove", "{id}"), (JOB_SCENE, JOB_ID), lambda v, b, a: f"shot:{v['id']}"),
+    "shot.picture.want": Op(("shot", P, "{scene}", "picture-want", "{id}"), (JOB_SCENE, JOB_ID, _text("prompt", "--prompt", fp.PROMPT_MAX)),
+                            lambda v, b, a: (e := a and fp.rough_stills.begun(a.data, {"id": v["id"]})) and f"library:{e['id']}"),
     "cast.set": Op(("cast", P, "{verb}", "{name}"), (Arg("name", "name", required=True), *CAST_FIELDS, *REAL_FIELDS),
                    lambda v, b, a: f"cast:{v['name']}",
                    pick=lambda v, L: {"verb": "set" if v["name"] in (L.data["bible"].get("cast") or {}) else "add"}),
@@ -2711,6 +2717,7 @@ class App:
             if going := fp.film_going(L, f):  # it cannot be removed meanwhile
                 facts["going"] = going
             facts["face"] = self.face(L, name, base, f)
+            facts["bare"] = fp.rough_stills.count(fp, L.data, f["id"])  # the shots without a picture, for the press that makes them
             for kind in fp.FILM_KINDS:  # whether there is something to draft the next step from
                 facts[f"has_{kind}"] = bool(fp.current(fp.slot("film", f, kind)))
             out.append(facts)
@@ -3107,6 +3114,11 @@ class App:
         res = folder / sub
         return res if res.is_dir() and self.stays_inside(res, base) else None
 
+    @staticmethod
+    def shot_face(p: dict) -> dict | None:
+        """The picture a shot is shown by, of shot_extras' `pictures`: its own first."""
+        return p["board"]["file"] if p["board"] and p["board"]["file"] else p["still"] or p["plate"] or (p["previs"] or [None])[0]
+
     def shot_extras(self, name: str, base: Path, sc: dict, f: dict, in_plan: bool, bar_s, led: dict | None,
                     ladder_ids: set, stills: list[Path], previs_pngs: list[list[Path]],
                     refs_cache: dict[str, list[Path]], data: dict) -> None:
@@ -3160,6 +3172,8 @@ class App:
 
         f["pictures"] = {"still": obj(still) if still else None, "plate": obj(plate) if plate else None,
                          "previs": [obj(p) for p in previs], "board": board}
+        if board and fp.current(fp.slot("shot", led, "board"))["path"] in fp.rough_stills.files(fp, data):
+            f["pictures"]["rough"] = True  # its own picture is a quick one
         f["notes"] = [{"text": n.get("text"), "by": n.get("by"), "date": n.get("date"), "t": n.get("t")}
                       for n in (led or {}).get("notes") or [] if isinstance(n, dict)]
 
@@ -3275,8 +3289,7 @@ class App:
         shots = [{"id": s["id"], "piece": s["key"], "short": s["short"], "start_s": s["range_s"][0], "end_s": s["range_s"][1], "planned_s": planned[s["id"]],
                   "size": s["size"], "lens": s["lens"], "move": s["move"], "plays": s["piece"]["take"],
                   "takes": [cut.cuts.ref(jb, t) for jb, t in cut.takes_of(sc, s["id"]) if t.get("verdict") != "rejected"],
-                  "thumb": (s["pictures"]["still"] or s["pictures"]["plate"]
-                            or (s["pictures"]["previs"] or [None])[0])} for s in timed]
+                  "thumb": self.shot_face(s["pictures"])} for s in timed]
         structure = [{"id": d["id"], "title": d["title"], "part": d["part"], "start_s": fp.num((d["bars"][0] - 1) * bar_s),
                       "end_s": fp.num(d["bars"][1] * bar_s)} for d in story["structure"] if bar_s and d["bars"]]
         made = {jb["id"]: [(t, self.take_obj(name, base, t, cut.verdict(data, sc, jb, t))) for t in sorted(jb["takes"], key=lambda t: t.get("n") or 0, reverse=True)]
@@ -3402,8 +3415,7 @@ class App:
             p = s["pictures"]
             seen = next(((jb, t, at) for jb, t, starts in played if (at := starts.get(s["id"])) is not None), None)
             shots.append({"id": s["id"], "played": seen and {"job": seen[0]["id"], "n": seen[1]["n"], "in_s": seen[2], "file": self.file_obj(name, base, seen[1].get("path"))},
-                          "start_s": s["range_s"][0], "end_s": s["range_s"][1], "picture": p["board"]["file"] if p["board"] and p["board"]["file"]
-                          else p["still"] or p["plate"] or (p["previs"] or [None])[0], **{k: s.get(k) for k in ("action", *fp.model.ACTING)}})
+                          "start_s": s["range_s"][0], "end_s": s["range_s"][1], "picture": self.shot_face(p), **{k: s.get(k) for k in ("action", *fp.model.ACTING)}})
         length = shots[-1]["end_s"] if shots else 0
         lines, told = [], set()
         flat = lambda t: fp.model.flat(t).strip(" .,!?")  # noqa: E731
@@ -3902,6 +3914,12 @@ class App:
         if opt_t(body):
             args.append(opt_t(body))
         return {"ok": True, "line": self.write(name, "fp.py", args)}
+
+    def shot_picture(self, name: str, sid: str) -> dict:
+        try:
+            return fp.rough_stills.view(fp, self.load(name)[0], sid)
+        except fp.UserError:
+            raise HttpError(404, "that shot is not there")
 
     def board_add(self, name: str, body: dict) -> dict:
         base = self.proj_dir(name).resolve()
@@ -7626,6 +7644,7 @@ def make_handler(app: App):
                 return self._send(200, body, "application/json; charset=utf-8", {"Content-Disposition": f'attachment; filename="{called}"'})
             reads = {"model": lambda: app.model(name, film), "story": lambda: app.story_view(name, film),
                      "assets": lambda: app.assets(name, film),
+                     "shot-picture": lambda: app.shot_picture(name, (q.get("id") or [""])[0]),
                      "job": lambda: app.job_view(name, (q.get("id") or [""])[0]),
                      "affected": lambda: app.affected_view(name, film),
                      "spend": lambda: app.spend_view(name), "sessions": lambda: app.sessions_view(name),
