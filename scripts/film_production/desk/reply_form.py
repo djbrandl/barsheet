@@ -20,7 +20,7 @@ ANSWER = ("Answer first: the first one or two sentences of a reply are the answe
 # told to the turns that can change the ledger; every character is one the panel prompt keeps (server.safe_words)
 WHY_RULE = ("Do not list what you changed: the desk lists it under the reply, from the ledger. "
             "At the end of the reply, one line for each thing you changed in the ledger, exactly WHY key: reason. The key is shot:ID, scene:ID, "
-            "job:ID (its prompt too), take:JOB/N, rung:SCENE/KIND (beats, plan and so on), film:ID/story, film:ID/script, song, cast:NAME, location:NAME, "
+            "job:ID for a take (its prompt too), take:ID/N for version N of that take, rung:SCENE/KIND (beats, plan and so on), film:ID/story, film:ID/script, song, cast:NAME, location:NAME, "
             "prop:NAME, library:ID, line:SCENE/ID, audio:SCENE/ID, or project for the rest. The reason is one sentence: why this "
             "change, not what it was. The desk shows it beside the change, not in the reply. "
             "The order of the last lines is: WHY, READY, PROPOSED LEARNING, QUESTION.")

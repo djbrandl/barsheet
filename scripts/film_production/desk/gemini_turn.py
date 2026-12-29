@@ -354,7 +354,7 @@ def world_text(app, p: Packet, name: str, item, focus: dict) -> None:
     facts += [f"Open flag {x.get('id')} on {x.get('item')}: {x.get('text')}" for x in data.get("flags") or []
               if x.get("state") in ("open", "task")]
     p.add("What the ledger holds", app.scrub(named_only("\n".join(f"- {' '.join(str(x).split())}" for x in facts)), name),
-          "facts from the ledger: films, scenes, cast, places, locks, open flags" + (f", the shots and jobs of {scene['id']}" if scene else ""))
+          "facts from the ledger: films, scenes, cast, places, locks, open flags" + (f", the shots and takes of {scene['id']}" if scene else ""))
     p.add("The world's background, by the director", fp.background_of(data), "the world's background")
 
     def current(owner_kind: str, owner: dict, kind: str, title: str) -> None:
@@ -366,7 +366,7 @@ def world_text(app, p: Packet, name: str, item, focus: dict) -> None:
         for kind in ("beats", "plan"):
             current("scene", scene, kind, f"The {kind} of scene {scene['id']}")
         for x in [job] if job else scene["jobs"]:
-            current("job", x, "prompt", f"The prompt of job {x['id']}")
+            current("job", x, "prompt", f"The prompt of take {x['id']}")
         lines = [f"- {x.get('id')} {x.get('who')}: {x.get('text')}" for x in scene.get("lines") or []]
         p.add(f"The spoken lines of scene {scene['id']}", "\n".join(lines), f"the lines of {scene['id']}")
     for f in films:

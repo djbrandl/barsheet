@@ -90,7 +90,7 @@ export function askedFor(message, mode = "do") {
   let m = /^(?:Draft|Run) the routine ([\w-]+)(?: for (.+))?\.$/.exec(text);
   if (m && ROUTINES[m[1]]) return ROUTINES[m[1]].map((x) => x.replace("%", m[2] ? nameFor(m[2]) : "it"));
   if (m) return [cap(m[1].replace(/-/g, " ")), `at work on ${m[1].replace(/-/g, " ")}`];
-  m = [...text.matchAll(/^Write a new version of the prompt of job ([\w-]+)/gm)];
+  m = [...text.matchAll(/^Write a new version of the prompt of (?:job|take) ([\w-]+)/gm)];
   if (m.length) {
     const runs = m.map((x) => inWords(`job:${x[1]}`));
     const first = /has no prompt in use/.test(text);
@@ -104,13 +104,14 @@ export function askedFor(message, mode = "do") {
   return null;
 }
 
-/** What the director says of a rehearsal's version (views/take.js, tellRehearsal). */
-const REHEARSED = /^I watched take (\d+) of job ([\w-]+), the H3 rehearsal of job [\w-]+\. ([^\n]*)/;
+/** What the director says of a rehearsal's version (views/take.js, tellRehearsal). Here and above, a conversation kept from before says
+    job for the take and take for its version. */
+const REHEARSED = /^I watched (?:take|version) (\d+) of (?:job|take) ([\w-]+), the H3 rehearsal of (?:job|take) [\w-]+\. ([^\n]*)/;
 
 /** Whether a message has Claude write the prompt of this take. */
 export const writesPrompt = (message, job) => {
   const text = String(message || "");
-  return new RegExp(`prompt of job ${job.id.replace(/[^\w-]/g, "")}\\b`).test(text) || text === `Draft the routine scenes-to-prompt for ${job.scene}.`;
+  return new RegExp(`prompt of (?:job|take) ${job.id.replace(/[^\w-]/g, "")}\\b`).test(text) || text === `Draft the routine scenes-to-prompt for ${job.scene}.`;
 };
 
 // ----------------------------------------------------------------------------- what a turn changed

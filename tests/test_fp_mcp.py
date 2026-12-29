@@ -442,7 +442,7 @@ def test_a_turn_runs_the_reshapes_commands(world):
     assert r2["prompt"] == "Eye level, wide shot: a hall. a lamp."
     assert (r1["path"], r1.get("route"), fp.state_of(r1)) == ("refs/stray.png", "nano-banana-3", "tested")
     said = refused(cfg, "fp", ["take", "alpha", "j_a", "2", "reject", "--symptom", "identity"])  # a verdict
-    assert said.startswith("That is the director's to do on the desk: recording a take's verdict.")
+    assert said.startswith("That is the director's to do on the desk: recording a version's verdict.")
     for c in (cfg, platform):
         text, err = call(c, "fp", ["symptoms"])
         assert not err and "identity" in text, text

@@ -404,7 +404,7 @@ async function setAside(job, take, again) {
   const ctx = S.ctx;
   awaitRewrite(S.project, job);
   ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: [
-    `Write a new version of the prompt of job ${job.id} for its next take. I set take ${take.n} aside${why.length ? `: ${why.map(wrongWords).join(", ").toLowerCase()}` : ""}.`,
+    `Write a new version of the prompt of take ${job.id} for its next version. I set version ${take.n} aside${why.length ? `: ${why.map(wrongWords).join(", ").toLowerCase()}` : ""}.`,
     text ? `In my words: "${text}"` : "",
     "Change only what mends that and keep the rest word for word. When the cause is a picture, a shot or a length and not the words, say which one and what to do about it. Start nothing."].filter(Boolean).join("\n") });
   return redrawPage(); // the prompt is beside it, and says that Claude is writing
@@ -449,14 +449,14 @@ async function tellRehearsal(job, take, run) {
   if (typeof said !== "string") return;
   const notes = arr(take.notes).filter((n) => n.by === "director").map((n) => `- ${typeof n.t === "number" ? `at ${n.t} s: ` : ""}${n.text}`);
   awaitRewrite(S.project, job);
-  ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: `I watched take ${take.n} of job ${job.id}, the H3 rehearsal of job ${run.id}. ${said.trim()}${notes.length ? `\nMy notes on it:\n${notes.join("\n")}` : ""}\n\nDecide which it is: the scene itself (a beat, a shot's action, length, want, change, reaction or pause), or only how the prompt says it. Change the shots first where it is the scene (fp shot set, fp beat), then write a new version of the prompt of job ${job.id} from its brief. Leave job ${run.id} and its own prompt as they are for now. Say in one line each what you changed and why. Start nothing.` });
+  ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: `I watched version ${take.n} of take ${job.id}, the H3 rehearsal of take ${run.id}. ${said.trim()}${notes.length ? `\nMy notes on it:\n${notes.join("\n")}` : ""}\n\nDecide which it is: the scene itself (a beat, a shot's action, length, want, change, reaction or pause), or only how the prompt says it. Change the shots first where it is the scene (fp shot set, fp beat), then write a new version of the prompt of take ${job.id} from its brief. Leave take ${run.id} and its own prompt as they are for now. Say in one line each what you changed and why. Start nothing.` });
 }
 
 /** The take that is paid for gets what the rehearsal settled. */
 function carryOver(job, take, run) {
   const ctx = S.ctx;
   awaitRewrite(S.project, run);
-  ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: `${briefMessage(run.id, run.target)}\nIt was rehearsed: take ${take.n} of job ${job.id}, on this PC. Read the prompt that take was made with${take.made_with && take.made_with.prompt && take.made_with.prompt.v ? ` (${take.made_with.prompt.v})` : ""}: what happens, when and how it is played there is what I settled on. Say the same in this model's own form, and say in one line each what you changed. When its prompt says all of it already, write nothing and say so.` });
+  ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: `${briefMessage(run.id, run.target)}\nIt was rehearsed: version ${take.n} of take ${job.id}, on this PC. Read the prompt that version was made with${take.made_with && take.made_with.prompt && take.made_with.prompt.v ? ` (${take.made_with.prompt.v})` : ""}: what happens, when and how it is played there is what I settled on. Say the same in this model's own form, and say in one line each what you changed. When its prompt says all of it already, write nothing and say so.` });
   ctx.navigate(jobHref(ctx, run));
 }
 

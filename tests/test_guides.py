@@ -68,9 +68,10 @@ def test_a_request_that_names_a_run_is_told_its_models_guides(hand):
     app, L = hand.app, hand.app.load("beta")[0]
     item, jobs = app.thread_item("beta", "project"), {jb["id"]: jb for sc in L.data["scenes"] for jb in sc["jobs"]}
     jid, jb = next(iter(jobs.items()))
-    line = app.guide_line("beta", item, f"Write a new version of the prompt of job {jid}.")
+    line = app.guide_line("beta", item, f"Write a new version of the prompt of take {jid}.")
     assert f"the prompt of {jid}," in line and all(g in line for g in guides.for_prompt(fp.load_targets().job_target(jb))) and guides.SYMPTOMS not in line
-    assert guides.SYMPTOMS in app.guide_line("beta", item, f"Rewrite {jid} for its next take. I set take 1 aside: the face.")
+    assert guides.SYMPTOMS in app.guide_line("beta", item, f"Rewrite {jid} for its next version. I set version 1 aside: the face.")
+    assert guides.SYMPTOMS in app.guide_line("beta", item, f"Rewrite {jid} for its next take. I set take 1 aside: the face.")  # as it was said before
     assert app.guide_line("beta", item, "Make the film shorter.") == ""
 
 
