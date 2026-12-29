@@ -69,6 +69,22 @@ def test_archived_takes_are_counted_and_stand_on_the_row_only_when_they_are_aske
     assert "sh010" in [s["short"] for x in shut["holes"] for s in x["shots"]]  # an archived take films nothing
 
 
+def test_the_desks_own_messages_are_known_again_in_todays_words_and_in_those_of_older_conversations(page):
+    got = page("""
+      const { fillMessage, rehearseMessage } = await import('./js/bar.js');
+      const { askedFor, writesPrompt } = await import('./js/work.js');
+      const { setNames } = await import('./js/names.js');
+      setNames({ 'job:j1': 'Take 1', 'job:j2': 'Take 2', 'take:j1/3': 'Version 3 of Take 1' });
+      const now = [fillMessage('j1', 'h3'), rehearseMessage('j1', 'j2'), 'I watched version 3 of take j1, the H3 rehearsal of take j2. Slower.\\n\\nThen write a new version of the prompt of take j1 from its brief.'];
+      const old = ['Write a new version of the prompt of job j1, by its guide.\\nIt has no prompt in use: write it. Then choose the H3 settings that suit.', 'Write a new version of the prompt of job j1, by its guide.',
+        'I watched take 3 of job j1, the H3 rehearsal of job j2. Slower.\\n\\nThen write a new version of the prompt of job j1 from its brief.'];
+      out({ now, said: now.map((m) => askedFor(m)), was: old.map((m) => askedFor(m)), writes: [...now, ...old].map((m) => [writesPrompt(m, { id: 'j1', scene: 's01' }), writesPrompt(m, { id: 'j2', scene: 's01' })]) });
+    """)
+    assert got["said"] == got["was"] and all(got["said"]) and got["said"][2][0].endswith("Slower.")
+    assert got["writes"] == [[True, False]] * 6
+    assert not any(" job " in m.replace("fp job set", "").lower() for m in got["now"])
+
+
 # ---- the page itself, on a scratch desk's answers: two takes, j_b with a prompt and versions, j_h with none
 SHOOT = r"""
   for (const id of ['toasts', 'overlays']) document.body.appendChild(Object.assign(document.createElement('div'), { id }));
@@ -533,6 +549,6 @@ def test_build_prompt_stands_by_the_prompt_and_asks_only_for_what_is_saved(desk,
       out({ first, same: text(build()) === first, one, held, after: said().length });
     """, takes(desk))
     assert "Build Prompt" in got["first"] and got["same"]
-    assert len(got["one"]) == 1 and "job j_b" in got["one"][0]
+    assert len(got["one"]) == 1 and "prompt of take j_b" in got["one"][0]
     assert got["held"] == 1 and got["after"] == 2
 

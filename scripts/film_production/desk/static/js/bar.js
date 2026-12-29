@@ -85,13 +85,13 @@ export async function catchUp(ctx, runs) {
   if (ctx.refreshAll) ctx.refreshAll().catch(() => {});
 }
 
-export const briefMessage = (id, target) => `Write a new version of the prompt of job ${id}, by the guide of its model (${MODELS[target] || "its own"}) and with nothing left that fp package finds in it, that holds everything in its brief (fp brief): every shot, every picture by its label and what it is for, every spoken word, how each shot is played (what they want, what changes, the reaction, every pause with its seconds), and the art style's words. Keep what already does. Start nothing.`;
+export const briefMessage = (id, target) => `Write a new version of the prompt of take ${id}, by the guide of its model (${MODELS[target] || "its own"}) and with nothing left that fp package finds in it, that holds everything in its brief (fp brief): every shot, every picture by its label and what it is for, every spoken word, how each shot is played (what they want, what changes, the reaction, every pause with its seconds), and the art style's words. Keep what already does. Start nothing.`;
 
 /** For a run with no prompt: its prompt from the brief, and the settings the director has not set. */
 export const fillMessage = (id, target) => `${briefMessage(id, target)}\nIt has no prompt in use: write it from the brief alone, not from an earlier version. Then choose the ${MODELS[target] || "model"} settings that suit these shots with fp job set (${target === "h3" ? "--h3-size, --h3-final, --steps, --h3-loras" : "--quality, --aspect, --sound"}): leave what I set by hand and what is right already, and say in one line each what you chose and why.`;
 
 /** For a rehearsal: the run's own words and timing, told to H3, so that what is seen here says how they are read. */
-export const rehearseMessage = (id, of, bare = false) => `${briefMessage(id, "h3")}${bare ? "\nIt has no prompt in use yet." : ""}\nJob ${id} is a rehearsal of job ${of}: a quick look, on this PC, at how the action, the acting and the timing come out before ${of} is paid for. Where ${of} has a prompt in use, say what happens, when, and how it is played in its words as closely as H3's form allows, so that what is seen here says how those words are read. Leave the settings and job ${of} as they are.`;
+export const rehearseMessage = (id, of, bare = false) => `${briefMessage(id, "h3")}${bare ? "\nIt has no prompt in use yet." : ""}\nTake ${id} is a rehearsal of take ${of}: a quick look, on this PC, at how the action, the acting and the timing come out before ${of} is paid for. Where ${of} has a prompt in use, say what happens, when, and how it is played in its words as closely as H3's form allows, so that what is seen here says how those words are read. Leave the settings and take ${of} as they are.`;
 
 /** Take back what one press changed: a change by its number, or every one of them, newest first. Nothing goes back unless each of them can;
     one that is stopped halfway all the same says so, with the Undo of what is left. -> whether all went back. */

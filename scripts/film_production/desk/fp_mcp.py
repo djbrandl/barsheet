@@ -82,7 +82,7 @@ TOOL_DOCS = {
            "project set and film set take --background. "
            "Session notes: [\"session\", \"<project>\", \"list\"]; [\"session\", \"<project>\", \"candidates\", \"n001\", \"-\"] hands in the films and scenes "
            "drafted from them as `text`, campaign and propose a change to the campaign file. "
-           "All that is known of a scene, shot, job, cast member, place or prop: [\"brief\", \"<project>\", \"j1\"], or \"cast:Ann\"; who made "
+           "All that is known of a scene, shot, take, cast member, place or prop: [\"brief\", \"<project>\", \"j1\"], or \"cast:Ann\"; who made "
            "each of its properties: [\"made\", \"<project>\", \"shot:s01_sh010\"]. "
            "Who changed what: [\"history\", \"<project>\", \"--item\", \"job:j1\"]. "
            "A text version is never a file you write: give its whole words as `text` beside args; fp names and writes the file. A new "
@@ -92,7 +92,7 @@ TOOL_DOCS = {
            "[\"art\", \"<project>\", SCOPE, KIND, \"show\", \"vN\"], a long one part by part as each part says; the base comes with "
            "the last part; then [\"art\", \"<project>\", SCOPE, KIND, \"amend\", \"vN\", \"-\", \"--base\", \"<base>\"]. "
            "Name the project by its name. A version you register is the one in use, and the next text follows from it. "
-           "Picking takes, keeping a version or going back to one, changing a job's grade, locking a cast member, "
+           "Picking a version of a take, keeping a text version or going back to one, changing a take's grade, locking a cast member, "
            "place, prop, library entry or lock, changing one that is locked, replacing the words or picture of a design "
            "marked as from a real game or world (--real, --real-refs) or writing a lock of one are the director's on "
            "the desk and are refused here (what such a design has none of yet may be filled in from its source "
@@ -267,11 +267,11 @@ def director_act(a) -> str | None:
     if a.cmd == "take":
         rest = list(a.args)
         if len(rest) >= 2 and rest[1] in ("approve", "reject", "draft"):
-            return "recording a take's verdict"
+            return "recording a version's verdict"
         if len(rest) >= 2 and rest[1] == "remove":
-            return "removing a take"
+            return "removing a version"
         if a.verdict in ("approved", "rejected"):
-            return "registering a take with a verdict"
+            return "registering a version with a verdict"
     if a.cmd == "art" and a.op == "remove":
         return "removing a version"
     if a.cmd == "adopt" and a.verdict in ("approved", "rejected"):
@@ -312,7 +312,7 @@ def director_act(a) -> str | None:
     if a.cmd == "session" and a.op in fp.sessions.DIRECTORS:
         return fp.sessions.DIRECTORS[a.op]
     if a.cmd in ("scene", "job") and a.op == "copy":
-        return f"copying a {a.cmd}"
+        return f"copying a {'take' if a.cmd == 'job' else a.cmd}"
     if a.cmd == "film" and a.op == "fork":
         return f"making a variant of film {a.fid}"
     if a.cmd == "continuity" and any(getattr(a, k, None) is not None for k in vars(a) if k.endswith("_why")):

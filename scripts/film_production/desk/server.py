@@ -409,12 +409,12 @@ MAX_PLAN_BYTES = 1_000_000
 # reach it (the probe found restricted mode loads none of it): the prompt carries the house rules and the film
 # pipeline's routing and rules, read from disk at every launch so they never go stale. pipelines/film/overview.md is
 # left out: with it the blocks pass about 14,000 characters (it stays readable in the turn's doc folders)
-OBJECTS_RULE = ("Scenes, shots, jobs, cast and places are objects; fp with args brief {name} and an id (a shot, scene or job, cast:NAME) "
+OBJECTS_RULE = ("Scenes, shots, takes, cast and places are objects; fp with args brief {name} and an id (a shot, scene or take, cast:NAME) "
                 "gives one with all it points to: read it before you write from it. Each property is the director's (hand) or a "
                 "model's (ai). What you decide goes on the object, never only in a text. Change one of the director's only when they "
-                "ask for it here, with --asked; otherwise say what you would change and why. The ledger tool and its commands still say job and take; "
-                "the pages call a job a take and one video made of it a version (Version 2 of Take 1): say take and version to the "
-                "director. A page shows a code you write as the thing's number and name: give a shot, take or version you make a name where its "
+                "ask for it here, with --asked; otherwise say what you would change and why. In commands, keys and stored data a take is job and "
+                "one video made of it, a version, is take (fp job, fp take); everything the tool prints and every page says take and version "
+                "(Version 2 of Take 1): say those to the director. A page shows a code you write as the thing's number and name: give a shot, take or version you make a name where its "
                 "words would not tell it from the next (--name). ")
 HOUSE_RULES = ("The house rules and the film pipeline's routing and rules follow, each marked with its source path; "
                "they apply unchanged. " + reply_form.ANSWER)
@@ -2624,12 +2624,10 @@ class App:
             unfetched = asked = {}
         for sc in self.scenes_of(L, film):
             at = {"scene": sc["id"], "film": sc.get("film")}
-            for rung, what, _cmd in fp.open_items(L, sc):
-                jid, n = what.split(" take ")
-                _, job, _ = fp.resolve_scope(L.data, jid)
-                out.append({"kind": "take", **at, "step": fp.step(rung), "what": what, "job": jid,
-                            "take": {"job": jid, "n": int(n)}, "queue": None,
-                            "file": self.file_obj(name, base, fp.find_take(job, n).get("path"))})
+            for jb, t in ((jb, t) for jb in sc["jobs"] for t in cut.to_pick(L.data, sc, jb)):  # what fp.open_items puts in words
+                out.append({"kind": "take", **at, "step": fp.step("take"), "what": f"version {t['n']} of {jb['id']}", "job": jb["id"],
+                            "take": {"job": jb["id"], "n": t["n"]}, "queue": None,
+                            "file": self.file_obj(name, base, t.get("path"))})
             for jb in standing.Things.filmed_by(sc):  # nothing of an archived one waits
                 row = {**at, "step": fp.step("draft"), "job": jb["id"], "take": None, "file": None, "queue": None}
                 gone, last = failed.get(jb["id"]), jb["takes"][-1] if jb["takes"] else {}
