@@ -550,9 +550,9 @@ def keep_parts(folder: Path, parts: list[Path], joins: list[str], spec: dict, ta
         for k, p in enumerate(parts, 1):
             files.copy_new(p, tmp / f"part_{k}.mp4")
             rows.append({"file": f"part_{k}.mp4", "sha1": files.sha1(tmp / f"part_{k}.mp4")})
-        (tmp / PARTS_FILE).write_text(json.dumps({
+        files.new(tmp / PARTS_FILE, files.as_json({
             "width": spec["width"], "height": spec["height"], "frames": spec["frames_per_scene"], "take_sha1": files.sha1(take), "parts": rows, "joins": joins,
-            "again": again, "kept": Path(kept).name if kept else None}, indent=2) + "\n", encoding="utf-8")
+            "again": again, "kept": Path(kept).name if kept else None}))
         files.move_new(tmp, folder)
         print(f"parts: kept in {folder.name}", flush=True)
     except OSError as e:
