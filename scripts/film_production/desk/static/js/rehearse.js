@@ -295,7 +295,7 @@ export function rehearsal(host) {
     card.hidden = !!pic || !!on;
     clear(card);
     if (!pic) add(card, s ? [h("b", {}, titleOf(`shot:${s.id}`)), h("p", {}, s.action || "It does not say yet what happens.")] : "This scene has no shots with a time yet.");
-    now.textContent = s ? `${host.whole ? `${titleOf(`scene:${s.scene}`)}. ` : ""}${titleOf(`shot:${s.id}`)}${on ? `, as in ${titleOf(`take:${on.job}/${on.n}`)}` : pic ? "" : ". It has no picture yet"}` : "";
+    now.textContent = s ? `${host.whole ? `${titleOf(`scene:${s.scene}`)}. ` : ""}${titleOf(`shot:${s.id}`)}${on ? `, as in ${titleOf(`take:${on.job}/${on.n}`)}` : pic ? (s.rough ? ", a rough still" : "") : ". It has no picture yet"}` : "";
     if (host.sheet) return; // what is chosen there does not follow the clock
     drawPanel(s);
     for (const b of body.querySelectorAll(".tl-shot")) b.classList.toggle("selected", !!s && b.dataset.id === s.id);
