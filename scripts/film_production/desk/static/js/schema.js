@@ -1010,6 +1010,198 @@ export const ACTS = {
   "words": "Remove Picture",
   "icon": "remove"
  },
+ "add_character": {
+  "words": "Add New Character",
+  "icon": "add"
+ },
+ "update_character": {
+  "words": "Update Character",
+  "icon": "check"
+ },
+ "delete_character": {
+  "words": "Delete Character",
+  "icon": "remove"
+ },
+ "add_place": {
+  "words": "Add New Place",
+  "icon": "add"
+ },
+ "update_place": {
+  "words": "Update Place",
+  "icon": "check"
+ },
+ "delete_place": {
+  "words": "Delete Place",
+  "icon": "remove"
+ },
+ "add_prop": {
+  "words": "Add New Prop",
+  "icon": "add"
+ },
+ "update_prop": {
+  "words": "Update Prop",
+  "icon": "check"
+ },
+ "delete_prop": {
+  "words": "Delete Prop",
+  "icon": "remove"
+ },
+ "add_look": {
+  "words": "Add New Look",
+  "icon": "add"
+ },
+ "update_look": {
+  "words": "Update Look",
+  "icon": "check"
+ },
+ "delete_look": {
+  "words": "Delete Look",
+  "icon": "remove"
+ },
+ "add_picture": {
+  "words": "Add New Picture",
+  "icon": "add"
+ },
+ "update_picture": {
+  "words": "Update Picture",
+  "icon": "check"
+ },
+ "delete_picture": {
+  "words": "Delete Picture",
+  "icon": "remove"
+ },
+ "add_style": {
+  "words": "Add New Style",
+  "icon": "add"
+ },
+ "update_style": {
+  "words": "Update Style",
+  "icon": "check"
+ },
+ "delete_style": {
+  "words": "Delete Style",
+  "icon": "remove"
+ },
+ "add_recipe": {
+  "words": "Add New Recipe",
+  "icon": "add"
+ },
+ "update_recipe": {
+  "words": "Update Recipe",
+  "icon": "check"
+ },
+ "delete_recipe": {
+  "words": "Delete Recipe",
+  "icon": "remove"
+ },
+ "add_fixed_words": {
+  "words": "Add New Fixed Words",
+  "icon": "add"
+ },
+ "update_fixed_words": {
+  "words": "Update Fixed Words",
+  "icon": "check"
+ },
+ "delete_fixed_words": {
+  "words": "Delete Fixed Words",
+  "icon": "remove"
+ },
+ "add_recording": {
+  "words": "Add New Recording",
+  "icon": "add"
+ },
+ "update_recording": {
+  "words": "Update Recording",
+  "icon": "check"
+ },
+ "delete_recording": {
+  "words": "Delete Recording",
+  "icon": "remove"
+ },
+ "add_line": {
+  "words": "Add New Line",
+  "icon": "add"
+ },
+ "update_line": {
+  "words": "Update Line",
+  "icon": "check"
+ },
+ "delete_line": {
+  "words": "Delete Line",
+  "icon": "remove"
+ },
+ "add_sound": {
+  "words": "Add New Sound",
+  "icon": "add"
+ },
+ "update_sound": {
+  "words": "Update Sound",
+  "icon": "check"
+ },
+ "delete_sound": {
+  "words": "Delete Sound",
+  "icon": "remove"
+ },
+ "add_cut": {
+  "words": "Add New Cut",
+  "icon": "add"
+ },
+ "update_cut": {
+  "words": "Update Cut",
+  "icon": "check"
+ },
+ "delete_cut": {
+  "words": "Delete Cut",
+  "icon": "remove"
+ },
+ "add_film": {
+  "words": "Add New Film",
+  "icon": "add"
+ },
+ "update_film": {
+  "words": "Update Film",
+  "icon": "check"
+ },
+ "delete_film": {
+  "words": "Delete Film",
+  "icon": "remove"
+ },
+ "add_world": {
+  "words": "Add New World",
+  "icon": "add"
+ },
+ "update_world": {
+  "words": "Update World",
+  "icon": "check"
+ },
+ "update_voice": {
+  "words": "Update Voice",
+  "icon": "check"
+ },
+ "update_idea": {
+  "words": "Update Idea",
+  "icon": "check"
+ },
+ "update_script": {
+  "words": "Update Script",
+  "icon": "check"
+ },
+ "update_song": {
+  "words": "Update Song Brief",
+  "icon": "check"
+ },
+ "use_version": {
+  "words": "Use This Version",
+  "icon": "use"
+ },
+ "delete_version": {
+  "words": "Delete This Version",
+  "icon": "remove"
+ },
+ "save_film": {
+  "words": "Save Film",
+  "icon": "film"
+ },
  "remove": {
   "words": "Remove",
   "icon": "remove"
