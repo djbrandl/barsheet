@@ -143,14 +143,14 @@ def test_two_parts_either_one(ui):
         assert colour_hold.facts(ui.tmp / f"again_{k}.mp4")["frames"] == 2 * F - 39
 
 
-def test_nothing_is_ever_held_on_the_last_frame(ui, capsys):
+def test_frames_of_a_video_are_never_held_on_the_last_frame(ui):
     t = SimpleNamespace(frames=F)
-    for frame, long in ((F - 1, 1), (F - 22, 22), (STEP, 39)):
-        with pytest.raises(h3_render.Refused, match="nothing can be held on the last of the clip's 90 frames"):
+    for frame, long in ((F - 22, 22), (STEP, 39), (F - 2, 2)):
+        with pytest.raises(h3_render.Refused, match="the last of the clip's 90: ComfyUI crashed on that"):
             h3_render.Take.pin(t, "x", frame, image=["1", 0], long=long)
-    (ui.tmp / "p.txt").write_text("He sits.", encoding="utf-8")
-    assert run(ui, "video", "--prompt-file", ui.tmp / "p.txt", "--out", ui.tmp / "v.mp4", "--anchor", f"{ui.tmp / 'one.png'}@123") == 2
-    assert "ComfyUI crashes on it" in capsys.readouterr().out and ui.graphs == []
+    (ui.tmp / "p.txt").write_text("He sits.", encoding="utf-8")  # a still there is H3's own last picture, and is sent
+    assert run(ui, "video", "--prompt-file", ui.tmp / "p.txt", "--out", ui.tmp / "v.mp4", "--anchor", f"{ui.tmp / 'one.png'}@123") == 0
+    assert any(n["inputs"].get("frame_idx") == 123 for g in ui.graphs for n in g.values())
 
 
 @pytest.mark.parametrize("harm, args, why", [
@@ -243,7 +243,7 @@ def test_undo_of_the_seed_after_the_new_version_is_there_goes_back_to_the_first(
 
 
 @pytest.mark.parametrize("change, k, why", [
-    (("segment", "c1", "set", 3, "--seed", 5), 2, "changed since version 1: the seed of part 3. Generate the take whole"),
+    (("segment", "c1", "set", 3, "--seed", 5), 2, "changed since version 1: the seed of part 3. Make part 3 again first, or put its seed back; or generate the take whole"),
     (("segment", "c1", "set", 2, "--panel", "r012"), 2, "the panel of part 2"),
     (("set", "c1", "--steps", 12), 2, "changed since version 1: the steps"),
     (("set", "c1", "--h3-size", "256x512"), 2, "pixel size"),
@@ -309,6 +309,16 @@ def test_the_seed_typed_is_a_new_one(world):
     assert code == 0 and "its seed 5 is new already" in out and seeds(world)[0] == 5 and len(load(world.p)["log"]) == said
     code, out = fp_run("job", world.p, "s01", "set", "c1", "--from", 1)
     assert code == 1 and "only a part that is made again" in out
+
+
+def test_a_seed_that_any_version_was_made_with_is_not_a_new_one(world):
+    version(world, 1)
+    assert fp_run("job", world.p, "s01", "segment", "c1", "again", 2, "--seed", 77)[0] == 0
+    version(world, 2, joins=("fade", "cut"), again=2, kept="take_1.parts")
+    code, out = fp_run("job", world.p, "s01", "segment", "c1", "again", 2, "--from", 1)  # from the first once more: 77 would repeat version 2
+    assert code == 0 and "is new already" not in out and seeds(world)[1] not in (1002, 77)
+    code, out = fp_run("job", world.p, "s01", "segment", "c1", "again", 2, "--from", 1, "--seed", 77)
+    assert code == 1 and "was made with the seed 77" in out
 
 
 def test_an_archive_of_the_world_holds_the_parts(world):

@@ -198,11 +198,11 @@ class Take:
         self.positive, self.latent = self.g.out(at, 0), self.g.out(at, 1)
 
     def pin(self, title: str, frame: int, image=None, audio=None, long: int = 1) -> None:
-        """A still, frames or a sound held at a frame of the clip. long: how many frames the picture is; one that reaches the clip's last
-        frame ends ComfyUI itself, so it is never sent."""
-        if image and frame + long >= self.frames:
-            raise Refused(f"a picture is held up to frame {frame + long - 1}, and nothing can be held on the last of the clip's {self.frames} frames: "
-                          "ComfyUI crashes on it. Hold it earlier")
+        """A still, frames or a sound held at a frame of the clip. long: how many frames the picture is. Frames of a video that reach the clip's
+        last frame ended ComfyUI itself when it was tried (2026-12-28), so they are never sent; a still there is H3's own last picture."""
+        if image and long > 1 and frame + long >= self.frames:
+            raise Refused(f"frames of a video are held up to frame {frame + long - 1}, the last of the clip's {self.frames}: ComfyUI crashed on that. "
+                          "They are held earlier")
         given = {**({"vae": self.vae, "image": image} if image else {}), **({"audio_vae": self.audio_vae, "audio": audio} if audio else {})}
         self.positive = self.g.out(self.g.add("MiniMaxH3AddGuide", title, positive=self.positive, latent=self.latent, frame_idx=frame, **given))
 
@@ -541,7 +541,7 @@ def read_parts(folder: Path, whole: bool = True) -> dict:
 
 
 def keep_parts(folder: Path, parts: list[Path], joins: list[str], spec: dict, take: Path, again: int | None, kept: Path | None) -> None:
-    """The parts beside their take, whole or not at all. The take is there already, and stands without them."""
+    """The parts beside where their take goes, whole or not at all. take: the joined video, which stands without them."""
     folder = Path(folder)
     tmp = folder.with_name(f".{folder.name}.{uuid.uuid4().hex[:8]}")
     try:
@@ -613,9 +613,9 @@ def cmd_chain(a) -> None:
                 say_end(after, clip, frames - CARRY)
         whole = Path(tmp) / "whole.mp4"
         join(parts, frames, whole, joins)
+        if a.parts:  # before the take is placed: a run that is stopped while they are copied leaves no take that nothing knows of
+            keep_parts(a.parts, parts, joins, spec, whole, a.again, a.kept)
         files.copy_new(whole, Path(a.out))
-        if a.parts:
-            keep_parts(a.parts, parts, joins, spec, Path(a.out), a.again, a.kept)
     print(f"take: {a.out}")
 
 

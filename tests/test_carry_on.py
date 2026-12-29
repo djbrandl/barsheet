@@ -297,6 +297,23 @@ def test_another_version_in_use_is_a_notice_and_never_a_problem(p):
     assert news(p) == []
 
 
+def test_a_take_that_films_that_shot_too_is_no_other_version_of_it(p):
+    run(p, "job", "s01", "set", "j2", "--shots", "s01_sh010,s01_sh020")  # one long shot over two takes
+    go_on(p, "j1/1")
+    version(p, "j2", 1)
+    assert news(p) == []
+
+
+def test_a_prompt_outside_the_world_is_said_and_nothing_breaks(p, tmp_path):
+    go_on(p, "j1/1")
+    led = load(p)
+    led["scenes"][0]["jobs"][1]["prompt"]["versions"][0]["path"] = (tmp_path / "away.txt").as_posix()
+    save(p, led)
+    (tmp_path / "away.txt").write_text("[Shot 1] 00:00.000 He walks on.", encoding="utf-8")
+    got = fp.send_facts(*ask(p))
+    assert "The prompt of j2 lies outside this world. Write a new version." in got["problems"] and "as_sent" not in got["prompt"]
+
+
 def test_a_changed_and_a_lost_file_are_said(p):
     go_on(p, "j1/1")
     f = clip(p / "jobs/j1", "take_1.mp4", 99)

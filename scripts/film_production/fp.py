@@ -1339,7 +1339,7 @@ def carry_news(L: Ledger, sc: dict, job: dict) -> list[str]:
     if t is None:
         return [f"it continues from {said}, which is not there any more"]
     out, (used, now_, shot) = [], carry_in_use(L, theirs, src, t)
-    if now_ is not t:
+    if now_ is not t and used.get("id") != job.get("id"):  # a take that also films that shot is no other version of it
         out.append(f"it continues from {said}; version {now_['n']} of {used['id']} is the one in use" + (f" for {shot}" if shot else ""))
     sha, _, there = _sha_now(abs_path(L, t["path"])) if t.get("path") else (None, None, False)
     if not there:
@@ -5297,11 +5297,12 @@ def _job_segment(L: Ledger, a, sc: dict, job: dict):
             raise refusal("A part is made again on the panel it has.")
         k = int(a.rest[1]) if a.rest[1].isdigit() else 0
         t = part_again(L, sc, job, k, a.from_version)
-        had, was = t["made_with"]["segments"][k - 1]["seed"], segs[k - 1]["seed"]
-        if a.seed is not None and a.seed == had:
+        was = segs[k - 1]["seed"]
+        used = {s[k - 1].get("seed") for v in cut.videos(job) if len(s := (v.get("made_with") or {}).get("segments") or []) >= k}  # by any version
+        if a.seed is not None and a.seed in used:
             raise refusal(f"Part {k} was made with the seed {a.seed}: type another, or none for a random one.")
-        if a.seed is None:  # one that was set since that version is the new one already
-            a.seed = was if was not in (None, had) else next(x for x in iter(lambda: random.randrange(2 ** 48), None) if x != had)
+        if a.seed is None:  # one that was set since and that no version was made with is the new one already
+            a.seed = was if was is not None and was not in used else next(x for x in iter(lambda: random.randrange(2 ** 48), None) if x not in used)
         segs[k - 1] = {**segs[k - 1], "seed": a.seed}
         what = f"{k} to be made again from version {t['n']}"
         print(f"run it: python scripts/film_production/h3_run.py {posix(L.dir / 'jobs' / jid)} --part {k} --from {t['n']} --go "
@@ -5387,8 +5388,10 @@ def part_again(L: Ledger, sc: dict, job: dict, k: int, n: int | None = None, who
         except render.Refused as e:
             why = why or (None if str(e) == render.NOT_KEPT else f"version {t['n']}: {e}. Generate the take once more, whole")
             continue
-        if moved := part_changes(L, sc, job, t, k):
-            why = why or f"changed since version {t['n']}: {', '.join(dict.fromkeys(moved))}. Generate the take whole"
+        if moved := list(dict.fromkeys(part_changes(L, sc, job, t, k))):
+            other = re.fullmatch(r"the seed of part (\d+)", moved[0]) if len(moved) == 1 else None  # a seed no version was made with yet
+            why = why or f"changed since version {t['n']}: {', '.join(moved)}. " + (
+                f"Make part {other[1]} again first, or put its seed back; or generate the take whole" if other else "Generate the take whole")
             continue
         if t["made_with"]["segments"][k - 1].get("seed") == segs[k - 1].get("seed"):
             return t
@@ -5548,6 +5551,7 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
         prompt = {"path": path, "v": x.get("v"), "kept": x.get("verdict") in KEEP_MARKS,
                   "registered_sha1": x.get("sha1"), "sha1_now": sha, "bytes": size, "exists": exists,
                   "matches_registered": (sha == x.get("sha1")) if sha and x.get("sha1") else None}
+        sends = None  # the words that go out, once they were read
         if outside:
             problems.append(outside)
         elif not exists:
@@ -5598,7 +5602,7 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
         files.append({"role": "opening", "ref": None, "says": says,
                       "path": t.get("path"), "bytes": size, "exists": exists, "registered_sha1": t.get("sha1"), "sha1_now": sha,
                       "changed": (sha != t["sha1"]) if exists and t.get("sha1") else (None if exists else True), "changed_since": None})
-        if prompt and prompt["exists"]:
+        if prompt and sends:
             prompt["as_sent"] = render.carried_words(sends.decode("utf-8", "replace").strip())
     entries = [(r.get("ref"), r.get("role")) for r in job.get("refs") or []]
     if job.get("target") == "h3":
