@@ -29,7 +29,7 @@ with open(os.environ["STUB_MARKER"], "a", encoding="utf-8") as fh:
     fh.write(" ".join(args) + " | COMFY_URL=" + os.environ.get("COMFY_URL", "") + "\\n")
 if os.environ.get("STUB_FAIL"):
     print("ComfyUI's own words: OutOfMemoryError at C:/x")
-    print("no take: ComfyUI is busy, so nothing was queued")
+    print("no version: ComfyUI is busy, so nothing was queued")
     sys.exit(2)
 out = args[args.index("--out") + 1]
 if not os.environ.get("STUB_NO_FILE"):

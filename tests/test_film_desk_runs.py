@@ -605,7 +605,7 @@ def test_a_request_the_director_found_is_fetched_into_its_own_take(desk, monkeyp
     fetch("typed-wrong")
     run = wait_done(desk.mgr)
     assert (run["state"], run["resume_id"], run["unanswered"]) == ("failed", None, True)
-    assert any(x.startswith("NOT FETCHED: the provider gave no take for the request typed-wrong") for x in run["lines"])
+    assert any(x.startswith("NOT FETCHED: the provider gave no video for the request typed-wrong") for x in run["lines"])
     monkeypatch.setenv("FAKE_RUNNER_MODE", "ok")
     fetch("found-one")
     run = wait_done(desk.mgr)

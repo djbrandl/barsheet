@@ -446,7 +446,7 @@ def cmd_video(a) -> None:
         if opens:
             clip = cut_start(clip, Path(tmp) / "cut.mp4")
         files.copy_new(clip, Path(a.out))
-    print(f"take: {a.out}")
+    print(f"version: {a.out}")
 
 
 # --------------------------------------------------------------------------- a long take
@@ -616,7 +616,7 @@ def cmd_chain(a) -> None:
         if a.parts:  # before the take is placed: a run that is stopped while they are copied leaves no take that nothing knows of
             keep_parts(a.parts, parts, joins, spec, whole, a.again, a.kept)
         files.copy_new(whole, Path(a.out))
-    print(f"take: {a.out}")
+    print(f"version: {a.out}")
 
 
 def say_end(after: Path, clip: Path, start: int) -> None:
@@ -683,11 +683,11 @@ def main(argv=None) -> int:
     try:
         a.fn(a)
     except (Refused, base.UserError) as e:
-        print(f"no take: {e}")
+        print(f"no version: {e}")
         return 2
     except (RuntimeError, OSError, ValueError, comfy_.http.client.HTTPException) as e:
         print(f"ComfyUI's own words: {type(e).__name__} {e}")
-        print("no take: ComfyUI did not finish it; its own words are in the run's log")
+        print("no version: ComfyUI did not finish it; its own words are in the run's log")
         return 2
     return 0
 

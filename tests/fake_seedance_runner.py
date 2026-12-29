@@ -105,12 +105,12 @@ def main() -> None:
         print(f"  resuming request {args.resume} (no new charge)", flush=True)
         time.sleep(wait)
         if mode == "unknown":
-            sys.exit(f"NOT FETCHED: the provider gave no take for the request {args.resume} (HTTP 404). Look at the id on its "
-                     f"own page. Take {r.take} stays as it is.")
+            sys.exit(f"NOT FETCHED: the provider gave no video for the request {args.resume} (HTTP 404). Look at the id on its "
+                     f"own page. Version {r.take} stays as it is.")
         n = r.take
         r = real.store.find(job_dir, n, args.resume) if opened else r
         if r is None:
-            sys.exit(f"NOT FETCHED: the request of take {n} is not open any more. Look again.")
+            sys.exit(f"NOT FETCHED: the request of version {n} is not open any more. Look again.")
         if mode == "moved":
             with held(real, r, True):
                 r = real.moved(r, real.store.keep(r, {"status": "completed"}))
@@ -152,7 +152,7 @@ def main() -> None:
                 r = real.moved(r, real.store.answer(r, pid, {}))
         time.sleep(wait)
         if mode == "fail":
-            sys.exit(f"poll stopped: fake provider error; the job may still be running; resume with --resume {pid}")
+            sys.exit(f"poll stopped: fake provider error; it may still be running; resume with --resume {pid}")
         finish(job_dir, job, r, register=mode != "noledger")
         return
 
@@ -169,10 +169,10 @@ def main() -> None:
         print(f"  Billed 5 s out + 5 s ref = 10 s x $0.1323 = ${usd:.2f}", flush=True)
     print("  key      fal key found (fake, value not shown)", flush=True)
     if mode == "lint":
-        print("dry run OK - no job submitted (prompt lint FAILED: --go is refused unless --lint-override \"<reason>\" "
+        print("dry run OK - nothing submitted (prompt lint FAILED: --go is refused unless --lint-override \"<reason>\" "
               "is given)")
     else:
-        print("dry run OK - no job submitted")
+        print("dry run OK - nothing submitted")
 
 
 if __name__ == "__main__":

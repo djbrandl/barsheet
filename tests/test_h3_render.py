@@ -140,7 +140,7 @@ def test_a_failure_there_reaches_the_director_without_its_text(ui, capsys):
     ui.ends = "Allocation failed at C:/secret"
     assert video(ui) == 2
     said = capsys.readouterr().out.splitlines()
-    assert said[-1] == "no take: ComfyUI did not finish it; its own words are in the run's log" and "C:/secret" in said[-2]
+    assert said[-1] == "no version: ComfyUI did not finish it; its own words are in the run's log" and "C:/secret" in said[-2]
     assert not (ui.tmp / "take.mp4").exists()
     ui.running = [[1, "other", {}, {}, []]]
     assert video(ui) == 2 and "ComfyUI is busy" in capsys.readouterr().out and len(ui.graphs) == 1
