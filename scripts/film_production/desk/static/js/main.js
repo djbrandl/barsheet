@@ -749,14 +749,12 @@ function stepNav() {
   };
 }
 
-/** What is not a step of the film: the world's settings, the queue, the tools and what each is wired to. */
+/** What is not a step of the film: the world's settings, the tools and what each is wired to. */
 function settingsMenu() {
   const d = state.project ? state.data : null;
-  const queued = (state.projects && state.projects.queued) || 0;
   const menu = topMenu("Settings", "Settings and tools", (close) => [
     menuGroup("Go to", [
       d ? menuItem("This world and its settings", { lead: "world", href: stepHref(d.name, null), act: close }) : null,
-      menuItem("Waiting to generate", { lead: "queue", on: state.tab === "runs", href: QUEUE_HREF, act: close, end: queued ? h("span", { class: "count" }, String(queued)) : null }),
       menuItem("Tools and keys", { lead: "health", on: state.tab === "health", href: "#/health", act: close }),
     ]),
     menuGroup("Do", [
@@ -774,7 +772,15 @@ function settingsMenu() {
 function waitingLink() {
   const n = ((state.projects && state.projects.projects) || []).reduce((sum, p) => sum + (p.waiting || 0), 0);
   return h("a", { class: "top-platform top-waiting", href: "#/waiting", title: "Versions that wait for you, takes that failed, and what fell behind a change", attrs: { "aria-label": n ? `For you: ${n}` : "For you", ...(state.tab === "waiting" ? { "aria-current": "page" } : {}) } },
-    icon("bell"), "For you", n ? h("b", { attrs: { "aria-hidden": "true" } }, String(n)) : null);
+    icon("bell"), h("span", { class: "top-words" }, "For you"), n ? h("b", { attrs: { "aria-hidden": "true" } }, String(n)) : null);
+}
+
+/** The way to the queue, on every page, with how many takes are lined up in every world. */
+function queueLink() {
+  const n = (state.projects && state.projects.queued) || 0;
+  return h("a", { class: "top-platform top-waiting top-queue", href: QUEUE_HREF, title: "Queue: the takes lined up to generate, in their order. Start or pause it, move a take earlier or later, or remove it",
+    attrs: { "aria-label": n ? `Queue: ${n}` : "Queue", ...(state.tab === "runs" ? { "aria-current": "page" } : {}) } },
+    icon("queue"), n ? h("b", { attrs: { "aria-hidden": "true" } }, String(n)) : null);
 }
 
 let dockToggle = null;
@@ -816,6 +822,7 @@ function renderTop() {
       d ? h("a", { class: "top-spend", href: spendHref(d.name), title: `${budget ? `${spent} ${spentOn}. ` : ""}${overBudget(ff) ? "Over this film's budget. " : ""}${unpriced ? `${unpriced} ${unpriced === 1 ? "version" : "versions"} not priced. ` : ""}Open the world's spend`,
         attrs: budget ? { "aria-label": `${spent} ${spentOn}${overBudget(ff) ? ", over its budget" : ""}` } : {}, on: { click: showSpend } }, // no address changes when it is open already
         h("b", { class: overBudget(ff) ? "red" : "" }, spent), budget ? null : ` ${spentOn}`) : null,
+      queueLink(),
       waitingLink(),
       settingsMenu(),
       dockToggle),

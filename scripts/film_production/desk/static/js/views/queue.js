@@ -169,7 +169,7 @@ export default {
     live = L;
     L.list = h("div", {}, spinner());
     add(el, h("div", { class: "fl-work rq" },
-      h("h1", {}, "Waiting to generate"),
+      h("h1", {}, "Queue"),
       h("p", { class: "muted" }, "The takes you mean to make next, from every world, in your order. Start Queue makes them one after the other, each only as it was when you queued it, a paid one for what you confirmed. A take that is held or failed waits for you to queue it again."),
       L.list));
     ctx.refreshProjects().catch(() => {});
@@ -211,14 +211,14 @@ async function goFor(project, id, found) {
 /** The press that queues a take; done(queue) once it is answered. off: why it cannot be pressed; found: goFor's. */
 export function queueButton(ctx, project, job, done, label, { off = "", found = [] } = {}) {
   const b = button(label, {
-    small: true, disabled: Boolean(off), title: off || "It is listed under Waiting to generate then, and made in its turn while the queue is on.",
+    small: true, disabled: Boolean(off), title: off || "It is in the queue then, and made in its turn while the queue is on.",
     onClick: async () => {
       b.disabled = true;
       const d = await attempt(async () => {
         const paid = await goFor(project, job, found);
         return paid ? api.queueAdd(project, job, paid) : { left: true };
       });
-      if (d && d.rows) toast(`${titleOf(`job:${job}`)} is listed under Waiting to generate.`, "ok");
+      if (d && d.rows) toast(`${titleOf(`job:${job}`)} is in the queue.`, "ok");
       b.disabled = false;
       ctx.refreshProjects().catch(() => {});
       done(d && d.rows ? d : null);
