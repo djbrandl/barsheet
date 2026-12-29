@@ -312,7 +312,7 @@ export const api = {
   /** The Krea LoRAs on this PC whose folder and name hold the words: {loras: [row], more, there}. */
   loras: (words) => request("GET", `/api/loras?q=${encodeURIComponent(words)}`),
   h3Loras: (words) => request("GET", `/api/loras?for=h3&q=${encodeURIComponent(words)}`),
-  /** What a shot's own picture would be made from: {prompt, rough: on this PC, as a rough still}. */
+  /** What a shot's own picture would be made from: {prompt, rough: on this PC, as a rough still, stays: the shot keeps the real picture it has}. */
   shotPicture: (p, id) => request("GET", pUrl(p, `/shot-picture?id=${encodeURIComponent(id)}`)),
   /** One wanted picture, on this PC, on a plan or with a paid model (prepare then gives its price and what is sent): prepare {id, mark: the assets read's, of what the card showed}, or {id: "all", mark: make_all.mark, film?} for all that is wanted and costs nothing, or {id: "rough", film} for a rough still of every shot without a picture, start {quote, confirm: id}, stop {id}. */
   stillPrepare: (p, body) => request("POST", pUrl(p, "/still/prepare"), body),

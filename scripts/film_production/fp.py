@@ -123,7 +123,7 @@ AUDIO_GAIN = (-60.0, 12.0)  # dB
 AUDIO_LABEL_MAX = 120
 REF_KINDS = {"image": (".png", ".jpg", ".jpeg", ".webp"), "video": (".mp4", ".mov", ".webm", ".mkv"),
              "audio": AUDIO_EXT, "text": (".md", ".txt", ".json")}
-TAG_RE = re.compile(r"[a-z0-9-]{1,32}")
+TAG_RE = re.compile(r"[a-z0-9-]{1,32}|shot-[a-z0-9-]+")  # the second: names.shot_mark, as long as the shot's id
 TAGS_MAX = 12
 ABOUT_MAX = 600  # a line of words about something: a library entry's `about`, a note
 LOOK_MAX = 3000  # a cast member's and a place's `about`: all that an eye sees of them
@@ -375,6 +375,8 @@ class Ledger:
         writes = [*writes, *self._marks_put(was, {p for p, _ in writes})]
         keep_numbers(self.data, was)
         cuts.keep(self.data, was)
+        if was is not None and recorded:
+            rough_stills.keep(self, check_ref_free)
         cut.keep_filmed(self.data, was, lambda sc, jb: _to_film(self, sc, jb))
         if reverts is None and not same_words:
             sources.keep(self.data, was)
@@ -3387,6 +3389,8 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         raise UserError(f"a {kind} version is one markdown file (.md): {f.name}")
     inputs, was, before = previs_inputs(L, kind, f), rows_.of(obj) if kind == "beats" else [], sl.get("current")
     entry = new_version(L, sl, f, note=a.note, parent=getattr(a, "parent", None), raw=raw)
+    if kind == "board":
+        rough_stills.told_of(L.data, entry)
     copy = prompt_brought_in(L, obj, kind, entry) if raw is None else None
     if script:
         entry.update(noted)
@@ -7328,9 +7332,11 @@ def want_after(L: Ledger, a, src: dict) -> dict:
         raise refusal(f"Library {src['id']} is not a picture that is there, so nothing can be made like it.")
     lib, made = L.data["library"], looks.made_with(src)
     rid, n = next_id(lib, "r", L.data, "library_seq")
-    entry = {"id": rid, "kind": "image", "tags": list(src.get("tags") or []), "about": "", "cast": [],
+    same = a.op == "same-look"  # of the picture its look alone: not the shot it was for, nor that it was a rough still of it
+    off = lambda t: made and looks.made_rough(src) and t == looks.ROUGH or same and str(t).startswith(pictures.SHOT_TAG)  # noqa: E731
+    entry = {"id": rid, "kind": "image", "tags": [t for t in src.get("tags") or [] if not off(t)], "about": "", "cast": [],
              "locations": [], "scenes": [], "state": "draft", "date": now(),
-             "route": looks.ROUTE if made else src.get("route"), "like": looks.like_of(src)}
+             "route": looks.ROUTE if made else src.get("route"), "like": looks.like_of(src, whole=same)}
     if a.op == "another":
         hand = looks.as_dict(shelf.file(src).get("made_with"))  # what was laid out for one made by hand
         entry.update({"about": src.get("about") or f"another like {src['id']}",

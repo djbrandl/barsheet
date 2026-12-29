@@ -14,7 +14,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
-from film_production import arrivals, fp  # noqa: E402
+from film_production import arrivals, fp, still_run, wanted_run  # noqa: E402
 from standin_comfy import StillComfy, workspace  # noqa: E402
 from test_film_desk import beta, desk  # noqa: E402, F401  (fixtures)
 from test_film_desk_runs import FAKE, TOOLS, refused, runs, tool_done, until  # noqa: E402
@@ -59,8 +59,12 @@ def shots(p) -> dict:
     return {sh["id"]: sh for sc in ledger(p)["scenes"] for sh in sc["shots"]}
 
 
+def version(p, sid: str) -> dict:
+    return fp.current(fp.slot("shot", shots(p)[sid], "board")) or {}
+
+
 def board(p, sid: str) -> str | None:
-    return (fp.current(fp.slot("shot", shots(p)[sid], "board")) or {}).get("path")
+    return version(p, sid).get("path")
 
 
 def of(p, sid: str) -> list[dict]:
@@ -99,8 +103,8 @@ def test_the_list_has_the_shots_without_a_picture_and_says_why_one_is_left_out(e
     f = facts(out)
     assert code == 0 and [x["item"] for x in f["make"]] == ["shot:sh010", "shot:sh030"]
     assert {x["size"] for x in f["make"]} == {fp.looks.sized(fp.looks.facts(fp.looks.halved(fp.looks.GUIDE)), False)}
-    assert [(x["item"], x["why"]) for x in f["left"]] == [("shot:sh040", "nothing is written about it yet")]
-    assert rough.count(fp, ledger(env.p), "f01") == {"shots": 3, "make": 2}
+    assert [(x["item"], x["why"]) for x in f["left"]] == [("shot:sh040", "nothing is written about it yet")] and [x["typed"] for x in f["make"]] == [False, False]
+    assert rough.count(fp, fp.Ledger(str(env.p)).load(), "f01") == {"shots": 3, "make": 2}
     assert (env.p / fp.LEDGER).read_bytes() == before and env.comfy.graphs == []
 
 
@@ -111,8 +115,8 @@ def test_each_picture_is_tagged_half_size_and_its_shots_own_with_no_page_open(en
     assert code == 0 and out.splitlines()[-1] == "end of list: all 2 pictures are made", out
     for sid in ("sh010", "sh030"):
         (e,) = of(env.p, sid)
-        assert {"storyboard", "rough"} <= set(e["tags"]) and "fills" not in e and "over" not in e
-        assert board(env.p, sid) == fp.shelf.path(e)
+        assert {"storyboard", "rough"} <= set(e["tags"]) and "fills" not in e and "words" not in e
+        assert board(env.p, sid) == fp.shelf.path(e) and version(env.p, sid)["rough"] is True
         recipe = fp.shelf.in_use(e)["made_with"]["recipe"]
         assert (recipe["size"]["width"], recipe["size"]["height"]) == (672, 384) and recipe["sampler"]["steps"] == fp.looks.GUIDE["sampler"]["steps"]
     assert board(env.p, "sh020") == mine and not of(env.p, "sh020")
@@ -120,47 +124,177 @@ def test_each_picture_is_tagged_half_size_and_its_shots_own_with_no_page_open(en
     assert code == 3 and "Every shot of the film has a picture" in out and len(env.comfy.graphs) == 2
 
 
-def test_only_a_rough_still_of_a_shot_is_made_smaller():
-    size = lambda *tags: fp.looks.resolve({"scenes": [], "films": []}, {"tags": list(tags)})["recipe"]["size"]["width"]  # noqa: E731
-    assert (size("rough", "shot-sh010"), size("rough"), size("shot-sh010")) == (672, 1344, 1344)
-    assert fp.looks.halved({"size": {"width": 416, "height": 1000}})["size"] == {"width": 256, "height": 512}
+def test_half_the_size_keeps_the_shape_of_the_look():
+    half = lambda w, h: tuple(fp.looks.halved({"size": {"width": w, "height": h}})["size"].values())  # noqa: E731
+    assert half(1344, 768) == (672, 384)
+    assert (half(1920, 800), half(832, 480), half(1024, 416)) == ((928, 384), (448, 256), (640, 256))
+    assert half(416, 1000) == (256, 608) and half(256, 256) == (256, 256) and half(4096, 256) == (4032, 256)
+    of = lambda **x: fp.looks.resolve({"scenes": [], "films": []}, x)["recipe"]["size"]["width"]  # noqa: E731
+    paid = next(r for r in fp.stills.STILLS if fp.stills.sent(r))
+    assert (of(fills="shot:sh010"), of(fills="shot:sh010", route=paid), of(tags=["rough", "shot-sh010"])) == (672, 1344, 1344)
 
 
-def test_one_that_fails_is_named_and_the_rest_go_on(env):
-    ok, left = StillComfy.picture, []
-
-    def once(self, n):
-        return b"not a picture" if n == 1 else ok(self, n)
-    env.comfy.picture = lambda n: once(env.comfy, n)
+def test_one_that_fails_is_named_leaves_nothing_wanted_and_the_rest_go_on(env):
+    ok = StillComfy.picture
+    env.comfy.picture = lambda n: b"not a picture" if n == 1 else ok(env.comfy, n)
     code, out = env.run("--go")
     left = [json.loads(x[6:]) for x in out.splitlines() if x.startswith("left: {")]
     assert code == 0 and [x["item"] for x in left] == ["shot:sh010"] and "Shot 1" in left[0]["label"], out
     assert board(env.p, "sh010") is None and board(env.p, "sh030") and board(env.p, "sh040")
+    assert of(env.p, "sh010") == [] and [x for x in ledger(env.p)["library"] if fp.shelf.to_make(x)] == []  # so no other press picks it up
     env.comfy.picture = lambda n: ok(env.comfy, n)
-    assert env.run("--go")[0] == 0 and board(env.p, "sh010") and len(of(env.p, "sh010")) == 1  # the same entry, once more
+    assert env.run("--go")[0] == 0 and board(env.p, "sh010") and len(of(env.p, "sh010")) == 1
 
 
-def test_a_picture_added_meanwhile_stays(env):
+def test_a_failed_one_whose_prompt_was_written_for_it_stays_wanted(env):
+    assert fp_run(env.p, "shot", "s01", "picture-want", "sh010", "--prompt", "My own words") == 0
+    env.comfy.picture = lambda n: b"not a picture"
+    env.run("--go")
+    (e,) = [x for x in ledger(env.p)["library"] if fp.shelf.to_make(x)]
+    assert e["prompt"] == "My own words" and e["fills"] == "shot:sh010"
+
+
+def all_run(env, *extra):
+    r = subprocess.run([sys.executable, str(TOOLS / "wanted_run.py"), str(env.p), "--film=f01", f"--comfy={env.comfy.url}", "--go", *extra], text=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", timeout=100)
+    return r.returncode, r.stdout
+
+
+@pytest.mark.parametrize("press", ["single", "all"])
+def test_a_real_picture_of_a_shot_is_never_replaced(env, press):
+    mine = board(env.p, "sh020")
+    assert fp_run(env.p, "shot", "s01", "picture-want", "sh020") == 0  # asked for while the real one was there: that is no consent
+    (e,) = of(env.p, "sh020")
+    if press == "all":
+        code, out = all_run(env)
+        assert out.splitlines()[-1].endswith("in the library only"), out
+    else:
+        r = subprocess.run([sys.executable, str(TOOLS / "still_run.py"), str(env.p), e["id"], "--go", f"--comfy={env.comfy.url}"], text=True, encoding="utf-8",
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=100)
+        code, out = r.returncode, r.stdout
+        assert "in the library only" in next(x for x in out.splitlines() if x.startswith("end: ")), out
+    assert code == 0 and board(env.p, "sh020") == mine and fp.shelf.path(of(env.p, "sh020")[0])
+
+
+def test_a_picture_for_a_shot_replaces_a_rough_still_or_none_and_a_picture_added_meanwhile_stays(env):
+    def came(name):
+        assert fp_run(env.p, "shot", "s01", "picture-want", "sh010") == 0
+        e = rough.begun(ledger(env.p), "sh010")
+        assert fp_run(env.p, "ref", "fill", e["id"], str(png(env.p / "refs" / name))) == 0
+    changed(env.p, lambda data: data["scenes"][0]["shots"][1].update(action=None))
+    assert env.run("--go")[0] == 0 and version(env.p, "sh010")["rough"]
+    came("better.png")
+    assert board(env.p, "sh010") == "refs/better.png" and "rough" not in version(env.p, "sh010")
+    came("late.png")  # the one there is a real one now
+    assert board(env.p, "sh010") == "refs/better.png" and "in the library only" in ledger(env.p)["log"][-1]["event"]
+
+
+def test_the_mark_stands_on_the_shots_version_not_on_the_librarys_tag(env):
+    assert env.run("--go")[0] == 0
+    (a,), (b,) = of(env.p, "sh010"), of(env.p, "sh030")
+    assert fp_run(env.p, "ref", "set", a["id"], "--tags", "door") == 0 and fp_run(env.p, "ref", "remove", b["id"]) == 0
+    assert version(env.p, "sh010")["rough"] and version(env.p, "sh030")["rough"]
+    assert fp_run(env.p, "art", "sh020", "board", "add", str(env.p / fp.shelf.path(a))) == 0  # put on another shot by hand: a rough still there too
+    assert version(env.p, "sh020")["rough"]
+
+
+def test_a_prompt_somebody_wrote_is_kept_and_only_the_shots_own_words_are_refreshed(env):
+    L = lambda: fp.Ledger(str(env.p)).load()  # noqa: E731
+    assert fp_run(env.p, "shot", "s01", "picture-want", "sh010", "--prompt", "My own words") == 0
+    assert fp_run(env.p, "shot", "s01", "picture-want", "sh030") == 0
+    assert rough.view(fp, L(), "sh010") == {"prompt": "My own words", "rough": True, "stays": False} and rough.view(fp, L(), "sh020")["stays"]
+    for sid in ("sh010", "sh030"):
+        assert fp_run(env.p, "shot", "s01", "set", sid, "--action", "Ada shuts the door.") == 0
+    code, out = env.run()
+    assert {x["item"][5:]: x["typed"] for x in facts(out)["make"]} == {"sh010": True, "sh030": False, "sh040": False}
+    assert env.run("--go")[0] == 0
+    words = {sid: of(env.p, sid)[0]["prompt"] for sid in ("sh010", "sh030")}
+    assert words["sh010"] == "My own words" and words["sh030"].startswith("Ada shuts the door.")
+
+
+def test_a_prompt_written_later_on_its_own_page_is_kept_too(env):
     assert fp_run(env.p, "shot", "s01", "picture-want", "sh010") == 0
     (e,) = of(env.p, "sh010")
-    assert e["prompt"].startswith("Medium wide, 35 mm") and fp.looks.is_rough(e)
-    assert fp_run(env.p, "art", "sh010", "board", "add", str(png(env.p / "own.png"))) == 0
-    mine = board(env.p, "sh010")
-    assert fp_run(env.p, "ref", "fill", e["id"], str(png(env.p / "refs" / "late.png"))) == 0
-    assert board(env.p, "sh010") == mine and "got another picture meanwhile" in ledger(env.p)["log"][-1]["event"]
-    assert fp_run(env.p, "shot", "s01", "picture-want", "sh010", "--prompt", "A door") == 0  # asked for over that one, by its own press
-    new = of(env.p, "sh010")[-1]
-    assert new["id"] != e["id"] and new["prompt"] == "A door"
-    assert fp_run(env.p, "ref", "fill", new["id"], str(png(env.p / "refs" / "new.png"))) == 0
-    assert board(env.p, "sh010") == "refs/new.png"
+    assert fp_run(env.p, "ref", "set", e["id"], "--prompt", "Rain on the door") == 0
+    assert env.run("--go")[0] == 0 and of(env.p, "sh010")[0]["prompt"] == "Rain on the door"
 
 
-def test_a_begun_prompt_is_kept_until_the_shot_changes(env):
+def test_a_shot_that_has_a_picture_of_any_kind_is_not_on_the_list(env):
+    png(env.p / "stills" / "s01" / "v001" / "sh010_door.png")
+    assert fp_run(env.p, "adopt", "s01", "stills", str(env.p / "stills" / "s01" / "v001")) == 0
+    png(env.p / "previs" / "s01" / "v001" / "thumbs" / "sh030_t1.png")
+    assert fp_run(env.p, "adopt", "s01", "previs", str(env.p / "previs" / "s01" / "v001")) == 0
+    assert [x["item"] for x in facts(env.run()[1])["make"]] == ["shot:sh040"]
+    assert fp_run(env.p, "job", "s01", "add", "j1", "--target", "seedance", "--shots", "sh040", "--duration", "4") == 0
+    png(env.p / "jobs" / "j1" / "refs" / "a_sh040_b.png")
+    assert rough.count(fp, fp.Ledger(str(env.p)).load(), "f01") == {"shots": 0, "make": 0}
+
+
+def test_the_canvas_is_looked_at_before_every_picture(env, monkeypatch, capsys):
+    """The first is refused before anything was sent; meanwhile a job ran from the canvas: the next one does not go out over its results."""
+    held, made = {"running": 0, "pending": 0, "holds": True, "id": "before"}, []
+    monkeypatch.setattr(still_run.comfy_canvas, "read", lambda url: dict(held))
+    monkeypatch.setattr(still_run, "comfy_state", lambda url: {"reachable": True, "running": 0, "pending": 0})
+
+    def one(a, rid, row, sent):
+        made.append(rid)
+        held["id"] = "the director's"
+        return wanted_run.EXIT_REFUSED, "ComfyUI lacks a part"
+    monkeypatch.setattr(wanted_run, "make", one)
+    monkeypatch.setattr(wanted_run.sys, "stdout", sys.stdout)
+    assert wanted_run.run([str(env.p), "--rough", "--film=f01", "--go", f"--comfy={env.comfy.url}"]) == wanted_run.EXIT_FAILED
+    assert len(made) == 1 and "a job ran from ComfyUI's canvas" in capsys.readouterr().out
+
+
+def test_what_is_wanted_for_a_shot_goes_with_the_shot(env):
+    paid = next(r for r in fp.stills.STILLS if fp.stills.sent(r))
+    for sid in ("sh010", "sh030"):
+        assert fp_run(env.p, "shot", "s01", "picture-want", sid) == 0
+    (away,) = of(env.p, "sh030")
+    assert fp_run(env.p, "ref", "set", away["id"], "--route", paid) == 0
+    for sid in ("sh010", "sh030"):
+        assert fp_run(env.p, "shot", "s01", "remove", sid) == 0
+    assert [x["id"] for x in ledger(env.p)["library"]] == [away["id"]] and "fills" not in ledger(env.p)["library"][0]
+    for sid in ("sh010", "sh030"):  # another shot under the same id gets nothing of it
+        assert fp_run(env.p, "shot", "s01", "add", sid, "--range", "10", "12", "--action", "A dog barks.") == 0
+        assert rough.begun(ledger(env.p), sid) is None and of(env.p, sid) == []
+    assert fp_run(env.p, "ref", "fill", away["id"], str(png(env.p / "refs" / "old.png"))) == 0 and board(env.p, "sh030") is None
+
+
+def test_an_undo_brings_the_shot_back_with_what_was_wanted_for_it(env):
     assert fp_run(env.p, "shot", "s01", "picture-want", "sh010", "--prompt", "My own words") == 0
-    view = lambda: rough.view(fp, fp.Ledger(str(env.p)).load(), "sh010")  # noqa: E731
-    assert view() == {"prompt": "My own words", "rough": True}
-    assert fp_run(env.p, "shot", "s01", "set", "sh010", "--action", "Ada shuts the door.") == 0
-    assert "Ada shuts the door." in view()["prompt"]
+    assert fp_run(env.p, "shot", "s01", "remove", "sh010") == 0 and ledger(env.p)["library"] == []
+    assert fp_run(env.p, "revert", str(next(e["n"] for e in reversed(ledger(env.p)["log"]) if "n" in e))) == 0
+    assert rough.begun(ledger(env.p), "sh010")["prompt"] == "My own words"
+
+
+def test_the_mark_of_a_long_shot_id_is_whole(env):
+    a, b = (f"s01_the_very_long_name_of_a_shot_{x}" for x in "ab")
+    assert fp.names_.shot_mark(a) != fp.names_.shot_mark(b)
+    assert fp_run(env.p, "shot", "s01", "add", a, "--range", "8", "9", "--action", "Rain.") == 0 and fp_run(env.p, "shot", "s01", "picture-want", a) == 0
+    (e,) = of(env.p, a)
+    assert fp_run(env.p, "ref", "set", e["id"], "--tags", ",".join([*e["tags"], "rain"])) == 0  # a page sends the tags back whole
+    assert fp.names_.shot_mark(a) in of(env.p, a)[0]["tags"]
+
+
+def test_rough_is_said_of_a_picture_when_it_is_made_not_when_it_is_wanted(env):
+    paid = next(r for r in fp.stills.STILLS if fp.stills.sent(r))
+    assert fp_run(env.p, "shot", "s01", "picture-want", "sh010") == 0
+    (e,) = of(env.p, "sh010")
+    assert "rough" not in e["tags"]
+    assert fp_run(env.p, "ref", "set", e["id"], "--route", paid) == 0
+    assert fp_run(env.p, "ref", "fill", e["id"], str(png(env.p / "refs" / "paid.png"))) == 0
+    assert "rough" not in of(env.p, "sh010")[0]["tags"] and "rough" not in version(env.p, "sh010")
+
+
+def test_the_recipe_of_a_rough_still_used_again_has_its_whole_size(env):
+    assert env.run("--go")[0] == 0
+    (e,) = of(env.p, "sh010")
+    assert fp_run(env.p, "ref", "same-look", e["id"], "--about", "a mill") == 0 and fp_run(env.p, "ref", "another", e["id"]) == 0
+    same, another = ledger(env.p)["library"][-2:]
+    size = lambda x: fp.looks.resolve(ledger(env.p), x)["recipe"]["size"]["width"]  # noqa: E731
+    assert size(same) == 1344 and not {"rough", fp.names_.shot_mark("sh010")} & set(same["tags"])
+    assert size(another) == 672 and "rough" not in another["tags"] and "fills" not in another  # it is called rough when it is made
 
 
 def test_a_paid_picture_model_makes_a_whole_picture_from_the_single_press(env):
@@ -179,7 +313,7 @@ def test_a_rough_still_is_never_a_reference_by_itself(env):
     assert fp_run(env.p, "job", "s01", "add", "j1", "--target", "seedance", "--shots", "sh010,sh020,sh030", "--duration", "6") == 0
     L = fp.Ledger(str(env.p)).load()
     sc = L.data["scenes"][0]
-    roughs = {x["id"] for x in L.data["library"] if fp.looks.is_rough(x)}
+    roughs = {x["id"] for x in L.data["library"] if fp.looks.made_rough(x)}
     assert len(roughs) == 3 and not roughs & {r["ref"] for r in sc["jobs"][0].get("refs") or []}
     assert not (L.data["bible"]["cast"]["Ada"].get("sheet") or fp.guises.file(L.data, L.data["bible"]["cast"]["Ada"])) and fp.pictures.faces(L.data, "Ada") == []
     assert e["id"] not in [x["id"] for x in fp.pictures.of(fp, L, "cast", "Ada")[0]]
@@ -187,12 +321,18 @@ def test_a_rough_still_is_never_a_reference_by_itself(env):
     assert fp_run(env.p, "job", "s01", "ref", "j1", "add", e["id"], "--role", "look") == 0  # the director's own hand may
 
 
-def test_a_rough_still_arrives_once_for_the_review_on_arrival(env):
+def test_a_rough_still_never_goes_to_google_by_itself_and_a_real_one_goes_once(env):
     assert fp_run(env.p, "film", "set", "f01", "--review-arrivals", "on") == 0
     assert env.run("--go")[0] == 0
-    data = ledger(env.p)
-    paths = [a["path"] for a in arrivals.arrived(data, data["films"][0], env.p)]
-    assert len(paths) == 3 and len(set(paths)) == 3
+    came = lambda: [a["path"] for a in arrivals.arrived(ledger(env.p), ledger(env.p)["films"][0], env.p)]  # noqa: E731
+    assert came() == []
+    (e,) = of(env.p, "sh010")
+    assert fp_run(env.p, "ref", "set", e["id"], "--tags", "") == 0 and came() == []  # not by its tag
+    assert fp_run(env.p, "shot", "s01", "picture-want", "sh010") == 0
+    real = png(env.p / "refs" / "real.png")
+    real.write_bytes(real.read_bytes() + b"another picture")
+    assert fp_run(env.p, "ref", "fill", rough.begun(ledger(env.p), "sh010")["id"], str(real)) == 0
+    assert came() == ["refs/real.png"]
 
 
 def test_a_turn_of_an_assistant_never_starts_it(env):
@@ -235,25 +375,50 @@ def test_the_storyboard_says_rough_still_and_has_the_press_under_more(desk, beta
       await settle();
       out({ right: cols()[1] });
     """
-    mine["pictures"].update(board={"v": "v1", "file": {"url": "/f/own.png", "name": "own.png", "kind": "image", "exists": True}, "versions": []}, rough=True)
+    mine["pictures"].update(board={"v": "v1", "rough": True, "file": {"url": "/f/own.png", "name": "own.png", "kind": "image", "exists": True}, "versions": []}, still=None, plate=None, previs=[])
     right = page(show, data)["right"]
     assert "Rough still" in right and "Its own picture" not in right and "Generate Rough Still" in right
-    mine["pictures"]["rough"] = False
+    mine["pictures"]["board"]["rough"] = False
     assert "Its own picture" in page(show, data)["right"]
 
 
+@NODE
+def test_a_rough_still_comes_after_every_other_picture_of_the_shot(page):  # noqa: F811
+    got = page("""
+      const { filesOf } = await import('./js/views/storyboard.js');
+      const f = (name) => ({ name, exists: true });
+      const of = (rough) => filesOf({ pictures: { board: { rough, file: f('b') }, still: f('s'), plate: null, previs: [f('p')] } }).map(([, x]) => x.name).join('');
+      out([of(true), of(false)]);
+    """, {})
+    assert got == ["spb", "bsp"]
+
+
 def test_the_server_tells_what_the_page_needs(desk, beta):  # noqa: F811
-    film = next(f for f in desk.get("/api/projects/beta")[1]["films"] if f["id"] == "f01")
-    assert set(film["bare"]) == {"shots", "make"} and film["bare"]["shots"] >= 1
+    film = lambda: next(f for f in desk.get("/api/projects/beta")[1]["films"] if f["id"] == "f01")  # noqa: E731
+    story = lambda: [s for sc in desk.get("/api/projects/beta/storyboard")[1]["scenes"] for s in sc["shots"]]  # noqa: E731
+    bare = [s for s in story() if not any(f and f["exists"] for f in fp_pictures(s["pictures"]))]
+    assert film()["bare"]["shots"] == len(bare)  # one count, the page's own
     status, said, _ = desk.get("/api/projects/beta/shot-picture?id=s01_sh010")
-    assert status == 200 and said["prompt"].startswith("Wide, 35 mm") and desk.get("/api/projects/beta/shot-picture?id=nope")[0] == 404
-    assert fp_run(beta, "shot", "s01", "picture-want", "s01_sh010") == 0
-    (e,) = of(beta, "s01_sh010")
-    assert fp_run(beta, "ref", "fill", e["id"], str(png(beta / "refs" / "quick.png"))) == 0
-    shot = next(s for sc in desk.get("/api/projects/beta/storyboard")[1]["scenes"] for s in sc["shots"] if s["id"] == "s01_sh010")
-    assert shot["pictures"]["rough"] is fp.looks.is_rough(e) and shot["pictures"]["board"]["file"]["name"] == "quick.png"
-    t = desk.get("/api/projects/beta/timeline")[1]  # the Cut's thumbnail is the shot's own picture, before the scene's still
-    assert [s["thumb"]["name"] for s in t["shots"]][:2] == ["quick.png", "s01_sh020_eyes.png"]
+    assert status == 200 and said["prompt"].startswith("Wide, 35 mm") and said["stays"] is True and desk.get("/api/projects/beta/shot-picture?id=nope")[0] == 404
+    own = lambda: next(s for s in story() if s["id"] == "s01_sh010")["pictures"]  # noqa: E731
+    changed(beta, lambda data: [sc.update(jobs=[]) for sc in data["scenes"]])  # a take is a cover before any picture
+    thumb = lambda: desk.get("/api/projects/beta/timeline")[1]["shots"][0]["thumb"]  # noqa: E731
+    assert thumb()["name"] == "seed.png" and "rough" not in thumb() and film()["face"]["url"].endswith("seed.png")
+
+    def quick(data):
+        fp.current(fp.slot("shot", next(sh for sc in data["scenes"] for sh in sc["shots"] if sh["id"] == "s01_sh010"), "board"))["rough"] = True
+    changed(beta, quick)
+    assert own()["board"]["rough"] is True and "rough" not in own()  # a still of the scene shows the shot, before its rough one
+    assert thumb()["name"] != "seed.png" and "rough" not in thumb() and not (film()["face"] or {"url": ""})["url"].endswith("seed.png")
+    for folder in ("stills", "previs", "jobs"):
+        for f in (beta / folder).rglob("*"):
+            if f.is_file() and "sh010" in f.name:
+                f.unlink()
+    assert thumb()["name"] == "seed.png" and thumb()["rough"] is True and own()["rough"] is True
+
+
+def fp_pictures(p: dict) -> list:
+    return [(p["board"] or {}).get("file"), p["still"], p["plate"], *p["previs"]]
 
 
 def test_the_desk_stops_it_and_what_is_made_stays(env):
@@ -264,6 +429,7 @@ def test_the_desk_stops_it_and_what_is_made_stays(env):
     m.still_stop("alpha", "rough")
     done = tool_done(m, "alpha", "still")
     assert done["state"] == "stopped" and board(env.p, "sh010") and board(env.p, "sh040") is None and len(done["left"]) == 2, done
+    assert [x for x in ledger(env.p)["library"] if fp.shelf.to_make(x)] == []  # the one that was cut off is not wanted any more
 
 
 def test_comfyui_in_use_makes_none_in_the_words_of_every_list(env):

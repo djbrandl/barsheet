@@ -153,9 +153,14 @@ function paintNone(L) {
 }
 
 // ----------------------------------------------------------------------------- a shot
+const isQuick = (shot) => Boolean(shot.pictures && shot.pictures.board && shot.pictures.board.rough); // its own picture is a rough still
+
+/** The pictures of a shot, the one that shows it first, as the server orders them (App.pictures_of): a rough still comes after every other. */
 export const filesOf = (shot) => {
   const p = shot.pictures || {};
-  return [["board", p.board && p.board.file], ["still", p.still], ["plate", p.plate], ...arr(p.previs).map((f) => ["previs", f])].filter(([, f]) => f && f.exists);
+  const own = [["board", p.board && p.board.file]];
+  const rest = [["still", p.still], ["plate", p.plate], ...arr(p.previs).map((f) => ["previs", f])];
+  return (isQuick(shot) ? [...rest, ...own] : [...own, ...rest]).filter(([, f]) => f && f.exists);
 };
 
 /** Where a shot stands in the newest take of its run that has a file: {file, n, job, at}; null when there is none. */
@@ -166,17 +171,18 @@ function filmed(L, sc, shot) {
   return f && { ...f, job: job.id };
 }
 
-/** The picture shown for a shot, and under it which one it is: its own, else as it came in the newest version, else what the scene has. */
+/** The picture shown for a shot, and under it which one it is: its own, else as it came in the newest version, else what the scene has, else its rough still. */
 function pictureOf(L, sc, shot) {
   const files = filesOf(shot);
   const f = filmed(L, sc, shot);
   const own = files.filter(([k]) => k === "board");
-  const all = [...own, ...(f ? [["filmed", f.file]] : []), ...files.filter(([k]) => k !== "board")];
+  const first = isQuick(shot) ? [] : own;
+  const all = [...first, ...(f ? [["filmed", f.file]] : []), ...files.filter((x) => !first.includes(x))];
   if (!all.length) return h("div", { class: "pic-none" }, h("div", {}, "No picture yet"), h("div", { class: "small faint" }, "You can drop one here."));
   const i = Math.max(0, all.findIndex(([k, x]) => `${k} ${x.url}` === L.pic.get(shot.id)));
   const [kind, file] = all[i];
   const looked = all.filter(([k]) => k !== "filmed").map(([, x]) => x);
-  const words = (k) => (k === "filmed" ? `As it came in ${inWords(`take:${f.job}/${f.n}`)}` : k === "board" && shot.pictures.rough ? "Rough still" : PIC_WORDS[k]);
+  const words = (k) => (k === "filmed" ? `As it came in ${inWords(`take:${f.job}/${f.n}`)}` : k === "board" && isQuick(shot) ? "Rough still" : PIC_WORDS[k]);
   return [kind === "filmed" ? h("video", { class: "pic-big", src: `${file.url}#t=${num(f.at)}`, preload: "metadata", muted: true, title: `Open ${inWords(`take:${f.job}/${f.n}`)}`, on: { click: () => L.ctx.navigate(`${go(L, "shoot", f.job)}/${f.n}`) } })
     : file.kind === "video" ? h("video", { class: "pic-big", src: file.url, controls: true, preload: "metadata" })
       : h("img", { class: "pic-big", src: file.url, alt: `The picture of ${titleOf(`shot:${shot.id}`)}`, on: { click: () => (looked.every((x) => x.kind === "image") ? lightbox(looked, looked.indexOf(file)) : openFile(file, L.project, looked)) } }),

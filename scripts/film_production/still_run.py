@@ -232,9 +232,10 @@ def follow(c, pid: str, stop: Path | None) -> tuple[dict | None, str | None, str
         time.sleep(POLL_S)
 
 
-def yields(url: str, ours: str | None) -> str | None:
+def yields(url: str, ours: str | None, unread: bool = False) -> str | None:
     """Why a run does not go on to its next picture: ComfyUI has other work, or its canvas ran a job after `ours`, whose
-    results the next picture would replace."""
+    results the next picture would replace. Before a run has sent anything `ours` is the job ComfyUI held when it began, and unread says that
+    this could not be read then."""
     for i in range(CANVAS_TRIES):
         c = comfy_canvas.read(url)
         if c["running"] or c["pending"]:
@@ -244,7 +245,7 @@ def yields(url: str, ours: str | None) -> str | None:
         if c["holds"]:
             return "a job ran from ComfyUI's canvas, so it stopped there and left those results"
         time.sleep(POLL_S if i < CANVAS_TRIES - 1 else 0)
-    return "what ComfyUI holds could not be read, so it stopped there"
+    return None if unread else "what ComfyUI holds could not be read, so it stopped there"
 
 
 def render(url: str, recipe: dict, stem: str, dest: Path, stop: Path | None = None, edit: dict | None = None,
@@ -355,7 +356,7 @@ def run(argv=None, sent: list | None = None) -> int:
     # one line the desk reads whole, in ASCII: a line break of any kind in the words stays inside it
     print("facts: " + json.dumps({"id": rid, "about": entry.get("about"), "seed": seed,
                                   "prompt": recipe["prompts"]["positive"], "negative": recipe["prompts"]["negative"],
-                                  "look": {k: look[k] for k in ("id", "title", "source", "of")},
+                                  "look": looks.said(look),
                                   "settings": looks.facts(recipe), "check": [] if edit else fp.krea_check(L.data, entry),
                                   "mark": pictures.mark(fp, (look, prompt, edit, start)), "n": n, "choose": choose, "edit": edit,
                                   "start": start}))
@@ -455,7 +456,7 @@ def one(L, a, entry: dict, recipe: dict, look: dict, prompt: str, edit: dict | N
               "workflow; what made it is in the project")
     seconds = round(time.monotonic() - t0, 1)
     made = {"by": "still_run", "date": fp.now(), "route": looks.ROUTE, "recipe": recipe, "prompt": prompt,
-            "look": {k: look[k] for k in ("id", "title", "source", "of")},
+            "look": looks.said(look),
             "references": [x["path"] for x in (edit, start) if x], "graph": graph, "seconds": seconds,
             **{k: look[k] for k in ("style",) if look.get(k)}, **({"edit": edit} if edit else {}), **({"start": start} if start else {})}
     line = pictures.record(fp, L.dir, rid, out, made) if choose is not None else fp.record_still(L.dir, rid, out, made)

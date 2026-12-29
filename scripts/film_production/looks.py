@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 from film_production import local_comfy
-from film_production.core import files as files_, shelf
+from film_production.core import files as files_, shelf, stills
 
 SCHEMA = "comfyui_recipe/v1"
 ROUTE = "krea2"  # the library route these recipes render on: this PC's ComfyUI
@@ -41,7 +41,8 @@ TRIGGER_MAX = 200  # a longer first line beside a LoRA is a whole prompt, not it
 LORAS_MAX = 30
 NEGATIVE_MAX = 8000  # characters, as a prompt's in fp.py
 NAME_MAX = 400  # characters of a file or setting name
-ROUGH = "rough"  # the tag of a rough still
+ROUGH = "rough"  # the tag of a rough still, a label of the library
+SAID = ("id", "title", "source", "of")  # what is kept of a look with the picture it made; `rough` too when it is there
 SHIFT_NODE = "ModelSamplingAuraFlow"  # the node that carries a look's shift
 
 
@@ -415,22 +416,36 @@ def film_of(data: dict, entry: dict) -> dict | None:
     return next((films[fid] for fid in (lines or [[]])[0] if fid in films and all(fid in x for x in lines)), None)
 
 
-def is_rough(entry: dict) -> bool:
-    """A quick picture of a shot for the director's eye (rough_stills.py). The word alone, on a picture of nothing else, is the director's own tag."""
-    tags = [str(t) for t in entry.get("tags") or []]
-    return ROUGH in tags and any(t.startswith("shot-") for t in tags)
+def made_rough(x: dict) -> dict:
+    """The full size of the look whose rough still an entry's picture (or a take) is; {} when it is a picture like any other."""
+    return as_dict(as_dict(made_with(x).get("look")).get("rough"))
 
 
 def halved(recipe: dict) -> dict:
-    """A look at half its width and height, in the steps of 32 it is made in and not under 256."""
+    """A look at about half its width and height: of the sizes a recipe may have, and none larger than its own, the one nearest to the half
+    that keeps the shape within 2 %; the nearest of all where none does."""
     size = as_dict(recipe.get("size"))
-    return {**recipe, "size": {k: max(256, round(v / 64) * 32) if k in ("width", "height") and _number(v) else v for k, v in size.items()}}
+    w, h = size.get("width"), size.get("height")
+    if not (_number(w, 1, 4096) and _number(h, 1, 4096)):
+        return recipe  # problems() says what is wrong with it
+    all_ = [(x, y) for x in range(256, max(256, int(w)) + 1, 32) for y in range(256, max(256, int(h)) + 1, 32)]
+    same = [(x, y) for x, y in all_ if abs(x * h / (y * w) - 1) <= 0.02]
+    x, y = min(same or all_, key=lambda p: (p[0] - w / 2) ** 2 + (p[1] - h / 2) ** 2)
+    return {**recipe, "size": {**size, "width": x, "height": y}}
+
+
+def said(look: dict) -> dict:
+    """A look (resolve) as it is kept with the picture it made."""
+    return {**{k: look.get(k) for k in SAID}, **({"rough": look["rough"]} if look.get("rough") else {})}
 
 
 def resolve(data: dict, entry: dict) -> dict:
-    """chosen_look, and for a rough still half its size. One made like another picture has that one's size already."""
+    """chosen_look; a shot's own picture that this PC makes is a rough still: half that size, with `rough`, the whole size. One made like
+    another picture has that one's size, and is rough when that one is."""
     look = chosen_look(data, entry)
-    return {**look, "recipe": halved(look["recipe"])} if is_rough(entry) and look["source"] != "like" else look
+    if look["source"] == "like" or not str(entry.get("fills") or "").startswith("shot:") or stills.away(entry.get("route")):
+        return look
+    return {**look, "recipe": halved(look["recipe"]), "rough": as_dict(look["recipe"].get("size"))}
 
 
 def chosen_look(data: dict, entry: dict) -> dict:
@@ -448,8 +463,9 @@ def chosen_look(data: dict, entry: dict) -> dict:
         return own
     like = as_dict(entry.get("like"))
     if isinstance(like.get("recipe"), dict):
-        return {"recipe": like["recipe"], **{k: as_dict(like.get("look")).get(k) for k in ("id", "title")},
-                "source": "like", "of": like.get("of")}
+        was = as_dict(like.get("look"))
+        return {"recipe": like["recipe"], **{k: was.get(k) for k in ("id", "title")}, "source": "like", "of": like.get("of"),
+                **({"rough": was["rough"]} if was.get("rough") else {})}
     film = film_of(data, entry)
     named = (film and chosen(film, "film", film["id"])) or chosen(data, "world")
     if named:
@@ -543,8 +559,9 @@ def made_view(entry: dict) -> dict:
             "mark": mark(resolve({}, {"like": like_of(entry)}), words)}  # of "another like this"
 
 
-def like_of(entry: dict) -> dict:
-    """`like` of a picture asked for after this one: its id, and its look when that is on record."""
+def like_of(entry: dict, whole: bool = False) -> dict:
+    """`like` of a picture asked for after this one: its id, and its look when that is on record. whole: of a rough still, the look at
+    its full size."""
     made = made_with(entry)
     if not made:
         return {"of": entry["id"]}
@@ -552,7 +569,10 @@ def like_of(entry: dict) -> dict:
     base = as_dict(made.get("start")).get("steps")  # one that started from a picture took more steps for its share
     if _number(base, 1, 100, True):
         recipe["sampler"]["steps"] = base
-    return {"of": entry["id"], "look": {k: look.get(k) for k in ("id", "title")}, "recipe": recipe}
+    rough = made_rough(entry)
+    if rough and whole:
+        recipe["size"] = dict(rough)
+    return {"of": entry["id"], "look": {**{k: look.get(k) for k in ("id", "title")}, **({"rough": rough} if rough and not whole else {})}, "recipe": recipe}
 
 
 def problems(recipe) -> list[str]:

@@ -7,7 +7,7 @@ turned on in: that go is a file outside the world's folder (GOES), so an opened 
 back from a copy start with it off. What counts as arriving is a take, or a picture of a
 scene, a shot or the library, that a save of the director's first brought into the ledger after that, in this film (arrived):
 nothing Claude added, nothing that was there before, nothing that came in by a move, a link or a revert. The desk sends them
-(desk/arrival_runs.py).
+(desk/arrival_runs.py). A rough still (rough_stills.py) never does: it only holds the place of a picture.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from pathlib import Path
 
 if (_scripts := str(Path(__file__).resolve().parents[1])) not in sys.path:
     sys.path.insert(0, _scripts)
-from film_production import changes as fp_changes  # noqa: E402
+from film_production import changes as fp_changes, looks  # noqa: E402
 from film_production.core import cut, files, guises, shelf  # noqa: E402
 
 FIELD = "review_arrivals"  # on the film: {"on_since", "go"}
@@ -160,9 +160,13 @@ def arrived(data, film: dict, world: Path) -> list[dict]:
                 if path[0] == top and (len(path) == 2 or path[2:] == [field]):
                     lay[path[1]] = was.get(field) if len(path) == 2 and isinstance(was, dict) else was if len(path) == 3 else None
     known, out = {m for m, n in held.items() if n > 0}, {}
+    quick = {t["path"] for x in data.get("library") or [] for t in shelf.takes(x) if looks.made_rough(t)} | {
+        v["path"] for sc in data["scenes"] for sh in sc["shots"] for v in _boards(sh) if v.get("rough")}
     for (e, changes), hits in zip(saves, reversed(adds)):
         own = {path for key, path in hits if key.startswith("shot:")}
         for key, path in hits:
+            if path in quick:
+                continue
             if key.startswith("library:") and path in own:
                 continue  # one file that came in as a shot's own picture and as the library's goes once, as the shot's
             place = next(c["path"] for c in changes if _added(c["path"], c.get("after")) == (key, path))
@@ -180,6 +184,10 @@ def stands(data, fid: str, world: Path, key: str, path: str) -> bool:
     again right before the tool is started."""
     film = next((f for f in data.get("films") or [] if f["id"] == fid), None)
     return film is not None and any(a["key"] == key and a["path"] == path and waits(data, a) for a in arrived(data, film, world))
+
+
+def _boards(sh: dict) -> list[dict]:
+    return [v for v in ((sh.get("artifacts") or {}).get("board") or {}).get("versions") or [] if isinstance(v, dict) and v.get("path")]
 
 
 def _directors(e: dict) -> bool:

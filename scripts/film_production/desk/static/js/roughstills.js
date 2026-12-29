@@ -2,7 +2,7 @@
 //
 //   roughStillsPress(ctx, film) -> {label, onClick, disabled, title} | null
 //
-// ctx: a view's context, with the project read in ctx.data. film: a film's id. null: the film has no shot without a picture of its own, so there
+// ctx: a view's context, with the project read in ctx.data. film: a film's id. null: the film has no shot without a picture of any kind, so there
 // is nothing to press for. disabled, with the reason as its title: nothing is written yet about any of those shots.
 // The press opens the run's dialog (runs.js), which says how many pictures and about how long before Start. All the rest is the server's
 // (rough_stills.py, wanted_run.py --rough): each picture is attached to its shot by the run, whatever page is open or none.
