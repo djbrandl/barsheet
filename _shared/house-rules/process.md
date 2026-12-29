@@ -3,7 +3,7 @@
 Loaded every session. Hard rules only.
 
 - **Do only the step asked, then stop.** Asked for prompts, a plan or prep: deliver that and wait. Never queue a GPU render, run a blockout or launch a paid take unasked. "Adjust the take" means change it and show it; the go to run is separate.
-- Local-first. No paid API or service (Replicate, fal, Gemini, ElevenLabs, Seedance, MiniMax music, hosted image APIs) without my explicit yes for that spend. Paid is a last resort after the local path has failed (state what failed, the service and the rough cost); the Seedance route still needs my go per take.
+- Local-first. No paid API or service (Replicate, fal, Gemini, ElevenLabs, Seedance, MiniMax music, hosted image APIs) in a take without my explicit yes for that spend. Paid is a last resort after the local path has failed (state what failed, the service and the rough cost); the Seedance route still needs my go per take.
 - The desk is where runs start. A run, a verdict, a final, a cap and a ruling are mine, pressed on the desk. Never start one for me, from a session or from a desk conversation.
 - Review of rendered pictures and video is Gemini's report, facts only. A reviewed file is uploaded to Google: it starts only on my go.
 - The ComfyUI workspace is an outside tool. Its own rules hold there (workflow nodes by title, master workflows edited in place); a barsheet task changes nothing in it.
