@@ -16,13 +16,14 @@ SET = r"""
   for (const f of ['pause', 'load']) Object.getPrototypeOf(document.body)[f] = function () { this.paused = true; };
   Object.getPrototypeOf(document.body).play = async function () { this.paused = false; };
   document.fonts = null;
+  globalThis.cancelAnimationFrame = () => {};
   const { setNames } = await import('./js/names.js');
   setNames(DATA.project.names);
   const el = document.getElementById('view');
   const [sent, asked, gone, wrote] = [[], [], [], []];
   const post = (list) => (body, url) => { if (body) list.push(body); return { n: 7, change: { n: 7, fields: [] } }; };
   serve([['/set', (body, url) => { (url.includes('/audio/') ? wrote : sent).push(body); return url.includes('/audio/') ? { n: 7 } : { change: { n: 7, fields: [{ field: 'film f09.title' }] } }; }],
-    ['/audio/remove', (body) => { wrote.push(body); return { n: 8 }; }], ['/timeline', () => DATA.timeline],
+    ['/audio/remove', (body) => { wrote.push(body); return { n: 8 }; }], ['/timeline', () => DATA.timeline], ['/rehearsal', () => DATA.rehearsal],
     ['/storyboard', () => DATA.board], ['/model', () => DATA.model], ['/takes', () => DATA.takes], ['/spend', () => DATA.spend],
     ['/refs', () => ({ inbox: [] })], ['/waiting', () => DATA.waiting], ['/activity', () => ({ changes: [] })],
     ['/consistency', () => ({ sends: [], cut: [], last: null })], ['/backups', () => ({ archives: [], removed: [], days: 30, bytes: 0, folder: 'x' })], ['/', () => ({})]]);
@@ -42,7 +43,7 @@ SET = r"""
 def answers(d, **more) -> dict:
     get = lambda rest: d.get(f"/api/projects/beta{rest}")[1]  # noqa: E731
     return {"project": get("?film=f01"), "board": get("/storyboard?film=f01"), "model": get("/model?film=f01"), "takes": get("/takes?film=f01"),
-            "spend": get("/spend"), "timeline": get("/timeline?film=f01"), **more}
+            "spend": get("/spend"), "timeline": get("/timeline?film=f01"), "rehearsal": get("/rehearsal?film=f01"), **more}
 
 
 FILM = SET + "const view = (await import('./js/views/film.js')).default;\n"

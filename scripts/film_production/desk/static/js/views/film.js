@@ -1,10 +1,11 @@
-// barsheet: a film's home (#/p/<world>/f/<film>). At the left the film itself: its fields, one form with one Update and one Cancel in
-// the bar, and what an AI can write of it. At the right the film scene by scene, what it is made of, what Claude changed (each with its
-// Undo) and what a change left behind. The bar's presses are the same in every state; the line before them says what comes next. A
-// page's form and its presses (pageForm), the rows of flags and learnings, and the section heads other pages share, are here too.
+// barsheet: a film's home (#/p/<world>/f/<film>), its bar sheet. At the right the film played whole (rehearse.js): the picture, what it still
+// needs beside it (sheet.js), and under them the strip with the song, the scenes, the shots and the lines; then what the film is made of,
+// what Claude changed (each with its Undo) and what a change left behind. At the left the form of what is chosen on the strip, a shot's, as on
+// Storyboard; with nothing chosen the film's own, and what an AI can write of it. A page's form and its presses (pageForm), the rows of
+// flags and learnings, and the section heads other pages share, are here too.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, moreMenu, promptDialog, attempt, toast, errorText, spinner } from "../ui.js";
+import { h, clear, fmt, button, moreMenu, promptDialog, attempt, toast, errorText, spinner } from "../ui.js";
 import { act, sign, face, icon, byAi } from "../icons.js";
 import { activityItem, undoItem } from "../activity.js";
 import { itemHref, itemLabel, threadOf, runOp } from "../form.js";
@@ -18,17 +19,21 @@ import { stepHref, needHref } from "../nav.js";
 import { lastSeen } from "../place.js";
 import { heldKeys } from "../kept.js";
 import { setBar, press, undoButton } from "../bar.js";
-import { redraw, formOf, props, chip, columns, plainHead, chooseFirst } from "../thing.js";
-import { titleOf, nameOf, inWords, known, say, told } from "../names.js";
-import { fieldOf, ref, isIn, stateWords, whyOf, flag, meter, lineHeard } from "../kinds.js";
+import { redraw, formOf, props, control, chip, plainHead, chooseFirst } from "../thing.js";
+import { titleOf, nameOf, numberOf, inWords, known, say, told } from "../names.js";
+import { fieldOf, ref, stateWords, flag, lineHeard } from "../kinds.js";
 import { KINDS } from "../schema.js";
 import { openFilmAdd } from "./world.js";
 import { variantOf, openVariantAdd } from "../forks.js";
 import { removeItem } from "../things.js";
 import { ai, isWriter, whyNot } from "../models.js";
+import { rehearsal } from "../rehearse.js";
+import { songBox } from "../song.js";
+import { needs, startCards, tapTempo, addAtEnd } from "../sheet.js";
+import { scenesOf, formFor, shotProps, shotBar } from "./storyboard.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
-let live = null; // {el, main, project, fid, ctx, film, changes, song, last (where they stood), busy, seq}
+let live = null; // {el, left, below, side, cards, sheet, board (as Storyboard's functions take it), chosen (a shot's id), project, fid, ctx, film, changes, song, songBox, last (where they stood), busy, seq}
 
 // ----------------------------------------------------------------------------- the form of the thing a page is of
 const FORMS = new Map(); // "<world>|<thing>" -> {id, F, all}: what is changed and not saved is there again when its thing is opened again
@@ -325,16 +330,18 @@ function buildPress(L) {
     onClick: () => L.ctx.buildRest(L.fid, filmOf(L).title || "the film") };
 }
 
-/** What an AI can write of the film: the same three presses in every state, each off with the reason while it has nothing to do. */
-function aiPresses(L) {
+/** What an AI can write of the film: the same three presses in every state, each off with the reason while it has nothing to do. alone: only the
+    one that goes farthest towards the shots, for the card that begins from a script. */
+function aiPresses(L, alone = false) {
   const n = L.film.d.next;
   const draft = n && nextDraft(L, n);
   const [all, rest] = [boardPress(L.ctx), buildPress(L)];
   const no = whyNot("") || (L.ctx.builds() ? `${ai()} is writing now. Wait until it is done.` : "");
   const one = (name, can, off) => button(byAi(act(name)), { small: true, disabled: Boolean(no || !can), title: no || (can ? can.title : off), onClick: can && can.onClick });
-  return h("div", { class: "row wrap" },
-    one("draft_next", draft && { title: `${draft[2]}. ${ai()} writes a first draft; what it writes is then the one in use`, onClick: () => askDraft(L.ctx, draft[0], draft[1]) }, "What comes next is not a text."),
-    one("write_up_to_shots", all, "At most one text up to the shots is missing: Draft Next Step writes that one."),
+  const step = one("draft_next", draft && { title: `${draft[2]}. ${ai()} writes a first draft; what it writes is then the one in use`, onClick: () => askDraft(L.ctx, draft[0], draft[1]) }, "What comes next is not a text.");
+  const board = one("write_up_to_shots", all, "At most one text up to the shots is missing: Draft Next Step writes that one.");
+  if (alone) return all ? board : step;
+  return h("div", { class: "row wrap" }, step, board,
     one("build_rest", rest, "At most one text is missing: Draft Next Step writes that one."));
 }
 
@@ -402,27 +409,6 @@ function claudeSec(L) {
 const filmOf = (L) => arr(L.film.d.films).find((x) => x.id === L.fid) || { id: L.fid };
 const plural = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 
-/** The film by scene: what each has, each number a way there. */
-function sceneTable(L) {
-  const d = L.film.d;
-  const at = (step, item) => stepHref(L.project, L.fid, step, item);
-  const cell = (words, href) => h("td", {}, words ? h("a", { href }, words) : flag("none", "None yet"));
-  const board = new Map(arr(L.film.board && L.film.board.scenes).map((s) => [s.id || s.sid, s]));
-  const rows = arr(d.scenes).map((s) => {
-    const jobs = arr(s.jobs).filter((j) => !j.rehearses && !j.archived);
-    const takes = jobs.flatMap((j) => arr(j.takes).map((t) => `take:${j.id}/${t.n}`));
-    const here = board.get(s.id) || {};
-    const last = takes.findLast((k) => isIn(k, "waits")) || takes.find((k) => isIn(k, "in_cut")) || takes[takes.length - 1];
-    const cut = arr(here.shots).filter((x) => isIn(`shot:${x.id}`, "in_cut")).length;
-    return h("tr", {}, h("td", {}, ref(`scene:${s.id}`, at("storyboard", s.id), { title: whyOf(`scene:${s.id}`) })),
-      cell(arr(here.beats).length || "", at("storyboard", s.id)), cell(s.shots || "", at("storyboard", s.id)),
-      cell(jobs.length || "", jobs[0] && at("shoot", jobs[0].id)),
-      cell(takes.length || "", last && `${at("shoot", last.slice(5).split("/")[0])}/${last.split("/").pop()}`),
-      cell(s.shots ? meter(cut, s.shots, `${cut} of ${plural(s.shots, "shot")} in the cut`) : "", at("cut", s.id)));
-  });
-  return h("table", { class: "fl-table" }, h("thead", {}, h("tr", {}, [KINDS.scene.word, KINDS.beat.plural, KINDS.shot.plural, KINDS.job.plural, KINDS.take.plural, "In the cut"].map((x) => h("th", { attrs: { scope: "col" } }, x)))), h("tbody", {}, rows));
-}
-
 /** Where they stood, what came since, and what comes next. */
 function story(L, next) {
   const line = (lead, ...rest) => h("p", { class: "fl-line" }, h("span", { class: "muted" }, `${lead} `), rest);
@@ -463,6 +449,17 @@ function madeOf(L) {
 
 const filmForm = (L) => pageForm(L.ctx, `film:${L.fid}`, "Saved.");
 
+const tempoInput = (L) => [...L.left.querySelectorAll("[data-key]")].find((x) => x.dataset.key === `f:film:${L.fid}:bpm`);
+/** The tempo, and under it the press that takes it from taps: what they come to stands in the field as if it was typed. */
+function tempoField(L, spec) {
+  const { label, help } = fieldOf("film", "bpm");
+  return h("div", {}, control(L.ctx, { ...spec, item: `film:${L.fid}`, label, placeholder: help, form: filmForm(L).F }), tapTempo((bpm) => {
+    const el = tempoInput(L);
+    el.value = String(bpm);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }));
+}
+
 /** Every field of the film, one form. */
 function filmProps(L) {
   const f = filmOf(L);
@@ -474,7 +471,7 @@ function filmProps(L) {
     row("aspect", "text", form.aspect),
     row("fps", "num", form.fps, { parse: amount(false, true) }),
     row("length", "num", f.target_length_s, { parse: amount(true) }),
-    row("bpm", "num", form.bpm, { parse: amount(true) }),
+    { key: "bpm", node: tempoField(L, row("bpm", "num", form.bpm, { parse: amount(true) })) },
     row("meter", "text", form.meter),
     row("background", "area", f.background),
     row("budget", "num", f.budget_usd, { parse: amount(true) }),
@@ -484,24 +481,68 @@ function filmProps(L) {
   ], filmForm(L).F);
 }
 
+/** What is chosen on the strip, as the storyboard has it: {scene, shot}, or null. */
+function chosenOf(L) {
+  const scene = L.chosen && L.board.scenes.find((s) => s.shots.some((x) => x.id === L.chosen));
+  return scene ? { scene, shot: scene.shots.find((x) => x.id === L.chosen) } : null;
+}
+
+const names = (list) => arr(list).map((x) => x.name);
+const jobsOf = (L) => arr(L.film.d.scenes).flatMap((s) => arr(s.jobs)).filter((j) => !j.rehearses && !j.archived);
+
 function draw(L) {
-  const f = filmOf(L);
+  const { d, model } = L.film;
+  Object.assign(L.board, { ctx: L.ctx, model, scenes: scenesOf(L.film.board) });
+  const at = chosenOf(L);
+  const D = L.sheet.data();
   const next = nextOf(L);
-  const d = L.film.d;
-  const key = `film:${L.fid}`;
-  redraw(L.main, [d.rev, d.live, L.changes && L.changes.length, L.song, L.film.run, L.film.aff && arr(L.film.aff.flags).length, L.ctx.builds(), whyNot(""), next], () => {
+  drawLeft(L, at);
+  const song = JSON.stringify(L.song || null);
+  if (song !== L.songSig) { L.songSig = song; L.songBox.paint(); }
+  const state = [d.rev, d.live, D, L.ctx.builds(), whyNot("")];
+  redraw(L.side, [...state, at && [at.shot, known(`shot:${at.shot.id}`)]], () => needs(L.board, L.sheet, at, jobsOf(L)));
+  const begins = Boolean(D && !D.length_s);
+  redraw(L.cards, [begins, ...state, Boolean(L.song)], () => begins && startCards(L.board, { song: L.songBox, hasSong: Boolean(L.song), toTempo: () => tempoInput(L).focus(), write: aiPresses(L, true) }));
+  drawBelow(L, next);
+  if (at) shotBar(L.board, at.scene, at.shot, formFor(L.board, `shot:${at.shot.id}`, "Shot updated."), { open: L.sheet.choose, more: L.sheet.items() });
+  else filmBar(L, next);
+}
+
+/** The form of what is chosen. Each is found where it was scrolled to. */
+function drawLeft(L, at) {
+  const { d, model } = L.film;
+  const f = filmOf(L);
+  const key = at ? `shot:${at.shot.id}` : `film:${L.fid}`;
+  const other = L.leftOf !== key;
+  if (other && L.leftOf) L.scrolled.set(L.leftOf, L.left.scrollTop);
+  L.leftOf = key;
+  if (other) L.ctx.setFocus(at ? { view: "story", label: `shot ${at.shot.short} of ${at.scene.id}`, thread: key } : { view: "film", label: f.title || "this film" });
+  if (at) redraw(L.left, [key, at.shot, at.scene.location, names(model && model.cast), names(model && model.locations), names(model && model.props), known(key)], () => [
+    plainHead(numberOf(key), key), shotProps(L.board, at.scene, at.shot, formFor(L.board, key, "Shot updated.").F)]);
+  else redraw(L.left, [key, d.rev, d.live, L.film.run, L.ctx.builds(), whyNot("")], () => [
+    plainHead(f.title || "This film", key), h("h2", { class: "fl-first" }, "Write with AI"), aiPresses(L), filmProps(L)]);
+  if (other) L.left.scrollTop = L.scrolled.get(key) || 0;
+}
+
+function drawBelow(L, next) {
+  const f = filmOf(L);
+  const { d } = L.film;
+  redraw(L.below, [d.rev, d.live, L.changes && L.changes.length, L.song, L.film.run, L.film.aff && arr(L.film.aff.flags).length, next], () => {
     L.stale = outOfDateSec(L, L.fid);
     const flags = L.film.aff && L.film.model ? arr(L.film.aff.flags).filter((x) => itemFilm(x.item, d, L.film.model) === L.fid) : [];
-    return columns(
-      h("div", {}, plainHead(f.title || "This film", key), h("h2", { class: "fl-first" }, "Write with AI"), aiPresses(L), filmProps(L)),
-      h("div", {}, story(L, next),
-        arr(d.scenes).length ? [h("h2", {}, "The film, by scene"), sceneTable(L)] : h("p", { class: "muted" }, "It has no scene yet. Scenes come from the script, or add one by hand."),
-        h("p", {}, rehearseAll(L)),
-        arr(d.notices).length ? h("ul", { class: "muted fl-notices" }, arr(d.notices).map((n) => h("li", {}, say(n)))) : null,
-        h("h2", {}, "What it is made of"), madeOf(L), claudeSec(L), L.stale,
-        flags.length ? flagsSection(L, flags, "") : null,
-        arr(f.notes).length ? [h("h2", {}, "Notes"), f.notes.map((n) => h("p", {}, n.text))] : null));
+    return [story(L, next),
+      arr(d.notices).length ? h("ul", { class: "muted fl-notices" }, arr(d.notices).map((n) => h("li", {}, say(n)))) : null,
+      h("h2", {}, "What it is made of"), madeOf(L), claudeSec(L), L.stale,
+      flags.length ? flagsSection(L, flags, "") : null,
+      arr(f.notes).length ? [h("h2", {}, "Notes"), f.notes.map((n) => h("p", {}, n.text))] : null];
   });
+}
+
+function filmBar(L, next) {
+  const f = filmOf(L);
+  const { d } = L.film;
+  const key = `film:${L.fid}`;
+  L.board.shown = null; // the bar is no shot's now
   const planned = plannedOf(d);
   const over = f.target_length_s && planned ? Math.round((planned - f.target_length_s) * 10) / 10 : 0;
   const x = filmForm(L);
@@ -512,16 +553,9 @@ function draw(L) {
       { label: act("delete_film"), disabled: Boolean(f.going), title: f.going ? "Something of this film is being made or read now. Delete it when that has ended." : "The film goes with all it holds. Its files stay, and Undo brings it back.",
         onClick: removeItem(L.ctx, "film", key, { op: "film.remove", fid: L.fid }, stepHref(L.project, null), " Its files stay, and what was paid stays in the spend.")[1] }],
     ask: () => L.ctx.askAi(key, f.title || "This film", { fields: x.F.fields(), title: "this film" }), what: "this film",
-    more: [[act("add_scene"), () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(stepHref(L.project, L.fid, "storyboard", sid)))], [act("make_variant"), () => openVariantAdd(L.ctx, f)],
+    more: [...L.sheet.items(), [act("add_scene"), () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(stepHref(L.project, L.fid, "storyboard", sid)))], [act("make_variant"), () => openVariantAdd(L.ctx, f)],
       undoItem(L.ctx, key, "this film"), activityItem(L.ctx, key, "this film")],
   });
-}
-
-/** The way to the whole film played from its pictures; off until there is something to play one after the other. */
-function rehearseAll(L) {
-  const off = arr(L.film.d.scenes).filter((s) => s.shots).length < 2;
-  const x = { class: "btn small", title: off ? "Once two scenes have shots, they can be watched one after the other." : "Watch the scenes one after the other, each picture at its length, with the lines read out. Nothing is rendered." };
-  return off ? h("button", { ...x, type: "button", disabled: true }, face(act("rehearse"))) : h("a", { ...x, href: stepHref(L.project, L.fid, "storyboard", "reel") }, face(act("rehearse")));
 }
 
 async function load(L, fresh) {
@@ -535,20 +569,29 @@ async function load(L, fresh) {
     L.changes = arr(changes && changes.changes);
     L.song = text && text.film_song;
     draw(L);
+    await L.sheet.update(null);
   } catch (e) {
-    if (live === L) clear(L.main).appendChild(h("div", { class: "banner red" }, errorText(e)));
+    if (live !== L) return;
+    L.below.dataset.sig = "";
+    clear(L.below).appendChild(h("div", { class: "banner red" }, errorText(e)));
   }
 }
 
 export default {
   mount(el, ctx) {
-    const L = { el, main: h("div", { class: "stage" }), project: ctx.project, fid: ctx.film, ctx, film: lastFilm(ctx.project, ctx.film), last: lastSeen(ctx.project, ctx.film), changes: null, song: null, busy: false, seq: 0 };
+    const L = { el, left: h("div", { class: "col-p" }), below: h("div", { class: "bs-below" }), side: h("div", { class: "bs-needs" }), cards: h("div", { class: "bs-cards" }),
+      project: ctx.project, fid: ctx.film, ctx, film: lastFilm(ctx.project, ctx.film), last: lastSeen(ctx.project, ctx.film), changes: null, song: null, songSig: null, chosen: null, leftOf: null, scrolled: new Map(), busy: false, seq: 0 };
     live = L;
+    L.board = { project: L.project, film: L.fid, ctx, model: null, scenes: [], box: L.left, shown: null, on: () => live === L };
+    L.songBox = songBox({ ctx: () => L.ctx, film: () => L.fid, song: () => L.song, on: () => live === L, after: () => L.ctx.refreshAll(), where: "here" });
+    L.sheet = rehearsal({ ctx: () => L.ctx, film: L.fid, whole: true, sheet: true, side: L.side, cards: L.cards,
+      read: () => draw(L), chose: (id) => { L.chosen = id; draw(L); },
+      add: (sid) => addAtEnd(L.board, L.sheet, L.board.scenes.find((s) => s.id === sid)) });
     el.classList.add("framed");
-    el.appendChild(L.main);
+    el.appendChild(h("div", { class: "stage" }, h("div", { class: "cols bs-cols" }, L.left, h("div", { class: "col-p" }, L.sheet.el, L.below))));
     ctx.setFocus({ view: "film", label: (arr(ctx.data && ctx.data.films).find((f) => f.id === ctx.film) || {}).title || "this film" });
     if (L.film && L.film.d.rev === (ctx.data && ctx.data.rev)) draw(L);
-    else L.main.appendChild(h("div", { class: "muted col-p" }, spinner(), " Reading the film..."));
+    else L.left.appendChild(h("div", { class: "muted" }, spinner(), " Reading the film..."));
     load(L, true);
   },
 
@@ -561,7 +604,10 @@ export default {
   },
 
   unmount() {
-    if (live) live.el.classList.remove("framed");
+    if (live) {
+      live.sheet.stop();
+      live.el.classList.remove("framed");
+    }
     live = null;
   },
 };

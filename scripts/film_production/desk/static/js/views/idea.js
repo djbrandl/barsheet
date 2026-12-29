@@ -9,7 +9,7 @@ import { held, hold, letGo } from "../kept.js";
 import { LINKS } from "../schema.js";
 import { act, sign, byAi } from "../icons.js";
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, errorText, refusalWords, toast, attempt, spinner, modal, Told } from "../ui.js";
+import { h, add, clear, fmt, button, errorText, refusalWords, toast, spinner, Told } from "../ui.js";
 import { versionSelect } from "../picker.js";
 import { activityItem, toastUndo, undoItem } from "../activity.js";
 import { compareItem } from "../compare.js";
@@ -19,6 +19,7 @@ import { stepHref, STEP_LABELS } from "../nav.js";
 import { askDraft, boardPress } from "../routines.js";
 import { clipLine, openClipIdea } from "../clipidea.js";
 import { setBar } from "../bar.js";
+import { songBox, carriesFiles } from "../song.js";
 import { redraw, plainHead, props, links, refList, columns, formOf, changedUnder, chooseFirst } from "../thing.js";
 import { fieldOf } from "../kinds.js";
 import { say } from "../names.js";
@@ -32,7 +33,6 @@ const WORDS = {
   song: { name: "Song brief", words: "the song brief", update: "update_song", empty: "Style, lyrics or instrumental, length, where the hits fall." },
 };
 const STEP_OF = { story: "idea", script: "script" };
-const AUDIO_NAME = /\.(wav|mp3|flac|ogg|m4a)$/i;
 const arr = (x) => (Array.isArray(x) ? x : []);
 const vnum = (v) => Number(String(v).replace(/^v/, ""));
 const norm = (text) => text.replace(/\r\n?/g, "\n"); // as a box holds it
@@ -61,7 +61,7 @@ async function refresh(L) {
   L.data = d;
   if (L.songBox && song !== L.songSig) { // else it stays as it is: it may be playing
     L.songSig = song;
-    paintSong(L);
+    L.songBox.paint();
   }
   draw(L);
 }
@@ -236,7 +236,7 @@ function facts(L, kind, version) {
     version && block.said ? h("p", { class: "muted" }, say(`${block.said}.`)) : null,
     kind === "story" ? clipLine(L.ctx, arr(block.versions)) : null,
     version && version.v === block.current ? assumedCard(L.ctx, addedIn(L, kind, version)) : null,
-    kind === "story" && L.songBox ? [h("h2", {}, "The song"), L.songBox, h("p", {}, h("a", { class: "chip", href: stepHref(L.project, L.film, "idea", "song") }, WORDS.song.name))] : null,
+    kind === "story" && L.songBox ? [h("h2", {}, "The song"), L.songBox.el, h("p", {}, h("a", { class: "chip", href: stepHref(L.project, L.film, "idea", "song") }, WORDS.song.name))] : null,
     kind === "song" ? h("p", { class: "muted" }, "What the music should be, for you to make by hand. Every film of the world shares it.") : null,
     kind === L.kinds[0] && L.extra ? L.extra.el : null);
 }
@@ -410,73 +410,6 @@ async function remove(L, kind, which, names, done) {
   if (live === L) await after(L);
 }
 
-// ----------------------------------------------------------------------------- the film's song file
-/** The sound files that wait in the world's inbox, to be used without sending them again. */
-async function soundsWaiting(L) {
-  const refs = await api.refs(L.project, L.film);
-  return arr(refs && refs.inbox).filter((f) => f && f.exists && f.kind === "audio" && f.path);
-}
-
-/** The film's song from a file on this PC: sent to the world, then set on the film. Nothing else has to be there yet. */
-async function takeSong(L, files) {
-  const f = files[0];
-  if (!f || L.songBusy) return;
-  if (!AUDIO_NAME.test(f.name)) return void toast("That is not a sound file. A song is a wav, mp3, flac, ogg or m4a.", "error");
-  L.songBusy = "Sending 0%";
-  paintSong(L);
-  try {
-    const sent = await api.uploadBeside(L.project, f, (x) => {
-      L.songBusy = `Sending ${Math.round(x * 100)}%`;
-      if (L.songState) L.songState.textContent = L.songBusy;
-    });
-    await setSong(L, sent.file.path);
-  } catch (e) {
-    toast(refusalWords(e), "error");
-  }
-  L.songBusy = "";
-  if (live === L) paintSong(L);
-}
-
-async function setSong(L, file) {
-  const res = await api.filmSong(L.project, { film: L.data.film, file });
-  toastUndo(L.ctx, file ? "The song is on the film. It plays under every scene on Cut." : "The song is off the film. Its file stays.", { n: res.n });
-  if (live === L) await after(L);
-}
-
-/** Attach: a file of this PC, or a sound that waits in the world's inbox. */
-function attachSong(L) {
-  const waiting = h("div", { class: "col" });
-  const picker = h("input", { type: "file", accept: ".wav,.mp3,.flac,.ogg,.m4a", class: "lib-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" },
-    on: { change: () => { const files = [...picker.files]; m.close(); takeSong(L, files); } } });
-  const m = modal({ title: "Attach the film's song", body: [
-    h("div", { class: "row wrap" }, button(act("upload", "Choose a File"), { onClick: () => picker.click() }), h("span", { class: "muted" }, "or drop one anywhere on the page"), picker), waiting],
-  actions: [{ label: act("cancel"), kind: "ghost" }] });
-  soundsWaiting(L).then((found) => {
-    if (found.length) add(waiting, h("div", { class: "small muted" }, "Sound already in this world's inbox"),
-      found.map((f) => h("div", { class: "row wrap" }, h("span", { class: "truncate" }, f.name), button(act("attach"), { small: true, onClick: () => { m.close(); attempt(() => setSong(L, f.path)); } }))));
-  }, none); // choosing a file still works
-}
-
-/** The finished song of the film, and the two presses on it. */
-function paintSong(L) {
-  const song = L.data && L.data.film_song;
-  const busy = L.songBusy;
-  const f = song && song.file;
-  L.songState = busy ? h("span", { class: "muted", attrs: { role: "status" } }, busy) : null;
-  add(clear(L.songBox),
-    busy ? h("div", { class: "row" }, spinner(), L.songState)
-      : !song ? h("p", { class: "muted" }, "No song file is attached. You can drop one anywhere on this page.")
-        : [h("div", { class: "row wrap" }, h("span", { class: "st-song-name" }, song.label),
-          song.seconds ? h("span", { class: "small muted" }, `${Math.floor(song.seconds / 60)}:${String(Math.floor(song.seconds % 60)).padStart(2, "0")}`) : null),
-        f && f.exists && f.url ? h("audio", { src: f.url, controls: true, preload: "metadata" }) : h("p", { class: "small red" }, "Its file is not on this PC."),
-        h("p", { class: "small muted" }, "It plays under every scene on Cut.")],
-    h("div", { class: "row wrap" },
-      button(act("attach"), { small: true, disabled: Boolean(busy), title: busy ? "A file is being sent." : "A sound file of yours. It takes the place of the one there is.", onClick: () => attachSong(L) }),
-      button(act("detach"), { small: true, disabled: Boolean(busy) || !song, title: busy ? "A file is being sent." : song ? "Takes it off the film. Its file stays." : "No song file is attached.", onClick: () => attempt(() => setSong(L, "")) })));
-}
-
-const carriesFiles = (e) => !!e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files");
-
 /**
  * A text step: `kinds`, the first of them the page's own, and `extra(L)` -> {el, load(), fields()} beside it (Script's spoken lines).
  */
@@ -487,8 +420,8 @@ export function textPage(kinds, extra = null) {
       live = L;
       arrive(L);
       if (kinds.includes("song")) { // a file dropped anywhere on the page is the film's song
-        L.songBox = h("div", { class: "st-song" });
-        L.drop = (e) => { if (carriesFiles(e)) { e.preventDefault(); if (e.type === "drop") takeSong(L, [...e.dataTransfer.files]); } };
+        L.songBox = songBox({ ctx: () => L.ctx, film: () => L.data.film, song: () => L.data && L.data.film_song, on: () => live === L, after: () => after(L), where: "anywhere on this page" });
+        L.drop = (e) => { if (carriesFiles(e)) { e.preventDefault(); if (e.type === "drop") L.songBox.take([...e.dataTransfer.files]); } };
         document.addEventListener("dragover", L.drop);
         document.addEventListener("drop", L.drop);
       }

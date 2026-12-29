@@ -3366,7 +3366,8 @@ class App:
 
     def rehearsal(self, name: str, scene: str | None, fid: str | None = None) -> dict:
         """A scene as the storyboard has it, to be played before anything is filmed; with no scene named the whole film, its scenes one after
-        the other on one clock. scenes: each with its place on that clock, those without a timed shot too (length_s 0)."""
+        the other on one clock. scenes: each with its place on that clock, those without a timed shot too (length_s 0). untimed: the shots that
+        have no time, and so no place on it."""
         L, base = self.load(name)
         film = self.film_of(L, name, fid)
         all_ = self.scenes_of(L, film)
@@ -3374,11 +3375,13 @@ class App:
             raise HttpError(404, "no such scene")
         fmt = film_format.of_scene(L.data, all_[0]) if scene is not None else film_format.of(L.data, film)
         out = {"scene": {"id": all_[0]["id"], "name": all_[0].get("name")} if scene is not None else None, "fps": fmt.get("fps") or 24,
-               "aspect": fmt.get("aspect"), "bar_s": positive_number(fmt.get("bar_s")), "scenes": [], "shots": [], "lines": [], "sounds": [], "reading": []}
+               "aspect": fmt.get("aspect"), "bar_s": positive_number(fmt.get("bar_s")), "bpm": fmt.get("bpm"), "meter": fmt.get("meter"),
+               "scenes": [], "shots": [], "untimed": [], "lines": [], "sounds": [], "reading": []}
         at = 0
         for sc in all_:
             one = self.rehearsed(L, name, base, sc, at if scene is None else None)
             out["scenes"].append({"id": sc["id"], "name": sc.get("name"), "start_s": at, "length_s": one["length_s"]})
+            out["untimed"] += [{"id": x, "scene": sc["id"]} for x in one["untimed"]]
             if scene is None and not one["length_s"]:
                 continue  # it has no place on the clock: its words would fall on the next scene
             for k in ("shots", "lines", "sounds", "reading"):
@@ -3395,7 +3398,7 @@ class App:
 
     def rehearsed(self, L, name: str, base: Path, sc: dict, before: float | None) -> dict:
         """One scene of a rehearsal on its own clock: each shot at its planned time, how it is played, its picture and the rehearsal take that
-        shows it; what is said, when, and its recorded voice; the other sounds laid under it; what the clock says of the timing (core/pace.py).
+        shows it, and its take; what is said, when, and its recorded voice; the other sounds laid under it; what the clock says of the timing (core/pace.py).
         before: how long the scenes ahead of it last here, when the whole film is played."""
         story = self.story_scene(L, name, base, sc)
         one = fp.model.World(fp, L).scene(sc["id"])
@@ -3408,6 +3411,7 @@ class App:
             p = s["pictures"]
             seen = next(((jb, t, at) for jb, t, starts in played if (at := starts.get(s["id"])) is not None), None)
             shots.append({"id": s["id"], "played": seen and {"job": seen[0]["id"], "n": seen[1]["n"], "in_s": seen[2], "file": self.file_obj(name, base, seen[1].get("path"))},
+                          "take": self.shown_by(L, name, base, sc, story["shots"], s["id"]),
                           "start_s": s["range_s"][0], "end_s": s["range_s"][1], "picture": next(iter(self.pictures_of(p)), None), **{k: s.get(k) for k in ("action", *fp.model.ACTING)}})
         length = shots[-1]["end_s"] if shots else 0
         lines = [{**{k: x["line"].get(k) for k in ("id", "who", "text", "note")}, **{k: x[k] for k in ("placed", "at_s", "len_s", "timed", "in_s")},
@@ -3430,7 +3434,21 @@ class App:
                 song = bool(x.get("film_song"))
                 sounds.append({"kind": x.get("kind"), "label": x.get("label"), "at_s": start, "end_s": length, "gain_db": x.get("gain_db") or 0, "file": f,
                                "in_s": before if song and before is not None else x.get("in_s") or 0, "film_song": song})
-        return {"length_s": length, "shots": shots, "lines": lines, "sounds": sounds, "reading": pace.reading(shots, lines, length)}
+        return {"length_s": length, "shots": shots, "untimed": [s["id"] for s in story["shots"] if not s["range_s"]], "lines": lines, "sounds": sounds,
+                "reading": pace.reading(shots, lines, length)}
+
+    def shown_by(self, L, name: str, base: Path, sc: dict, plan: list[dict], sid: str) -> dict | None:
+        """The version a shot is seen in: the one on the cut, else the newest that was not set aside; None while no video of it is there. A rehearsal
+        is none. in_s: where in its file the shot starts, on the cut as it was trimmed."""
+        c = cut.cuts.of(L.data, sc)
+        on = next(((*at, p) for p in (*cut.cuts.pieces(c, sc["id"], sid), *cut.cuts.left(c, sc["id"], sid)) if (at := cut.playing(L.data, sc, p))), None)
+        rest = [(jb, t, None) for jb, t in cut.takes_of(sc, sid) if not jb.get("rehearses") and t.get("verdict") != "rejected"]
+        for jb, t, p in ([on] if on else []) + rest:
+            f = self.file_obj(name, base, t.get("path"))
+            if f and f["exists"] and f["kind"] == "video":
+                in_s = cut.begins(L.data, sc, plan, p) if p else (cut.filmed(t) or cut.to_film(sc, jb, plan)).starts(sc).get(cut.short_id(sc, sid)) or 0
+                return {"job": jb["id"], "n": t["n"], "in_s": fp.num(round(in_s, 3)), "file": f}
+        return None
 
     @staticmethod
     def plays(piece: dict) -> bool:

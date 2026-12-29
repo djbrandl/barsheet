@@ -115,6 +115,7 @@ function parseHash() {
   if (!parts[3]) return { project, legacy: { tab: "enter", params: [] } };
   const step = parts[4] || "";
   if (step === "film") return { project, legacy: { tab: "film", params: parts.slice(5), film: parts[3] } }; // one piece of the film, as older links name it
+  if (step === "storyboard" && parts[5] === "reel") return { project, legacy: { tab: "reel", params: [], film: parts[3] } }; // the whole film played: its home does that now
   if (WAS_STEP[step]) return { project, legacy: { tab: WAS_STEP[step], params: parts.slice(5), film: parts[3] } }; // a step by the name it had
   if (step && !STEPS.includes(step)) return { project, legacy: { tab: "unknown", params: [], film: parts[3] } };
   return { project, film: parts[3], tab: step, params: parts.slice(5) };
@@ -164,6 +165,8 @@ async function legacyTarget(project, { tab, params, film: named }) {
       const fid = kind === "scene" ? ofScene(id) : kind === "job" ? ofJob(id) : null;
       return fid ? pieceHref(project, fid, key) : fallback("");
     }
+    case "reel": // of the film it names, whichever is open
+      return known(named) ? stepHref(project, named) : fallback("");
     case "text":
       return fallback("idea");
     case "refs":

@@ -15,8 +15,9 @@ import { ai } from "./models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 
-/** scene: of the storyboard. where: {after: shot id} | {a, b} (a hole) | nothing: the end; beat: the one it is for. */
-export async function addShot(ctx, scene, where = {}, beat = null) {
+/** scene: of the storyboard. where: {after: shot id} | {a, b} (a hole) | nothing: the end; beat: the one it is for. open(id): what a page that
+    shows shots itself does with the new one; without it the shot opens on Storyboard. */
+export async function addShot(ctx, scene, where = {}, beat = null, open = null) {
   if (adding) return; // one press, one shot
   adding = true;
   note("Adding a shot...");
@@ -27,7 +28,11 @@ export async function addShot(ctx, scene, where = {}, beat = null) {
     const last = timed[timed.length - 1];
     const at = where.a !== undefined ? { range: [where.a, where.b] } : where.after ? { after: where.after } : last ? { after: last.id } : { range: [0, 2] };
     const res = await api.set(ctx.project, { op: "shot.add", scene: scene.id, id, ...at, ...(beat === null ? {} : { beats: String(beat) }) });
-    afterSave(ctx, res, "Shot added.", { after: () => ctx.navigate(stepHref(ctx.project, ctx.film, "storyboard", scene.id)) });
+    afterSave(ctx, res, "Shot added.", open ? {} : { after: () => ctx.navigate(stepHref(ctx.project, ctx.film, "storyboard", scene.id)) });
+    if (open) {
+      open(id);
+      return void await ctx.refreshAll();
+    }
     await ctx.refreshProject();
     carryNote();
     ctx.navigate(`${stepHref(ctx.project, ctx.film, "storyboard", scene.id)}/${encodeURIComponent(id)}`);

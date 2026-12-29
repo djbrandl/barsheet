@@ -1,7 +1,8 @@
-// barsheet: the Storyboard step (#/p/<world>/f/<film>/storyboard[/<scene>[/<shot>|/rehearse]|/reel]). The scene's rows above choose; the
+// barsheet: the Storyboard step (#/p/<world>/f/<film>/storyboard[/<scene>[/<shot>|/rehearse]]). The scene's rows above choose; the
 // page under them is the one thing chosen, a shot or the scene itself: at the left its properties, one form with one Update and
 // one Cancel in the bar; at the right what belongs to it (a shot's links, picture and notes; a scene's beats and shots). The
-// presses in the bar are the same ones, in the same words, whatever state the thing is in.
+// presses in the bar are the same ones, in the same words, whatever state the thing is in. The film's home shows a shot's form and its bar
+// too (formFor, shotProps, shotBar), so what is typed there and not saved stands here as well.
 
 import { LINKS } from "../schema.js";
 import { held, hold, letGo } from "../kept.js";
@@ -44,16 +45,17 @@ const filmFacts = (L) => arr(L.ctx.data && L.ctx.data.films).find((f) => f.id ==
 const sceneNow = (L) => L.scenes.find((s) => s.id === L.ctx.params[0]) || L.scenes[0] || null;
 const inTime = (shots) => [...shots].sort((a, b) => ((a.range_s || [1e9])[0] - (b.range_s || [1e9])[0]));
 const at = (L, sid, shot) => `${stepHref(L.project, L.film, "storyboard", sid)}${shot ? `/${enc(shot)}` : ""}`;
-const isReel = (params) => params[0] === "reel"; // the whole film played, its scenes one after the other
-const reelItem = (L) => (L.scenes.length > 1 ? [act("rehearse", "Rehearse the Whole Film"), () => L.ctx.navigate(at(L, "reel"))] : null);
 const go = (L, step, item) => stepHref(L.project, L.film, step, item);
+
+/** The scenes of the board as this page and the film's home read them: the shots in their order, no list missing. */
+export const scenesOf = (board) => arr(board && board.scenes).map((sc) => ({ ...sc, shots: inTime(arr(sc.shots)), history: arr(sc.history), beats: arr(sc.beats), rungs: sc.rungs || {}, facts: arr(sc.facts) }));
 
 async function refresh(L) {
   const mine = ++L.req;
   const reads = readFilm(L.project, L.ctx.data, { film: L.film });
   const [board, model] = await Promise.all([reads.board, reads.model.catch(() => L.model)]);
   if (live !== L || mine !== L.req) return;
-  L.scenes = arr(board.scenes).map((sc) => ({ ...sc, shots: inTime(arr(sc.shots)), history: arr(sc.history), beats: arr(sc.beats), rungs: sc.rungs || {}, facts: arr(sc.facts) }));
+  L.scenes = scenesOf(board);
   L.model = model;
   paint(L, true);
 }
@@ -63,9 +65,9 @@ const again = (L) => L.ctx.refreshAll().catch((e) => note(errorText(e)));
 function paint(L, fresh = false) {
   const sc = sceneNow(L);
   const id = L.ctx.params[1] || null;
-  const playing = sc && (isReel(L.ctx.params) ? "film" : id === "rehearse" && "scene");
-  if (L.stage && L.stage.of !== playing) endRehearsal(L);
-  if (playing) return paintRehearsal(L, sc, playing);
+  const playing = sc && id === "rehearse";
+  if (L.stage && !playing) endRehearsal(L);
+  if (playing) return paintRehearsal(L, sc);
   const shot = sc && id ? sc.shots.find((s) => s.id === id) || sc.history.find((s) => s.id === id) : null;
   if (!sc) return paintNone(L);
   if (shot) return paintShot(L, sc, shot);
@@ -84,7 +86,7 @@ function paintWait(L) {
 const FORMS = new Map(); // "<world>|<thing>" -> {F, paint}: what is changed and not saved is there again when its thing is opened again
 
 /** The form a thing's properties are saved with. paint: set by the page that shows it, called when it is changed, saved or taken back. */
-function formFor(L, key, said) {
+export function formFor(L, key, said) {
   const id = `${L.project}|${key}`;
   if (!FORMS.has(id)) {
     const x = { F: formOf(L.ctx, { said }), paint: null };
@@ -118,12 +120,12 @@ function formPresses(L, F, name, { small = false, find = null } = {}) {
   return { all, sync };
 }
 
-/** The bar of a thing with a form: Update, Cancel, then the presses it always has, then More. */
+/** The bar of a thing with a form: Update, Cancel, then the presses it always has, then More. L.on(): whether its page is still open. */
 function setFormBar(L, x, name, { others, ...spec }) {
   const inBar = () => [...document.getElementById("bar").querySelectorAll("[data-key]")].filter((b) => ["bar:update", "bar:cancel"].includes(b.dataset.key));
   const { all, sync } = formPresses(L, x.F, name, { find: inBar });
   L.shown = x;
-  x.paint = () => { if (live === L && L.shown === x) sync(); };
+  x.paint = () => { if (L.on() && L.shown === x) sync(); };
   setBar({ ...spec, others: [...all, ...others] });
   x.paint();
 }
@@ -148,7 +150,7 @@ function paintNone(L) {
 }
 
 // ----------------------------------------------------------------------------- a shot
-const filesOf = (shot) => {
+export const filesOf = (shot) => {
   const p = shot.pictures || {};
   return [["board", p.board && p.board.file], ["still", p.still], ["plate", p.plate], ...arr(p.previs).map((f) => ["previs", f])].filter(([, f]) => f && f.exists);
 };
@@ -239,7 +241,8 @@ const actingRows = (shot, row) => ({
 });
 const playedHead = (L, sc, shot) => h("div", { class: "row wrap st-played" }, h("h2", {}, "How it is played"), button(act("write_ai", `Have ${ai()} Work It Out`), { small: true, title: `${ai()} fills in what is empty here, from the script and the shots around it. What you wrote stays.`, onClick: () => askActing(L, sc, [shot]) }));
 
-function shotProps(L, sc, shot, F) {
+/** The form of a shot. */
+export function shotProps(L, sc, shot, F) {
   const item = `shot:${shot.id}`;
   const row = rowOf(sc, shot);
   const places = [["", sc.location ? `As the scene: ${sc.location}` : "None"], ...arr(L.model && L.model.locations).map((x) => [x.name, x.name])];
@@ -276,8 +279,6 @@ function askActing(L, sc, shots) {
 function paintShot(L, sc, shot) {
   const key = `shot:${shot.id}`;
   const old = !sc.shots.includes(shot);
-  const row = sc.shots.filter((s) => s.range_s);
-  const i = row.indexOf(shot);
   const takes = arr(shot.job && shot.job.takes);
   const x = old ? null : formFor(L, key, "Shot updated.");
   L.ctx.setFocus({ view: "story", label: `shot ${shot.short} of ${sc.id}`, thread: key });
@@ -294,28 +295,39 @@ function paintShot(L, sc, shot) {
       old ? h("p", { class: "muted" }, "An earlier shot: the plan in use does not have it any more.") : shotProps(L, sc, shot, x.F)), right);
   });
   L.reports.reload();
-  const state = [sc.name || sc.id, shot.range_s ? `, ${num(shot.range_s[0])} to ${num(shot.range_s[1])} s` : ""];
-  if (old) return setBar({ state, main: { label: act("open", "Back to the Scene"), href: at(L, sc.id) }, what: titleOf(key), more: [activityItem(L.ctx, key, titleOf(key))] });
+  if (old) return setBar({ state: shotState(sc, shot), main: { label: act("open", "Back to the Scene"), href: at(L, sc.id) }, what: titleOf(key), more: [activityItem(L.ctx, key, titleOf(key))] });
+  return shotBar(L, sc, shot, x);
+}
+
+const shotState = (sc, shot) => [sc.name || sc.id, shot.range_s ? `, ${num(shot.range_s[0])} to ${num(shot.range_s[1])} s` : ""];
+
+/** The bar of a shot, on its page and on the film's home. stays: that home, which stays open after a shot was added, copied or deleted:
+    {open(id): shows the one that was added, more: its own rows}. */
+export function shotBar(L, sc, shot, x, stays = null) {
+  const key = `shot:${shot.id}`;
+  const row = sc.shots.filter((s) => s.range_s);
+  const i = row.indexOf(shot);
   const has = filesOf(shot).some(([k]) => k === "board");
   const step = (way) => () => write(L, { op: "shot.set", scene: sc.id, id: shot.id, step: way }, `Moved ${way}.`);
   return setFormBar(L, x, "update_shot", {
-    state, what: titleOf(key),
-    others: [{ label: act("add_shot"), title: "Adds a shot after this one", onClick: () => addShot(L.ctx, sc, { after: shot.id }) },
-      { label: act("delete_shot"), onClick: removeItem(L.ctx, "shot", key, { op: "shot.remove", scene: sc.id, id: shot.id }, at(L, sc.id))[1] }],
+    state: shotState(sc, shot), what: titleOf(key),
+    others: [{ label: act("add_shot"), title: "Adds a shot after this one", onClick: () => addShot(L.ctx, sc, { after: shot.id }, null, stays && stays.open) },
+      { label: act("delete_shot"), onClick: removeItem(L.ctx, "shot", key, { op: "shot.remove", scene: sc.id, id: shot.id }, stays ? null : at(L, sc.id))[1] }],
     ask: () => L.ctx.askAi(key, titleOf(key), { fields: x.F.fields(), title: "this shot" }),
     more: [
+      ...(stays ? stays.more : []),
       i > 0 ? [act("move_earlier"), step("earlier")] : null,
       i >= 0 && i < row.length - 1 ? [act("move_later"), step("later")] : null,
       [byAi(act("check", "Check What It Needs"), { reads: true }), () => L.ctx.discuss(key, titleOf(key), { mode: "review", send: true, text: `List what shot ${shot.short} of ${sc.id} still needs before its take: facts only.` })],
       has ? reviewItem(L.ctx, key, `the picture of ${titleOf(key)}`) : null,
       undoItem(L.ctx, key, titleOf(key)),
       activityItem(L.ctx, key, titleOf(key)),
-      copyItem(L.ctx, { op: "shot.copy", scene: sc.id, id: shot.id }, (id) => at(L, sc.id, id))],
+      copyItem(L.ctx, { op: "shot.copy", scene: sc.id, id: shot.id }, stays ? null : (id) => at(L, sc.id, id))],
   });
 }
 
 /** Where no take films a shot yet: the press that adds one, with these shots in it. Nothing starts. */
-const addTake = (L, sc, shots) => button(act("add_take"), { small: true, onClick: () => openJobAdd(L.ctx, sc.id, (jid) => L.ctx.navigate(go(L, "shoot", jid)), shots.map((s) => s.id)) });
+export const addTake = (L, sc, shots) => button(act("add_take"), { small: true, onClick: () => openJobAdd(L.ctx, sc.id, (jid) => L.ctx.navigate(go(L, "shoot", jid)), shots.map((s) => s.id)) });
 
 async function write(L, body, said) {
   const res = await attempt(() => api.set(L.project, body));
@@ -337,14 +349,13 @@ function dropsPicture(L, el, shot) {
   });
 }
 
-// ----------------------------------------------------------------------------- the scene rehearsed, or the whole film
-function paintRehearsal(L, sc, of) {
-  const whole = of === "film";
-  L.ctx.setFocus(whole ? { view: "story", label: "the rehearsal of the whole film" } : { view: "story", label: `the rehearsal of ${sc.id}`, thread: `scene:${sc.id}` });
+// ----------------------------------------------------------------------------- the scene rehearsed
+function paintRehearsal(L, sc) {
+  L.ctx.setFocus({ view: "story", label: `the rehearsal of ${sc.id}`, thread: `scene:${sc.id}` });
   if (!L.stage) {
     const holds = (id) => L.scenes.find((x) => x.shots.some((s) => s.id === id));
     const stage = rehearsal({
-      ctx: () => L.ctx, film: L.film, whole,
+      ctx: () => L.ctx, film: L.film,
       facts: (id) => [(holds(id) || { shots: [] }).shots.find((s) => s.id === id), known(`shot:${id}`)],
       panel: ({ id }) => {
         const scene = holds(id);
@@ -355,16 +366,15 @@ function paintRehearsal(L, sc, of) {
         return [h("h2", {}, h("a", { href: at(L, scene.id, id) }, titleOf(item))), props(L.ctx, item, [action, length]), playedHead(L, scene, shot), props(L.ctx, item, played)];
       },
       bar: () => {
-        if (whole) return { main: { label: act("open", "Next: Shoot"), href: go(L, "shoot") } };
         const scene = sceneNow(L);
-        return { main: { label: act("open", "Next: Shoot"), href: go(L, "shoot", `scene:${scene.id}`) }, more: [reelItem(L), ...paidRuns(L, scene).map((j) => [byAi(act("rehearse", `Rehearse ${numberOf(`job:${j.id}`)} in H3`)), () => rehearseRun(L.ctx, { ...j, scene: scene.id })]), actingItem(L, scene)] };
+        return { main: { label: act("open", "Next: Shoot"), href: go(L, "shoot", `scene:${scene.id}`) }, more: [...paidRuns(L, scene).map((j) => [byAi(act("rehearse", `Rehearse ${numberOf(`job:${j.id}`)} in H3`)), () => rehearseRun(L.ctx, { ...j, scene: scene.id })]), actingItem(L, scene)] };
       },
     });
-    L.stage = { ...stage, of };
+    L.stage = stage;
     L.box.hidden = true;
     L.el.appendChild(L.stage.el);
   }
-  return L.stage.update(whole ? null : sc.id);
+  return L.stage.update(sc.id);
 }
 
 function endRehearsal(L) {
@@ -511,7 +521,7 @@ function paintScene(L, sc) {
     state: sc.shots.length ? `${sc.shots.length} ${sc.shots.length === 1 ? "shot" : "shots"}, ${num(span)} s` : "", what: titleOf(key),
     others: [{ label: act("add_shot"), onClick: () => addShot(L.ctx, sc) }, { label: act("add_beat"), onClick: () => addBeat(L.ctx, sc) }],
     ask: () => L.ctx.askAi(key, titleOf(key), { title: "this scene", fields: [...x.F.fields(), ...sc.beats.flatMap((b) => formFor(L, `beat:${sc.id}/${b.n}`, "Beat updated.").F.fields())] }),
-    more: [span > 0 ? [act("rehearse"), () => L.ctx.navigate(at(L, sc.id, "rehearse"))] : null, reelItem(L), draft,
+    more: [span > 0 ? [act("rehearse"), () => L.ctx.navigate(at(L, sc.id, "rehearse"))] : null, draft,
       all && !all.disabled ? [all.label, () => all.onClick()] : null, actingItem(L, sc),
       sc.contact && sc.contact.exists ? [act("open", "Open the Contact Sheet"), () => openFile(sc.contact, L.project)] : null,
       [act("remind"), () => openFlagAdd(L.ctx, key)],
@@ -528,7 +538,7 @@ export default {
     el.classList.add("framed");
     const box = h("div", { class: "stage" }, h("div", { class: "muted st-wait" }, spinner(), " Loading the storyboard..."));
     el.appendChild(box);
-    const L = { el, box, project: ctx.project, film: ctx.film, ctx, scenes: null, model: null, req: 0, open: new Set(), pic: new Map(), reports: null };
+    const L = { el, box, project: ctx.project, film: ctx.film, ctx, scenes: null, model: null, req: 0, open: new Set(), pic: new Map(), reports: null, on: () => live === L };
     live = L;
     try {
       await refresh(L);
@@ -541,7 +551,7 @@ export default {
     const L = live;
     if (!L) return;
     L.ctx = ctx;
-    if (L.scenes && !(L.stage && (L.ctx.params[1] === "rehearse" || isReel(L.ctx.params)))) paint(L); // the thing that was chosen shows at once; what it holds is read again after
+    if (L.scenes && !(L.stage && L.ctx.params[1] === "rehearse")) paint(L); // the thing that was chosen shows at once; what it holds is read again after
     await refresh(L);
   },
 
