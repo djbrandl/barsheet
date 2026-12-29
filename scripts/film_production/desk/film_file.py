@@ -3,6 +3,9 @@
 It is made with ffmpeg on this PC, from the files as they are now, and stands at <world>/cut/<film>.mp4, the last one made
 in place of the one before; what it was made from is beside it (<film>.json), so the page can say when the cut has changed
 since. One is made at a time for each world. Nothing is uploaded and the ledger is not written.
+
+Beside it stands the quick preview, <film>_preview.mp4: the same cut, small and fast to make, with the picture of each shot that has no
+video yet and the recorded lines that nothing else says. It never takes the saved film's place, and it can be made before any version is in the cut.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ log = logging.getLogger("film_desk")
 FOLDER = "cut"
 MOST_S = 3600  # one ffmpeg run
 HELD_S = 60.0  # how long a film that is open in a player is waited for
+STOP_S = 15.0  # how long a Stop waits for what it ends
 
 
 class NoFilm(ValueError):
@@ -43,6 +47,24 @@ def size_of(sizes: list[tuple[int, int]], aspect) -> tuple[int, int]:
     return even(w * side / min(w, h)), even(h * side / min(w, h))
 
 
+def name_of(fid: str, preview: bool) -> str:
+    return f"{fid}_preview" if preview else fid
+
+
+class Making:
+    """What is being made for a world."""
+    def __init__(self, film: dict, preview: bool) -> None:
+        self.fid, self.preview = film["id"], preview
+        self.words = f"The {'quick preview' if preview else 'saved film'} of {film.get('title') or film['id']}"
+        self.folder = None  # where ffmpeg runs, once it does
+        self.stopped = False
+        self.done = threading.Event()
+
+
+class Stopped(Exception):
+    """The director ended it."""
+
+
 def mark(L, film: dict, cut: dict) -> str:
     """What a film file is made of: the cut, and the shape and speed of its picture."""
     fmt = film_format.of(L.data, film)
@@ -52,16 +74,20 @@ def mark(L, film: dict, cut: dict) -> str:
 class FilmFiles:
     def __init__(self) -> None:
         self._over = False
-        self._running: set[subprocess.Popen] = set()
+        self._running: dict[str, subprocess.Popen] = {}  # by the folder it runs in
         self._lock = threading.Lock()
-        self._going: dict[str, str] = {}  # world folder -> the film being made
-        self._failed: dict[tuple[str, str], str] = {}
+        self._going: dict[str, Making] = {}  # by the world's folder
+        self._failed: dict[tuple[str, str], str] = {}  # (the world's folder, name_of) -> why
 
-    def view(self, L, film: dict) -> dict:
-        """{state: none | making | failed | ready, said, path, made, length_s, changed, left_out}."""
-        out, key = L.dir / FOLDER / f"{film['id']}.mp4", (str(L.dir), film["id"])
+    def view(self, L, film: dict, also=None) -> dict:
+        """{state: none | making | failed | ready, making, said, path, made, length_s, changed, left_out}. also: as cut_reel.layout takes it:
+        then of the quick preview. making: which of the two of this film is being made now, "film" or "preview", else None."""
+        name = name_of(film["id"], bool(also))
+        out, key = L.dir / FOLDER / f"{name}.mp4", (str(L.dir), name)
         with self._lock:
-            making, failed = self._going.get(str(L.dir)) == film["id"], self._failed.get(key)
+            now, failed = self._going.get(str(L.dir)), self._failed.get(key)
+        now = now if now and now.fid == film["id"] else None
+        making = bool(now) and now.preview == bool(also)
         try:
             kept = json.loads(out.with_suffix(".json").read_text("utf-8")) if out.is_file() else None
         except (OSError, ValueError):
@@ -69,18 +95,19 @@ class FilmFiles:
         base = {"path": None, "made": None, "length_s": None, "changed": False, "left_out": []}
         if isinstance(kept, dict):
             base.update(path=f"{FOLDER}/{out.name}", made=kept.get("made"), length_s=kept.get("length_s"), left_out=kept.get("left_out") or [],
-                        changed=kept.get("mark") != mark(L, film, cut_reel.layout(L, film)))
-        return {"state": "making" if making else "failed" if failed else "ready" if base["path"] else "none", "said": failed, **base}
+                        changed=not (also and making) and kept.get("mark") != mark(L, film, cut_reel.layout(L, film, also=also)))
+        return {"state": "making" if making else "failed" if failed else "ready" if base["path"] else "none", "said": failed,
+                "making": now and ("preview" if now.preview else "film"), **base}
 
-    def make(self, L, film: dict) -> None:
-        """Starts it; NoFilm when there is nothing to make it from, or one is being made."""
+    def make(self, L, film: dict, also=None) -> None:
+        """Starts it (also: the quick preview, as in view); NoFilm when there is nothing to make it from, or one is being made."""
         ffmpeg, ffprobe = tools()
-        world = str(L.dir)
+        world, it = str(L.dir), Making(film, bool(also))
         with self._lock:
-            if world in self._going:
-                raise NoFilm("A film of this world is being made now. Wait for it.")
-            self._going[world] = film["id"]
-            self._failed.pop((world, film["id"]), None)
+            if now := self._going.get(world):
+                raise NoFilm(f"{now.words} is being made now. Wait for it, or stop it on that film's Cut page.")
+            self._going[world] = it
+            self._failed.pop((world, name_of(it.fid, it.preview)), None)
         try:
             sizes: list[tuple[int, int]] = []
 
@@ -89,23 +116,43 @@ class FilmFiles:
                 if got and got["size"]:
                     sizes.append(got["size"])
                 return got
-            cut = cut_reel.layout(L, film, probe)
-            if not cut["laid"]:
+            cut, aspect = cut_reel.layout(L, film, probe, also), film_format.of(L.data, film)["aspect"]
+            if also and not cut["length_s"]:
+                raise NoFilm("No shot of this film has a time yet, so there is nothing to show. Give the shots their lengths, then press again.")
+            if not also and not cut["laid"]:
                 raise NoFilm("No version is in the cut yet. Pick one, then save the film.")
-            size = size_of(sizes, film_format.of(L.data, film)["aspect"])
-            threading.Thread(target=self._run, args=(world, film["id"], ffmpeg, cut, size, L.dir / FOLDER, mark(L, film, cut)), daemon=True).start()
+            size = aspect if also else size_of(sizes, aspect)
+            threading.Thread(target=self._run, args=(world, it, ffmpeg, cut, size, L.dir / FOLDER, mark(L, film, cut)), daemon=True).start()
         except BaseException:
-            with self._lock:
-                self._going.pop(world, None)
+            self._over_with(world, it)
             raise
+
+    def _over_with(self, world: str, it: Making, said: str = "") -> None:
+        with self._lock:
+            self._going.pop(world, None)
+            if said and not it.stopped:
+                self._failed[(world, name_of(it.fid, it.preview))] = said
+        it.done.set()
+
+    def give_up(self, L, film: dict, preview: bool) -> None:
+        """The director's Stop: what is being made of this film ends and leaves nothing; the file made before stays. Nothing when it is over."""
+        with self._lock:
+            it = self._going.get(str(L.dir))
+            if not it or (it.fid, it.preview) != (film["id"], preview):
+                return
+            it.stopped = True
+            p = self._running.get(it.folder)
+        if p:
+            p.kill()
+        it.done.wait(STOP_S)
 
     def _encode(self, cmd: list[str], folder: str) -> tuple[int, str]:
         with self._lock:
-            if self._over:
-                return 1, "the desk was closed"
+            if self._over or any(x.stopped and x.folder == folder for x in self._going.values()):
+                return 1, "it was stopped"
             p = subprocess.Popen(cmd, cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                                  errors="replace", creationflags=review_run.NO_WINDOW)
-            self._running.add(p)
+            self._running[folder] = p
         try:
             err = p.communicate(timeout=MOST_S)[1] or ""
             return p.returncode, err
@@ -114,26 +161,32 @@ class FilmFiles:
                 p.kill()
                 p.wait()
             with self._lock:
-                self._running.discard(p)
+                self._running.pop(folder, None)
 
     def stop(self) -> None:
         """The desk closes: what is being made is given up, and the film saved before stays."""
         with self._lock:
             self._over = True
-            going = list(self._running)
+            going = list(self._running.values())
         for p in going:
             p.kill()
 
-    def _run(self, world: str, fid: str, ffmpeg: list[str], cut: dict, size: tuple[int, int], folder: Path, marked: str) -> None:
-        said = "The film could not be made. The files of its versions may have moved: play the cut through, then press again."
+    def _run(self, world: str, it: Making, ffmpeg: list[str], cut: dict, size, folder: Path, marked: str) -> None:
+        """size: the frame of a saved film; the aspect of a quick preview."""
+        fid, part = name_of(it.fid, it.preview), None
+        said = f"The {'quick preview' if it.preview else 'film'} could not be made. The files of its versions may have moved: play the cut through, then press again."
         try:
             with tempfile.TemporaryDirectory(prefix="barsheet-film-", ignore_cleanup_errors=True) as tmp:
                 made = Path(tmp) / "film.mp4"
-                runs, texts = cut_reel.commands(ffmpeg, cut, None, 0, made, full=size)
+                it.folder = tmp
+                runs, texts = (cut_reel.commands(ffmpeg, cut, size, cut_reel.cap_of(cut["length_s"], cut_reel.PREVIEW_BPS), made) if it.preview
+                               else cut_reel.commands(ffmpeg, cut, None, 0, made, full=size))
                 for name, text in texts.items():
                     files_.new(Path(tmp) / name, text.encode("utf-8"))
                 for cmd in runs:
                     code, err = self._encode(cmd, tmp)
+                    if it.stopped:
+                        return
                     if code:
                         log.error("the film %s of %s was not made: %s", fid, world, err[-2000:])
                         return
@@ -141,19 +194,29 @@ class FilmFiles:
                 out = folder / f"{fid}.mp4"
                 part = files_.beside(out)
                 files_.copy_new(made, part)
+
+                def put() -> None:
+                    if it.stopped:
+                        raise Stopped
+                    files_.place(part, out)
                 try:
-                    base_.retry(lambda: files_.place(part, out), HELD_S)
+                    base_.retry(put, HELD_S)
                 except PermissionError:
-                    part.unlink(missing_ok=True)
-                    said = "The film saved before is open somewhere. Close it, then press again."
+                    said = f"The {'quick preview made' if it.preview else 'film saved'} before is open somewhere. Close it, then press again."
                     return
-                left = [f"{review_run.clock(a)} to {review_run.clock(b)} is black: {why}" for a, b, _, why in cut["gaps"]] + cut["left_out"]
+                left = [f"{review_run.clock(a)} to {review_run.clock(b)} is black: {'no version in the cut and no picture' if it.preview and why == 'no approved take' else why}"
+                        for a, b, _, why in cut["gaps"]] + cut["left_out"]
                 files_.swap_in(folder / f"{fid}.json", files_.as_json({"mark": marked, "made": fp.now(), "length_s": cut["length_s"], "left_out": left}))
                 said = ""
+        except Stopped:
+            pass
         except (OSError, subprocess.SubprocessError, ValueError):
             log.exception("the film %s of %s was not made", fid, world)
         finally:
-            with self._lock:
-                self._going.pop(world, None)
-                if said:
-                    self._failed[(world, fid)] = said
+            try:
+                if part:
+                    part.unlink(missing_ok=True)
+            except OSError:
+                log.exception("a part of the film %s of %s is left in its folder", fid, world)
+            finally:
+                self._over_with(world, it, said)

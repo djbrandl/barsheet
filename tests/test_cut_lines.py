@@ -1,0 +1,340 @@
+"""The spoken lines on the cut (spoken.py: where each is said there, and what says it already), their lane on the Cut page, and the quick
+preview of the whole cut (film_file.py). Stand-ins for ffmpeg and ffprobe: nothing is rendered."""
+from __future__ import annotations
+
+import json
+import threading
+import time
+
+import pytest
+
+import test_fp_mcp as tm
+from test_cut_reel import film_of
+from test_film_cut_pages import CUT, NODE, cut_answers
+from test_film_desk import SAME, ok, pdesk  # noqa: F401  (a fixture)
+from test_fp_mcp import world  # noqa: F401  (a fixture)
+from test_pictures_page import page  # noqa: F401  (a fixture)
+from test_review_run import env, touch  # noqa: F401  (a fixture)
+
+from film_production import cut_reel, fp, spoken
+from film_production.desk import film_file
+
+FILM = "/api/projects/beta/film-file"
+
+
+def fp_(p, *argv):
+    assert fp.main([argv[0], str(p), *argv[1:]]) in (0, None), argv
+
+
+def said(d):
+    """Two lines, one in each shot of s01 (0-4 and 4-8 s); the second has a recording. Nothing is laid."""
+    sc = d["scenes"][0]
+    sc["audio"] = []
+    sc["lines"] = [{"id": "l01", "who": "Ana", "text": "Who is there?", "at_s": 1}, {"id": "l02", "who": "Bo", "text": "Only the wind.", "at_s": 6.5, "clip": "r009"}]
+    d["library"].append({"id": "r009", "path": "audio/line.wav", "kind": "audio", "tags": ["line"], "about": "", "seconds": 1.2})
+
+
+@pytest.fixture
+def there(env):  # noqa: F811
+    film_of(env.p, said)
+    return env.p
+
+
+def lines(p) -> dict:
+    L = fp.Ledger(str(p)).load()
+    sc = L.data["scenes"][0]
+    return {x["line"]["id"]: x for x in spoken.on_cut(L, sc, *cut_reel.shots_of(L, sc))}
+
+
+# --------------------------------------------------------------------------- where a line is said on the cut
+def test_a_line_goes_with_its_shot(there):
+    at = lambda: {k: x["at_s"] for k, x in lines(there).items()}  # noqa: E731
+    assert at() == {"l01": 1, "l02": 6.5}
+    fp_(there, "scene", "cut", "s01", "later", "--shot", "s01_01")
+    assert at() == {"l02": 2.5, "l01": 5}
+    fp_(there, "scene", "cut", "s01", "off", "--shot", "s01_02")
+    assert at() == {"l01": 1}
+
+
+def test_a_line_whose_moment_is_trimmed_off_stays_inside_its_shot(there):
+    fp_(there, "scene", "cut", "s01", "trim", "--shot", "s01_02", "--from", "4", "--to", "6")
+    x = lines(there)["l02"]
+    assert (x["at_s"], x["len_s"]) == (4.8, 1.2)  # the shot plays from 4 to 6, and the line was 2.5 s into it
+    fp_(there, "scene", "cut", "s01", "trim", "--shot", "s01_01", "--from", "0", "--to", "2")
+    assert {k: v["at_s"] for k, v in lines(there).items()} == {"l01": 1, "l02": 2.8}
+
+
+def test_a_line_with_no_time_stands_with_the_shot_that_has_its_words_and_after_what_is_said_there(env):  # noqa: F811
+    def words(d):
+        said(d)
+        d["scenes"][0]["shots"][1]["action"] = 'Bo turns and says: "Only the wind."'
+        del d["scenes"][0]["lines"][1]["at_s"]
+    film_of(env.p, words)
+    x = lines(env.p)["l02"]
+    assert (x["at_s"], x["placed"], x["shot"]) == (4.3, False, "s01_02")
+
+
+# --------------------------------------------------------------------------- what says it already
+def change(p, fn):
+    f = p / "production.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    fn(d)
+    f.write_text(json.dumps(d), encoding="utf-8")
+
+
+@pytest.mark.parametrize("how, heard", [("nothing", None), ("recording sent", "take"), ("words in its prompt", "take"), ("a silent take", None), ("file gone", None),
+                                        ("another take has it", None), ("laid", "sound")])
+def test_what_says_a_line_already(env, how, heard):  # noqa: F811
+    def make(d):
+        said(d)
+        jb = d["scenes"][0]["jobs"][0]
+        t = jb["takes"][0]
+        if how in ("recording sent", "a silent take", "file gone"):
+            t["made_with"] = {"refs": [{"id": "r009", "role": "voice"}], "settings": {"sound": how != "a silent take"}}
+        if how == "another take has it":
+            jb["takes"].append({**t, "n": 2, "verdict": "pending", "path": "jobs/j_a/take_2.mp4", "made_with": {"refs": [{"id": "r009", "role": "voice"}]}})
+        if how == "laid":
+            d["scenes"][0]["audio"] = [{"id": "a01", "kind": "voice", "path": "audio/line.wav", "label": "", "at_s": 1, "made_from": {"line": "l02"}}]
+    film_of(env.p, make)
+    if how == "words in its prompt":
+        touch(env.p / "jobs/j_a/prompt.txt", "He says: \u201conly the  wind\u201d, and turns.")
+    if how == "file gone":
+        (env.p / "jobs/j_a/take_1.mp4").unlink()
+    x = lines(env.p)
+    assert x["l02"]["heard_in"] == heard and x["l01"]["heard_in"] is None
+    assert x["l02"]["said_by"] == {"another take has it": ["j_a/2"], "laid": [], "nothing": [], "a silent take": []}.get(how, ["j_a/1"])
+
+
+def test_the_cut_page_and_the_rehearsal_are_told_the_same_lines(pdesk):  # noqa: F811
+    d = pdesk
+    ok(d, {"op": "line.add", "scene": "s01", "who": "narrator", "text": "Shut the door.", "at": 3})
+    (x,) = d.get("/api/projects/beta/timeline?film=f01")[1]["lines"]
+    (y,) = [y for y in d.get("/api/projects/beta/rehearsal?scene=s01")[1]["lines"] if y["id"] == x["id"]]
+    assert set(x) == {"id", "who", "text", "at_s", "len_s", "placed", "in_s", "heard_in", "said_by", "sound"}
+    assert (x["who"], x["placed"], x["sound"], x["heard_in"], x["len_s"], x["at_s"]) == (y["who"], True, None, None, y["len_s"], y["at_s"])
+
+
+# --------------------------------------------------------------------------- the quick preview
+BOARDS = {"s01_01": ["boards/none.png", "boards/s01_01.png"], "s01_02": ["cast/ana_sheet.png"], "s02_01": ["plates/hall.png"]}
+
+
+def also(L):
+    return lambda sc, shots, older: (BOARDS, spoken.on_cut(L, sc, shots, older))
+
+
+def probe(f):
+    return {"duration": 8.0 if f.suffix == ".mp4" else 1.2, "sound": f.suffix != ".png", "size": None if f.suffix == ".wav" else (1280, 720)}
+
+
+def none_in(d):
+    said(d)
+    none_in_it(d)
+
+
+def none_in_it(d):
+    for sc in d["scenes"]:
+        for jb in sc["jobs"]:
+            jb["takes"] = []
+
+
+def test_with_no_version_each_shot_shows_its_picture_and_the_rest_is_black(env):  # noqa: F811
+    L, film = film_of(env.p, none_in)
+    c = cut_reel.layout(L, film, probe, also(L))
+    assert [(x["shot"], x["path"], x["at_s"], x["end_s"]) for x in c["stills"]] == [
+        ("s01_01", "boards/s01_01.png", 0, 4), ("s01_02", "cast/ana_sheet.png", 4, 8), ("s02_01", "plates/hall.png", 9, 11)]
+    assert [g[:2] for g in c["gaps"]] == [[8, 9], [11, 13]] and c["laid"] == [] and c["length_s"] == 13
+    assert [(x["label"], x["at_s"], x["end_s"]) for x in c["lines"]] == [("Bo: Only the wind.", 6.5, 7.7)]
+    assert "s01: 1 line has no recording and is not heard" in c["left_out"]
+    assert cut_reel.mark(c) == cut_reel.mark(cut_reel.layout(L, film, also=also(L)))
+    plain = cut_reel.layout(L, film, probe)
+    assert "stills" not in plain and "lines" not in plain and [g[:2] for g in plain["gaps"]] == [[0, 8], [8, 13]]
+
+
+def test_a_shot_with_a_version_shows_no_picture_even_where_the_version_ends_early(there):
+    L = fp.Ledger(str(there)).load()
+    c = cut_reel.layout(L, L.data["films"][0], lambda f: {**probe(f), "duration": 6.0}, also(L))
+    assert c["stills"] == [] and [6, 8] in [g[:2] for g in c["gaps"]]
+
+
+def test_its_commands_are_small_and_the_saved_films_are_as_before(env):  # noqa: F811
+    L, film = film_of(env.p, said)
+    ((cmd,), _) = cut_reel.commands(["ffmpeg"], cut_reel.layout(L, film, probe), None, 0, env.p / "x.mp4", full=(1280, 720))
+    assert "-loop" not in cmd and "line.wav" not in " ".join(cmd) and "-preset medium -crf 16" in " ".join(cmd)
+    change(env.p, none_in_it)
+    L = fp.Ledger(str(env.p)).load()
+    c = cut_reel.layout(L, L.data["films"][0], probe, also(L))
+    ((cmd,), texts) = cut_reel.commands(["ffmpeg"], c, "16:9", cut_reel.cap_of(c["length_s"], cut_reel.PREVIEW_BPS), env.p / "x.mp4")
+    said_ = " ".join(cmd)
+    assert "-loop 1 -t 4.000 -i " in said_ and "scale=854:480" in said_ and "-preset veryfast -crf 23 -maxrate 80000" in said_ and texts == {}
+    assert "adelay=6500:all=1" in said_ and cmd.count("-i") == 4
+
+
+def ended(files, L, film, how):
+    for _ in range(400):
+        if (v := files.view(L, film, how))["state"] != "making":
+            return v
+        time.sleep(0.05)
+    raise AssertionError("it is still being made")
+
+
+def test_it_is_a_file_of_its_own_and_says_when_the_cut_has_changed(env):  # noqa: F811
+    L, film = film_of(env.p, none_in)
+    files = film_file.FilmFiles()
+    kept = touch(env.p / "cut/f01.mp4", b"the saved film")
+    with pytest.raises(film_file.NoFilm, match="No version is in the cut yet"):
+        files.make(L, film)
+    files.make(L, film, also(L))
+    v = ended(files, L, film, also(L))
+    assert (v["state"], v["path"], v["changed"], v["making"]) == ("ready", "cut/f01_preview.mp4", False, None), v
+    assert sorted(f.name for f in (env.p / "cut").iterdir()) == ["f01.mp4", "f01_preview.json", "f01_preview.mp4"] and kept.read_bytes() == b"the saved film"
+    assert any("no version in the cut and no picture" in x for x in v["left_out"])
+    (cmd,) = env.ffmpeg_calls()
+    assert "-loop 1" in cmd and "-preset veryfast" in cmd and "854:480" in cmd
+    change(env.p, lambda d: d["scenes"][0]["lines"][1].update(at_s=7))
+    L = fp.Ledger(str(env.p)).load()
+    assert files.view(L, L.data["films"][0], also(L))["changed"] is True
+
+
+@pytest.mark.parametrize("preview", [True, False])
+def test_stop_leaves_nothing_and_only_one_is_made_at_a_time(there, monkeypatch, preview):
+    sleeper = touch(there.parent / "tools/sleeper.py", "import sys, time\nopen(sys.argv[-1], 'wb').write(b'half')\ntime.sleep(60)\n")
+    monkeypatch.setenv("FILM_FFMPEG", str(sleeper))
+    files, L = film_file.FilmFiles(), fp.Ledger(str(there)).load()
+    film = L.data["films"][0]
+    this, other = (also(L), None) if preview else (None, also(L))
+    files.make(L, film, this)
+    try:
+        assert files.view(L, film, this)["state"] == "making" and files.view(L, film, other)["state"] == "none"
+        assert files.view(L, film, other)["making"] == ("preview" if preview else "film")
+        for how in (this, other):
+            with pytest.raises(film_file.NoFilm, match="The quick preview of .* is being made now" if preview else "The saved film of .* is being made now"):
+                files.make(L, film, how)
+        files.give_up(L, film, not preview)  # the other one's Stop ends nothing
+        assert files.view(L, film, this)["state"] == "making"
+        for _ in range(200):
+            if files._running:
+                break
+            time.sleep(0.05)
+        start = time.monotonic()
+        files.give_up(L, film, preview)
+        assert time.monotonic() - start < 10
+    finally:
+        files.stop()
+    v = files.view(L, film, this)
+    assert (v["state"], v["said"], v["path"]) == ("none", None, None)
+    assert not list((there / "cut").iterdir()) if (there / "cut").exists() else True
+
+
+def test_a_stop_while_the_file_before_is_open_ends_the_wait(there, monkeypatch):
+    files, L = film_file.FilmFiles(), fp.Ledger(str(there)).load()
+    film, waits = L.data["films"][0], threading.Event()
+
+    def held(part, to):
+        waits.set()
+        raise PermissionError
+    monkeypatch.setattr(film_file.files_, "place", held)
+    files.make(L, film, also(L))
+    assert waits.wait(20)
+    files.give_up(L, film, True)
+    assert files.view(L, film, also(L))["state"] == "none" and list((there / "cut").iterdir()) == []
+
+
+# --------------------------------------------------------------------------- whose press it is
+def test_it_starts_from_the_desks_own_page_alone(pdesk, env):  # noqa: F811
+    d, body = pdesk, {"film": "f01", "preview": True}
+    for path in (FILM, FILM + "/stop"):
+        for head in ({}, {"Sec-Fetch-Site": "same-site"}):
+            assert d.post(path, body, headers=head)[0] == 403
+    assert env.ffmpeg_calls() == [] and d.get(FILM + "?film=f01&preview=1")[1]["state"] == "none"
+    got = d.post(FILM, body, headers=SAME)
+    assert got[0] == 200, got
+    for _ in range(400):
+        now = d.get(FILM + "?film=f01&preview=1")[1]
+        if now["state"] != "making":
+            break
+        time.sleep(0.05)
+    assert now["state"] == "ready" and now["file"]["path"] == "cut/f01_preview.mp4" and d.get(FILM + "?film=f01")[1]["state"] == "none", now
+    assert "-maxrate 800000" in " ".join(env.ffmpeg_calls())
+    assert d.post(FILM + "/stop", body, headers=SAME)[1]["state"] == "ready"  # nothing is being made: the one made last stays
+
+
+def test_an_assistants_tool_has_no_way_to_it(world):  # noqa: F811
+    cfg, *_ = world
+    for argv in (["cut", "alpha", "preview"], ["film", "alpha", "preview", "f01"], ["preview", "alpha"], ["film-file", "alpha"]):
+        text, err = tm.call(cfg, "fp", argv)
+        assert err, (argv, text)
+    assert not {n for n in map(str, vars(tm.mcp)) if "film_file" in n}
+
+
+# --------------------------------------------------------------------------- the page
+@NODE
+def test_the_lane_of_lines_says_which_are_heard_elsewhere_and_plays_the_others(pdesk, page):  # noqa: F811
+    data = cut_answers(pdesk)
+    t = data["timeline"]
+    sound = {**t["audio"][0]["file"], "url": "/f/l.wav"}
+    row = {"who": "Ana", "at_s": 0.0, "len_s": 1.5, "placed": True, "in_s": 0, "heard_in": None, "said_by": [], "sound": sound}
+    t["lines"] = [{**row, "id": "l01", "text": "Mine"}, {**row, "id": "l02", "text": "Bare", "sound": None, "placed": False}, {**row, "id": "l03", "text": "Taken", "heard_in": "take"},
+                  {**row, "id": "l04", "text": "Laid", "heard_in": "sound"}]
+    got = page(CUT + """
+      const read = [];
+      globalThis.speechSynthesis = { getVoices: () => [{ localService: false, lang: 'xx' }, { localService: true, lang: 'en' }], speak: (w) => read.push([w.text, w.lang]), cancel: () => read.push('quiet') };
+      globalThis.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; } };
+      const made = [];
+      const create = document.createElement;
+      document.createElement = (t) => { const x = create(t); if (t === 'select') Object.defineProperty(x, 'options', { get: () => x.children }); if (t === 'audio') { made.push(x); x.paused = true; x.readyState = 1; x.currentTime = 0; } return x; };
+      await settled(view.mount(el, ctx()));
+      const chips = DATA.timeline.lines.map((x) => lane(`line:${x.id}`)).map((x) => [text(x), x.classList.contains('bare'), x.classList.contains('heard'), x.title.split('\\n')[1]]);
+      const run = () => made.filter((x) => x.src === '/f/l.wav').map((x) => x.paused);
+      const still = run();
+      hit('Play', el);
+      const on = [run(), [...read]];
+      const toggle = presses(el).find((x) => text(x) === 'Read the Lines');
+      const pressed = toggle.attrs['aria-pressed'];
+      toggle.click();
+      const off = [run(), toggle.attrs['aria-pressed'], read.at(-1)];
+      out({ chips, still, on, pressed, off, at: el.querySelectorAll('.tl-row').map((x) => x.className) });
+      """, data)
+    assert [x[:3] for x in got["chips"]] == [["Ana Mine", False, False], ["Ana Bare", True, False], ["Ana Taken", False, True], ["Ana Laid", False, True]]
+    assert [x[3].split(".")[0] for x in got["chips"]] == ["Its recording plays here", "Not recorded yet: a voice of this PC reads it", "Said in the take", "Laid as a sound below"]
+    assert all("moved on the film's Bar Sheet page" in x[3] for x in got["chips"])
+    assert got["still"] == [True] * 3 and got["on"] == [[False, True, True], [["Bare", "en"]]] and got["pressed"] == "true"
+    assert got["off"] == [[True] * 3, "false", "quiet"]
+    lanes = got["at"]
+    assert lanes.index("tl-row tl-lines") == lanes.index("tl-row tl-takes") + 1 < lanes.index("tl-row tl-audio-row")
+
+
+@NODE
+def test_the_quick_preview_is_made_stopped_and_played_from_the_bar(pdesk, page):  # noqa: F811
+    got = page(CUT + """
+      let state = { state: 'none', making: null, file: null, made: null, left_out: [] };
+      const asked_ = [];
+      const plain = globalThis.fetch;
+      serve([['/film-file/stop', (b) => { asked_.push(['stop', b]); state = { ...state, state: 'none', making: null }; return state; }],
+        ['/film-file', (b) => { if (b) { asked_.push(['make', b]); state = { ...state, state: 'making', making: 'preview' }; } return state; }], ['/timeline', () => DATA.timeline], ['/refs', () => ({ inbox: [] })], ['/', () => ({})]]);
+      const wait = globalThis.setTimeout;
+      globalThis.setTimeout = (f, ms, ...x) => wait(f, ms >= 1000 ? 5 : ms, ...x);
+      const rest = async () => { for (let i = 0; i < 5; i++) { await new Promise((go) => wait(go, 8)); await settle(); } };
+      const of = () => foot().filter(([w]) => ['Save Film', 'Render Quick Preview', 'Play Quick Preview'].includes(w));
+      const line = () => bar.querySelector('.bar-state');
+      await settled(view.mount(el, ctx()));
+      const before = of();
+      hit('Render Quick Preview'); await settle();
+      const during = [of(), text(line()), presses(line()).map(text), bar.children.filter((x) => text(x) === 'Render Quick Preview')[0].querySelectorAll('.spinner').length];
+      hit('Stop', line()); await rest();
+      const stopped = [of(), text(el.querySelector('.fm-out'))];
+      hit('Render Quick Preview'); await settle();
+      state = { state: 'ready', making: null, made: '2026-12-29T10:00:00Z', length_s: 13, changed: true, left_out: [], file: { url: '/media/beta/cut/f01_preview.mp4' } };
+      await rest();
+      const after = of();
+      hit('Play Quick Preview'); await settle();
+      const box = document.getElementById('overlays');
+      out({ before, during, stopped, after, asked_, src: box.querySelector('video').attrs.src, says: text(box) });
+    """, cut_answers(pdesk))
+    off = lambda rows: {w: (x, why) for w, x, why in rows}  # noqa: E731
+    assert not off(got["before"])["Render Quick Preview"][0] and off(got["before"])["Play Quick Preview"] == (True, "No quick preview is made yet.")
+    assert off(got["during"][0])["Render Quick Preview"][0] and off(got["during"][0])["Save Film"] == (True, "The quick preview is being made.")
+    assert got["during"][1].startswith("The quick preview is being made.") and got["during"][2] == ["Stop"] and got["during"][3] == 1
+    assert got["stopped"] == [got["before"], "Stopped. Nothing of it is left."]
+    assert not off(got["after"])["Play Quick Preview"][0]
+    assert got["asked_"] == [["make", {"film": "f01", "preview": True}], ["stop", {"film": "f01", "preview": True}], ["make", {"film": "f01", "preview": True}]]
+    assert got["src"].startswith("/media/beta/cut/f01_preview.mp4?made=") and "The cut changed since this was made." in got["says"] and "Made " in got["says"]

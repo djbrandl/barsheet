@@ -22,6 +22,7 @@ SOUND_BPS = 128_000
 LEAST_BPS = 150_000  # under this a picture of 480 lines says little: the film is too long for one review
 MOST_BPS = 4_000_000
 FULL_BPS = 900_000  # under this, 480 lines in place of 720
+PREVIEW_BPS = 800_000  # a quick preview: 480 lines, however short the film
 ROOM = 0.9  # of the cap: what the container and the encoder's drift may take
 EDGE_S = 0.05  # a time this close is the same
 LINE_MAX = 30_000  # characters of one command: Windows takes 32767
@@ -56,16 +57,39 @@ def fps_of(data, film) -> float:
     return float(fps) if isinstance(fps, (int, float)) and not isinstance(fps, bool) and 0 < fps <= 240 else 24.0
 
 
-def layout(L, film: dict, probe=None) -> dict:
+def _pictured(gaps: list[list], spans: list[tuple], laid: list[dict], fps: float) -> tuple[list[dict], list[list]]:
+    """(stills, the gaps that are left): what no version fills shows the picture of the shot that stands there, for a shot that has no video at
+    all. spans: (start, end on the film's clock, shot, path, file) in order; the end of a version that is too short stays black."""
+    at = lambda s: int(s * fps + 0.5)  # noqa: E731
+    bare = [x for x in spans if not any(min(t["end_s"], x[1]) - max(t["at_s"], x[0]) > EDGE_S for t in laid)]
+    stills, left = [], []
+    for a, b, sid, why in gaps:
+        cur, end = at(a), at(b)
+        for s, e, shot, path, file in bare:
+            x, y = max(cur, at(s)), min(end, at(e))
+            if y <= x:
+                continue
+            if x > cur:
+                left.append([cur / fps, x / fps, sid, why])
+            stills.append({"scene": sid, "shot": shot, "path": path, "file": file, "at_s": x / fps, "end_s": y / fps, "still": True})
+            cur = y
+        if end > cur:
+            left.append([cur / fps, end / fps, sid, why])
+    return stills, left
+
+
+def layout(L, film: dict, probe=None, also=None) -> dict:
     """{fps, length_s, shots, laid, sounds, gaps, left_out}, every time on the film's clock. shots: {id, scene, plan (start,
     end) or None, takes [{job, n}], covered_s}; laid, one row for each piece of one: {scene, job, n, path, file, src_s, at_s,
     end_s, sound}; own: the takes' own sound where it starts or ends apart from its picture, a row as those of sounds; sounds: {scene, id, label, words, path, file, src_s, at_s, end_s, gain_db}; gaps: [start, end, scene, why
     it is black]; scene_s: each scene's length; held: what the ledger lays on the cut, whatever the files hold.
+    also(scene, shots, older) -> ({shot id: the paths of its pictures, the first that is there counts}, spoken.on_cut), for a
+    quick preview: then `stills` has a picture for each shot with no video, and `lines` the recordings nothing else says, as sounds.
     probe(file) -> {duration, sound} or None; without it a take is taken to fill its span and the sounds are not laid."""
     data, fps = L.data, fps_of(L.data, film)
     at = lambda s: int(s * fps + 0.5)  # noqa: E731
     out = {"fps": fps, "length_s": 0.0, "shots": [], "laid": [], "sounds": [], "gaps": [], "left_out": [], "held": [],
-           "own": [], "scene_s": {}}
+           "own": [], "scene_s": {}, **({"stills": [], "lines": []} if also else {})}
     off = 0.0
     for sc in fp.film_scenes(data, film):
         sid, (shots, older) = sc["id"], shots_of(L, sc)
@@ -86,7 +110,7 @@ def layout(L, film: dict, probe=None) -> dict:
             for t in cut_.all_picked(data, sc, jb):
                 if not any(x["take"] is t for x in pieces) and (why := cut_.off_the_cut(data, sc, jb, t, on)):
                     out["left_out"].append(f"{sid}: version {t.get('n')} of {jb['id']}: {why}")
-        cur, laid = 0, []
+        cur, laid, first_gap = 0, [], len(out["gaps"])
 
         def black(a: int, b: int, why: str = "no approved take") -> None:
             last_ = out["gaps"][-1] if out["gaps"] else None
@@ -167,6 +191,33 @@ def layout(L, film: dict, probe=None) -> dict:
                                   "words": f"{line.get('who') or 'someone'}: {line.get('text') or ''}" if line else "", "path": x["path"],
                                   "sha1": x.get("sha1"), "file": f, "src_s": src, "at_s": off + a, "end_s": off + b,
                                   "gain_db": _num(x.get("gain_db"))})
+        if also and length:
+            pictures, said = also(sc, shots, older)
+            shown = {s: p for s, ps in pictures.items() if (p := next((p for p in ps if _file(L, p, "image")), None))}
+            spans = []
+            for sh in sorted((s for s in [*played, *cut_.left_over(data, sc, shots, older)] if s["range_s"]), key=lambda s: s["range_s"][0]):
+                path = shown.get(sh["id"])
+                if path and probe and not (probe(_file(L, path, "image")) or {}).get("size"):
+                    out["left_out"].append(f"{sid}: the picture of {sh['id']} cannot be read")
+                elif path:
+                    spans.append((off + sh["range_s"][0], off + sh["range_s"][1], sh["id"], path, _file(L, path, "image")))
+            filmed = {s for x in pieces for s in x["shots"]}
+            says = [x for x in said if not x["heard_in"]]
+            out["held"].append([sid, [[sh["id"], shown.get(sh["id"])] for sh in played if sh["id"] not in filmed],
+                                [[x["line"]["id"], x["at_s"], x["path"], x["in_s"]] for x in says if _file(L, x["path"], "audio")]])
+            stills, out["gaps"][first_gap:] = _pictured(out["gaps"][first_gap:], spans, laid, fps)
+            out["stills"] += stills
+            if mute := sum(not _file(L, x["path"], "audio") for x in says):
+                out["left_out"].append(f"{sid}: " + ("1 line has no recording and is not heard" if mute == 1 else f"{mute} lines have no recording and are not heard"))
+            for x in says if probe else []:
+                f = _file(L, x["path"], "audio")
+                facts = (probe(f) if f else None) or {}
+                b = min(length, x["at_s"] + (facts.get("duration") or 0) - x["in_s"])
+                if b - x["at_s"] > 0.5 / fps:
+                    out["lines"].append({"scene": sid, "label": f"{x['line'].get('who') or 'someone'}: {x['line']['text']}", "path": x["path"], "file": f,
+                                         "src_s": x["in_s"], "at_s": off + x["at_s"], "end_s": off + b, "gain_db": 0.0})
+                elif f:
+                    out["left_out"].append(f"{sid}: the recording of {x['line']['id']} could not be laid")
         out["laid"] += laid
         off += length
     out["length_s"] = round(off, 3)
@@ -190,6 +241,11 @@ def at_most(length_s: float, cap: int) -> int:
 
 def picture_bits(length_s: float, cap: int) -> int:
     return min(bitrate(length_s, cap), MOST_BPS)
+
+
+def cap_of(length_s: float, bits: int) -> int:
+    """The cap under which the picture gets these bits a second."""
+    return math.ceil((bits + SOUND_BPS) * length_s / 8 / ROOM)
 
 
 def too_long(length_s: float, cap: int) -> bool:
@@ -217,7 +273,7 @@ def commands(ffmpeg: list[str], cut: dict, aspect, cap: int, out: Path, full: tu
     with too many files for one command: its pictures and its sounds in parts, then the parts together. The parts and the text
     files are named without a folder: they are run in a folder of their own. full: the frame of a film to keep (film_file.py), at its
     best and as large as it comes; aspect and cap then say nothing."""
-    sounds = [*cut.get("own", ()), *cut["sounds"]]
+    sounds = [*cut.get("own", ()), *cut["sounds"], *cut.get("lines", ())]
     whole = _join(ffmpeg, cut, aspect, cap, _pieces(cut), cut["laid"], sounds, out, full)
     if len(subprocess.list2cmdline(whole)) <= LINE_MAX:
         return [whole], {}
@@ -241,8 +297,8 @@ QUIET = ("-hide_banner", "-loglevel", "error", "-y")
 
 
 def _pieces(cut: dict) -> list[tuple]:
-    """(start, end, take or None for black), in order."""
-    return sorted([(t["at_s"], t["end_s"], t) for t in cut["laid"]] + [(g[0], g[1], None) for g in cut["gaps"]], key=lambda p: p[0])
+    """(start, end, take or still picture, or None for black), in order."""
+    return sorted([(t["at_s"], t["end_s"], t) for t in (*cut["laid"], *cut.get("stills", ()))] + [(g[0], g[1], None) for g in cut["gaps"]], key=lambda p: p[0])
 
 
 def _encode(cut: dict, cap: int, sound: bool, full=None) -> list[str]:
@@ -263,7 +319,8 @@ def _join(ffmpeg: list[str], cut: dict, aspect, cap: int, pieces: list[tuple], h
     laid = {id(t) for t in heard if t["sound"]}
 
     def add(x: dict) -> int:
-        args.extend(["-ss", f"{x['src_s']:.3f}", "-t", f"{x['end_s'] - x['at_s']:.3f}", "-i", str(x["file"])])
+        args.extend(["-loop", "1", "-t", f"{x['end_s'] - x['at_s']:.3f}", "-i", str(x["file"])] if x.get("still") else
+                    ["-ss", f"{x['src_s']:.3f}", "-t", f"{x['end_s'] - x['at_s']:.3f}", "-i", str(x["file"])])
         return args.count("-i") - 1
 
     def lay(i: int, x: dict, gain: str) -> None:

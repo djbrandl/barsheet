@@ -50,8 +50,9 @@ GET  /api/projects/<p>/backups      {folder, bytes, saving, archives: [this worl
 POST /api/projects/<p>/archive      {} -> {ok, lines}: fp archive; refused while a turn or a run of the world is going
 GET  /api/projects/<p>/edit-list?film=  {name, text, takes, sounds, length_s, gaps, left_out}: the film's cut as an edit
                                     list (edit_list.py), from what the Cut page shows; nothing is written
-GET  /api/projects/<p>/film-file?film=  {state, said, file, name, made, length_s, changed, left_out}: the film as one video
-                                    (film_file.py); POST {film} makes it from the cut as it is now
+GET  /api/projects/<p>/film-file?film=  {state, making, said, file, name, made, length_s, changed, left_out}: the film as one video
+                                    (film_file.py); &preview=1: its quick preview. POST {film, preview?} makes it from the cut as it is now;
+                                    POST film-file/stop {film, preview?} ends that. Both are the director's own press
 GET  /api/projects/<p>/cut-times?film=  {film, length_s, takes, shots: [{id, scene, plan, takes, covered_s, watched, seen,
                                     starts_s, runs_s}], scenes: [{id, name, at_s, length_s}], left_out, report: {id, date,
                                     changed, verified}|null}: each shot's planned time against the time Gemini's newest watch
@@ -314,7 +315,7 @@ import film_file  # noqa: E402
 import compare  # noqa: E402  (pure)
 import assumed  # noqa: E402  (pure)
 import arrivals  # noqa: E402  (pure)
-from film_production import cut_reel  # noqa: E402  (reads a loaded ledger)
+from film_production import cut_reel, spoken  # noqa: E402  (read a loaded ledger)
 from film_production import wanted_list  # noqa: E402  (reads a loaded ledger)
 import finder  # noqa: E402  (reads a loaded ledger)
 import genesis  # noqa: E402  (reads a loaded ledger)
@@ -3347,8 +3348,13 @@ class App:
             length = max(j["end_s"] for j in jobs)
         else:
             length = positive_number(fmt["target_length_s"]) or 0
+        lines = []
+        for x in spoken.on_cut(L, sc, plan, story["history"]):
+            f = self.file_obj(name, base, x["path"])
+            lines.append({**{k: x["line"].get(k) for k in ("id", "who", "text")}, **{k: x[k] for k in ("at_s", "len_s", "placed", "in_s", "heard_in", "said_by")},
+                          "sound": f if f and f["exists"] else None})
         return {"scene": {"id": sc["id"], "name": sc.get("name"), "film": sc.get("film")}, "planned_s": story["planned_s"],
-                "film": film["id"] if film else None,
+                "film": film["id"] if film else None, "lines": lines,
                 "scenes": [{"id": s["id"], "name": s.get("name"), "film": s.get("film")} for s in scenes],
                 "fps": fmt.get("fps") or 24, "aspect": fmt.get("aspect"), "bar_s": bar_s, "bpm": fmt.get("bpm"),
                 "meter": fmt.get("meter"), "length_s": length, "structure": structure, "shots": shots, "by_hand": by_hand,
@@ -3402,35 +3408,18 @@ class App:
             p = s["pictures"]
             seen = next(((jb, t, at) for jb, t, starts in played if (at := starts.get(s["id"])) is not None), None)
             shots.append({"id": s["id"], "played": seen and {"job": seen[0]["id"], "n": seen[1]["n"], "in_s": seen[2], "file": self.file_obj(name, base, seen[1].get("path"))},
-                          "start_s": s["range_s"][0], "end_s": s["range_s"][1], "picture": p["board"]["file"] if p["board"] and p["board"]["file"]
-                          else p["still"] or p["plate"] or (p["previs"] or [None])[0], **{k: s.get(k) for k in ("action", *fp.model.ACTING)}})
+                          "start_s": s["range_s"][0], "end_s": s["range_s"][1], "picture": next(iter(self.pictures_of(p)), None), **{k: s.get(k) for k in ("action", *fp.model.ACTING)}})
         length = shots[-1]["end_s"] if shots else 0
-        lines, told = [], set()
-        flat = lambda t: fp.model.flat(t).strip(" .,!?")  # noqa: E731
-        of = lambda words: next((s for s in shots if s["id"] in objects and any(flat(words) == flat(x) for x in objects[s["id"]].says())), None)  # noqa: E731
-
-        def after(start: float) -> float:
-            """The first free moment from there on: a line whose time was never set follows what is said before it."""
-            return max([start, *(x["at_s"] + x["len_s"] + 0.3 for x in lines if x["at_s"] >= start - 1e-6)])
-
-        for ln in sorted(sc.get("lines") or [], key=lambda x: (x.get("at_s") is None, x.get("at_s") or 0)):
-            made = [x for x in fp.line_sounds(L.data, sc, ln["id"]) if fp.sound_is_current(L.data, ln, x)]
-            sound = self.file_obj(name, base, made[-1].get("path")) if made else None
-            clip = self.recording_view(name, base, L.data, ln)
-            if clip and clip["file"] and clip["file"]["exists"]:  # what the runs are sent
-                made, sound = [], clip["file"]
-            at, shot = ln.get("at_s"), of(ln["text"])
-            told.add(flat(ln["text"]))
-            lines.append({"id": ln["id"], "who": ln.get("who"), "text": ln["text"], "note": ln.get("note"), "placed": at is not None,
-                          "at_s": fp.num(round(after(shot["start_s"] + 0.3 if shot else 0) if at is None else at, 3)),
-                          "len_s": clip["seconds"] if clip and sound is clip["file"] and clip["seconds"] else pace.line_s(ln["text"]),
-                          "timed": bool(clip and sound is clip["file"] and clip["seconds"]), "sound": sound, "in_s": made[-1].get("in_s") or 0 if made else 0})
+        lines = [{**{k: x["line"].get(k) for k in ("id", "who", "text", "note")}, **{k: x[k] for k in ("placed", "at_s", "len_s", "timed", "in_s")},
+                  "sound": self.file_obj(name, base, x["path"])} for x in spoken.placed(L, sc, shots)]  # its recording is what the runs are sent
+        flat = spoken.flat
+        told = {flat(x["text"]) for x in lines}
         for s in shots:  # words that stand in a shot's action alone
             for words in objects[s["id"]].says() if s["id"] in objects else ():
                 if flat(words) not in told:
                     told.add(flat(words))
                     lines.append({"id": None, "who": objects[s["id"]].speaker(words), "text": words, "note": None, "placed": False,
-                                  "at_s": fp.num(round(after(s["start_s"] + 0.3), 3)), "len_s": pace.line_s(words), "sound": None, "in_s": 0})
+                                  "at_s": fp.num(round(spoken.after(lines, s["start_s"] + spoken.GAP_S), 3)), "len_s": pace.line_s(words), "sound": None, "in_s": 0})
         lines.sort(key=lambda x: x["at_s"])
         sounds = []
         for x in fp.scene_sounds(L, sc):
@@ -3763,18 +3752,31 @@ class App:
             out["left_out"].insert(0, "The lengths and the versions' own sound could not be read: ffprobe is not on this PC.")
         return {"name": f"{name}_{film['id']}.edl", **out}
 
-    def film_file(self, name: str, fid, make: bool = False) -> dict:
-        """The film as one video file: how it stands, or (make) begin to make it. A file has its address in `file`."""
+    @staticmethod
+    def pictures_of(p: dict) -> list[dict]:
+        """The pictures of a shot (story_scene's `pictures`), the one that shows it first."""
+        return [f for f in ((p["board"] or {}).get("file"), p["still"], p["plate"], *(p["previs"] or [])) if f]
+
+    def film_file(self, name: str, fid, act: str = "", preview: bool = False) -> dict:
+        """The film as one video file, or its quick preview: how it stands; act: "make" begins to make it, "stop" ends that. A file has its
+        address in `file`."""
         L, base = self.load(name)
         film = self.film_of(L, name, fid)
         if film is None:
             raise bad("film is required")
-        if make:
+
+        def shown(sc: dict, shots: list[dict], older: list[dict]) -> tuple[dict, list[dict]]:
+            story = self.story_scene(L, name, base, sc)
+            return {s["id"]: [f["path"] for f in self.pictures_of(s["pictures"])] for s in (*story["history"], *story["shots"])}, spoken.on_cut(L, sc, shots, older)
+        also = shown if preview else None
+        if act == "make":
             try:
-                self.film_files.make(L, film)
+                self.film_files.make(L, film, also)
             except film_file.NoFilm as exc:
                 raise bad(str(exc))
-        out = self.film_files.view(L, film)
+        elif act == "stop":
+            self.film_files.give_up(L, film, preview)
+        out = self.film_files.view(L, film, also)
         title = re.sub(r"[^\w .-]+", "", str(film.get("title") or film["id"])).strip(" .") or film["id"]
         return {**out, "file": self.file_obj(name, base, out["path"]) if out["path"] else None, "name": f"{title}.mp4"}
 
@@ -7633,7 +7635,7 @@ def make_handler(app: App):
                      "genesis": lambda: app.genesis_view(name, film, (q.get("to") or [None])[0]),
                      "consistency": lambda: app.consistency_view(name),
                      "backups": lambda: app.world_backups(name, "measure" in q), "edit-list": lambda: app.edit_list(name, film),
-                     "cut-times": lambda: app.cut_times(name, film), "film-file": lambda: app.film_file(name, film),
+                     "cut-times": lambda: app.cut_times(name, film), "film-file": lambda: app.film_file(name, film, preview=bool((q.get("preview") or [""])[0])),
                      "reviews": lambda: app.reviews(name, (q.get("key") or [""])[0]),
                      "activity": lambda: app.activity(name, (q.get("item") or [""])[0], (q.get("before") or [None])[0]),
                      "activity/preview": lambda: app.revert_preview(name, (q.get("n") or [""])[0], (q.get("item") or [None])[0])}
@@ -7719,7 +7721,12 @@ def make_handler(app: App):
                       "audio/set": app.audio_set, "audio/remove": app.audio_remove,
                       "takes/verdict": app.take_verdict, "takes/note": app.take_note, "takes/judge": app.take_judge,
                       "takes/cap": app.take_cap, "check": app.check, "thread/reset": app.thread_reset,
-                      "set": app.field_set, "archive": app.archive, "film-file": lambda n, b: app.film_file(n, need_id(b, "film"), make=True)}
+                      "set": app.field_set, "archive": app.archive}
+            if sub in ("film-file", "film-file/stop"):
+                app.proj_dir(name)
+                self._same_origin("a film is made from the desk's own page only")
+                b = self._body()
+                return self._json(200, app.film_file(name, need_id(b, "film"), "stop" if sub.endswith("stop") else "make", b.get("preview") is True))
             if sub == "thread/learning":
                 app.proj_dir(name)
                 self._same_origin("a learning is answered from the desk's own page only")

@@ -20,7 +20,7 @@ function spokenLines(L) {
         sig = now;
         parts = scenes.map((s) => ({ sid: s.id, part: linesPart(L.ctx, titleOf(`scene:${s.id}`)) }));
         clear(el);
-        add(el, h("h2", {}, "What is said"), h("p", { class: "muted" }, "Choose a line to change it. Its sound is attached there, or dropped on the line. The takes that film the line send it; it is not on the cut."), parts.length ? parts.map((p) => p.part.el) : h("p", { class: "muted" }, "Lines belong to a scene, and this film has none yet."));
+        add(el, h("h2", {}, "What is said"), h("p", { class: "muted" }, "Choose a line to change it. Its sound is attached there, or dropped on the line. The takes that film the line send it, and it plays on the cut at its place unless the take already says it."), parts.length ? parts.map((p) => p.part.el) : h("p", { class: "muted" }, "Lines belong to a scene, and this film has none yet."));
       }
       for (const p of parts) p.part.load(p.sid);
     },

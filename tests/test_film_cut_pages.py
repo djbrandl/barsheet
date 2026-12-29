@@ -157,7 +157,7 @@ CUT = SET + """
   const lane = (key) => el.querySelector('.tl-rows').all.find((x) => x.dataset.key === key);
   const besides = () => { const r = el.querySelectorAll('.tl-facts').flatMap((x) => x.all).filter((x) => /^(beside|sound):/.test(x.dataset.key || '')); return r.map((x) => [text(x), Boolean(x.disabled), x.title || '']); };
 """
-CUT_BAR = ["Update Cut", "Cancel", "Add New Cut", "Add New Sound", "Save Film", "Finish Film", "Delete Cut", "Ask AI"]
+CUT_BAR = ["Update Cut", "Cancel", "Add New Cut", "Add New Sound", "Save Film", "Render Quick Preview", "Play Quick Preview", "Finish Film", "Delete Cut", "Ask AI"]
 
 
 def cut_answers(d) -> dict:
@@ -195,7 +195,7 @@ def test_the_bar_of_the_cut_is_the_cuts_whatever_is_chosen(pdesk, page):  # noqa
     song, take = got["seen"][-2][1], got["seen"][-1][1]
     assert [w for w, _, _ in song] == ["Update Sound", "Cancel", "Delete Sound", "Place in This Scene", "Open Idea"] and song[2][1] and song[2][2]
     assert [w for w, _, _ in take] == ["Open Take", "Open Version"]
-    assert got["foot"][6] == ["Delete Cut", True, "It is the film's only cut."]
+    assert got["foot"][8] == ["Delete Cut", True, "It is the film's only cut."]
     assert "Write Note Here" in got["more"] and "Save Edit List" in got["more"]
 
 
