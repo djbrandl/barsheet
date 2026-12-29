@@ -534,8 +534,8 @@ def test_a_job_written_again_just_after_the_press_is_not_sent(desk, monkeypatch,
     monkeypatch.setattr(desk.mgr, "_popen", lambda *a: (write(), real(*a))[1])  # before the runner has read a file
     assert desk.mgr.start("alpha", q["id"], q["usd"], "test", None)["ok"]
     run = wait_done(desk.mgr)
-    assert run["state"] == "failed" and any("NOT SENT: " + ("this take costs $4.54 and $1.32 was" if change == "price" else
-                                                             "the job changed after its price was") in x for x in run["lines"])
+    assert run["state"] == "failed" and any("NOT SENT: " + ("this version costs $4.54 and $1.32 was" if change == "price" else
+                                                             "the take changed after its price was") in x for x in run["lines"])
     assert not list(jd.glob("take_*")) and job_takes(desk.alpha) == [] and not desk.mgr.status("alpha")["unfinished"]
 
 
@@ -1499,8 +1499,8 @@ def test_a_whole_cut_is_quoted_as_one_file_with_its_parts_and_sent_once(rw):
     film_of(rw.p)
     r = rw.mgr.review_prepare("proj", "film:f01")
     assert r["cut"]["length"] == "00:13.0" and r["total_size"] == f"at most {r['cut']['most']}"
-    assert [(f["name"], f["says"]) for f in r["files"]][:2] == [("jobs/j_a/take_1.mp4", "take 1 of j_a, 00:00.0-00:08.0"),
-                                                                ("jobs/j_b/take_1.mp4", "take 1 of j_b, 00:09.0-00:11.0")]
+    assert [(f["name"], f["says"]) for f in r["files"]][:2] == [("jobs/j_a/take_1.mp4", "version 1 of j_a, 00:00.0-00:08.0"),
+                                                                ("jobs/j_b/take_1.mp4", "version 1 of j_b, 00:09.0-00:11.0")]
     assert r["not_sent"][0] == "00:08.0-00:09.0 (s02) is black: no final version" and r["time"] == "no run yet"
     rw.mgr.review_start("proj", r["quote"])
     run = tool_done(rw.mgr, "proj", "review")

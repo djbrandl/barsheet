@@ -165,10 +165,10 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("prompt", help="the prompt text file (jobs/<jid>/prompt.txt)")
-    ap.add_argument("--duration", type=float, required=True, help="the job's seconds")
+    ap.add_argument("--duration", type=float, required=True, help="the take's seconds")
     ap.add_argument("--target", choices=[m.id for m in PAID.values() if m.timed], required=True, help="the model it is for")
     for kind in KINDS:
-        ap.add_argument(f"--{kind}s", type=int, default=0, help=f"how many {kind} files the job sends")
+        ap.add_argument(f"--{kind}s", type=int, default=0, help=f"how many {kind} files the take sends")
     ap.add_argument("--music", action="store_true", help="a score was asked for")
     a = ap.parse_args()
     text = idents.read(a.prompt)

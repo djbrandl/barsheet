@@ -124,7 +124,7 @@ def preflight(world, job_dir, job, prompt, media, origin, args):
         for i, p in enumerate(files, 1):
             print(f"  [{kind.capitalize()}{i}] {os.path.relpath(origin.get(p, p), world)}")
     print(f"  tier: {'video' if videos else 'image'} input, ${rate}/s")
-    print(f"  cost: ${cost:.2f} per take")
+    print(f"  cost: ${cost:.2f} per version")
     cap = job.get("word_cap")  # optional explicit limit set in job.json; there is no default cap (retired 2026-11-01)
     print(f"  Words: {words}" + (f" / {cap}" if cap else " (no cap)"))
     if cap and words > cap:
@@ -197,7 +197,7 @@ def found(ui, job_dir, pid, take):
     """The request --resume calls for. One that is open is answered for by ComfyUI first: then the id is its own."""
     r, opened = http.take_for(job_dir, pid, take)
     if r is None:
-        sys.exit(f"NOT FETCHED: no request of this job has the id {pid}.")
+        sys.exit(f"NOT FETCHED: no request of this take has the id {pid}.")
     if not r.comfy:
         sys.exit("NOT FETCHED: this request did not go out through ComfyUI. seedance_http.py <job folder> --resume fetches it, no new charge.")
     if not opened:
@@ -205,12 +205,12 @@ def found(ui, job_dir, pid, take):
     n, (state, graph, _) = r.take, wait(ui, pid, once=True)
     if state == comfy.GONE or (graph.get(NODE) or {}).get("class_type") != "ReplicateSeedance":
         what = "does not know the id" if state == comfy.GONE else "has another kind of job under the id"
-        sys.exit(f"NOT FETCHED: ComfyUI {what} {pid}. Take {n} stays as it is. {r.said}")
+        sys.exit(f"NOT FETCHED: ComfyUI {what} {pid}. Version {n} stays as it is. {r.said}")
     try:
         r = store.find(job_dir, n, pid, comfy=True)
     except base.UserError as e:
         sys.exit(f"NOT FETCHED: {e}")
-    return r or sys.exit(f"NOT FETCHED: the request of take {n} is not open any more. Look again.")
+    return r or sys.exit(f"NOT FETCHED: the request of version {n} is not open any more. Look again.")
 
 
 def finish(ui, r):
@@ -219,19 +219,19 @@ def finish(ui, r):
     state, _, entry = wait(ui, pid)
     if state == comfy.GONE:
         if r.state != store.ANSWERED:
-            sys.exit(f"NOT FETCHED: ComfyUI does not know {pid} any more. Take {r.take} stays as it is.")
+            sys.exit(f"NOT FETCHED: ComfyUI does not know {pid} any more. Version {r.take} stays as it is.")
         r = http.moved(r, store.forget(r))
         n = r.take
-        sys.exit(f"NOT FETCHED: ComfyUI does not know {pid} any more: it was restarted, or the job was taken out of its queue. Take {n} may have "
+        sys.exit(f"NOT FETCHED: ComfyUI does not know {pid} any more: it was restarted, or the job was taken out of its queue. Version {n} may have "
                  f"been charged: look at your predictions at replicate.com. A video that was made can lie in ComfyUI's output folder: fp take "
                  f"<project> {r.folder.name} add <file> --asked {n} --request-id <its id at Replicate>. If it was not made: --go --not-made {n}.")
     video, why, again = comfy.ending(entry, NODE)
     if why:
         r = http.moved(r, store.fail(r, "error", why, None))
         http.ledger_take(r, r.file, ROUTE, error=f"node error: {why[:300]}")
-        sys.exit("job failed: " + why)
+        sys.exit("no version was made: " + why)
     if again:
-        print("  note: ComfyUI gave the video of an earlier job again; nothing was made or billed for this one, so its take costs $0")
+        print("  note: ComfyUI gave the video of an earlier run again; nothing was made or billed for this one, so this version costs $0")
         r = http.moved(r, store.keep(r, {"price_estimate_usd": 0, "given_again": True}))
     http.bring(r, ui.address(video), video, lambda part: ui.fetch(video, part), ROUTE, t0)
 
@@ -240,17 +240,17 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(allow_abbrev=False)  # "--g" must never read as --go
     ap.add_argument("job")
-    ap.add_argument("--go", action="store_true", help="submit the PAID job")
+    ap.add_argument("--go", action="store_true", help="submit the PAID request for one version")
     ap.add_argument("--resume", metavar="ID", help="wait for a job ComfyUI has, and fetch its video (no new charge)")
     ap.add_argument("--lint-override", metavar="REASON",
                     help="with --go: run although the prompt lint failed; the reason is written into take_N.json")
-    ap.add_argument("--not-made", metavar="N", type=int, help="with --go: you looked, and the request of take N was not made")
-    ap.add_argument("--take", metavar="N", type=int, help="with --resume: the id is that of take N, which is open")
+    ap.add_argument("--not-made", metavar="N", type=int, help="with --go: you looked, and the request of version N was not made")
+    ap.add_argument("--take", metavar="N", type=int, help="with --resume: the id is that of version N, which is open")
     args = ap.parse_args()
     if args.go and "FILM_DESK_PANEL" in os.environ:  # set at all, even to nothing
         sys.exit("refused: a paid run cannot be started from a conversation on the desk. The director starts it.")
     if args.go and args.resume:
-        sys.exit("--go asks for a new take and --resume fetches one: give one of them.")
+        sys.exit("--go asks for a new version and --resume fetches one: give one of them.")
     job_dir = Path(args.job).resolve()
     try:
         ui = comfy.Comfy(API)

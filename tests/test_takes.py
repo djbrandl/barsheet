@@ -96,7 +96,7 @@ def test_log_find_matches_all_words_across_fields(tmp_path, capsys):
     capsys.readouterr()
     assert run("log", tmp_path, "find", "ledge", "short") == 0
     out = capsys.readouterr().out
-    assert "j1 take 2" in out and "1 entry matched" in out
+    assert "version 2 of j1" in out and "1 entry matched" in out
 
 
 def check(proj, *extra):
@@ -182,7 +182,7 @@ def test_judge_of_a_ledger_take_that_was_never_logged_is_a_stub_and_not_a_take(t
     capsys.readouterr()
     assert run("log", tmp_path, "show") == 0
     out = capsys.readouterr().out
-    assert "j9 take 2 (not in the log)" in out and "FAIL (director): bad hands" in out and "total: 0 take(s)" in out
+    assert "version 2 of j9 (not in the log)" in out and "FAIL (director): bad hands" in out and "total: 0 version(s)" in out
     assert run("log", tmp_path, "find", "hands") == 0 and "1 entry matched" in capsys.readouterr().out
     assert run("log", tmp_path, "add", "--job", "j9", "--label", "action", "--seconds", 5) == 0      # take 1, not 2
     assert run("log", tmp_path, "add", "--job", "j9", "--label", "action", "--seconds", 5, "--take", 2,
@@ -200,7 +200,7 @@ def test_cap_records_the_last_value_and_show_prints_it(tmp_path, capsys):
     add(tmp_path)
     capsys.readouterr()
     assert run("log", tmp_path, "show") == 0
-    assert "j1: 1 take(s) (1 action), $1.32, cap $12.50" in capsys.readouterr().out
+    assert "j1: 1 version(s) (1 action), $1.32, cap $12.50" in capsys.readouterr().out
 
 
 def test_check_uses_the_recorded_cap_unless_cap_usd_is_given(tmp_path, capsys):

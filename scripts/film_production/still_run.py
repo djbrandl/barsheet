@@ -321,7 +321,7 @@ def run(argv=None, sent: list | None = None) -> int:
     ap.add_argument("--go", action="store_true", help="make it (the director's go); without it, a dry run")
     ap.add_argument("--seed", type=int, help="the seed (default: a new one)")
     ap.add_argument("--n", type=int, help=f"make this many to choose from, at most {pictures.MOST}")
-    ap.add_argument("--like", type=int, help="make them from this take of the entry, by its number")
+    ap.add_argument("--like", type=int, help="make them from this version of the entry's picture, by its number")
     ap.add_argument("--rev", help="the ledger's sha1 when this was quoted; refuse when it is another one now")
     ap.add_argument("--stop-file", type=Path, help="end the run, and its job in ComfyUI, when this file appears")
     ap.add_argument("--onto", metavar="SHOT", help="the press was on this shot itself: its picture is replaced, also a real one (said by the desk's start alone, kept nowhere)")

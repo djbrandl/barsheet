@@ -1,4 +1,4 @@
-"""side_by_side: put a Seedance take beside its guide clip and write the facts the director judges from. No verdicts.
+"""side_by_side: put one version of a Seedance take beside its guide clip and write the facts the director judges from. No verdicts.
 
   python scripts/film_production/side_by_side.py <guide.mp4> <take.mp4> --out projects/<p>/jobs/<jid>/review_N/
          [--cutlist cutlist_v001.json | handoff_v001.md] [--jobs jobs.json --clip <clip.mp4> | --start-offset SEC]
@@ -129,7 +129,7 @@ def review(guide, take, out, cutlist=None, height=540, threshold=0.3, jobs=None,
     for s in shots:
         name = f"{s['id']}_pair.png"
         if s["t"] >= t["duration_s"]:
-            pair_rows.append((s, None, "the take ends before this time"))
+            pair_rows.append((s, None, "the version ends before this time"))
             continue
         _run(["-ss", f"{s['t']:.3f}", "-i", guide.resolve(), "-ss", f"{s['t']:.3f}", "-i", take.resolve(), "-filter_complex",
               f"[0:v]scale=-2:{height},setsar=1[a];[1:v]scale=-2:{height},setsar=1[b];[a][b]hstack=inputs=2", "-frames:v", "1",
@@ -140,17 +140,17 @@ def review(guide, take, out, cutlist=None, height=540, threshold=0.3, jobs=None,
     guide_cuts = ", ".join("%.3f s (%s, frame %d)" % (s["t"], s["id"], s["frame"]) for s in shots[1:]) or "none"
     take_txt = ", ".join("%.3f s" % c for c in take_cuts) or "none"
     source = Path(cutlist).name if cutlist else (Path(jobs).name if jobs else f"detected in the guide, scene score > {threshold}")
-    lines = ["# Side-by-side facts", "", f"Guide: {guide.name}. Take: {take.name}. Left is the guide, right is the take.", "",
-             "## Files", "", f"- {facts_line('Guide', g)}", f"- {facts_line('Take', t)}",
-             f"- Take minus guide: {dt:+.3f} s ({round(dt * fps):+d} frames at {fps:g} fps); "
+    lines = ["# Side-by-side facts", "", f"Guide: {guide.name}. Version: {take.name}. Left is the guide, right is the version.", "",
+             "## Files", "", f"- {facts_line('Guide', g)}", f"- {facts_line('Version', t)}",
+             f"- Version minus guide: {dt:+.3f} s ({round(dt * fps):+d} frames at {fps:g} fps); "
              f"frames {t['nb_read_frames'] - g['nb_read_frames']:+d}.",
              f"- Side-by-side: {sbs.name}; sheets at 2 fps: {', '.join(sheets)}.", "",
              "## Cuts", ""] + ([f"Clip under review: {scope}. Times below are clip time (0.000 s = the clip's first frame); "
                                 f"frames are guide frames.", ""] if scope else []) + [
              "Shots in the guide clip: " + (", ".join("%s from %.3f s (frame %d)" % (s["id"], s["t"], s["frame"]) for s in shots) or "none") + ".",
              f"Guide cuts ({source}): {guide_cuts}.",
-             f"Scene changes detected in the take (scene score > {threshold}): {take_txt}.", "",
-             "| Guide cut | Shot in | Nearest take change | Offset |", "| --- | --- | --- | --- |"]
+             f"Scene changes detected in the version (scene score > {threshold}): {take_txt}.", "",
+             "| Guide cut | Shot in | Nearest change in the version | Offset |", "| --- | --- | --- | --- |"]
     for s in shots[1:]:
         if take_cuts:
             near = min(take_cuts, key=lambda c: abs(c - s["t"]))
@@ -162,12 +162,12 @@ def review(guide, take, out, cutlist=None, height=540, threshold=0.3, jobs=None,
         lines.append("| none inside this clip | - | - | - |")
     extra = [c for c in take_cuts if all(abs(c - s["t"]) > 0.5 for s in shots[1:])]
     extra_txt = ", ".join("%.3f s" % c for c in extra) or "none"
-    lines += ["", f"Take changes with no guide cut within 0.5 s: {extra_txt}."]
+    lines += ["", f"Changes in the version with no guide cut within 0.5 s: {extra_txt}."]
     for c in extra:
         hit = [sp for sp in spans if abs(c - sp[0]) <= 1.5 / fps or abs(c - sp[1]) <= 1.5 / fps]
         if hit:
             lines.append(f"- {c:.3f} s sits on the edge of the sheet's artifact {hit[0][0]:.3f}-{hit[0][1]:.3f} s ({hit[0][2]}).")
-    lines += ["", "## Shot pairs (guide first frame | take at the same time)", "", "| Shot | Time | Pair |", "| --- | --- | --- |"]
+    lines += ["", "## Shot pairs (guide first frame | version at the same time)", "", "| Shot | Time | Pair |", "| --- | --- | --- |"]
     for s, img, note in pair_rows:
         lines.append(f"| {s['id']} | {s['t']:.3f} s | {img or note} |")
     lines.append("")
@@ -182,8 +182,8 @@ def main(argv=None):
     ap.add_argument("take")
     ap.add_argument("--out", required=True)
     ap.add_argument("--cutlist", help="cutlist_v###.json or handoff_v###.md from the blockout")
-    ap.add_argument("--jobs", help="the slicer's jobs.json, when the guide is one job clip (with --clip)")
-    ap.add_argument("--clip", help="that job clip's filename in jobs.json")
+    ap.add_argument("--jobs", help="the slicer's jobs.json, when the guide is one take's clip (with --clip)")
+    ap.add_argument("--clip", help="that clip's filename in jobs.json")
     ap.add_argument("--start-offset", type=float, help="fallback: seconds into the cut list where the guide clip starts")
     ap.add_argument("--height", type=int, default=540)
     ap.add_argument("--threshold", type=float, default=0.3)
