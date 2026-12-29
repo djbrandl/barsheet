@@ -46,7 +46,8 @@ function unsavedWhy(ctx, keys) {
   return left.length ? `${act("update_line").words} first, or ${act("cancel").words}. Changed and not saved: ${left.join(", ")}.` : "";
 }
 
-/** linesPart(ctx, title, who) -> {el, load(scene), fields()}: the part is reread for a scene on every load. who: one speaker's lines alone.
+/** linesPart(ctx, title, who) -> {el, load(scene, open), fields()}: the part is reread for a scene on every load; open: the line whose form
+    stands open then (`line:<scene>/<id>`). who: one speaker's lines alone.
     fields: those of the line that is open, for Ask AI. */
 export function linesPart(ctx, title = "Lines", who = null) {
   const el = h("div", { class: "ln", on: { // a file dropped beside a line must not open in the browser
@@ -56,8 +57,9 @@ export function linesPart(ctx, title = "Lines", who = null) {
   const P = { scene: null, seq: 0, busy: false, open: null, model: null, aff: null, voices: null, reread: false, held: [] };
   const out = h("div", { class: "fm-out" });
 
-  async function load(scene) {
+  async function load(scene, open) {
     if (scene) P.scene = scene;
+    if (open) P.open = open;
     if (!P.scene) return;
     const seq = ++P.seq;
     let read;

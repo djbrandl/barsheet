@@ -29,6 +29,7 @@ import { removeItem } from "../things.js";
 import { ai, isWriter, whyNot } from "../models.js";
 import { rehearsal } from "../rehearse.js";
 import { songBox } from "../song.js";
+import { linesPart } from "./lines.js";
 import { needs, startCards, tapTempo, addAtEnd } from "../sheet.js";
 import { scenesOf, formFor, shotProps, shotBar } from "./storyboard.js";
 
@@ -512,15 +513,22 @@ function draw(L) {
 function drawLeft(L, at) {
   const { d, model } = L.film;
   const f = filmOf(L);
-  const key = at ? `shot:${at.shot.id}` : `film:${L.fid}`;
+  const line = at ? null : L.line; // a line pressed on the strip: its scene's lines stand here, that one open
+  const key = at ? `shot:${at.shot.id}` : line ? `line:${line.scene}/${line.id}` : `film:${L.fid}`;
   const other = L.leftOf !== key;
   const D = L.sheet.data();
   const begins = L.begins = Boolean(D && !D.length_s);
   if (other && L.leftOf) L.scrolled.set(L.leftOf, L.left.scrollTop);
   L.leftOf = key;
   if (other) L.ctx.setFocus(at ? { view: "story", label: `shot ${at.shot.short} of ${at.scene.id}`, thread: key } : { view: "film", label: f.title || "this film" });
+  if (line && other) {
+    if (!L.lines || L.lines.scene !== line.scene) L.lines = { scene: line.scene, part: linesPart(L.ctx, titleOf(`scene:${line.scene}`)) };
+    L.lines.part.load(line.scene, key);
+  }
   if (at) redraw(L.left, [key, at.shot, at.scene.location, names(model && model.cast), names(model && model.locations), names(model && model.props), known(key)], () => [
     plainHead(numberOf(key), key), shotProps(L.board, at.scene, at.shot, formFor(L.board, key, "Shot updated.").F)]);
+  else if (line) redraw(L.left, [key], () => [
+    h("div", { class: "row wrap" }, button(act("back_to_film"), { small: true, title: "The film's form stands here again", onClick: () => { L.line = null; draw(L); } })), L.lines.part.el]);
   else redraw(L.left, [key, d.rev, d.live, L.film.run, L.ctx.builds(), whyNot(""), begins], () => [
     plainHead(f.title || "This film", key), h("h2", { class: "fl-first" }, "Write with AI"), aiPresses(L), filmProps(L),
     begins ? null : [h("h2", {}, "The song"), L.songBox.el]]); // while nothing is on the strip it stands in the first card
@@ -588,7 +596,7 @@ export default {
     L.board = { project: L.project, film: L.fid, ctx, model: null, scenes: [], box: L.left, shown: null, on: () => live === L };
     L.songBox = songBox({ ctx: () => L.ctx, film: () => L.fid, song: () => L.song, on: () => live === L, after: () => L.ctx.refreshAll(), get where() { return L.begins ? "here" : ""; } }); // a file is dropped on the first card alone
     L.sheet = rehearsal({ ctx: () => L.ctx, film: L.fid, whole: true, sheet: true, side: L.side, cards: L.cards, onSong: () => L.songBox.attach(),
-      read: () => draw(L), chose: (id) => { L.chosen = id; draw(L); },
+      read: () => draw(L), chose: (id) => { L.chosen = id; if (id) L.line = null; draw(L); }, line: (ln) => { L.line = ln ? { scene: ln.scene, id: ln.id } : null; draw(L); },
       add: (sid) => addAtEnd(L.board, L.sheet, L.board.scenes.find((s) => s.id === sid)) });
     el.classList.add("framed");
     el.appendChild(h("div", { class: "stage" }, h("div", { class: "cols bs-cols" }, L.left, h("div", { class: "col-p" }, L.sheet.el, L.below))));

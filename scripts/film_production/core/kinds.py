@@ -257,6 +257,7 @@ ACTS = {  # key: (words, icon). A menu has its rows in this order; "remove" is t
     "open_version": ("Open Version", "read"),
     "open_storyboard": ("Open Storyboard", "read"),
     "back_to_scene": ("Back to the Scene", "read"),
+    "back_to_film": ("Back to the Film", "read"),
     "open_assets": ("Open Assets", "read"),
     "add_session": ("Add Session Notes", "add"),
     "open_idea": ("Open Idea", "read"),

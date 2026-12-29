@@ -137,6 +137,7 @@ The film's page plays the whole film, its scenes one after the other on one cloc
 - **The strip.** From the top: the ruler, the song (only when the film has one), the scenes, the shots, the lines, then music and effects. A shot shows its picture, the mark of its state, its name and its length; one with no picture is hatched. A line that is recorded has a play mark; one that is not has a dashed edge.
 - **Bars or seconds.** With a tempo and a metre on the film's form the ruler counts bars and beats, and the clock reads "Bar 3 · Beat 2 · 00:04.5". Without them it counts seconds. "Tap Tempo" beside the tempo fills the field from the fourth press on; Update Film saves it.
 - **Changing it there.** Drag a shot's end or a line. With a tempo it goes from beat to beat, and freely while Alt is held. The arrow keys move what has the focus by a beat, with Shift by a bar. It is saved when it is let go, with its Undo, and what comes after moves along. "+ Shot" adds one at the end of its scene.
+- **A line's form.** Press a line on the strip without dragging it: the lines of its scene stand at the left, as on Script, with that one open (speaker, words, voice, where it starts, delivery; Update Line, Cancel, Delete Line). "Back to the Film", a press on empty space of the strip, or choosing a shot puts the film's or the shot's form there again. A line that the script alone holds has no form yet.
 - **Choosing a shot.** Press it: the clock goes to its start, and its form stands at the left, the same one as on Storyboard. Escape, or a press on empty space of the strip, lets go of it. What is chosen stays while the film plays. What was typed and not saved waits at its shot, here and on Storyboard.
 - **What it still needs**, beside the picture: shots with no picture, videos to review, lines not recorded, shots with no length and scenes with no shot, each with a way there, and what the clock says of the timing. For a chosen shot: its state, its take or "Add New Take", "Generate Rough Still", "Add New Shot".
 - **A film with no timed shot** shows three ways to begin in place of the strip: Start From a Song (attach it there or drop it on the card), Start From a Script, Then Play.
@@ -162,7 +163,7 @@ The text stands in its box and can be typed in at any time; there is no reading 
 
 ## Spoken lines
 
-On Script, under "What is said", and on a voice's page. A row opens where it stands with its form: speaker, words, voice, where it starts, delivery; then Update Line, Cancel, Delete Line. A closed row whose form is not saved says "Changed, not saved". Delete Line takes the sounds it has on the cut along, with Undo.
+On Script, under "What is said", on a voice's page, and at the left of Bar Sheet once a line is pressed on its strip. A row opens where it stands with its form: speaker, words, voice, where it starts, delivery; then Update Line, Cancel, Delete Line. A closed row whose form is not saved says "Changed, not saved". Delete Line takes the sounds it has on the cut along, with Undo.
 
 - **Its sound:** "Attach" (a file, or a piece cut from a recording; a file can be dropped on the row), "Remove", "Trim", "Put on the Cut" and "Send with the Takes", which makes the sound it has on the cut its own recording.
 - **On the section:** "Speak These Lines" (on Script; it shows the number of characters before anything is sent) and "Add New Line".

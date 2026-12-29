@@ -126,6 +126,14 @@ def test_replace_song_stands_where_the_song_is_seen():
     assert "onSong: () => L.songBox.attach()" in read("views/film.js") and "host.onSong" in read("rehearse.js")
 
 
+def test_a_line_pressed_on_the_strip_has_its_form_on_the_films_home():
+    js = ROOT / "scripts/film_production/desk/static/js"
+    read = lambda name: (js / name).read_text(encoding="utf-8")
+    assert "if (ln.id && host.line) { choose(null); host.line(ln); }" in read("rehearse.js") and "seek(ln.at_s); open();" in read("rehearse.js")
+    assert "L.lines.part.load(line.scene, key)" in read("views/film.js") and 'act("back_to_film")' in read("views/film.js")
+    assert "if (open) P.open = open;" in read("views/lines.js") and "Back to the Film" in read("schema.js")
+
+
 def test_what_is_said_after_a_tool_is_a_paragraph_of_its_own():
     t = server.Turn(None, "do")
     for ev in ({"type": "tool", "name": "Read"}, {"type": "text", "delta": "First"}, {"type": "text", "delta": " words."}, {"type": "tool", "name": "fp"},

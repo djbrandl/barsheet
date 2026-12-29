@@ -1340,6 +1340,10 @@ export const ACTS = {
   "words": "Back to the Scene",
   "icon": "read"
  },
+ "back_to_film": {
+  "words": "Back to the Film",
+  "icon": "read"
+ },
  "open_assets": {
   "words": "Open Assets",
   "icon": "read"

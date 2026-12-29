@@ -63,7 +63,8 @@ export function stretched(shots, id, length) {
 /**
  * host: {ctx(), film, panel(shot) -> the shot's own fields, facts(shot id): what they are made of, bar(): what else the bar holds}.
  * Of the bar sheet, host.whole and host.sheet: {ctx(), film, side, cards: nodes beside the picture, and in place of the strip while no shot has a
- * time; read(D): the clock was read, chose(shot id or null), add(scene id): a shot at the end of that scene}. The bar is its page's own.
+ * time; read(D): the clock was read, chose(shot id or null), line(a line that was pressed and not dragged, or null: let go of),
+ * add(scene id): a shot at the end of that scene}. The bar is its page's own.
  * {el, update(scene): read it again; null, with host.whole: the whole film, stop(): silence, and the keys let go, choose(shot id or null), seek(seconds), data(),
  *  says(): what the clock says, items(): the rows of More that act on this moment}.
  */
@@ -340,7 +341,7 @@ export function rehearsal(host) {
       b.setAttribute("aria-pressed", String(b.dataset.id === R.chosen));
     }
   }
-  if (host.sheet) lanes.addEventListener("click", (e) => { if (!e.target.closest(".tl-block, button, .tl-label, .tl-ruler")) choose(null); });
+  if (host.sheet) lanes.addEventListener("click", (e) => { if (!e.target.closest(".tl-block, button, .tl-label, .tl-ruler")) { choose(null); if (host.line) host.line(null); } });
 
   // ------------------------------------------------------------------- the lanes
   function draw() {
@@ -512,6 +513,7 @@ export function rehearsal(host) {
       attrs: { tabindex: "0", role: "button", "aria-label": `${ln.who || "Somebody"}: ${ln.text}, at ${secs(ln.at_s)}` } }, h("span", { class: "truncate" }, host.sheet && heard ? icon("start") : null, ln.who ? h("b", {}, `${ln.who} `) : null, ln.text));
     if (!can) return b;
     const S = sceneAt(ln.scene); // it stays in its scene, and its time is told by the scene's clock
+    const open = () => { if (ln.id && host.line) { choose(null); host.line(ln); } }; // pressed, not dragged: its form, where the page has a place for it
     const within = (at) => clamp(at, S.start_s, S.start_s + S.length_s);
     const placed = (at, free) => within(!R.T ? tenth(at) : free ? Math.round(at * 100) / 100 : onBeat(R.T, at));
     const save = (at) => {
@@ -526,7 +528,7 @@ export function rehearsal(host) {
       if (R.playing) pause();
       const z = zoom();
       let at = ln.at_s;
-      drag(e, b, (ev) => { if (Math.abs(ev.clientX - e.clientX) < 3 && at === ln.at_s) return; at = placed(ln.at_s + (ev.clientX - e.clientX) / z, ev.altKey); b.style.left = `${at * z}px`; }, (kept) => { if (kept && at !== ln.at_s) save(at); else { draw(); if (kept) seek(ln.at_s); } });
+      drag(e, b, (ev) => { if (Math.abs(ev.clientX - e.clientX) < 3 && at === ln.at_s) return; at = placed(ln.at_s + (ev.clientX - e.clientX) / z, ev.altKey); b.style.left = `${at * z}px`; }, (kept) => { if (kept && at !== ln.at_s) save(at); else { draw(); if (kept) { seek(ln.at_s); open(); } } });
     });
     keysOn(b, (by, done) => { const at = placed(ln.at_s + by, false); if (done) save(at); else b.style.left = `${at * zoom()}px`; });
     return b;
