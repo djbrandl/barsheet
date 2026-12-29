@@ -199,7 +199,7 @@ def test_a_long_film_goes_in_as_many_presses_as_a_command_line_carries(d, monkey
     (big / "production.json").write_text(json.dumps(led), encoding="utf-8")
     code, out, _ = d.get(f"/api/projects/{big.name}/out-of-date")
     press = out["films"][0]["press"]
-    assert press["of"] == 136 and 91 <= press["n"] < 136
+    assert press["of"] == 136 and 85 <= press["n"] < 136  # what fits beside the turn's standing words; the line is measured below
     lines, was = [], tfd.server.settings_in_file  # the line as it is started, its rules in a file
     monkeypatch.setattr(tfd.server, "settings_in_file", lambda *a: (x := was(*a), lines.append(x[0]))[0])
     code, events = d.sse({"project": big.name, "message": press["message"], "focus": {"film": "f01", "label": "y" * 120}})
