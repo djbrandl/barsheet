@@ -1084,8 +1084,8 @@ def fits_lines(models: list[dict]) -> list[str]:
     out = [f"{'both' if len(models) == 2 else 'all'} refuse: {p}" for p in models[0]["shared"]]
     for m in models:
         cost = ("no charge" if m["kind"] == "local" else "no price from here" if m["usd"] is None
-                else f"about ${m['usd']:.2f} a take")
-        out.append(f"{m['target']}: {m['label']}, {cost}" + (" (the job is aimed at it)" if m["now"] else ""))
+                else f"about ${m['usd']:.2f} a version")
+        out.append(f"{m['target']}: {m['label']}, {cost}" + (" (the take is aimed at it)" if m["now"] else ""))
         out += [f"  {m['said']}"] + [f"  {x}" for x in (m["note"], *m["money"]) if x]
         out += [f"  cannot: {p}" for p in m["cannot"]] + [f"  not sent: {x}" for x in m["leaves"]]
         if m["prompt"] and m["prompt"]["broken"]:
@@ -1111,7 +1111,7 @@ def write_package(L, sc: dict, job: dict) -> tuple[list[str], list[str]]:
     jj = pkg.get("job_json")
     write_jj = bool(pkg["target"] in RUN_ROUTES and jj and jj["by"] == "model" and not problems)
     if jj and jj["by"] == "model" and problems:
-        jj["note"] = ("not written: the package has problems; a job.json already in the job folder is from an "
+        jj["note"] = ("not written: the package has problems; a job.json already in the take's folder is from an "
                       "earlier write")
     paths = []
     write_json(jdir / PACKAGE, pkg)

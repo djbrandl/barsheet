@@ -204,7 +204,7 @@ class FilmFiles:
                 except PermissionError:
                     said = f"The {'quick preview made' if it.preview else 'film saved'} before is open somewhere. Close it, then press again."
                     return
-                left = [f"{review_run.clock(a)} to {review_run.clock(b)} is black: {'no version in the cut and no picture' if it.preview and why == 'no approved take' else why}"
+                left = [f"{review_run.clock(a)} to {review_run.clock(b)} is black: {'no version in the cut and no picture' if it.preview and why in ('no final version', 'no approved take') else why}"
                         for a, b, _, why in cut["gaps"]] + cut["left_out"]
                 files_.swap_in(folder / f"{fid}.json", files_.as_json({"mark": marked, "made": fp.now(), "length_s": cut["length_s"], "left_out": left}))
                 said = ""

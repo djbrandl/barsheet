@@ -268,7 +268,7 @@ def test_library_cast_location_and_board_briefs(env, capsys):
 
 
 @pytest.mark.parametrize("key,words", [("rung:s01/beats", "is text"), ("library:r002", "not a picture"),
-                                       ("story:x", "is not one of those"), ("take:j_a/9", "no take 9"),
+                                       ("story:x", "is not one of those"), ("take:j_a/9", "no version 9"),
                                        ("take:nope/1", "no job nope"), ("rung:s01/refs", "no current version")])
 def test_bad_items_are_refused_as_input(env, capsys, key, words):
     code, out = run(env, key, capsys=capsys)

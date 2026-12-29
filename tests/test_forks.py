@@ -115,7 +115,7 @@ def test_an_old_waiver_and_a_job_that_is_history_stay_behind(p, capsys):
     jobs.append({**json.loads(json.dumps(jobs[0])), "id": "j2"})  # the newer final carries the shot: j1 is history
     save(p, led)
     run(p, "film", "fork", "f01")
-    assert "1 job(s) that are history stay with f01" in capsys.readouterr().out
+    assert "1 take(s) that are history stay with f01" in capsys.readouterr().out
     assert [(j["id"], j["grade"], j.get("waiver")) for j in scenes(load(p), "f02")[0]["jobs"]] == [("f02_j2", "draft", None)]
     assert scenes(load(p), "f01")[0]["jobs"][0]["waiver"]["words"] == "go"  # an old waiver is kept where it was given
 

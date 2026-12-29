@@ -54,6 +54,7 @@ LADDER = ("beats", "plan", "stills", "previs", "blockout", "refs", "prompt", "dr
 KINDS = {"scene": ("beats", "plan", "stills", "previs", "blockout", "refs"), "shot": ("board", "paint"),
          "job": ("prompt",), "project": ("story", "script", "song"), "film": ("story", "script")}
 PROJECT = "project"  # the scope word for the world's own kinds; never a scene, shot or job id
+KIND_SAID = {"job": "take", "take": "version"}  # what a sentence calls the kinds that the ledger and the commands name otherwise
 FILM_KINDS = KINDS["film"]  # held by a film; `project story|script` means the film named by --film, or the only film
 FILM_SCOPE = "film:"  # `film:<fid>` is a film's scope as it is typed
 LEGACY = {"scene": ("legacy_boards",)}  # retired rungs: kept as history, never on the ladder
@@ -597,7 +598,7 @@ def check_shape(data, path: Path) -> None:
                 bad(f"scene {sc['id']}: '{key}' entries need an id")
         for jb in sc["jobs"]:
             if not isinstance(jb.setdefault("takes", []), list):
-                bad(f"job {jb['id']}: 'takes' is not a list")
+                bad(f"take {jb['id']}: 'takes' is not a list")
         audio = sc.get("audio")  # of before the film's cut held them (cuts.migrate)
         if audio is not None and not (isinstance(audio, list) and all(
                 isinstance(x, dict) and isinstance(x.get("id"), str) for x in audio)):
@@ -883,7 +884,7 @@ def resolve_scope(data, scope: str) -> tuple[str, dict, dict | None]:
     if not hits:
         raise UserError(f"unknown scope {scope}: not a scene, shot or take id")
     if len(hits) > 1:
-        raise UserError(f"scope {scope} is ambiguous: " + ", ".join(f"{c} in {sc['id']}" for c, _, sc in hits))
+        raise UserError(f"scope {scope} is ambiguous: " + ", ".join(f"{KIND_SAID.get(c, c)} in {sc['id']}" for c, _, sc in hits))
     return hits[0]
 
 
@@ -895,10 +896,11 @@ def check_id(data, ident: str, cat: str, scene: dict | None = None) -> None:
         raise UserError(f"'{PROJECT}' is the project's own scope word; pick another id")
     for c, _, sc in id_owners(data, ident):
         if c != cat or (scene is not None and sc is not scene):
-            raise UserError(f"id {ident} is already a {c} in scene {sc['id']}")
+            raise UserError(f"id {ident} is already a {KIND_SAID.get(c, c)} in scene {sc['id']}")
     gone = next((x for x in requests_store.removed(data) if ident in x["ids"]), None)
     if gone:
-        raise refusal(f"The id {ident} is of the removed {gone.get('kind') or 'film'} {gone['id']}, which can be put back. Pick another id.")
+        kind = gone.get("kind") or "film"
+        raise refusal(f"The id {ident} is of the removed {KIND_SAID.get(kind, kind)} {gone['id']}, which can be put back. Pick another id.")
 
 
 def empty_slot() -> dict:
@@ -917,7 +919,8 @@ def scope_owner(data, a, kind_type: str, obj: dict, kind: str | None) -> tuple[s
 
 def slot(kind_type: str, obj: dict, kind: str) -> dict:
     if kind not in KINDS[kind_type]:
-        raise UserError(f"'{kind}' is not a {kind_type} kind; {kind_type} kinds: {' '.join(KINDS[kind_type])}")
+        said = KIND_SAID.get(kind_type, kind_type)
+        raise UserError(f"'{kind}' is not a {said} kind; {said} kinds: {' '.join(KINDS[kind_type])}")
     if kind_type == PROJECT and kind in FILM_KINDS:  # the project's story and script: the world's only film's
         obj, kind_type = pick_film(obj), "film"
     if kind_type == "scene" and kind == "plan":
@@ -1168,10 +1171,10 @@ def check_date(text: str | None) -> None:
 
 def find_take(job: dict, n: str) -> dict:
     if not str(n).isdigit():
-        raise UserError(f"bad take number '{n}'")
+        raise UserError(f"bad version number '{n}'")
     if t := cut.take_of(job, int(n)):
         return t
-    raise UserError(f"job {job['id']} has no take {n}")
+    raise UserError(f"take {job['id']} has no version {n}")
 
 
 # --------------------------------------------------------------------------- derived state
@@ -1420,7 +1423,7 @@ def next_work(L: Ledger, film: dict | None = None, picks: bool = True, live: dic
         return n.rung, how_to(L, n)
     if coming := all_.coming([sc for f in films for sc in film_scenes(L.data, f)] + strays):
         return "draft", f"{', '.join(coming)} is being made: nothing to do until it is here"
-    return None, "done: every scene has its takes in the cut and the film is finished"
+    return None, "done: every scene has its versions in the cut and the film is finished"
 
 
 def how_to(L: Ledger, need: standing.Need) -> str:
@@ -1444,7 +1447,7 @@ def how_to(L: Ledger, need: standing.Need) -> str:
     say = lambda rest: f"{sid} {rung}{rest}"  # noqa: E731
     if need.act == "watch":
         jid, _, n = ident.rpartition("/")
-        return say(f": the director picks {jid} take {n} -> "
+        return say(f": the director picks version {n} of {jid} -> "
                    + next(cmd for _, what, cmd in open_items(L, sc) if what == f"{jid} take {n}"))
     if need.act in ("look", "fetch"):
         return say(f": {ident} {standing.ASKS[next((k for k, (act, w) in standing.ASKS.items() if need.words.endswith(w)), 'failed')][1]}"
@@ -1492,11 +1495,11 @@ def how_to(L: Ledger, need: standing.Need) -> str:
         if target == OWN:
             return say(f": {ident} takes the director's own video, which they add to it on the desk's Takes page")
         return say(f": dry-run {ident} for the price line, run it on the user's go-word; the runner "
-                   f"registers the take (by hand: fp take {p} {ident} add <take.mp4> --usd X --request-id ID)")
+                   f"registers the version (by hand: fp take {p} {ident} add <take.mp4> --usd X --request-id ID)")
     if need.why:
-        return say(f": {ident} needs a new take ({need.why.rstrip('.')}): run it again on the user's go-word (the runner registers the take)")
-    return say(f": no take of {ident} is in the cut; apply the fix-ladder rung from the last "
-               f"rejection, then run it again on the user's go-word (the runner registers the take)")
+        return say(f": {ident} needs a new version ({need.why.rstrip('.')}): run it again on the user's go-word (the runner registers the version)")
+    return say(f": no version of {ident} is in the cut; apply the fix-ladder rung from the last "
+               f"rejection, then run it again on the user's go-word (the runner registers the version)")
 
 
 # --------------------------------------------------------------------------- status text
@@ -1520,8 +1523,8 @@ def world_spend(L: "Ledger") -> dict:
 
 
 def spend_parts(s: dict) -> str:
-    return (f"takes {money(s['takes'])} + other costs {money(s['costs'])}"
-            + (f" + takes not in the ledger {money(s['outside'])}" if s["outside"] else ""))
+    return (f"versions {money(s['takes'])} + other costs {money(s['costs'])}"
+            + (f" + versions not in the ledger {money(s['outside'])}" if s["outside"] else ""))
 
 
 def format_line(data) -> str:
@@ -1605,8 +1608,8 @@ def status_lines(L: Ledger, with_next: bool = True, film: dict | None = None) ->
     out = [f"{data.get('title')} [{data.get('project')}]  updated {data.get('updated')}",
            format_line(data),
            f"spend {money(spent['total'])} to date = {spend_parts(spent)} "
-           f"(take usd is spend; cost entries are extra items, summed once)"
-           + (f"; {unpriced} take(s) unpriced" if unpriced else "")
+           f"(a version's usd is spend; cost entries are extra items, summed once)"
+           + (f"; {unpriced} version(s) unpriced" if unpriced else "")
            + (f"; not known, because it cannot be read: {', '.join(unread)}" if unread else "")]
     bible = data["bible"]
     out.append(f"bible: cast {', '.join(bible.get('cast') or {}) or '-'} | "
@@ -1672,19 +1675,19 @@ def _scene_status(L: Ledger, scenes: list[dict]) -> list[str]:
             out.append(f"  lines    {n_lines} ({n_cur} with a current sound)")
         live = {jb["id"] for jb in ladder_jobs(data, sc)}
         for jb in sc["jobs"]:
-            out.append(f"  job {jb['id']} [{','.join(jb.get('shots', []))}] {job_grade(jb)} "
+            out.append(f"  take {jb['id']} [{','.join(jb.get('shots', []))}] {job_grade(jb)} "
                        f"{jb.get('target') or '-'} {jb.get('route')} {num(jb.get('duration_s') or 0)} s  "
                        + ("" if track(sc) == "direct" else clip_cell(sc, jb) + "  ")
                        + f"refs {len(jb['refs']) if isinstance(jb.get('refs'), list) else 0}  prompt {vcell(slot('job', jb, 'prompt'))}  "
-                       f"takes {len(jb['takes'])}" + (f": {take_summary(data, sc, jb)}" if jb["takes"] else "")
+                       f"versions {len(jb['takes'])}" + (f": {take_summary(data, sc, jb)}" if jb["takes"] else "")
                        + ("  [archived]" if jb.get("archived") else "" if jb["id"] in live else f"  ({replaces_words(open_)})" if (open_ := replacing(data, sc, jb))
                           else f"  (a rehearsal of {jb['rehearses']})" if jb.get("rehearses")
-                          else "  (its shots are carried by another job)" if jb.get("shots")
+                          else "  (its shots are carried by another take)" if jb.get("shots")
                           else "  (names no shots)"))
         for jb in sc["jobs"]:
             out += [f"  notice: {x}" for x in same_failure_notices_job(jb)]
         if not sc["jobs"]:
-            out.append("  jobs     -")
+            out.append("  takes    -")
     return out
 
 
@@ -2569,7 +2572,7 @@ def check_ref_free(L: Ledger, entry: dict) -> None:
         raise refusal(f"Library {rid} is the recording of a spoken line ({ln.get('who') or 'nobody'}: \"{ln.get('text') or ''}\"). Take it off there first.",
                       f"fp line {L.cli} {sc['id']} set {ln['id']} --clip \"\"")
     if users := [jb["id"] for sc in L.data["scenes"] for jb in sc["jobs"] if any(r.get("ref") == rid for r in jb.get("refs") or [])]:
-        raise refusal(f"Library {rid} is sent by {', '.join(f'job {x}' for x in users)}. Take it off there first.", f"fp job {L.cli} SID ref JID remove {rid}")
+        raise refusal(f"Library {rid} is sent by {', '.join(f'take {x}' for x in users)}. Take it off there first.", f"fp job {L.cli} SID ref JID remove {rid}")
     check_source_free(L.data, rid)
     if shown := [k for k in L.data.get("styles") or [] if rid in styles.refs(k)]:
         raise refusal(f"Library {rid} is an example picture of the style {', '.join(k.get('title') or k['id'] for k in shown)}. Take it off there first.",
@@ -4224,7 +4227,7 @@ def cmd_review(a):
             raise UserError(f"{oid(obj)} {a.kind} {v} is not the version in use")
         sl["current"] = None
         L.save(f"{oid(obj)} {a.kind} {v} {said}")
-        print(f"{oid(obj)} {a.kind} {v} {said}: the job has no prompt until one is written")
+        print(f"{oid(obj)} {a.kind} {v} {said}: the take has no prompt until one is written")
         return
     if a.act == "use":
         if v == was:
@@ -4261,22 +4264,22 @@ def cmd_note(a):
     rest = a.target
     kind_type, obj = scope_owner(L.data, a, kind_type, obj, rest[0] if len(rest) == 2 else None)
     if not rest:
-        target, what = obj, oid(obj)
+        target, what, said = obj, oid(obj), oid(obj)
     elif len(rest) == 2 and rest[0] == "take":
         if kind_type != "job":
             raise UserError(f"{a.scope} is a {kind_type}; versions belong to takes")
         target = find_take(obj, rest[1])
-        what = f"{oid(obj)} take {target['n']}"
+        what, said = f"{oid(obj)} take {target['n']}", f"version {target['n']} of {oid(obj)}"
     elif len(rest) == 2:
         target = get_version(slot(kind_type, obj, rest[0]), norm_v(rest[1]))
-        what = f"{oid(obj)} {rest[0]} {target['v']}"
+        what = said = f"{oid(obj)} {rest[0]} {target['v']}"
     else:
         raise refusal("Say what the note is on: a text (its kind and version) or a video of a take (its number).",
                       f"fp note {L.cli} SCOPE [KIND vN | take N] --text ...")
     add_note(target, a.text, a.t, a.by)
     at = f" at {num(a.t)} s" if a.t is not None else ""
     L.save(f"note on {what}{at} by {a.by}: {a.text}")
-    print(f"note added to {what}{at}")
+    print(f"note added to {said}{at}")
 
 
 def audio_range(name: str, value: float, lo: float, hi: float, unit: str) -> float:
@@ -4628,7 +4631,7 @@ def cmd_line(a):
             if a.who is not None or a.text is not None:
                 writes = _script_binds(L, sc)
     L.save(done, writes=writes)
-    print(done)
+    print(recordings.shown(done))
     return 0
 
 
@@ -4753,8 +4756,11 @@ def aim_at(job: dict, target: str) -> list[str]:
         del job["kept"]
     job["target"] = target
     own_run = target != "h3" and job.pop("rehearses", None)  # for a model that costs money it is a run like any other
-    return (["a run of its own, no rehearsal"] if own_run else []) + (
+    return ([OWN_RUN] if own_run else []) + (
         [f"prompt {sl['current'] or 'none yet'} (was {before})"] if before != sl["current"] else [])
+
+
+OWN_RUN = "a run of its own, no rehearsal"  # as the log says it
 
 
 def set_sent(L: Ledger, a, job: dict, how: str) -> list[str]:
@@ -4862,7 +4868,7 @@ def _archive_job(L: Ledger, sc: dict, job: dict, on: bool) -> int:
     """fp job archive | unarchive: put away, a job is asked for nothing, carries no shot and is not started; all of it stays."""
     jid, verb = job["id"], "archived" if on else "taken out of the archive"
     if bool(job.get("archived")) == on:
-        print(f"job {jid} is {'archived' if on else 'not archived'} already")
+        print(f"take {jid} is {'archived' if on else 'not archived'} already")
         return 0
     if on:
         _may_archive(L, sc, job)
@@ -4871,7 +4877,7 @@ def _archive_job(L: Ledger, sc: dict, job: dict, on: bool) -> int:
         del job["archived"]
     cuts.put_away(L.data, {jid})
     L.save(f"job {jid} {verb}")
-    print(f"job {jid} {verb}")
+    print(f"take {jid} {verb}")
     return 0
 
 
@@ -4923,7 +4929,7 @@ def _rehearse_job(L: Ledger, sc: dict, job: dict) -> int:
             said.append(f"job {extra['id']} taken out: {job['id']} has no such part now")
     if said:
         L.save("; ".join(said))
-    print("; ".join(said) or f"the rehearsal of {job['id']} films what it films already")
+    print("; ".join(map(desk_event, said)) or f"the rehearsal of {job['id']} films what it films already")
     return 0
 
 
@@ -5003,7 +5009,7 @@ def _add_job(L: Ledger, a, sc: dict):
     tail = f", clip {clip['path']} from blockout {clip['blockout']}" if clip else ""
     L.save(f"job {a.jid} " + ("added" if created else "updated") + f" ({grade}, {target}): {','.join(shots)} "
            f"{route} {num(duration)} s{tail}" + (f"; set: {'; '.join(moved)}" if moved else ""))
-    print(f"job {a.jid} " + ("added" if created else "updated") + f" ({grade}, {target})" + tail
+    print(f"take {a.jid} " + ("added" if created else "updated") + f" ({grade}, {target})" + tail
           + (f", sends {', '.join(r['ref'] for r in job['refs'])}" if created and job["refs"] else ""))
     for x in notices:
         print(f"notice: {x}")
@@ -5029,7 +5035,7 @@ def first_refs(L: Ledger, sc: dict, shots: list[str], target: str, given: str | 
             raise refusal("The pictures are a list of cast members and places.", """--pictures '[{"cast": "NAME"}]'""")
         odd = [x for x in want if x not in there]
         if odd:
-            raise refusal(f"{odd[0][1]} has no picture in the shots of this job. Look again.")
+            raise refusal(f"{odd[0][1]} has no picture in the shots of this take. Look again.")
         there = [x for x in there if x in want or x[0] in ("style", "line")]
     limit, refs = picture_limit(sc, target), []
     _, left = casting.add(me, L, sc, target, refs, there)
@@ -5133,7 +5139,7 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
                        + (f", seed {h3['seed']}" if "seed" in h3 else "")
                        + (f", LoRAs {', '.join(x['lora'] for x in h3['loras'])}" if h3.get("loras") else ""))
     L.save(f"job {job['id']} set: " + "; ".join(changed))
-    print(f"job {job['id']} set: " + "; ".join(changed))
+    print(f"take {job['id']} set: " + "; ".join("a take of its own, no rehearsal" if x == OWN_RUN else x for x in changed))
     return 0
 
 
@@ -5201,11 +5207,11 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
         casting.write_down(me, L, sc)
         came = casting.attach(me, L, sc, job)
         if not came:
-            print(f"job {jid} sends every picture and recording of its shots already"
+            print(f"take {jid} sends every picture and recording of its shots already"
                   + (f", but for those left out by hand: {', '.join(job['without'])}" if job.get("without") else ""))
             return 0
         L.save(f"job {jid} sends {', '.join(came)} too")
-        print(f"job {jid} sends {', '.join(came)} too: name each in the prompt")
+        print(f"take {jid} sends {', '.join(came)} too: name each in the prompt")
         return 0
     if sub == "clear" and len(a.rest) == 1:
         n, was = len(refs), [r.get("ref") for r in refs]
@@ -5213,7 +5219,7 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
         job.pop("seats", None)
         casting.left_out(me, L, sc, job, was)
         L.save(f"job {jid} refs cleared ({n})")
-        print(f"job {jid} refs cleared ({n})")
+        print(f"take {jid} refs cleared ({n})")
         return 0
     if sub not in ("add", "set", "remove") or len(a.rest) != 2:
         raise refusal("Say which change to the take this is.", JOB_USAGE)
@@ -5253,7 +5259,7 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
         casting.reseat(job, row)
         casting.left_out(me, L, sc, job, [rid])
         L.save(done)
-        print(done)
+        print(desk_event(done))
         return 0
     if sub == "set":
         if a.new_role is None and at is None and a.pos is None and a.by is None:
@@ -5270,7 +5276,7 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
             casting.left_out(me, L, sc, job, [rid])
             done = f"job {jid} ref {rid} replaced by {a.by}, position {refs.index(hit) + 1} of {len(refs)}"
             L.save(done)
-            print(done)
+            print(desk_event(done))
             return 0
         role = a.new_role or hit["role"]
         at_s = hit.get("at_s") if at is None else (None if at == "" else at)
@@ -5291,7 +5297,7 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
                 + (f" at {num(at_s)} s" if at_s is not None else "") + (", time cleared" if cleared else "")
                 + f", position {pos} of {len(refs)}")
         L.save(done)
-        print(done)
+        print(desk_event(done))
         return 0
     entry = filled_ref(L.data, rid, f"fp ref {L.cli} fill {rid} FILE")
     if a.role not in REF_ROLES:
@@ -5314,7 +5320,7 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
     done = (f"job {jid} ref {rid} ({entry.get('kind')}) added as {a.role}"
             + (f" at {num(at)} s" if at is not None else "") + f", position {pos} of {len(refs)}")
     L.save(done)
-    print(done)
+    print(desk_event(done))
     return 0
 
 
@@ -5343,7 +5349,7 @@ def _job_segment(L: Ledger, a, sc: dict, job: dict):
     if sub == "clear" and len(a.rest) == 1:
         h3["segments"] = None
         L.save(f"job {jid} segments cleared ({len(segs)})")
-        print(f"job {jid} segments cleared ({len(segs)})")
+        print(f"take {jid} segments cleared ({len(segs)})")
         return 0
     if sub == "add" and len(a.rest) == 1:
         if not a.panel:
@@ -5371,7 +5377,7 @@ def _job_segment(L: Ledger, a, sc: dict, job: dict):
         print(f"run it: python scripts/film_production/h3_run.py {posix(L.dir / 'jobs' / jid)} --part {k} --from {t['n']} --go "
               f"(the package first: fp package {L.cli} {jid} --write)")
         if a.seed == was:
-            print(f"job {jid} segment {what}: its seed {was} is new already")
+            print(f"take {jid} segment {what}: its seed {was} is new already")
             return 0
     elif sub in ("set", "remove") and len(a.rest) == 2:
         k = a.rest[1]
@@ -5406,7 +5412,7 @@ def _job_segment(L: Ledger, a, sc: dict, job: dict):
                                                        for i, s in enumerate(segs, 1)) if segs else
             f"job {jid} segment {what}: none left")
     L.save(done)
-    print(done)
+    print(desk_event(done))
     return 0
 
 
@@ -5479,7 +5485,7 @@ def _grade_job(L: Ledger, a, sc: dict, job: dict):
     grade, was = a.rest[0], job_grade(job)
     job["grade"] = grade
     L.save(f"job {job['id']} grade {grade} (was {was})")
-    print(f"job {job['id']} grade {grade} (was {was})")
+    print(f"take {job['id']} grade {grade} (was {was})")
     return 0
 
 
@@ -5500,7 +5506,7 @@ def add_take(job: dict, f: Path, L: Ledger, usd=None, request_id=None, date=None
     if r and r.id:
         request_id, route = r.id, r.route
     if dup := cut.take_of_request(job, request_id):
-        raise UserError(f"request {request_id} is already take {dup['n']} of {job['id']}")
+        raise UserError(f"request {request_id} is already version {dup['n']} of {job['id']}")
     if r:
         requests_store.step(r.state, "register")
     rec = r.record if r else {}
@@ -5770,7 +5776,7 @@ def cmd_sends(a):
         print(json.dumps(f, indent=2, ensure_ascii=False))
         return 0
     pr = f["prompt"]
-    print(f"job {f['job']} ({f['scene']}): {f['grade']}, target {f['target']}, route {f['route']}, "
+    print(f"take {f['job']} ({f['scene']}): {f['grade']}, target {f['target']}, route {f['route']}, "
           f"{num(f['duration_s'] or 0)} s")
     print("prompt: " + ("none" if pr is None else
                         f"{pr['v'] or 'the file'}{' kept' if pr['kept'] else ''} {pr['path']}, file "
@@ -5930,7 +5936,7 @@ def request_held(jdir: Path, rid: str) -> str | None:
         return None
     for jb in (jb for sc in L.data["scenes"] for jb in sc["jobs"]):
         if t := cut.take_of_request(jb, rid):
-            return f"request {rid} is already take {t['n']} of {jb['id']}"
+            return f"request {rid} is already version {t['n']} of {jb['id']}"
     r = requests_store.by_id(requests_store.of_world(L.dir, away={}), rid)
     return f"request {rid} is already the one in {r.file.name} of {r.folder.name}" if r else None
 
@@ -5980,22 +5986,22 @@ def record_take(job_dir, take_path, *, usd, request_id, route, lint=None, error=
         job_dir = Path(job_dir).resolve()
         proj = next((d for d in (job_dir, *job_dir.parents) if (d / LEDGER).is_file()), None)
         if proj is None:
-            return f"ledger: no {LEDGER} above {posix(job_dir)}; take not registered"
+            return f"ledger: no {LEDGER} above {posix(job_dir)}; version not registered"
         with ledger_lock(proj):
             return _record_take(job_dir, Path(take_path).resolve(), usd, request_id, route, lint, error)
     except (UserError, LedgerError, OSError) as e:
-        return f"ledger: {e}; take not registered"
+        return f"ledger: {e}; version not registered"
     except Exception:  # an entry with a shape no command writes
-        return f"ledger: the entry of job {Path(job_dir).name} does not read; take not registered"
+        return f"ledger: the entry of take {Path(job_dir).name} does not read; version not registered"
 
 
 def _record_take(job_dir: Path, f: Path, usd, request_id, route, lint, error) -> str:
     """record_take's body, under the ledger lock."""
     L, job, _ = job_ledger(job_dir)
     if L is None:
-        return f"ledger: no {LEDGER} above {posix(job_dir)}; take not registered"
+        return f"ledger: no {LEDGER} above {posix(job_dir)}; version not registered"
     if job is None:
-        return (f"ledger: {L.data.get('project')} has no job {job_dir.name}; take not registered (register it: "
+        return (f"ledger: {L.data.get('project')} has no take {job_dir.name}; version not registered (register it: "
                 f"fp job {L.cli} <sid> add {job_dir.name} ..., then fp take {L.cli} {job_dir.name} add {posix(f)})")
     try:
         take, _ = add_take(job, f, L, usd=usd, request_id=request_id, route=route)
@@ -6011,7 +6017,7 @@ def _record_take(job_dir: Path, f: Path, usd, request_id, route, lint, error) ->
     add_note(take, note, None, writer())
     L.save(f"take {job['id']}/{take['n']} added by the {route} runner (pending): {take['path']} {money(usd)}"
            + (" FAILED" if error else ""))
-    return f"ledger: take {job['id']}/{take['n']} registered (pending) {money(usd)} in {L.data.get('project')}"
+    return f"ledger: version {job['id']}/{take['n']} registered (pending) {money(usd)} in {L.data.get('project')}"
 
 
 def answered_by(L: Ledger, job: dict, request_id: str | None, n: int | None) -> float | None:
@@ -6070,7 +6076,7 @@ def cmd_take(a):
         tail += f"; symptoms {', '.join(symptoms)}" if symptoms else ""
         L.save(f"take {job['id']}/{n} added ({verdict}): {take['path']} {money(a.usd)}"
                + (f" ({a.note})" if a.note else "") + tail)
-        print(f"take {job['id']}/{n} registered ({verdict}{tail}) {money(a.usd)}: {take['path']}")
+        print(f"version {job['id']}/{n} registered ({verdict}{tail.replace('superseded take', 'superseded version')}) {money(a.usd)}: {take['path']}")
         return 0
     if len(args) == 2 and args[1] == "price":  # a failed run's billing confirmed later, from the dashboard
         if a.usd is None or a.usd < 0:
@@ -6084,7 +6090,7 @@ def cmd_take(a):
             add_note(take, a.note, None, writer())
         L.save(f"take {job['id']}/{take['n']} price {money(a.usd)} (was {money(was)})"
                + (f": {a.note}" if a.note else ""))
-        print(f"take {job['id']}/{take['n']} price {money(a.usd)} (was {money(was)})")
+        print(f"version {job['id']}/{take['n']} price {money(a.usd)} (was {money(was)})")
         return 0
     if len(args) == 2 and args[1] == "name":
         if a.name is None:
@@ -6092,7 +6098,7 @@ def cmd_take(a):
         take = find_take(job, args[0])
         take["name"] = a.name.strip() or None
         L.save(f"take {job['id']}/{take['n']} named {take['name'] or '-'}")
-        print(f"take {job['id']}/{take['n']} named {take['name'] or '-'}")
+        print(f"version {job['id']}/{take['n']} named {take['name'] or '-'}")
         return 0
     if len(args) == 2 and args[1] == "remove":
         return things.remove_take(sys.modules[__name__], L, job_scene(L.data, job), job, find_take(job, args[0]))
@@ -6106,7 +6112,7 @@ def cmd_take(a):
     verdict = "approved" if args[1] == "approve" else "rejected"
     sup = cut.decide(L.data, job_scene(L.data, job), job, take, verdict)
     if verdict == "approved" and job.pop("rehearses", None):  # used in the film after all: a run like any other
-        print(f"job {job['id']} is a run of the film now, no rehearsal")
+        print(f"take {job['id']} is one of the film's takes now, no rehearsal")
     if symptoms:  # symptoms belong to the take's current rejection: a new verdict replaces or clears them
         take["symptoms"] = symptoms
     else:
@@ -6118,7 +6124,7 @@ def cmd_take(a):
     tail = f"; superseded take {', '.join(str(x['n']) for x in sup)}" if sup else ""
     tail += f"; symptoms {', '.join(symptoms)}" if symptoms else ""
     L.save(f"take {job['id']}/{take['n']} {verdict}" + (f": {a.note}" if a.note else "") + tail)
-    print(f"take {job['id']}/{take['n']} {verdict}{tail}")
+    print(f"version {job['id']}/{take['n']} {verdict}{tail.replace('superseded take', 'superseded version')}")
     for x in same_failure_notices_job(job) if verdict == "rejected" else ():
         print(f"notice: {x}")
 
@@ -6131,12 +6137,12 @@ def _draft_take(L: Ledger, a, job: dict, take: dict) -> int:
     if cut.no_video(take):
         raise refusal(f"Version {n} has no video, so it cannot be a draft.")
     if take.get("verdict") in (None, "pending"):
-        print(f"take {job['id']}/{n} is a draft already")
+        print(f"version {job['id']}/{n} is a draft already")
         return 0
     cut.decide(L.data, job_scene(L.data, job), job, take, "pending")
     take.pop("symptoms", None)
     L.save(f"take {job['id']}/{n} back to draft")
-    print(f"take {job['id']}/{n} back to draft")
+    print(f"version {job['id']}/{n} back to draft")
     return 0
 
 
@@ -6440,7 +6446,7 @@ def _entries(data):
             if jb.get("clip"):
                 yield f"job:{jb['id']}", f"{jb['id']} clip", jb["clip"]
             for t in jb["takes"]:
-                yield f"take:{jb['id']}/{t.get('n')}", f"{jb['id']} take {t.get('n')}", t
+                yield f"take:{jb['id']}/{t.get('n')}", f"version {t.get('n')} of {jb['id']}", t
         for x in cuts.named(data, sc):
             yield f"audio:{sid}/{x.get('id')}", f"{sid} audio {x.get('id')}", x
     for x in library_of(data):
@@ -6557,7 +6563,7 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
         if runtime is not None and jobs_ and not shots_without_job(data, sc):
             total = sum(float(jb.get("duration_s") or 0) for jb in jobs_)
             if abs(total - runtime) > LENGTH_TOL_S:
-                add(f"scene:{sid}", "length", f"{sid}'s jobs run {num(round(total, 3))} s; the plan runs "
+                add(f"scene:{sid}", "length", f"{sid}'s takes run {num(round(total, 3))} s; the plan runs "
                     f"{num(runtime)} s", "duration")
         length = runtime if runtime is not None else length
         if length is None:
@@ -6756,11 +6762,11 @@ def check_item(L: Ledger, key: str) -> str:
     elif m.group(6):
         cat = m.group(6)
         if not any(c == cat for c, _, _ in id_owners(data, m.group(7))):
-            raise UserError(f"no {cat} {m.group(7)}")
+            raise UserError(f"no {KIND_SAID.get(cat, cat)} {m.group(7)}")
     elif m.group(8):
         job = next((o for c, o, _ in id_owners(data, m.group(8)) if c == "job"), None)
         if job is None:
-            raise UserError(f"no job {m.group(8)}")
+            raise UserError(f"no take {m.group(8)}")
         find_take(job, m.group(9))
     elif m.group(10):
         sc = find_scene(data, m.group(10))
@@ -8264,9 +8270,9 @@ def _fork_film(L: Ledger, a, film: dict) -> int:
                           "file may be open in another program.")
         raise
     print(f"film {fid} added (order {new['order']}): {title}, a variant of {film['id']}")
-    print(f"copied: {len(scenes)} scene(s), {len(jids)} job(s) as drafts, {len(made)} file(s)")
+    print(f"copied: {len(scenes)} scene(s), {len(jids)} take(s) as drafts, {len(made)} file(s)")
     if history_jobs:
-        print(f"note: {history_jobs} job(s) that are history stay with {film['id']}")
+        print(f"note: {history_jobs} take(s) that are history stay with {film['id']}")
     return 0
 
 
@@ -8340,8 +8346,9 @@ def _remove_film(L: Ledger, film: dict) -> int:
         (len(scenes), "scene"), (takes, "take"), (n["flags"], "flag"), (n["reports"], "report")) if k]
     L.data = data
     said = f"film {fid} removed" + (" with " + ", ".join(parts) if parts else "")
+    shown = said.replace(" take", " version")  # the log keeps its word
     L.save(f"{said}: {film.get('title')}")
-    print(said)
+    print(shown)
     if parts:
         print("its files stay in their folders")
     if waits:
@@ -8527,7 +8534,7 @@ def cmd_ready(a):
                 print(f"    scene needs {'have' if x['exists'] else 'MISSING'} {x['label']}: {x['note']}")
             for sh in sc["shots"]:
                 e = sh["earliest"]
-                print(f"    {sh['shot']} [job {sh['job'] or '-'}] {'can run' if sh['run']['ready'] else 'cannot run'}"
+                print(f"    {sh['shot']} [take {sh['job'] or '-'}] {'can run' if sh['run']['ready'] else 'cannot run'}"
                       + (f" | earliest missing: {e['label']}" + (f" ({e['own_job']})" if e["own_job"] else "") if e else ""))
                 for u in sh["run"]["unmet"]:
                     print(f"      stops   {u}")
@@ -9090,7 +9097,7 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         if pictured:  # the newest of what stands on it goes first
             later = max(filter(None, (later, standing(lambda c: c is pictured))), key=lambda s: s["n"])
         raise refusal("What this changed was changed again since" + (
-            f", by change {later['n']} ({plain_event(later['events'][0])}). {on_record(L, later) or 'Undo that one first.'}"
+            f", by change {later['n']} ({desk_event(later['events'][0])}). {on_record(L, later) or 'Undo that one first.'}"
             if later else f", and no Undo leads back to it. {cuts.instead(e.path)}"))
     for at in {tuple(c["path"][:c["path"].index("made_by")]) for c in found if "made_by" in c["path"]}:
         row = changes.at(data, list(at))
@@ -9104,7 +9111,7 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
             later = next((s for s in history(L.data) if s["n"] and s["n"] > n and s["reverts"] is None and not s["reverted_by"]
                           and any(x["path"] == [*p[:-3], "current"] for x in s["changes"])), None)
             raise refusal(f"{p[-2]} is not the version in use any more, so its edit cannot be undone" + (
-                f": change {later['n']} came after it ({plain_event(later['events'][0])}). "
+                f": change {later['n']} came after it ({desk_event(later['events'][0])}). "
                 f"{on_record(L, later) or 'Undo that one first.'}" if later else "."))
         if p[-2:-1] == ["versions"] and "before" not in c:  # its number is not given again: its file is still there
             number_gone(changes.at(data, p[:-2]), vnum(p[-1]))
@@ -9156,7 +9163,7 @@ def cmd_history(a):
         print(json.dumps(rows[:a.limit], indent=2, ensure_ascii=False))
         return 0
     for s in rows[:a.limit]:
-        print(f"{s['n'] or '-'} {s['date']} {s['by'] or '?'}: {'; '.join(s['events'])}"
+        print(f"{s['n'] or '-'} {s['date']} {s['by'] or '?'}: {'; '.join(map(desk_event, s['events']))}"
               + (f" [reverted by {s['reverted_by']}]" if s["reverted_by"] else ""))
     print(f"changes: {min(len(rows), a.limit)} of {len(rows)}")
     return 0
@@ -9175,10 +9182,10 @@ def cmd_revert(a):
             no_film_run(L, film)
     was, L.data = L.data, data
     away = sessions.files_gone(here, L, was)
-    said = f"reverted change {a.n}: " + (f"the revert of change {save['reverts']}" if save["reverts"] else save["events"][0])
-    L.save(said, reverts=a.n, writes=writes, deletes=sessions.may_go(here, L, away), outside=outside)
+    said, what = f"reverted change {a.n}: ", f"the revert of change {save['reverts']}" if save["reverts"] else save["events"][0]
+    L.save(said + what, reverts=a.n, writes=writes, deletes=sessions.may_go(here, L, away), outside=outside)
     sessions.take_away(here, L, away)
-    print(said)
+    print(said + desk_event(what))
     for x in notices:
         print(f"notice: {x}")
     return 0
@@ -9391,7 +9398,7 @@ def _scene_entries(data):
             if jb.get("clip"):
                 yield f"{jb['id']} clip", jb["clip"]
             for t in jb["takes"]:
-                yield f"{jb['id']} take {t.get('n')}", t
+                yield f"version {t.get('n')} of {jb['id']}", t
         for x in cuts.named(data, sc):
             yield f"{sc['id']} audio {x.get('id')}", x
 
@@ -9457,13 +9464,13 @@ def cmd_board(a):
            f"Generated by `fp board` from {LEDGER}; edit the ledger, not this file.", "",
            format_line(data), "",
            f"Spend to date {money(spent['total'])} = {spend_parts(spent)}"
-           + (f" ({unpriced} take(s) unpriced)" if unpriced else "")
+           + (f" ({unpriced} version(s) unpriced)" if unpriced else "")
            + (f"; not known, because it cannot be read: {', '.join(unread)}" if unread else "") + ".", "",
            project_line(data), "",
            *[x for f in ([film] if film else films_in_order(data)) for x in (film_line(L, f), "")],
            "## Scenes", ""]
     scenes = film_scenes(data, film) if film else scenes_in_order(data)
-    out += md_table(["id", "name", "order", "step", "status", "track", *KINDS["scene"], "shots", "jobs"],
+    out += md_table(["id", "name", "order", "step", "status", "track", *KINDS["scene"], "shots", "takes"],
                     [[sc["id"], sc.get("name"), sc.get("order"), scene_step(L, sc), sc.get("status"), track(sc),
                       *(vcell(slot("scene", sc, k)) for k in KINDS["scene"]), len(sc["shots"]), len(sc["jobs"])]
                      for sc in scenes]) if scenes else ["(no scenes)"]
@@ -9489,7 +9496,7 @@ def cmd_board(a):
                           guises.place_of(sc, sh), ", ".join(sh.get("cast") or []), ", ".join(guises.props_of(sh)),
                           vcell(slot("shot", sh, "board")), vcell(slot("shot", sh, "paint"))]
                          for sh in sc["shots"]]) if sc["shots"] else ["(no shots)"]
-        out += ["", "### Jobs", ""]
+        out += ["", "### Takes", ""]
         rows = []
         for jb in sc["jobs"]:
             usd = money_.paid(jb["takes"])[0]
@@ -9500,8 +9507,8 @@ def cmd_board(a):
                          "direct" if track(sc) == "direct" else clip_cell(sc, jb),
                          job_grade(jb), jb.get("target"),
                          len(jb.get("refs") or [])])
-        out += md_table(["id", "shots", "route", "duration", "prompt", "takes: n / usd / verdict", "clip", "grade",
-                         "target", "refs"], rows) if rows else ["(no jobs)"]
+        out += md_table(["id", "shots", "route", "duration", "prompt", "versions: n / usd / verdict", "clip", "grade",
+                         "target", "refs"], rows) if rows else ["(no takes)"]
     out += ["", "## Library", ""]
     out += md_table(["id", "kind", "path", "tags", "about", "cast", "locations", "props", "scenes"],
                     [[x["id"], x.get("kind"), shelf.path(x), ", ".join(x.get("tags") or []), x.get("about"),
@@ -9514,10 +9521,10 @@ def cmd_board(a):
                     [[x["id"], x.get("state"), x.get("by"), x.get("text"), x.get("source"), x.get("platform"),
                       x.get("note")] for x in learned]) if learned else ["(no learnings)"]
     out += ["", "## Costs", ""]
-    out += md_table(["date", "usd", "what", "route", "job"],
+    out += md_table(["date", "usd", "what", "route", "take"],
                     [[c.get("date"), money(c.get("usd")), c.get("what"), c.get("route"), c.get("job")]
-                     for c in data["costs"]]) if data["costs"] else ["(no extra costs; take spend is in the jobs tables)"]
-    out += ["", "## Log (last 15)", ""] + [f"- {e.get('date')} {e.get('event')}" for e in data["log"][-15:]]
+                     for c in data["costs"]]) if data["costs"] else ["(no extra costs; what the versions cost is in the takes tables)"]
+    out += ["", "## Log (last 15)", ""] + [f"- {e.get('date')} {desk_event(str(e.get('event')))}" for e in data["log"][-15:]]
     out += ["", "## Next", "", next_step(L, film), ""]
     dest = L.dir / ("production.md" if film is None else f"production_{film['id']}.md")
     files_.swap_in(dest, files_.as_text("\n".join(out)))
@@ -9530,14 +9537,14 @@ def cmd_handoff(a):
     stamp = datetime.now().astimezone()
     dest = L.dir / f"HANDOFF_{stamp:%Y-%m-%d}.md"
     film = find_film(data, a.film) if a.film else None
-    opened = [f"- {sc['id']} {what} -> {cmd}" for sc in (film_scenes(data, film) if film else scenes_in_order(data))
-              for _rung, what, cmd in open_items(L, sc)]
+    opened = [f"- {sc['id']} version {n} of {jid} -> {cmd}" for sc in (film_scenes(data, film) if film else scenes_in_order(data))
+              for _rung, what, cmd in open_items(L, sc) for jid, n in [what.split(" take ")]]
     section = [f"## {stamp:%H:%M}", ""] + ([f"Film {film['id']} \"{film.get('title')}\"", ""] if film else [])
     if a.note:
         section += [a.note, ""]
     section += ["### Status", "", "```text", *status_lines(L, with_next=False, film=film), "```", "",
-                "### Takes to pick", "", *(opened or ["- none"]), "",
-                "### Last 20 log lines", "", *[f"- {e.get('date')} {e.get('event')}" for e in data["log"][-20:]], "",
+                "### Versions to pick", "", *(opened or ["- none"]), "",
+                "### Last 20 log lines", "", *[f"- {e.get('date')} {desk_event(str(e.get('event')))}" for e in data["log"][-20:]], "",
                 "### Next", "", next_step(L, film), ""]
     if dest.exists():
         with open(dest, "a", encoding="utf-8") as fh:
@@ -9660,7 +9667,7 @@ def build_parser() -> Parser:
     s.add_argument("--about")
     asked_flag(s)
     real_flags(s)
-    s.add_argument("--evidence", help="state tested: what was run (a take jid/n, or words)")
+    s.add_argument("--evidence", help="state tested: what was run (a version as jid/n, or words)")
     s.add_argument("--note")
 
     s = sub("prop", cmd_prop)
@@ -9700,12 +9707,12 @@ def build_parser() -> Parser:
     s.add_argument("--length", help="the film's target length in seconds; \"\" clears")
     s.add_argument("--bpm", help="the tempo of its song, in beats per minute; \"\" clears; the length of a bar follows")
     s.add_argument("--meter", help="the metre of its song, such as 3/4")
-    s.add_argument("--budget", help="the film's budget in dollars (the director's; it warns, a job's cap refuses); \"\" clears")
+    s.add_argument("--budget", help="the film's budget in dollars (the director's; it warns, a take's cap refuses); \"\" clears")
     s.add_argument("--song", help="set: the film's finished song, a sound file; it plays under every scene that has no song "
                                   "of its own; \"\" takes it off")
     s.add_argument("--song-gain", type=float, metavar="DB", help="set: how loud the film's song plays, in dB: 0 as the file is, minus is quieter")
     s.add_argument("--order", type=int)
-    s.add_argument("--review-arrivals", choices=["on", "off"], help="set: each take and picture the director adds from now "
+    s.add_argument("--review-arrivals", choices=["on", "off"], help="set: each version and picture the director adds from now "
                    "on is uploaded to Google for Gemini's facts (the director's alone)")
     s.add_argument("--background", help="the film's backstory and context; \"\" clears")
     s.add_argument("--background-file", help="a text file holding the background")
@@ -9795,9 +9802,9 @@ def build_parser() -> Parser:
     s.add_argument("value_", metavar="value", nargs="?", help=f"track: {' | '.join(TRACKS)} | cut: {' | '.join(cut.STEPS)}, on the cut alone")
     s.add_argument("--shot", help="cut: the shot to move, leave out, trim or put back")
     s.add_argument("--piece", help="cut: which piece of the shot, when the cut has it twice (pcN)")
-    s.add_argument("--take", help="cut take: the take the piece plays, JOB/N")
-    s.add_argument("--from", dest="from_", type=finite, help="cut trim: where it starts in its take's file, in seconds")
-    s.add_argument("--to", type=finite, help="cut trim: where it ends in its take's file")
+    s.add_argument("--take", help="cut take: the version the piece plays, JOB/N")
+    s.add_argument("--from", dest="from_", type=finite, help="cut trim: where it starts in its version's file, in seconds")
+    s.add_argument("--to", type=finite, help="cut trim: where it ends in its version's file")
     s.add_argument("--lead", type=finite, help="cut trim: its own sound is heard this long before its picture (minus: it starts later)")
     s.add_argument("--tail", type=finite, help="cut trim: its own sound goes on this long after its picture (minus: it ends sooner)")
     s.add_argument("--name")
@@ -9848,7 +9855,7 @@ def build_parser() -> Parser:
     s.add_argument("op", choices=pictures.OPS)
     s.add_argument("target", help="want, add: cast:NAME | location:NAME; make: the wanted entry rNNN; new: cast:NAME | library:rNNN; "
                                   "keep, remove, restore: the library entry rNNN")
-    s.add_argument("value", nargs="?", help="keep, remove, restore: the number of the take")
+    s.add_argument("value", nargs="?", help="keep, remove, restore: the number of the version")
     s.add_argument("--about", help="add: what the picture shows of them; without it their sheet or plate")
     s.add_argument("--change", help="new: what is different in the new picture")
     s.add_argument("--seen", help="new: the picture it starts from, as it was shown; refused when it is another one now")
@@ -9910,7 +9917,7 @@ def build_parser() -> Parser:
     s.add_argument("--boards-dir")
 
     s = sub("brief", cmd_brief)
-    s.add_argument("item", help="a scene, shot or job id, or cast:<name>, location:<name>")
+    s.add_argument("item", help="a scene, shot or take id, or cast:<name>, location:<name>")
     s.add_argument("--json", action="store_true")
 
     s = sub("still-right", cmd_still_right)
@@ -9965,7 +9972,7 @@ def build_parser() -> Parser:
 
     s = sub("review", cmd_review, "scope", "kind", "v")
     s.add_argument("act", choices=["keep", "unkeep", "use", "unuse"], help="keep: the director likes this version (optional) | "
-                   "use: make it the version in use, to go back to an earlier one | unuse: a job's prompt, cleared until another is written")
+                   "use: make it the version in use, to go back to an earlier one | unuse: a take's prompt, cleared until another is written")
     s.add_argument("--note")
     s.add_argument("--t", type=seconds)
     s.add_argument("--film", **film_flag_)
@@ -10013,19 +10020,19 @@ def build_parser() -> Parser:
     s.add_argument("jid")
     s.add_argument("rest", nargs="*", help="ref: add <rNNN> | remove <rNNN> | clear; grade: draft | final; "
                                            "segment: add | set <k> | remove <k> | clear")
-    s.add_argument("--name", help="what the run is called on the page, in a few words")
+    s.add_argument("--name", help="what the take is called on the page, in a few words")
     s.add_argument("--shots", help="optional on a draft")
-    s.add_argument("--pictures", metavar="JSON", help="add: which cast sheets and plates of its shots a new job starts with, "
+    s.add_argument("--pictures", metavar="JSON", help="add: which cast sheets and plates of its shots a new take starts with, "
                                                       "[{\"cast\": NAME}, {\"location\": NAME}] (default: all)")
     s.add_argument("--route", help="the provider route (default from the target: " + " | ".join([*(m.route for m in paid.PAID.values()), "h3-local"]) + ")")
-    s.add_argument("--quality", help="a paid job's: " + "; ".join(f"{m.name}'s {', '.join(m.qualities)} (default: {m.quality})" for m in paid.PAID.values()))
-    s.add_argument("--aspect", metavar="W:H", help="a paid job's picture shape")
-    s.add_argument("--sound", choices=["on", "off"], help="a paid job's: whether the model makes sound too (default: on)")
+    s.add_argument("--quality", help="a paid take's: " + "; ".join(f"{m.name}'s {', '.join(m.qualities)} (default: {m.quality})" for m in paid.PAID.values()))
+    s.add_argument("--aspect", metavar="W:H", help="a paid take's picture shape")
+    s.add_argument("--sound", choices=["on", "off"], help="a paid take's: whether the model makes sound too (default: on)")
     s.add_argument("--duration", type=finite)
-    s.add_argument("--target", choices=JOB_TARGETS, help="the model, or own: the takes are the director's own video files")
-    s.add_argument("--grade", choices=GRADES, help="add: draft (default) or final, what its takes are meant for")
+    s.add_argument("--target", choices=JOB_TARGETS, help="the model, or own: its versions are the director's own video files")
+    s.add_argument("--grade", choices=GRADES, help="add: draft (default) or final, what its versions are meant for")
     s.add_argument("--video")
-    s.add_argument("--clip", help="the blockout job slice (slice_jobs.py) this job sends as its guide video")
+    s.add_argument("--clip", help="the blockout slice (slice_jobs.py) this take sends as its guide video")
     s.add_argument("--blockout", help="the blockout version the clip was cut from (inferred from jobs.json)")
     s.add_argument("--images", type=int)
     s.add_argument("--audio", type=int)
@@ -10036,24 +10043,24 @@ def build_parser() -> Parser:
     s.add_argument("--context-from", metavar="JID/N")
     s.add_argument("--frames-per-segment", type=int, help="chain: frames per segment (default 209)")
     s.add_argument("--steps", type=count_or_none, help="H3: sampler steps (\"\": the usual, 10, final and chain 20)")
-    s.add_argument("--h3-seed", metavar="N", help="H3: the seed of every take (\"\": another each time)")
+    s.add_argument("--h3-seed", metavar="N", help="H3: the seed of every version (\"\": another each time)")
     s.add_argument("--h3-loras", metavar="JSON", help="H3: LoRAs in order, [{\"lora\": FILE under models/loras, \"strength\": 1}] ([]: none)")
     s.add_argument("--panel", help="segment add|set: the library entry rNNN the segment starts from")
     s.add_argument("--seed", type=int, help="segment add|set|again: the segment's seed")
     s.add_argument("--from", dest="from_version", type=int, metavar="N", help="segment again: the version whose other parts are kept (default: the newest that can be)")
     s.add_argument("--role", help="ref add: the role; ref set, remove: which entry. " + "|".join(REF_ROLES))
-    s.add_argument("--at", help="ref add|set, role anchor: seconds into the job; ref set: \"\" clears")
-    s.add_argument("--pos", type=int, help="ref add|set: 1-based position in the job's refs")
+    s.add_argument("--at", help="ref add|set, role anchor: seconds into the take; ref set: \"\" clears")
+    s.add_argument("--pos", type=int, help="ref add|set: 1-based position in the take's refs")
     asked_flag(s)
     s.add_argument("--new-role", help="ref set: the entry's new role, " + "|".join(REF_ROLES))
     s.add_argument("--by", help="ref set: the library entry (rNNN) that is sent in its place")
 
     s = sub("take", cmd_take, "jid")
-    s.add_argument("--name", help="with <N> name: what the take is called on the page")
+    s.add_argument("--name", help="with <N> name: what the version is called on the page")
     s.add_argument("args", nargs="+", help="add <path> | <N> approve|reject|draft | <N> name | <N> price | <N> remove")
     s.add_argument("--usd", type=finite)
     s.add_argument("--request-id")
-    s.add_argument("--asked", type=int, metavar="N", help="add: --request-id is that of take N, which got no answer")
+    s.add_argument("--asked", type=int, metavar="N", help="add: --request-id is that of version N, which got no answer")
     s.add_argument("--note")
     s.add_argument("--t", type=seconds)
     s.add_argument("--date")
@@ -10178,7 +10185,7 @@ def panel_refusal(a) -> str | None:
     if a.cmd == "film" and a.op == "remove" and stored_film_held(a):  # it goes with its scenes and their verdicts
         return f"removing film {a.fid} with all it holds"
     if a.cmd in ("scene", "job") and a.op == "copy":  # the verdicts on its texts go along
-        return f"copying {a.cmd} {a.sid if a.cmd == 'scene' else a.jid}"
+        return f"copying {KIND_SAID.get(a.cmd, a.cmd)} {a.sid if a.cmd == 'scene' else a.jid}"
     if a.cmd in ("scene", "shot", "job") and a.op == "remove" and (held := stored_held(a)):
         return f"removing {held}"
     if a.cmd == "gate":  # every gate write is the director's (2026-12-21); a gate is read through status
@@ -10249,7 +10256,7 @@ def stored_held(a) -> str | None:
             held += [f"{len(sc[k])} {'takes' if k == 'jobs' else k}" for k in ("shots", "jobs") if sc[k]] + [k for k in ("audio", "lines", "continuity") if sc.get(k)]
         held += [f"{len(x['takes'])} versions"] if x.get("takes") else []
         held += [f["id"] for f in data.get("flags") or [] if (item_path(data, f.get("item")) or [])[:len(at)] == at and not f.get("report")]
-        return f"{a.cmd} {x['id']}, which holds {', '.join(dict.fromkeys(held))}" if held else None
+        return f"{KIND_SAID.get(a.cmd, a.cmd)} {x['id']}, which holds {', '.join(dict.fromkeys(held))}" if held else None
     except (UserError, LedgerError, OSError):
         return None
 

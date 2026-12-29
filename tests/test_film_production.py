@@ -443,17 +443,17 @@ def test_jobs_takes_cost_status(capsys, proj, shotlist):
     ok(capsys, "take", proj, "poc", "3", "approve")
     assert verdicts(proj) == ["rejected", "superseded", "approved"]
     code, _, err = run(capsys, "take", proj, "poc", "9", "approve")
-    assert code == 1 and "no take 9" in err
+    assert code == 1 and "no version 9" in err
     code, _, err = run(capsys, "take", proj, "poc", "1", "approve", "--usd", "3")
     assert code == 1 and "take add" in err
 
     out = ok(capsys, "status", proj)
     lines = out.splitlines()
-    assert "spend $14.76 to date = takes $9.11 + other costs $5.65" in lines[2]
-    assert "1 take(s) unpriced" in lines[2]
+    assert "spend $14.76 to date = versions $9.11 + other costs $5.65" in lines[2]
+    assert "1 version(s) unpriced" in lines[2]
     assert any("boards 5/5 kept 0" in line for line in lines)
     # a job added with no grade is a draft (2026-12-20)
-    assert any("job poc [s01_01,s01_02,s01_03] draft" in line and "#1 rejected $5.11" in line
+    assert any("take poc [s01_01,s01_02,s01_03] draft" in line and "#1 rejected $5.11" in line
                and "#3 approved $?" in line for line in lines), out
     assert lines[-1].startswith("NEXT: ")
     assert json.loads(ok(capsys, "status", proj, "--json"))["costs"][0]["usd"] == 5.65
@@ -538,18 +538,18 @@ def test_next_progression(capsys, proj):
     assert line.startswith("NEXT: s01 prompt: /seedance-prompt-writing") and "j1 prompt add" in line
     ok(capsys, "art", proj, "j1", "prompt", "add", touch(proj / "prompt.txt"))
     line = next_line(capsys, proj)
-    assert line.startswith("NEXT: s01 draft: dry-run j1") and "runner registers the take" in line
+    assert line.startswith("NEXT: s01 draft: dry-run j1") and "runner registers the version" in line
 
     ok(capsys, "take", proj, "j1", "add", touch(proj / "take_1.mp4"), "--usd", "1.5")
-    assert next_line(capsys, proj).startswith("NEXT: s01 take: the director picks j1 take 1 -> fp take")
+    assert next_line(capsys, proj).startswith("NEXT: s01 take: the director picks version 1 of j1 -> fp take")
     ok(capsys, "take", proj, "j1", "1", "reject")
-    assert next_line(capsys, proj).startswith("NEXT: s01 final: no take of j1 is in the cut; apply the fix-ladder rung")
+    assert next_line(capsys, proj).startswith("NEXT: s01 final: no version of j1 is in the cut; apply the fix-ladder rung")
     ok(capsys, "take", proj, "j1", "add", touch(proj / "take_2.mp4", "2"), "--usd", "1.5")
     ok(capsys, "take", proj, "j1", "2", "approve")
     assert scene(proj)["status"] == "final"
     assert next_line(capsys, proj).startswith("NEXT: (all scenes) finish:")
     ok(capsys, "gate", proj, "finish", "pass", "--evidence", "out/final.mp4")
-    assert next_line(capsys, proj) == "NEXT: done: every scene has its takes in the cut and the film is finished"
+    assert next_line(capsys, proj) == "NEXT: done: every scene has its versions in the cut and the film is finished"
     ok(capsys, "art", proj, "project", "song", "add", touch(proj / "song.md"))
     assert same_step(capsys, proj, "f01") == ["step 6/6 cut"]  # a song asks for nothing
     assert next_line(capsys, proj).startswith("NEXT: done:")
@@ -857,9 +857,9 @@ def test_migrate_v1_ledger(capsys, proj):
     status = ok(capsys, "status", proj)
     assert "History: legacy_boards (retired rung, off the ladder) current v1" in status
     assert re.search(r"plan +current v2 +versions 2: rejected 1", status)  # an old verdict still shows
-    assert "spend $5.61 to date = takes $5.11 + other costs $0.50" in status
+    assert "spend $5.61 to date = versions $5.11 + other costs $0.50" in status
     line = next_line(capsys, proj)
-    assert line.startswith("NEXT: s01 final: no take of poc is in the cut")  # it has takes: past its idea, and never the legacy boards
+    assert line.startswith("NEXT: s01 final: no version of poc is in the cut")  # it has takes: past its idea, and never the legacy boards
     assert "all 7 registered files present and unchanged" in ok(capsys, "verify", proj)
     ok(capsys, "board", proj)
     ok(capsys, "handoff", proj)
@@ -1031,22 +1031,22 @@ def test_record_take_runner_hook(capsys, proj):
     take = touch(jd / "take_1.mp4", "video")
     msg = fp.record_take(jd, take, usd=5.11, request_id="req-1", route="fal-seedance",
                          lint={"ok": False, "override": "director said go", "failures": ["a", "b"]})
-    assert msg == "ledger: take story_poc/1 registered (pending) $5.11 in proj"
+    assert msg == "ledger: version story_poc/1 registered (pending) $5.11 in proj"
     t1 = scene(proj)["jobs"][0]["takes"][0]
     assert (t1["path"], t1["usd"], t1["request_id"], t1["verdict"]) == ("jobs/story_poc/take_1.mp4", 5.11, "req-1", "pending")
     note = t1["notes"][0]
     assert note["by"] == "claude" and "runner fal-seedance, request req-1" in note["text"]
     assert 'prompt lint: 2 finding(s), gone on with: director said go' in note["text"]
     assert fp.record_take(jd, take, usd=5.11, request_id="req-1", route="fal-seedance") == \
-        "ledger: request req-1 is already take 1 of story_poc; nothing added"
+        "ledger: request req-1 is already version 1 of story_poc; nothing added"
 
     rec = touch(jd / "take_2.json", "{}")
     msg = fp.record_take(jd, rec, usd=None, request_id="req-2", route="fal-kling", error="error: ModelError E006")
-    assert "take story_poc/2 registered (pending) $?" in msg
+    assert "version story_poc/2 registered (pending) $?" in msg
     t2 = scene(proj)["jobs"][0]["takes"][1]
     assert t2["usd"] is None and "FAILED at the provider: error: ModelError E006" in t2["notes"][0]["text"]
     assert "prompt lint: not run on this route" in t2["notes"][0]["text"]
-    assert "1 take(s) unpriced" in ok(capsys, "status", proj)
+    assert "1 version(s) unpriced" in ok(capsys, "status", proj)
     ok(capsys, "take", proj, "story_poc", "2", "price", "--usd", "0", "--note", "dashboard: not billed")
     assert scene(proj)["jobs"][0]["takes"][1]["usd"] == 0
     assert "unpriced" not in ok(capsys, "status", proj)
@@ -1055,10 +1055,10 @@ def test_record_take_runner_hook(capsys, proj):
         assert code == 1 and msg in err
 
     other = touch(proj / "jobs" / "not_in_ledger" / "take_1.mp4")
-    assert "has no job not_in_ledger; take not registered" in fp.record_take(
+    assert "has no take not_in_ledger; version not registered" in fp.record_take(
         other.parent, other, usd=1.0, request_id="x", route="fal-seedance")
     loose = touch(proj.parent / "elsewhere" / "job" / "take_1.mp4")
-    assert "take not registered" in fp.record_take(loose.parent, loose, usd=1.0, request_id="x", route="r")
+    assert "version not registered" in fp.record_take(loose.parent, loose, usd=1.0, request_id="x", route="r")
     assert len(scene(proj)["jobs"][0]["takes"]) == 2
 
 
@@ -1082,8 +1082,8 @@ def test_board_and_handoff(capsys, proj, shotlist):
     assert len(files) == 1
     first = files[0].read_text(encoding="utf-8")
     assert first.startswith("# Handoff ") and "stopped after boards" in first
-    assert "### Takes to pick" in first and "s01_01 board" not in first.split("### Takes to pick")[1].split("###")[0]
-    assert "poc take 1" in first.split("### Takes to pick")[1].split("###")[0]
+    assert "### Versions to pick" in first and "s01_01 board" not in first.split("### Versions to pick")[1].split("###")[0]
+    assert "version 1 of poc" in first.split("### Versions to pick")[1].split("###")[0]
     assert "### Last 20 log lines" in first and "NEXT: " in first
     ok(capsys, "handoff", proj)
     second = files[0].read_text(encoding="utf-8")
@@ -1403,7 +1403,7 @@ def test_parallel_writers_lose_nothing(tmp_path):
     assert (p / "production.json.lock").is_file()
     r = subprocess.run([sys.executable, str(script), "take", str(p), "j_a", "add", str(p / "jobs" / "j_a" / "take_1.mp4"),
                         "--request-id=req-000003"], capture_output=True, text=True)
-    assert r.returncode == 1 and r.stderr.strip().startswith("error: request req-000003 is already take ")
+    assert r.returncode == 1 and r.stderr.strip().startswith("error: request req-000003 is already version ")
 
 
 def test_a_held_lock_refuses_in_one_line(tmp_path, monkeypatch, capsys):
@@ -1419,7 +1419,7 @@ def test_a_held_lock_refuses_in_one_line(tmp_path, monkeypatch, capsys):
         assert capsys.readouterr().err.strip() == f"error: {fp.LEDGER_BUSY}"
         assert (p / "production.json").read_bytes() == before
         assert fp.record_take(p / "jobs" / "j_a", p / "x.mp4", usd=1, request_id="r", route="x") \
-            == f"ledger: {fp.LEDGER_BUSY}; take not registered"
+            == f"ledger: {fp.LEDGER_BUSY}; version not registered"
     finally:
         held.release()
     assert fp.main(["scene", str(p), "add", "s01", "--name", "One", "--purpose", "x"]) == 0
@@ -1460,7 +1460,7 @@ def test_v3_ledger_migrates_to_v4_in_memory_and_on_the_first_write(capsys, proj)
     status = ok(capsys, "status", proj)  # read-only commands read v3 through the migration and never write
     assert "project: story - | script - | song - | library 0 | learnings 0 open, 0 kept, 0 dropped" in status
     assert "  motion   none" in status
-    assert "  job a [s01_01] final seedance fal-seedance 4 s  no blockout clip" in status  # every v3 job is graded final
+    assert "  take a [s01_01] final seedance fal-seedance 4 s  no blockout clip" in status  # every v3 job is graded final
     assert "all 1 registered files present and unchanged" in ok(capsys, "verify", proj)
     ok(capsys, "next", proj)
     ok(capsys, "board", proj)
@@ -1623,7 +1623,7 @@ def test_reference_library(capsys, proj):
     ok(capsys, "job", proj, "s01", "add", "j1", "--duration", "4")
     ok(capsys, "job", proj, "s01", "ref", "j1", "add", "r002", "--role", "voice")
     code, _, err = run(capsys, "ref", proj, "remove", "r002")
-    assert code == 1 and "sent by job j1" in err
+    assert code == 1 and "sent by take j1" in err
     ok(capsys, "job", proj, "s01", "ref", "j1", "clear")
     ok(capsys, "ref", proj, "remove", "r002")
     assert (proj / "audio" / "fury.wav").is_file()
@@ -1641,7 +1641,7 @@ def test_job_draft_by_default_set_and_refs(capsys, proj):
     init(capsys, proj)
     ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "3")
     code, out, err = run(capsys, "job", proj, "s01", "add", "d1", "--target", "h3", "--duration", "6")
-    assert code == 0 and "job d1 added (draft, h3)" in out and not err
+    assert code == 0 and "take d1 added (draft, h3)" in out and not err
     job = scene(proj)["jobs"][0]
     assert (job["grade"], job["target"], job["route"], job["shots"], job["refs"], job["h3"]) == \
         ("draft", "h3", "h3-local", [], [], None) and "waiver" not in job
@@ -1652,7 +1652,7 @@ def test_job_draft_by_default_set_and_refs(capsys, proj):
     h3 = scene(proj)["jobs"][0]["h3"]
     assert h3 == {"mode": "fl2v", "width": 1280, "height": 720, "final": True, "continuity": "none",
                   "context_from": None, "segments": None, "frames_per_segment": None, "steps": 12}
-    assert scene(proj)["jobs"][0]["shots"] == ["s01_01"] and out.startswith("job d1 set: shots s01_01")
+    assert scene(proj)["jobs"][0]["shots"] == ["s01_01"] and out.startswith("take d1 set: shots s01_01")
     ok(capsys, "job", proj, "s01", "set", "d1", "--h3-mode", "")  # back to "from its pictures"; the rest stays
     assert scene(proj)["jobs"][0]["h3"] == {**h3, "mode": None}
     ok(capsys, "job", proj, "s01", "set", "d1", "--h3-mode", "fl2v")
@@ -1676,7 +1676,7 @@ def test_job_draft_by_default_set_and_refs(capsys, proj):
     ok(capsys, "job", proj, "s01", "ref", "d1", "add", "r001", "--role", "first")
     ok(capsys, "job", proj, "s01", "ref", "d1", "add", "r002", "--role", "last")
     out = ok(capsys, "job", proj, "s01", "ref", "d1", "add", "r003", "--role", "anchor", "--at", "3", "--pos", "2")
-    assert out.strip() == "job d1 ref r003 (image) added as anchor at 3 s, position 2 of 3"
+    assert out.strip() == "take d1 ref r003 (image) added as anchor at 3 s, position 2 of 3"
     assert scene(proj)["jobs"][0]["refs"] == [{"ref": "r001", "role": "first", "at_s": None},
                                               {"ref": "r003", "role": "anchor", "at_s": 3},
                                               {"ref": "r002", "role": "last", "at_s": None}]
@@ -1692,7 +1692,7 @@ def test_job_draft_by_default_set_and_refs(capsys, proj):
         assert code == 1 and msg in err, (args, err)
     ok(capsys, "job", proj, "s01", "ref", "d1", "remove", "r003")
     assert [r["ref"] for r in scene(proj)["jobs"][0]["refs"]] == ["r001", "r002"]
-    assert "job d1 [s01_01] draft seedance fal-seedance 6 s  no blockout clip  refs 2" in ok(capsys, "status", proj)
+    assert "take d1 [s01_01] draft seedance fal-seedance 6 s  no blockout clip  refs 2" in ok(capsys, "status", proj)
 
 
 def test_final_is_a_quality_of_a_run_not_a_status_to_earn(capsys, proj):
@@ -1706,7 +1706,7 @@ def test_final_is_a_quality_of_a_run_not_a_status_to_earn(capsys, proj):
     assert (take["grade"], take["target"]) == ("draft", "seedance")
     ok(capsys, "take", proj, "j1", "1", "approve")
     out = ok(capsys, "job", proj, "s01", "grade", "j1", "final")  # no beats, no plan, no words asked for
-    assert out.strip() == "job j1 grade final (was draft)"
+    assert out.strip() == "take j1 grade final (was draft)"
     job = scene(proj)["jobs"][0]
     assert (job["grade"], job["takes"][0]["grade"]) == ("final", "draft")  # a take says what it was made as
     code, _, err = run(capsys, "job", proj, "s01", "grade", "j1", "final", "--as-is", "go")
@@ -1758,7 +1758,7 @@ def test_direct_track_has_no_guide_rungs(capsys, proj):
     assert line.startswith("NEXT: s01 prompt (track direct): fp job") and "--target seedance|happywan|magi|h3" in line
     out = ok(capsys, "job", proj, "s01", "add", "j1", "--shots", TAVERN_SHOTS, "--duration", "5", "--target", "h3",
              "--grade", "final")
-    assert "job j1 added (final, h3)" in out
+    assert "take j1 added (final, h3)" in out
     okay, line = fp.run_gate(proj / "jobs" / "j1")
     assert not okay and "take j1 has no prompt yet" in line
     assert next_line(capsys, proj).startswith("NEXT: s01 prompt: /seedance-prompt-writing")
@@ -1767,7 +1767,7 @@ def test_direct_track_has_no_guide_rungs(capsys, proj):
     assert okay and line.startswith("ledger: take j1 is a final; notices: The prompt leaves out shot sh010")  # it holds none of them
     ok(capsys, "take", proj, "j1", "add", touch(proj / "jobs" / "j1" / "take_1.mp4"), "--verdict", "approved")
     assert scene(proj)["status"] == "final"
-    assert f"job j1 [{TAVERN_SHOTS}] final h3 h3-local 5 s  refs 0" in ok(capsys, "status", proj)
+    assert f"take j1 [{TAVERN_SHOTS}] final h3 h3-local 5 s  refs 0" in ok(capsys, "status", proj)
     # a newer version of an earlier step holds nothing up
     ok(capsys, "art", proj, "s01", "refs", "add", touch(proj / "refs" / "s01" / "v002" / "b.png").parent)
     assert fp.run_gate(proj / "jobs" / "j1")[0]
@@ -1951,7 +1951,7 @@ def test_flags_add_set_list(capsys, proj):
     for key in ("project", "story", "scene:s01", "timeline:s01", "shot:s01_01", "job:j1", "cast:Nobody"):
         code, _, err = run(capsys, "flag", proj, "add", "--item", key, "--text", "x")
         assert (code == 0) == (key != "cast:Nobody"), (key, err)
-    for key, msg in (("scene:s09", "unknown scene s09"), ("take:j1/7", "take"), ("job:j9", "no job j9"),
+    for key, msg in (("scene:s09", "unknown scene s09"), ("take:j1/7", "take"), ("job:j9", "no take j9"),
                      ("rung:s01/paint", "not a scene kind"), ("scenes", "'scenes' does not name a part of the project"),
                      ("library:r001", "no library entry r001")):
         code, _, err = run(capsys, "flag", proj, "add", "--item", key, "--text", "x")
@@ -1987,7 +1987,7 @@ def test_chained_h3_job_segments(capsys, proj):
     assert code == 1 and "is not an H3 take" in err
     # no settings first: a segment makes the job a chain, at the runner's defaults
     out = ok(capsys, "job", proj, "s01", "segment", "c1", "add", "--panel", "r001", "--seed", "7")
-    assert out.strip() == "job c1 segment added at 1: 1. r001 seed 7"
+    assert out.strip() == "take c1 segment added at 1: 1. r001 seed 7"
     ok(capsys, "job", proj, "s01", "segment", "c1", "add", "--panel", "r003")
     ok(capsys, "job", proj, "s01", "segment", "c1", "add", "--panel", "r002", "--pos", "2")
     h3 = scene(proj)["jobs"][0]["h3"]
@@ -2012,7 +2012,7 @@ def test_chained_h3_job_segments(capsys, proj):
         ok(capsys, "job", proj, "s01", "segment", "c1", "add", "--panel", "r002")
     code, _, err = run(capsys, "job", proj, "s01", "segment", "c1", "add", "--panel", "r002")
     assert code == 1 and "at most 6 segments" in err
-    assert ok(capsys, "job", proj, "s01", "segment", "c1", "clear").strip() == "job c1 segments cleared (6)"
+    assert ok(capsys, "job", proj, "s01", "segment", "c1", "clear").strip() == "take c1 segments cleared (6)"
     assert scene(proj)["jobs"][0]["h3"]["segments"] is None
 
 
@@ -2204,12 +2204,12 @@ def test_job_ref_set_and_remove_one_role(capsys, proj):
     assert code == 1 and "Take d1 sends r001 as character, first: say which role" in err
     out = ok(capsys, "job", proj, "s01", "ref", "d1", "set", "r001", "--role", "first", "--new-role", "anchor",
              "--at", "2.5", "--pos", "1")
-    assert out.strip() == "job d1 ref r001 set: anchor (was first) at 2.5 s, position 1 of 3"
+    assert out.strip() == "take d1 ref r001 set: anchor (was first) at 2.5 s, position 1 of 3"
     assert refs() == [("r001", "anchor", 2.5), ("r001", "character", None), ("r002", "location", None)]
     out = ok(capsys, "job", proj, "s01", "ref", "d1", "set", "r001", "--role", "anchor", "--new-role", "last")
-    assert out.strip() == "job d1 ref r001 set: last (was anchor), time cleared, position 1 of 3"
+    assert out.strip() == "take d1 ref r001 set: last (was anchor), time cleared, position 1 of 3"
     out = ok(capsys, "job", proj, "s01", "ref", "d1", "set", "r002", "--pos", "1")
-    assert out.strip() == "job d1 ref r002 set: location, position 1 of 3"
+    assert out.strip() == "take d1 ref r002 set: location, position 1 of 3"
     for args, msg in ((["set", "r002"], "Nothing to change"), (["set", "r009", "--pos", "1"], "does not send r009"),
                       (["set", "r001", "--role", "look", "--pos", "1"], "sends r001 as last, character, not as look"),
                       (["set", "r002", "--new-role", "anchor"], "an anchor needs one"),
@@ -2229,9 +2229,9 @@ def test_job_ref_set_and_remove_one_role(capsys, proj):
     assert code == 1 and "an anchor needs one" in err
     ok(capsys, "job", proj, "s01", "ref", "d1", "set", "r002", "--new-role", "look", "--at", "")
     assert ok(capsys, "job", proj, "s01", "ref", "d1", "remove", "r001", "--role", "last").strip() == \
-        "job d1 ref r001 as last removed"
+        "take d1 ref r001 as last removed"
     assert refs() == [("r002", "look", None), ("r001", "character", None)]
-    assert ok(capsys, "job", proj, "s01", "ref", "d1", "remove", "r001").strip() == "job d1 ref r001 removed"
+    assert ok(capsys, "job", proj, "s01", "ref", "d1", "remove", "r001").strip() == "take d1 ref r001 removed"
     assert refs() == [("r002", "look", None)]
 
 
@@ -2242,7 +2242,7 @@ def test_a_picked_take_counts_whatever_quality_it_was_made_at(capsys, proj):
     ok(capsys, "job", proj, "s01", "add", "j1", "--shots", TAVERN_SHOTS, "--duration", "5", "--target", "h3")
     ok(capsys, "art", proj, "j1", "prompt", "add", touch(proj / "jobs" / "j1" / "prompt.txt"))
     ok(capsys, "take", proj, "j1", "add", touch(proj / "jobs" / "j1" / "take_1.mp4"))
-    assert next_line(capsys, proj).startswith("NEXT: s01 take: the director picks j1 take 1")
+    assert next_line(capsys, proj).startswith("NEXT: s01 take: the director picks version 1 of j1")
     ok(capsys, "take", proj, "j1", "1", "approve")
     assert scene(proj)["jobs"][0]["takes"][0]["grade"] == "draft" and scene(proj)["status"] == "final"
     assert "(all scenes) finish" in ok(capsys, "next", proj)
@@ -2253,7 +2253,7 @@ def test_a_picked_take_counts_whatever_quality_it_was_made_at(capsys, proj):
     # and is not history: it stands open beside it, and does not take the scene back
     data = fp.Ledger(str(proj)).load().data
     assert [jb["id"] for jb in fp.standing_jobs(data, data["scenes"][0])] == ["j1", "j2"]
-    said = next(x for x in ok(capsys, "status", proj).splitlines() if "job j2" in x)
+    said = next(x for x in ok(capsys, "status", proj).splitlines() if "take j2" in x)
     assert "once a version of it is final)" in said and "(replaces " in said and "carried by another job" not in said
     assert "(all scenes) finish" in ok(capsys, "next", proj)
 
@@ -2265,7 +2265,7 @@ def test_job_target_switch_moves_a_default_route_only(capsys, proj):
     ok(capsys, "job", proj, "s01", "add", "b", "--route", "fal-kling", "--duration", "4")
     ok(capsys, "job", proj, "s01", "add", "c", "--target", "h3", "--duration", "4")
     out = ok(capsys, "job", proj, "s01", "set", "a", "--target", "seedance")
-    assert out.strip() == "job a set: target seedance; route fal-seedance (was h3-local: the seedance default)"
+    assert out.strip() == "take a set: target seedance; route fal-seedance (was h3-local: the seedance default)"
     ok(capsys, "job", proj, "s01", "set", "b", "--target", "h3")
     ok(capsys, "job", proj, "s01", "set", "c", "--target", "seedance", "--route", "my-seedance-proxy")
     a, b, c = scene(proj)["jobs"]
@@ -2378,7 +2378,7 @@ def test_affected_dates_notes_runtime_and_target(capsys, proj):
             {"item": "job:dr", "kind": "older-than", "cause": "plan",
              "text": "take dr's current prompt was registered before s01's current plan"},
             {"item": "scene:s01", "kind": "length", "cause": "duration",
-             "text": "s01's jobs run 4 s; the plan runs 20 s"},
+             "text": "s01's takes run 4 s; the plan runs 20 s"},
             {"item": "timeline:s01", "kind": "length", "cause": "note",
              "text": "a scene note at 25 s is past s01's 20 s: the bow lands here"},
             {"item": "project", "kind": "length", "cause": "target length",
@@ -2811,7 +2811,7 @@ def test_takes_paid_for_outside_the_ledger_are_spend_once_each(capsys, proj):
     assert [(r["job"], r["film"], r["usd"]) for r in s["outside"]] == [("t_look", None, 0.75)]
     assert (s["total"], s["takes"], s["outside_usd"], s["unpriced"]) == (5, 1, 4, 1)
     assert (s["films"][0]["spend"]["total"], s["films"][0]["over"], s["films"][0]["jobs"][0]["logged_usd"]) == (4.25, 0.25, 0.5)
-    assert "spend $5.00 to date = takes $1.00 + other costs $0.00 + takes not in the ledger $4.00" in ok(capsys, "status", proj)
+    assert "spend $5.00 to date = versions $1.00 + other costs $0.00 + versions not in the ledger $4.00" in ok(capsys, "status", proj)
     touch(proj / "takes/log.jsonl", "not json\n")  # a log that does not read breaks no page
     assert fp.world_spend(fp.Ledger(str(proj)).load())["total"] == 3.75
 
@@ -3044,7 +3044,7 @@ def test_readiness_lists_each_shots_needs(capsys, proj):
     ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_01", "--duration", "4")
     ok(capsys, "art", proj, "j1", "prompt", "add", touch(proj / "jobs" / "j1" / "prompt.txt", "p"))
     out = ok(capsys, "ready", proj, "--job", "j1")
-    assert "s01_01 [job j1] can run | earliest missing: " in out
+    assert "s01_01 [take j1] can run | earliest missing: " in out
     assert "      notice  the scene One dance has no beats list, plan" in out
     assert "      none    the fixed words for the lens (optional)" in out and "MISSING the fixed words for the lens" not in out
     assert out.index("have    the prompt") < out.index("none    Fury's fixed words for behaviour (optional)")
@@ -3226,7 +3226,7 @@ def test_an_unknown_film_is_refused_before_the_scene_or_job(capsys, proj):
                                                      "Waltz, f02 Second).")
     code, _, err = run(capsys, "ready", proj, "--scene", "s02", "--film", "f01")
     assert code == 1 and "Scene s02 is not in film f01." in err
-    assert "s02_01 [job j1]" in ok(capsys, "ready", proj, "--scene", "s02", "--film", "f02")
+    assert "s02_01 [take j1]" in ok(capsys, "ready", proj, "--scene", "s02", "--film", "f02")
 
 
 def test_status_json_with_a_film_holds_that_film_only(capsys, proj):
@@ -4070,7 +4070,7 @@ def test_status_and_next_stand_on_the_same_job_as_the_cut(capsys, proj):
     assert [(x["job"]["id"], x["start_s"], x["end_s"], x["in_s"]) for x in fp.lay_shots(data, sc, sc["shots"])] == [("j3", 0, 3, 0), ("j1", 3, 6, 3)]
     assert [jb["id"] for jb in fp.ladder_jobs(data, sc)] == ["j1", "j3"]
     said = ok(capsys, "status", proj)
-    assert said.count("(its shots are carried by another job)") == 1 and "(replaces sh010 once a version of it is final)" in said
+    assert said.count("(its shots are carried by another take)") == 1 and "(replaces sh010 once a version of it is final)" in said
     ok(capsys, "take", proj, "j3", "1", "reject")  # the one before it takes its place
     assert carriers(proj) == ["j1", "j2"]
 

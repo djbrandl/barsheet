@@ -58,7 +58,7 @@ def test_the_scenes_follow_one_another_and_an_empty_span_is_named(env):
     c = lay(*film_of(env.p))
     assert c["length_s"] == 13 and c["scene_s"] == {"s01": 8, "s02": 5}
     assert [(t["job"], t["n"], t["at_s"], t["end_s"]) for t in c["laid"]] == [("j_a", 1, 0, 8), ("j_b", 1, 9, 11)]
-    assert c["gaps"] == [[8, 9, "s02", "no approved take"], [11, 13, "s02", "no approved take"]] and c["left_out"] == []
+    assert c["gaps"] == [[8, 9, "s02", "no final version"], [11, 13, "s02", "no final version"]] and c["left_out"] == []
     assert [(x["id"], x["at_s"], x["end_s"], x["words"]) for x in c["sounds"]] == [("a01", 1, 8, "Ana: Who is there?")]
     assert [(s["id"], s["plan"], len(s["takes"]), s["covered_s"]) for s in c["shots"]] == [
         ("s01_01", [0, 4], 1, 4), ("s01_02", [4, 8], 1, 4), ("s02_01", [9, 11], 1, 2), ("s02_02", [11, 13], 0, 0)]
@@ -116,7 +116,7 @@ def test_what_is_no_part_of_the_cut_stays_out(env):
     c = lay(*film_of(env.p, odd))
     assert c["laid"] == [] and c["length_s"] == 4  # the take in use is the newest approved one: no older one stands in for it
     assert c["shots"][1]["plan"] is None and [(x["id"], x["src_s"], x["at_s"]) for x in c["sounds"]] == [("a01", 0, 1), ("a05", 2, 0)]
-    assert c["left_out"] == ["s01: take 2 of j_a has no file on this PC",
+    assert c["left_out"] == ["s01: version 2 of j_a has no file on this PC",
                              "s01: sound a02 is muted", "s01: sound a03 has no file on this PC",
                              "s01: sound a04 plays outside its scene", "s02: no shot of it has a time yet"]
 
@@ -125,13 +125,13 @@ def test_each_black_stretch_says_why(env, capsys):
     def odd(d):
         d["scenes"][1]["jobs"][0]["takes"][0]["path"] = "jobs/j_b/gone.mp4"
     L, film = film_of(env.p, odd)
-    gone = "the file of take 1 of j_b, which is approved, is not on this PC"
-    short = "take 1 of j_a is shorter than its shots and has ended"
+    gone = "the file of version 1 of j_b, which is approved, is not on this PC"
+    short = "version 1 of j_a is shorter than its shots and has ended"
     c = lay(L, film, lambda f: {"duration": 5.0, "sound": False})
-    assert [(a, b, why) for a, b, _, why in c["gaps"]] == [(5, 8, short), (8, 9, "no approved take"), (9, 11, gone), (11, 13, "no approved take")]
+    assert [(a, b, why) for a, b, _, why in c["gaps"]] == [(5, 8, short), (8, 9, "no final version"), (9, 11, gone), (11, 13, "no final version")]
     c = lay(L, film, lambda f: None)  # a file that is there and is no video: never a join that fails and names nothing
-    assert c["laid"] == [] and "s01: take 1 of j_a cannot be read as a video" in c["left_out"]
-    assert c["gaps"][0][3] == "take 1 of j_a, which is approved, cannot be read as a video"
+    assert c["laid"] == [] and "s01: version 1 of j_a cannot be read as a video" in c["left_out"]
+    assert c["gaps"][0][3] == "version 1 of j_a, which is approved, cannot be read as a video"
     out = run(env, "film:f01", capsys=capsys)[1]
     assert f"- 00:09.0-00:11.0: {gone}\n" in out and f"is black: {gone}\n" in out
     assert "Black at the times listed above comes from the joining" in out
@@ -241,10 +241,10 @@ def test_the_dry_run_names_every_part_and_the_one_file(cut, capsys):
     assert code == 0 and "blocked" not in out and cut.calls() == [] and not (cut.p / "reviews").exists()
     assert "  jobs/j_a/take_1.mp4 (0.0 MB) as cut.mp4, joined: take 1 of j_a, 00:00.0-00:08.0\n" in out
     assert "as cut.mp4, joined: sound a01 of s01, 00:01.0-00:08.0" in out and "\n  one file: 00:13.0, at most " in out
-    assert "  not sent: 00:08.0-00:09.0 (s02) is black: no approved take" in out
+    assert "  not sent: 00:08.0-00:09.0 (s02) is black: no final version" in out
     assert "- s02_02: 00:11.0-00:13.0; WS; hold" not in out  # it has no move of its own
     assert '- s02_02: 00:11.0-00:13.0; WS; "The hall is empty"; black in this file' in out
-    assert "why:\n- 00:08.0-00:09.0: no approved take\n- 00:11.0-00:13.0: no approved take\n" in out
+    assert "why:\n- 00:08.0-00:09.0: no final version\n- 00:11.0-00:13.0: no final version\n" in out
     assert "The shots are: s01_01, s01_02, s02_01. For one" in out and 'her line, the line "Ana: Who is there?"' in out
     assert "reviews/<item slug>_<stamp>.cut.json" in out and "reviews/<item slug>_<stamp>.flags.json" in out
 

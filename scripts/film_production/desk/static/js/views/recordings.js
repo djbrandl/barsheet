@@ -74,7 +74,7 @@ function lineChosen(R, o) {
 
 /** Which runs send a line's recording, and which do not yet, out of what the save said. */
 export function sentWith(res) {
-  const runs = (word) => arr(res.lines).flatMap((l) => { const m = new RegExp(`; ${word} by jobs? ([^;]+)`).exec(l); return m ? m[1].split(", ").map((id) => inWords(`job:${id.trim()}`)) : []; });
+  const runs = (word) => arr(res.lines).flatMap((l) => { const m = new RegExp(`; ${word} by (?:take|job)s? ([^;]+)`).exec(l); return m ? m[1].split(", ").map((id) => inWords(`job:${id.trim()}`)) : []; });
   const [goes, not] = [runs("sent"), runs("not sent")];
   return [goes.length ? `${goes.join(", ")} ${goes.length === 1 ? "sends" : "send"} it.` : not.length ? "" : "The takes you make for this line will send it.",
     not.length ? `${not.join(", ")} ${not.length === 1 ? "has a version" : "have versions"} in the cut and ${not.length === 1 ? "does" : "do"} not send it yet: press Attach What Is Missing there.` : ""].filter(Boolean).join(" ");

@@ -800,7 +800,7 @@ def test_takes_list_joins_the_ledger_takes_with_the_merged_take_log(desk):
 def test_take_verdict_goes_through_fp_with_the_note_and_time(desk):
     status, body, _ = desk.post("/api/projects/alpha/takes/verdict", {"job": "j_a", "take": 1, "verdict": "approve",
                                                                       "note": "-the hands hold", "t": 2.25})
-    assert status == 200 and body["line"] == "take j_a/1 approved"
+    assert status == 200 and body["line"] == "version j_a/1 approved"
     take = desk.ledger()["scenes"][0]["jobs"][0]["takes"][0]
     assert take["verdict"] == "used" and take["notes"][-1]["text"] == "-the hands hold"
     assert take["notes"][-1]["t"] == 2.25 and take["notes"][-1]["by"] == "director"
@@ -814,7 +814,7 @@ def test_take_verdict_goes_through_fp_with_the_note_and_time(desk):
 def test_take_note_is_added_by_the_director_at_the_time_given(desk):
     status, body, _ = desk.post("/api/projects/alpha/takes/note", {"job": "j_a", "take": 2, "text": "--reads as a flag",
                                                                    "t": 1.5})
-    assert status == 200 and "note added to j_a take 2 at 1.5 s" in body["line"]
+    assert status == 200 and "note added to version 2 of j_a at 1.5 s" in body["line"]
     note = desk.ledger()["scenes"][0]["jobs"][0]["takes"][1]["notes"][-1]
     assert (note["text"], note["t"], note["by"]) == ("--reads as a flag", 1.5, "director")
     assert desk.post("/api/projects/alpha/takes/note", {"job": "j_a", "take": 2, "text": "  "})[0] == 400
@@ -4205,7 +4205,7 @@ def test_a_verdict_with_symptoms_returns_its_route_and_the_same_failure_notice(p
     status, out, _ = d.post("/api/projects/beta/takes/verdict", {"job": "j_b", "take": 1, "verdict": "reject",
                                                                  "symptoms": ["camera", "identity"]})
     assert status == 200 and out["symptoms"] == ["camera", "identity"] and out["same_failure"] == []
-    assert out["line"] == "take j_b/1 rejected; symptoms camera, identity" and out["notices"] == []
+    assert out["line"] == "version j_b/1 rejected; symptoms camera, identity" and out["notices"] == []
     assert [r["key"] for r in out["route"]] == ["camera", "identity"]
     assert out["route"][0]["points_at"] == ["rung:s01/blockout"] and out["route"][1]["step"] == "assets"
     status, out, _ = d.post("/api/projects/beta/takes/verdict", {"job": "j_b", "take": 3, "verdict": "reject",
@@ -4214,7 +4214,7 @@ def test_a_verdict_with_symptoms_returns_its_route_and_the_same_failure_notice(p
     status, out, _ = d.post("/api/projects/beta/takes/verdict", {"job": "j_b", "take": 4, "verdict": "reject",
                                                                  "symptoms": ["camera"]})
     assert status == 200 and len(out["same_failure"]) == 1 and "j_b" in out["same_failure"][0]
-    assert out["line"] == "take j_b/4 rejected; symptoms camera"                        # the verdict's line, not the notice
+    assert out["line"] == "version j_b/4 rejected; symptoms camera"                        # the verdict's line, not the notice
     assert out["notices"] == out["same_failure"]
     jobs = d.get("/api/projects/beta/takes")[1]["jobs"]
     jb = next(j for j in jobs if j["id"] == "j_b")
@@ -4250,7 +4250,7 @@ def test_a_grade_changes_the_next_run_and_no_take(pdesk):
                                                  "date": "2026-11-05T00:00:00Z", "grade": "draft", "notes": []})
     (beta / "production.json").write_text(json.dumps(led), encoding="utf-8")
     out = ok(d, {"op": "job.grade", "scene": "s01", "id": "j_b", "grade": "final"})
-    assert out["lines"] == ["job j_b grade final (was draft)"]
+    assert out["lines"] == ["take j_b grade final (was draft)"]
     assert d.ledger("beta")["scenes"][0]["jobs"][0]["takes"][-1]["grade"] == "draft"
 
 
@@ -4379,7 +4379,7 @@ def test_a_take_approved_after_its_rejection_has_no_symptoms_and_no_route(pdesk)
     url = "/api/projects/beta/takes/verdict"
     assert d.post(url, {"job": "j_b", "take": 1, "verdict": "reject", "symptoms": ["camera"]})[0] == 200
     status, out, _ = d.post(url, {"job": "j_b", "take": 1, "verdict": "approve"})
-    assert status == 200 and out["line"].startswith("take j_b/1 approved") and out["notices"] == []
+    assert status == 200 and out["line"].startswith("version j_b/1 approved") and out["notices"] == []
     assert out["symptoms"] == [] and out["route"] == []
     jb = next(j for j in d.get("/api/projects/beta/takes")[1]["jobs"] if j["id"] == "j_b")
     t1 = next(t for t in jb["takes"] if t["n"] == 1)

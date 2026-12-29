@@ -151,9 +151,9 @@ def stream(cmd: list[str], env: dict, log: files.RunLog | None, stop: Path | Non
 
 
 def run(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="h3_run.py", description="Run one compiled H3 job on the local ComfyUI.",
+    ap = argparse.ArgumentParser(prog="h3_run.py", description="Run one compiled H3 take on the local ComfyUI.",
                                  allow_abbrev=False)  # --g must never mean --go
-    ap.add_argument("job_dir", help="the job folder (projects/<p>/jobs/<jid>) holding package.json")
+    ap.add_argument("job_dir", help="the take's folder (projects/<p>/jobs/<jid>) holding package.json")
     ap.add_argument("--go", action="store_true", help="render (the director's go); without it, a dry run")
     ap.add_argument("--stop-file", type=Path, help="end the render, and its job in ComfyUI, when this file appears")
     ap.add_argument("--part", type=int, metavar="K", help="a chained take: make part K again and keep the others, from an earlier version")
@@ -226,7 +226,7 @@ def run(argv=None) -> int:
         if not shutil.which("ffmpeg"):
             blockers.append("a long take is joined with ffmpeg, which is not on this computer")
         cont = pkg["continuity"]
-        print(f"job {pkg.get('job')} ({pkg.get('project')} {pkg.get('scene')}), target h3, grade {pkg.get('grade')}, "
+        print(f"take {pkg.get('job')} ({pkg.get('project')} {pkg.get('scene')}), target h3, grade {pkg.get('grade')}, "
               f"chain of {len(cont.get('segments') or [])} segments x {h3.get('frames')} frames at "
               f"{h3.get('width')}x{h3.get('height')}, {h3.get('steps')} steps -> {cont.get('delivered_frames')} frames, "
               f"{cont.get('length_s')} s; joins at {', '.join(str(j) for j in cont.get('joins_s') or [])} s")
@@ -239,7 +239,7 @@ def run(argv=None) -> int:
                 blockers.append(f"part {a.part} cannot be made again: {e}")
     else:
         cmd = [*render, "video", *h3.get("args", []), "--out", str(take)]
-        print(f"job {pkg.get('job')} ({pkg.get('project')} {pkg.get('scene')}), target h3, grade {pkg.get('grade')}, "
+        print(f"take {pkg.get('job')} ({pkg.get('project')} {pkg.get('scene')}), target h3, grade {pkg.get('grade')}, "
               f"mode {h3.get('mode')}, {h3.get('width')}x{h3.get('height')}, {h3.get('frames')} frames, "
               f"{h3.get('steps')} steps{' (final)' if h3.get('final') else ''}")
         if carries := (pkg.get("continuity") or {}).get("carries"):
@@ -297,16 +297,16 @@ def run(argv=None) -> int:
         print(f"failed: the renderer could not be started; log {fp.posix(log.path)}")
         return EXIT_FAILED
     if code != 0 or not take.is_file():
-        said = next((x[len("no take: "):] for x in reversed(lines) if x.startswith("no take: ")), None)
+        said = next((x.partition(": ")[2] for x in reversed(lines) if x.startswith(("no version: ", "no take: "))), None)
         why = said or (f"the renderer ended with {code}" if code != 0 else "the renderer wrote no video")
         log.add(f"{fp.now()} failed: {why}")
         print(f"failed: {why}; log {fp.posix(log.path)}")
         return EXIT_FAILED
     line = fp.record_take(job_dir, take, usd=0, request_id=run_id, route=ROUTE)
-    log.add(f"{fp.now()} take {fp.posix(take)}; {line}")
-    print(f"take: {fp.posix(take)}")
+    log.add(f"{fp.now()} version {fp.posix(take)}; {line}")
+    print(f"version: {fp.posix(take)}")
     print(line)
-    m = re.search(r"take \S+/(\d+) registered \(pending\)", line)
+    m = re.search(r"(?:version|take) \S+/(\d+) registered \(pending\)", line)
     print(f"log: {fp.posix(log.path)}")
     return EXIT_OK if m else EXIT_UNREGISTERED
 
@@ -325,7 +325,7 @@ def main(argv=None) -> int:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_LEDGER
     except OSError:
-        print("error: a file in the job folder could not be read or written", file=sys.stderr)
+        print("error: a file in the take's folder could not be read or written", file=sys.stderr)
         return EXIT_INPUT
 
 

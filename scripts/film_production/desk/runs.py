@@ -108,8 +108,8 @@ LINT_PRESS = "the director pressed Generate Video with the prompt check's findin
 BRIEF_KINDS = ("review", "arc", "describe", "style")  # review_run.py --brief
 NO_ITEM = "there is no such item in this project: "
 # review_run.py's bad-input lines for an item the ledger does not hold (its resolve() and fp's find_* sentences)
-UNKNOWN_ITEM = re.compile(r"(no (job|shot|cast|location|prop|library entry) |There is no film |unknown scene |job \S+ has no take |"
-                          r"bad take number |bad item key |Gemini reviews .* is not one of those)")
+UNKNOWN_ITEM = re.compile(r"(no (job|take|shot|cast|location|prop|library entry) |There is no film |unknown scene |(?:job|take) \S+ has no (?:take|version) |"
+                          r"bad (?:take|version) number |bad item key |Gemini reviews .* is not one of those)")
 FILE_ARG_MAX = 300
 LOCAL_IN_PANEL = "a local render cannot be started from a conversation: the director starts it on the desk"
 REVIEW_IN_PANEL = "a review is started by the director, from the item's Review with Gemini button"
@@ -623,7 +623,7 @@ def tool_end_local(lines: list[str]) -> tuple[str, str | None]:
     """h3_run.py's end state and its own final line, read from its output (for a run whose exit code is unknown)."""
     for i in range(len(lines) - 1, -1, -1):  # from the end: the first decisive line wins
         x = lines[i]
-        if x.startswith("take: "):
+        if x.startswith(("version: ", "take: ")):
             reg = next((y for y in lines[i + 1:] if "registered (pending)" in y), None)
             return ("done", reg) if reg else ("unregistered", x)
         for prefix, state in (("refused:", "refused"), ("rendered but not registered", "unregistered"),
@@ -2342,7 +2342,7 @@ class RunManager:
                 if c == 0:
                     notes.append(f"desk: take_{n}.mp4 was not in the ledger; the desk registered it: "
                                  + (said[-1] if said else ""))
-                elif take is not None or (pid and f"request {pid} is already take" in text):
+                elif take is not None or (pid and any(f"request {pid} is already {x}" in text for x in ("version", "take"))):
                     notes.append(f"desk: take_{n}.mp4 was registered meanwhile; nothing added")  # not twice
                     take = take or self._take_by_request(pdir, jid, pid)
                 else:
@@ -2848,7 +2848,7 @@ class RunManager:
 
     def local_stop(self, project: str, job) -> dict:
         """Ask the local render of this job to stop, the same way."""
-        return self._ask_stop(self._gate_tool(project, LOCAL_IN_PANEL), "local", "job", job, "no render of this job is going")
+        return self._ask_stop(self._gate_tool(project, LOCAL_IN_PANEL), "local", "job", job, "no render of this take is going")
 
     # ------------------------------------------------------------------ an H3 run made by hand in ComfyUI (comfy_hand.py)
     def _by_hand(self, pdir: Path, job, *act: str, jdir: Path | None = None) -> dict:

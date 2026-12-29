@@ -60,7 +60,7 @@ def test_a_film_with_all_it_holds_goes_and_undo_brings_every_part_back(full, cap
     was, there, paid = load(p), files(p), money(p)
     capsys.readouterr()
     run(p, "film", "remove", "f01")
-    assert "film f01 removed with 2 scenes, 2 takes, 2 flags, 1 report" in capsys.readouterr().out
+    assert "film f01 removed with 2 scenes, 2 versions, 2 flags, 1 report" in capsys.readouterr().out
     led = load(p)
     assert [f["id"] for f in led["films"]] == ["f02"] and [s["id"] for s in led["scenes"]] == ["s09"]
     assert led["flags"] == [] and led["reports"] == []

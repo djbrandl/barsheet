@@ -443,7 +443,7 @@ def bring(L, sc: dict, job: dict, a) -> dict:
         raise
     if a.move:
         src.unlink(missing_ok=True)
-    print(f"take {job['id']}/{take['n']} registered (pending): {take['path']}")
+    print(f"version {job['id']}/{take['n']} registered (pending): {take['path']}")
     return {"take": take["n"], "prompt": changed, "known": bool(u)}
 
 
@@ -461,18 +461,18 @@ def bring_own(L, job: dict, src: Path, a) -> dict:
         raise
     if a.move:
         src.unlink(missing_ok=True)
-    print(f"take {job['id']}/{take['n']} registered (pending): {take['path']}")
+    print(f"version {job['id']}/{take['n']} registered (pending): {take['path']}")
     return {"take": take["n"], "prompt": None, "known": False}
 
 
 # --------------------------------------------------------------------------- the command
 def run(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="comfy_hand.py", description="An H3 job rendered by hand in ComfyUI.", allow_abbrev=False)
+    ap = argparse.ArgumentParser(prog="comfy_hand.py", description="An H3 take rendered by hand in ComfyUI.", allow_abbrev=False)
     ap.add_argument("job_dir")
     ap.add_argument("act", choices=("export", "workflow", "found", "bring"))
     ap.add_argument("file", nargs="?")
-    ap.add_argument("--move", action="store_true", help="bring: the file given goes, once its copy is the take")
-    ap.add_argument("--own", action="store_true", help="bring: the director's own file, for a job of any model; nothing of the job made it")
+    ap.add_argument("--move", action="store_true", help="bring: the file given goes, once its copy is the version")
+    ap.add_argument("--own", action="store_true", help="bring: the director's own file, for a take of any model; nothing of the take made it")
     ap.add_argument("--usd", type=float, help="bring --own: what the director says it cost")
     ap.add_argument("--comfy", default=settings.comfy_url())
     ap.add_argument("--made", metavar="NAME", help="bring: one of found, in place of a file")
