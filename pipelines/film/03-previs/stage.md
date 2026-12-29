@@ -50,11 +50,11 @@
 - **fp:** register the version's guide file: `fp art <p> <sid> blockout add blockout/<sid>/guide_v001.mp4 --note "..."`
   (its sheet, cut list, stills and contact sheet share the `_v001`), as the blockout skill does; fp refuses a folder
   for this kind. Notes with
-  `--t`. A new version is the one in use at once, and every job cut from the earlier one drops to history (re-slice and
-  add new jobs); `fp review <p> <sid> blockout v1 use` goes back.
+  `--t`. A new version is the one in use at once, and every take cut from the earlier one drops to history (re-slice and
+  add new takes); `fp review <p> <sid> blockout v1 use` goes back.
   Optional: `fp shots <p> <sid> import blockout/<sid>/cutlist_v001.json` records the built cut times and lenses.
 - **Then:** `python scripts/blender/slice_jobs.py projects/<p>/blockout/<sid>/guide_v001.mp4
-  projects/<p>/blockout/<sid>/cutlist_v001.json --max-seconds 15 --out <dir>` cuts 10-15 s job clips on shot
+  projects/<p>/blockout/<sid>/cutlist_v001.json --max-seconds 15 --out <dir>` cuts 10-15 s clips, one per take, on shot
   boundaries and writes `jobs.json`. `<dir>` is `projects/<p>/jobs/<jid>` when the scene fits one clip, and
   `projects/<p>/jobs/_slices_<sid>_v001` when it needs several (each clip then gets its own `jobs/<jid>/`). It refuses
   an `--out` inside the blockout folder: files beside a registered guide would break `fp verify`.

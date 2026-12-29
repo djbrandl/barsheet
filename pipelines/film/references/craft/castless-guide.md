@@ -47,7 +47,7 @@ Opening paragraph; cast placement; the beat-by-beat action with the ADD SHOT lin
 
 ## When it comes back wrong
 
-| The take shows | Cause | Change |
+| The version shows | Cause | Change |
 |---|---|---|
 | Figures slide or float | The guide was read as performance | Restate that the guide is camera and timing only; give the cast weight and footfalls in words |
 | It looks like grey blocks | The guide was read as the look | Point the look at the location image, never at the guide |

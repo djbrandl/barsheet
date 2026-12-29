@@ -48,9 +48,9 @@ reference for the video model and on no cut.
   line is made (`--who`, `--text`). 0.2 to 30 s; a piece under 2 s has silence put behind it, since no model takes a shorter sound.
 - `fp line <p> <sid> set lNN --clip rNNN|FILE` for a file that holds the line alone; `""` takes it off.
 - The recording is a library sound tagged `recording`; the piece one tagged `line`, with `seconds` and `cut_from: {"ref", "in_s", "out_s"}`,
-  its file in `audio/lines/`. The recording's file never changes. A piece that no line, run or take uses leaves the library.
-- The runs that film the line (its `at_s` lies in one of their shots) send the piece, when their model takes sounds and has room for it. A run
-  with a picked take is left as it is, and said. A run from a first or last picture, or a chain, sends none.
+  its file in `audio/lines/`. The recording's file never changes. A piece that no line, take or version uses leaves the library.
+- The takes that film the line (its `at_s` lies in one of their shots) send the piece, when their model takes sounds and has room for it. A take
+  with a picked version is left as it is, and said. A take from a first or last picture, or a chain, sends none.
 - H3 holds the piece at the line's own moment in the run (`casting.pinned`, `h3_render.py --pin-audio`), beside its reference pictures: it is
   said there, in that voice. A line with no time in the run's shots goes as a loose reference (`<Audio N>`; up to 3, 2 to 15 s each, 15 s
   together), which H3 hardly follows: give the line a time.

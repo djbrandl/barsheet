@@ -1,11 +1,11 @@
 # Shoot, MAGI-2 route: a paid take over fal
 
-Fill one job's fields and write its prompt so that the director can start a MAGI-2 take. It is paid: the director starts it, I never do.
+Fill one take's fields and write its prompt so that the director can start it on MAGI-2. It is paid: the director starts it, I never do.
 
 ## Inputs
 
-- **Working:** the job's fields (`fp job <p> <sid> set|ref`), its `jobs/<jid>/prompt.txt`.
-- **Reference:** the job's brief (`fp brief <p> <jid>`); `pipelines/film/09-magi/prompt.md`; `pipelines/film/references/craft/performance-direction.md`.
+- **Working:** the take's fields (`fp job <p> <sid> set|ref`), its `jobs/<jid>/prompt.txt`.
+- **Reference:** the take's brief (`fp brief <p> <jid>`); `pipelines/film/09-magi/prompt.md`; `pipelines/film/references/craft/performance-direction.md`.
 
 ## Do NOT load
 
@@ -13,7 +13,7 @@ Fill one job's fields and write its prompt so that the director can start a MAGI
 
 ## Process
 
-1. `fp job <p> <sid> set <jid> --target magi`. It makes 1080p and nothing smaller, so there is no cheap preview: what is unsure is tried in a run of its own of 4 to 6 seconds first. Say so when the job is long and nothing like it was made yet; the director decides.
+1. `fp job <p> <sid> set <jid> --target magi`. It makes 1080p and nothing smaller, so there is no cheap preview: what is unsure is tried in a run of its own of 4 to 6 seconds first. Say so when the take is long and nothing like it was made yet; the director decides.
 2. The pictures: `fp job <p> <sid> ref <jid> fill`, then what the shots need besides, 10 at most. Their order is their number: Image 1, Image 2.
 3. Write the prompt from the brief alone, by `prompt.md`, as a new version (`fp art <p> <jid> prompt add -`).
 4. `fp package <p> <jid>`: each rule the prompt breaks has its line. Fix those lines; a rule is never satisfied by making the prompt worse, say so instead.
@@ -33,4 +33,4 @@ Sand AI rewrites a prompt unless it is told not to. The runner tells it not to: 
 
 ## Check
 
-`fp package <p> <jid>` prints no problem, and the director has seen the prompt and the price. I report a take's facts and never judge it.
+`fp package <p> <jid>` prints no problem, and the director has seen the prompt and the price. I report a version's facts and never judge it.

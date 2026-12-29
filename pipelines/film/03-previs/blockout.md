@@ -15,7 +15,7 @@ shapes: [pipelines/film/03-previs/references/blockout-rules.md](pipelines/film/0
 ## Where it sits
 
 cinematic-director (beats, plan) -> inspiration images (the stills folder, with each location's golden set
-image) -> blender-previs (pre-vis stills, animatic) -> **blender-blockout** (guide clip, sheet, job
+image) -> blender-previs (pre-vis stills, animatic) -> **blender-blockout** (guide clip, sheet, the takes'
 clips) -> refs (character figures; one plate per shot camera, `05-location-sheets/plate-workflow.md`; any conform
 version) -> seedance-prompt-writing -> take -> side-by-side review. Steps: film-production.
 
@@ -46,7 +46,7 @@ version) -> seedance-prompt-writing -> take -> side-by-side review. Steps: film-
    camera path, framing, lens feel, easing, cut points, shot lengths, and where every mass is, how big it is, which
    way it faces and where it travels. It invents the materials, faces, wardrobe, sound, and HOW a body moves: steps,
    gestures, a lift, a tumble, a bow. *Why:* the division of layout and camera is what the model does with a
-   reference video, and a first take (2026-11-01) proved it also copies limb animation literally: a
+   reference video, and a first version (2026-11-01) proved it also copies limb animation literally: a
    box-limbed waltz came back as a box-limbed waltz. Director: "We need just general boxes. Leave Seedance to do the
    animation. We just place the rough location of the subjects and we worry about camera motion."
 2. **Every placement event the audience must see is keyed and visible; no performance is keyed.** Keyed: a figure's
@@ -69,7 +69,7 @@ version) -> seedance-prompt-writing -> take -> side-by-side review. Steps: film-
    plus a head sphere, no limbs, no posed parts. Seated figures are a shorter block on the seat. A swap between two
    states of one person is two blocks that differ only in colour or head, swapped on the cut. `jointed` figures and
    modelled identity features are retired (director, 2026-12-07). *Why:* limbs make the model copy a stiff
-   gait and a stiff dance (Scenario's cast tests and a first take of ours).
+   gait and a stiff dance (Scenario's cast tests and a first version of ours).
 5. **Camera grammar.** One camera per shot, bound to a `CUT_` marker, hard cuts, zero transition frames. One lens per
    shot, never keyed across a cut. Moves are Bezier-eased, and keys run 12 frames past every cut. Handheld is only
    NOISE modifiers. Reframe by moving the aim target. No static camera two cuts in a row (a plan rule: the audit
@@ -77,18 +77,18 @@ version) -> seedance-prompt-writing -> take -> side-by-side review. Steps: film-
    locks on the actor, not on the space they will enter: on a moving shot the principal's whole head stays in frame
    on every frame (`qc_lock`, every 2 frames). *Why:* a key on a cut freezes motion there, a lens step reads as a pop,
    and keyed jitter reads as shake. A frame waiting on empty space hands the model a shot without its actor, and the
-   take loses them or invents their entrance.
+   version loses them or invents their entrance.
 6. **Audits before anyone looks.** These are the vendored audits (frames, cuts, framing, occlusion, distance,
    intersections, ground, handheld, state) plus ours: plan agreement, glitch match, headroom, actor lock, size >= 25 %,
    contact gap >= 0.02 m, camera continuity, screen sides, events, set palette. The audit json must hold no problems. Then
    look at the contact sheet: the first, middle and last frame of every shot, plus every event frame. *Why:*
    numbers catch what eyes skim past, and eyes catch what numbers cannot see, such as a hand that reads as a tray.
-7. **Guide clips run 10 to 15 s.** A longer scene is several job clips cut on shot boundaries, each one continuous
+7. **Guide clips run 10 to 15 s.** A longer scene is several clips, one per take, cut on shot boundaries, each one continuous
    performance (`slice_jobs.py`). *Why:* Scenario's 10 to 15 s clips held layout and its 20 to 30 s clips drifted.
-   Our 9 s job held and our 30 s job drifted.
+   Our 9 s take held and our 30 s take drifted.
 8. **The sheet is written from the scene.** Every number on it is read off the build (`handoff_sheet.py`), never
    retyped, and the sheet is the prompt's input. *Why:* a retyped cut time drifts from the clip, and the clip wins.
-9. **Judge the take on a synced side-by-side** with the guide clip (`side_by_side.py`). A geometry miss goes back to
+9. **Judge the version on a synced side-by-side** with the guide clip (`side_by_side.py`). A geometry miss goes back to
    this stage; an identity or look miss goes to the refs or the prompt. The director gets facts, never verdicts.
    *Why:* single frames hide drift. The sweep shows it.
 10. **The script is the source of truth; the live .blend is scratch.** Anything placed live (Blender MCP, port 9877)

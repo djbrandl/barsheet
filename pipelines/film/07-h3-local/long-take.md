@@ -1,6 +1,6 @@
-# H3: one take longer than a job
+# H3: a long take, in parts
 
-A job with continuity `chain` is one take without a cut, made in 2 to 6 parts. Each later part opens on the last 39 frames (1.625 s) of the part before it, picture and sound, and the two are faded into each other there. `fp package <p> <jid>` builds the plan and checks it; `h3_render.py chain` makes it.
+A take with continuity `chain` has no cut and is made in 2 to 6 parts. Each later part opens on the last 39 frames (1.625 s) of the part before it, picture and sound, and the two are faded into each other there. `fp package <p> <jid>` builds the plan and checks it; `h3_render.py chain` makes it.
 
 | Parts of 209 frames | Length | Joins at |
 |---|---|---|

@@ -15,7 +15,7 @@ An AI video production platform for one director. An agent fills in a world's da
 
 ## The flow
 
-Six steps per film: idea, script, storyboard, assets, shoot, cut (`pipelines/film/overview.md`). The order is the recommended path, never a wall. The newest version of each text and picture is the one in use, and nothing waits for an approval: a job's `grade`, draft or final, only says what its videos are meant for, and what is missing or changed is listed beside the press that generates one. Cost against caps, what went out of date, and learnings run across every step.
+Six steps per film: idea, script, storyboard, assets, shoot, cut (`pipelines/film/overview.md`). The order is the recommended path, never a wall. The newest version of each text and picture is the one in use, and nothing waits for an approval: a take's `grade`, draft or final, only says what its videos are meant for, and what is missing or changed is listed beside the press that generates one. Cost against caps, what went out of date, and learnings run across every step.
 
 ## Who owns what
 
@@ -27,11 +27,11 @@ One owner per layer. Where two overlap, the owner decides; never average two rul
 | Story, beats, shot plan | skill **cinematic-director** | an idea or script | beats list, Director's Plan |
 | Cast, creatures, props, look plates, voice lock | skill **cast-design**; `pipelines/film/references/craft/CONTEXT.md` | a brief, a base | reference images, sheets, locks |
 | Camera, blocking, timing | skills **blender-previs**, **director-stage**, **blender-blockout** | the plan in use | pre-vis, guide clip, hand-off sheet |
-| Prompt for a paid Seedance take | skill **seedance-prompt-writing** | hand-off sheet, references | prompt, job inputs, price |
-| Prompt for a paid HappyWan take | skill **happywan-prompt-writing**; `pipelines/film/08-happywan/CONTEXT.md` | the job's brief | prompt |
-| Prompt for a paid MAGI-2 take | skill **magi-prompt-writing**; `pipelines/film/09-magi/CONTEXT.md` | the job's brief | prompt |
+| Prompt for a paid Seedance take | skill **seedance-prompt-writing** | hand-off sheet, references | prompt, inputs, price |
+| Prompt for a paid HappyWan take | skill **happywan-prompt-writing**; `pipelines/film/08-happywan/CONTEXT.md` | the take's brief | prompt |
+| Prompt for a paid MAGI-2 take | skill **magi-prompt-writing**; `pipelines/film/09-magi/CONTEXT.md` | the take's brief | prompt |
 | Prompt and package for a local take | skill **h3-prompt-writing**; `pipelines/film/07-h3-local/CONTEXT.md` | the same | an H3 package |
-| Takes: plan, price, log, review | skill **take-review** | a job, a cap | a logged take, facts for the director |
+| Versions: plan, price, log, review | skill **take-review** | a take, a cap | a logged version, facts for the director |
 
 Precedence when rules conflict: budget and rights, then locked assets and verbatim locks, then performance clarity, then look consistency, then novelty.
 
@@ -42,7 +42,7 @@ Local rendering runs on any ComfyUI, with its own nodes: H3 video by `scripts/fi
 | Ask | Read |
 |---|---|
 | An H3 prompt | skill **h3-prompt-writing**, `pipelines/film/07-h3-local/prompt.md` |
-| One H3 take longer than a job | `pipelines/film/07-h3-local/long-take.md` |
+| A long H3 take, in parts | `pipelines/film/07-h3-local/long-take.md` |
 | A Krea picture | `pipelines/film/references/craft/krea-prompting.md` |
 
 ## Never in the repository

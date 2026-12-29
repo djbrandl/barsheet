@@ -70,14 +70,14 @@ run's `--project`, `--sid` and `--shots` (its beats). It is regenerated with eac
 never touches them. They sit outside what the ledger hashes (`guide_vNNN.mp4` only), so `fp verify` stays clean.
 Serve with `python scripts/film_production/review_site/serve.py <out>`.
 
-Job clips go OUTSIDE the blockout folder. A job folder is ONE job for the runners and the ledger (`job.json` +
+The takes' clips go OUTSIDE the blockout folder. One folder is ONE take for the runners and the ledger (`job.json` +
 `take_N`, ledger id = folder name):
 - Several clips: slice into a staging folder, `projects/<p>/jobs/_slices_<blockout vNNN>/` (clips + `jobs.json`).
   Then give each clip its own `projects/<p>/jobs/<jid>/`, whose `job.json` points at that clip.
 - One clip: slice straight into its `projects/<p>/jobs/<jid>/`.
 
 `slice_jobs.py` requires `--out` and refuses one inside the guide's folder, because files written beside a
-registered guide break `fp verify`. A take's review goes into its job folder, `projects/<p>/jobs/<jid>/review_N/`,
+registered guide break `fp verify`. A version's review goes into its take's folder, `projects/<p>/jobs/<jid>/review_N/`,
 made with `side_by_side.py <job clip> <take_N> --jobs <jobs.json> --clip <job clip>` so the cut list is timed from
 that clip's first frame (`--start-offset SEC` when there is no jobs.json).
 

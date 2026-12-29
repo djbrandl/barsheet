@@ -22,11 +22,11 @@
    - **Plates:** one per shot camera, painted from the blockout (Assets: the plates). A plate defines the shot's framing AND its
      look; it must match the guide's camera, because the video model follows the plate's framing over the guide's
      (Seedance and H3 trials, 2026-11-04).
-   - **Character figures:** one full-body figure on white with a cast shadow, consistent across every job.
+   - **Character figures:** one full-body figure on white with a cast shadow, consistent across every take.
    - **Shot boards:** may drift; framing references for the director only, never sent to Seedance.
    - **Painted frames** (`paint`): the Identity Edit paint-over, ruled out for plates
      on 2026-11-04; not a Seedance input. The kind stays in the ledger for history.
-6. **Spend.** No subagent, no batch render, no paid job without the director's go on that spend. Subagents never run on
+6. **Spend.** No subagent, no batch render, no paid take without the director's go on that spend. Subagents never run on
    Fable; creative calls (QC, prompt writing, arbitration) stay in the main session and are not delegated to Opus or
    cheaper models; sonnet = defined packets, haiku = lookups.
 7. **Reports** say what was done and what was NOT verified. Banned for anything not run or exercised: "done",
@@ -36,7 +36,7 @@
 ## The session loop (every invocation)
 1. `fp status <p>`, then `fp next <p>`. No ledger: `fp init` and setup. A project that predates the ledger: `fp adopt` its
    files first, in one session.
-2. Report at the director's altitude in a few lines: which step, what exists, which takes wait for their pick, what it
+2. Report at the director's altitude in a few lines: which step, what exists, which versions wait, what it
    has cost. No paths unless they ask.
 3. Do that one step by its tool's skill. One question when a judgement is theirs (track, a spend, a pick),
    recommended option first.
@@ -52,7 +52,7 @@
   anyone animates.
 - **quick**: plan, stills, blockout. It skips the `previs` rung only, never `stills`. Allowed only when the scene is at
   most 15 s, at most 4 shots, one location, AND the director chooses it. `beats_check.py` names what is over; past the limits is a notice.
-- **direct**: plan, then a job. No pre-vis and no blockout; the plan needs no floor plan. For a draft made for
+- **direct**: plan, then a take. No pre-vis and no blockout; the plan needs no floor plan. For a draft made for
   inspiration or pacing, or a scene the director wants loosely guided. The director chooses it.
 - The plan's `Track:` line sets the track when the plan comes into use, unless the director chose it; `fp scene <p> track <sid>
   quick|full|direct` records the director's switch. Quick over the limits is said, not refused.
@@ -67,15 +67,15 @@
 - **The animatic never goes to a video model.** The guide clip (blockout) is the only motion input Seedance sees.
 - **Every event the audience must see is a keyed event in the blockout.** Seedance invents what the clay does not show.
 - **The prompt never describes the blockout's look**, describes what to show (never tells a story), and states time only as the guide clip's own timestamps (director 2026-11-04).
-- **Guide clips run 10 to 15 s.** A longer scene is several jobs cut on shot boundaries, which sit on bar lines.
-- **Fix ladder, one change per take, the rung written in the rejection note:**
+- **Guide clips run 10 to 15 s.** A longer scene is several takes cut on shot boundaries, which sit on bar lines.
+- **Fix ladder, one change per version, the rung written in the rejection note:**
 
-| Miss in the take | Goes back to |
+| What missed | Goes back to |
 |---|---|
 | geometry: camera path, framing, cut frame, position, scale, facing, a missing or invented event | Assets: the blockout |
 | rhythm: shot order, a hold too long, a beat that lands wrong | Assets: the pre-vis, or Storyboard: the plan or the beats |
 | identity or look: face, wardrobe, palette, materials | Storyboard: the stills, Assets: the sheets, or Shots: the prompt |
-| a good setup that rendered badly | a new take, same inputs |
+| a good setup that rendered badly | a new version, same inputs |
 
 ## Versioning: nothing overwritten
 - Every revision is a new file or version folder, registered in the ledger; its `current` pointer says which is live.
@@ -83,7 +83,7 @@
   file; never rename a registered file.
 - Scripts are the source of truth; a live `.blend` is scratch. Anything placed live (Blender MCP) is written back into
   the set or hook file and rendered as the next version.
-- A take is never overwritten: `take_N.mp4` + `take_N.json`; verdicts attach to the take.
+- A version is never overwritten: `take_N.mp4` + `take_N.json`; verdicts attach to it.
 - Never edit a registered file. `fp verify` re-hashes every registered file and folder and names any that changed. The plan
   is a new file with the beats in use copied in, never the registered beats file edited in place.
 - Exception: `fp art ... amend` changes the current idea, script or song brief in place; a turn only when the
@@ -100,9 +100,9 @@
 
 ## Review: the director gatekeeps
 - Hand over the file and the facts: stills (the folder and its contact sheet), pre-vis (contact sheet, floor plan, animatic,
-  audit facts), blockout (labelled copy, contact sheet, cut list, artifacts and motion states), take (the side-by-side
+  audit facts), blockout (labelled copy, contact sheet, cut list, artifacts and motion states), version (the side-by-side
   folder: `side_by_side.mp4`, sweep sheets, per-shot pairs, `FACTS.md`).
-- Record their words verbatim, time-anchored where they point at a moment (`--t SEC`). A take is picked by them alone; a
+- Record their words verbatim, time-anchored where they point at a moment (`--t SEC`). They alone pick a version; a
   text or picture is in use as it is registered, so the next step does not wait.
 
 ## Crew

@@ -27,8 +27,8 @@
    sheet). Fix the scene, never the threshold.
 9. **Finalize.** The render is lit in Eevee to PNG, encoded with ffmpeg. It produces the guide clip, the labelled
    director's copy, stills and a contact sheet, the cut list and the sheet. Look at the contact sheet, then slice
-   job clips outside the blockout folder: several clips into `projects/<p>/jobs/_slices_<sid>_<vNNN>/`, then one
-   `jobs/<jid>/` per clip (a job folder is one job); a single clip straight into its `jobs/<jid>/`.
+   the takes' clips outside the blockout folder: several clips into `projects/<p>/jobs/_slices_<sid>_<vNNN>/`, then one
+   `jobs/<jid>/` per clip (a folder is one take); a single clip straight into its `jobs/<jid>/`.
 
 **Environment-only pass (on by default; `--no-env-pass` skips it).** This renders `guide_env_vNNN.mp4`, the same
 cameras, timing and keyed light with every `FIG_` object, everything parented under a figure, and every `PRP_pov_`

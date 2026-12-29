@@ -12,7 +12,7 @@ Named procedures the director calls by name in the project conversation ("run st
 | A scene's beats to its plan | `pipelines/film/routines/plan-from-beats.md` |
 | A script to the cast, places and pictures it needs | `pipelines/film/routines/assets-from-script.md` |
 | A film's script to the continuity of its scenes | `pipelines/film/routines/continuity-from-script.md` |
-| A scene's plan to one multi-shot prompt and a draft job | `pipelines/film/routines/scenes-to-prompt.md` |
+| A scene's plan to one multi-shot prompt and a draft take | `pipelines/film/routines/scenes-to-prompt.md` |
 | Six designs of one character or creature, then the parts you like merged | `pipelines/film/routines/cast-designs.md` |
 | The reference pictures of one cast member or place, each with its prompt | `pipelines/film/routines/asset-pictures.md` |
 | An art style in words, from a show, an idea or a picture | `pipelines/film/routines/style-words.md` |

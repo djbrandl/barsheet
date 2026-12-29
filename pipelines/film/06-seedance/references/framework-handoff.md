@@ -16,11 +16,11 @@ Set palette         Colour | Display | Elements | Becomes             (set masse
 ## Motion states    camera motion, "sits / stands perfectly still", registered moves, light changes with timecode
 ## Tie-breaks       five fixed lines (the clip wins; a light change is a story event; seated stays seated; ...)
 ```
-The sheet covers the whole blockout. The job's clip is a slice of it cut on shot boundaries, so a prompt uses only the
+The sheet covers the whole blockout. The take's clip is a slice of it cut on shot boundaries, so a prompt uses only the
 Cut list rows, Events and Artifacts inside its slice, and its duration is the slice's length.
 
 ### Worked mapping: the Haunted Subway prompt read back as a sheet
-The real sheet for that job was not available, so the left column is what such a sheet would have to contain for the
+The real sheet for that take was not available, so the left column is what such a sheet would have to contain for the
 prompt's lines to be true. Quotes are from the prompt.
 
 | Sheet section | Prompt line it produced |
@@ -39,7 +39,7 @@ prompt's lines to be true. Quotes are from the prompt.
 Colour legend row: `| blue | #2255cc | FIG_lead (lead) | the lead, image_2 |`.
 Cast row: `| FIG_lead | featured | blue | 1.80 m | standing | goggles | goggles, scarf | the lead |`.
 Prompt (Subject): "<Name> is the lead, tall, wearing goggles and a scarf, matching `image_2`." No colour, no figure name.
-Action: "At <mm:ss.mmm>, <Name> crosses toward the door", at the time the sheet's Events give, shifted to the job clip.
+Action: "At <mm:ss.mmm>, <Name> crosses toward the door", at the time the sheet's Events give, shifted to the take's clip.
 
 ## 7. Skeleton (fill every `<...>`; all five sections, every attached label)
 

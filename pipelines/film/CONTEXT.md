@@ -1,6 +1,6 @@
 # Film pipeline
 
-An AI film or music video around one ledger (`projects/<name>/production.json`). I fill the ledger's fields; the platform compiles a job into a package and runs it on the director's go. The steps are the recommended path; work may run ahead.
+An AI film or music video around one ledger (`projects/<name>/production.json`). I fill the ledger's fields; the platform compiles a take into a package and runs it on the director's go. The steps are the recommended path; work may run ahead.
 
 **Start:** `python scripts/film_production/fp.py status <project>`, then `next <project>`. Load `overview.md` and `rules.md` here, then only the step's folder.
 

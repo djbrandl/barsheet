@@ -69,10 +69,10 @@ how it ends. It names every attached label. If it quotes the spoken line, it quo
 
 ## 8. Length, and what the lint cannot see
 There is no word cap. Length follows the number of event phases: the working prompt is 4,198 words for seven Action subsections, 21 s.
-Cut repetition, never a phase. If a take misses, name the miss type before touching the prompt: a geometry miss (camera,
+Cut repetition, never a phase. If a version misses, name the miss type before touching the prompt: a geometry miss (camera,
 positions, framing, reveal order) goes back to the blockout; a rhythm miss (pace, number of beats, cut timing) goes back
 to the pre-vis; an identity, look or performance miss goes to the refs or the prompt, which is this stage; a bad roll with
-everything else right is a new take. Trimming is never the first move.
+everything else right is a new version. Trimming is never the first move.
 
 The lint (`scripts/film_production/prompt_lint.py`) checks form: sections, labels, banned words, timestamps, duration.
 It cannot check that every Action line is something the blockout shows. Before the prompt goes to the director, read each

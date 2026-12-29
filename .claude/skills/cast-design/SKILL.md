@@ -1,6 +1,6 @@
 ---
 name: cast-design
-description: Design an original character, creature or prop for a film as reference images. Six takes from a real base plus physical "wrong things", merged from the director's picks, one change per version, locked after a motion test. Use when the user asks for a creature, character or prop design, says a design looks generic, or wants versions to pick from.
+description: Design an original character, creature or prop for a film as reference images. Six designs from a real base plus physical "wrong things", merged from the director's picks, one change per version, locked after a motion test. Use when the user asks for a creature, character or prop design, says a design looks generic, or wants versions to pick from.
 ---
 
 # Cast design

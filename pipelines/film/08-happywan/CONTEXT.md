@@ -1,11 +1,11 @@
 # Shoot, HappyWan route: a paid take over Replicate
 
-Fill one job's fields and write its prompt so that the director can start a HappyWan take. It is paid: the director starts it, I never do.
+Fill one take's fields and write its prompt so that the director can start it on HappyWan. It is paid: the director starts it, I never do.
 
 ## Inputs
 
-- **Working:** the job's fields (`fp job <p> <sid> set|ref`), its `jobs/<jid>/prompt.txt`.
-- **Reference:** the job's brief (`fp brief <p> <jid>`); `pipelines/film/08-happywan/prompt.md`; `pipelines/film/references/craft/performance-direction.md`.
+- **Working:** the take's fields (`fp job <p> <sid> set|ref`), its `jobs/<jid>/prompt.txt`.
+- **Reference:** the take's brief (`fp brief <p> <jid>`); `pipelines/film/08-happywan/prompt.md`; `pipelines/film/references/craft/performance-direction.md`.
 
 ## Do NOT load
 
@@ -28,7 +28,7 @@ Fill one job's fields and write its prompt so that the director can start a Happ
 | HappyWan | $0.05 | $0.10 | $0.20 | the same |
 | HappyWan Prime | $0.068 | $0.14 | $0.28 | 60 % of it |
 
-Pictures, sounds and words cost nothing more; a take that fails is not charged. The runner is `pipelines/film/tools/seedance_http.py <job folder>` (a dry run; `--go` is paid). Its key: `REPLICATE_API_TOKEN` or `replicate_token.txt` beside the runner. Never open it.
+Pictures, sounds and words cost nothing more; a run that fails is not charged. The runner is `pipelines/film/tools/seedance_http.py <job folder>` (a dry run; `--go` is paid). Its key: `REPLICATE_API_TOKEN` or `replicate_token.txt` beside the runner. Never open it.
 
 ## Outputs
 
@@ -36,4 +36,4 @@ Pictures, sounds and words cost nothing more; a take that fails is not charged. 
 
 ## Check
 
-`fp package <p> <jid>` prints no problem, and the director has seen the prompt and the price. I report a take's facts and never judge it.
+`fp package <p> <jid>` prints no problem, and the director has seen the prompt and the price. I report a version's facts and never judge it.

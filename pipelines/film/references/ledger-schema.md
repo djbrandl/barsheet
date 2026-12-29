@@ -11,7 +11,7 @@ A character or a place is named once, in `names`, and everything else says its i
 - **The mark** is `{{c01}}`, in the ledger and in the words of every idea, script, beats, plan and prompt. `|upper`, `|title`, `|first` say how the name was written there. A word that may be anyone ("a tailor") is no mark; nor is a name that is an ordinary word too where any word has a capital ("Will you come?"), nor one that a character and a place share.
 - Before a rename, what was typed before the character was added is held by its id too; no word changes.
 - `core/idents.py` is the one place that reads and writes marks. Read a ledger with `Ledger(...).load()`, a text with `files.text` or `idents.read`: never the file by itself. What is sent holds names; a mark that nobody has is refused.
-- A checksum of a text is of its file, marks and all, so another name leaves it as it is. A take keeps the names its prompt was sent with (`made_with.names`), and its prompt is shown in those. A prompt version whose file was rewritten with marks keeps `held_from`: `{sha1 before: {sha1, names, parts}}` (`parts`: the words before, where they held marks already), by which a request sent before finds it.
+- A checksum of a text is of its file, marks and all, so another name leaves it as it is. A version of a take keeps the names its prompt was sent with (`made_with.names`), and its prompt is shown in those. A prompt version whose file was rewritten with marks keeps `held_from`: `{sha1 before: {sha1, names, parts}}` (`parts`: the words before, where they held marks already), by which a request sent before finds it.
 - A v5 world works as plain words until it is converted, once: by the desk when it starts, by `fp names <p> --convert`, or by its first rename. Every file that is rewritten is first copied to `backups/<p>/before_names/`. It waits while a run is going. One that was cut off is put back and done again at the next start.
 
 ## A film's format (since 2026-12-27)
@@ -60,7 +60,7 @@ The v3 core below, plus the v4 fields, plus the v5 fields after them.
   "log": [{"date": "...", "event": "...", "n": 41, "by": "claude|director|gemini", "changes": [...], "reverts": 38}]
 }
 ```
-`made_by`, on a scene, shot, job, cast member, place and prop: who made each property, the director by hand (`hand`) or a model
+`made_by`, on a scene, shot, take, cast member, place and prop: who made each property, the director by hand (`hand`) or a model
 (`ai`); written by the save itself, read through `core/model.py` (an older entry is told from `log`; the shots' old `who_by` is
 read as it). A scene also holds `value`, `driver`, `tone` and `blocking`. A prompt version holds `brief`: `{part: mark}` of what it
 was written from, so that what changed since is known by name.
@@ -70,7 +70,7 @@ a press on the desk or a command typed by hand: director). The first of them hol
 are in `changes.py`. `reverts`: the change this one put back. Entries from before 2026-12-22 and migration entries have
 only `date` and `event`. Derived values (`updated`, a scene's and a shot's `status`, `bar_s`) and counters are not recorded.
 A slot's `removed_max` is the highest version number an undo or a removal took away: it is never given again. The top-level
-`removed_max` keeps the highest number of each slot, and of each scene's sounds and lines, whose scene, shot or job is gone
+`removed_max` keeps the highest number of each slot, and of each scene's sounds and lines, whose scene, shot or take is gone
 (`{"j2/prompt": 1, "s02/audio_seq": 3}`): when the id is used again its numbers go on from there.
 
 v4 adds, at project level (v5 moves `story` and `script` into the film; `song` stays here):
@@ -93,7 +93,7 @@ v4 adds, at project level (v5 moves `story` and `script` into the film; `song` s
              "brief": "arc|describe|style",  # only on a story read or a description: those are not the facts a review gives
              "unread": ["the sheet of Ana"]}]  # what the reviewer did not confirm opening, only where there is any
 ```
-per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may be `direct`; per job:
+per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may be `direct`; per take (`jobs`):
 ```json
 "target": "seedance|happywan|magi|h3|null", "quality": "a paid model's (core/<model>.py `qualities`); absent: its `quality`", "grade": "draft|final",
 "waiver": {"words": "<the director's>", "date": "...", "unmet": ["refs"]} or null,
@@ -105,13 +105,13 @@ per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may
        "context_from": "j1/2 or null", "segments": [{"panel": "r004", "seed": 7}], "frames_per_segment": 209,
        "steps": 20} or null
 ```
-(`waiver` is kept from older ledgers as it stands and stops nothing); and per take `grade`, `target` (a paid take's as its run was sent, else the job's when registered) and `made_with`: for a
-local take the snapshot of `jobs/<jid>/package.json` at registration, for a paid one the prompt, files and length its run
+(`waiver` is kept from older ledgers as it stands and stops nothing); and per version (`takes`) `grade`, `target` (a paid version's as its run was sent, else the take's when registered) and `made_with`: for a
+local version the snapshot of `jobs/<jid>/package.json` at registration, for a paid one the prompt, files and length its run
 sent, `{"package_sha1", "prompt": {"v", "sha1"}, "refs": [{"id", "sha1", "role"}], "guide_sha1", "duration_s",
 "segments": [{"panel", "sha1", "seed"}], "compiled", "shots": [{"id", "length_s"}], "carries": {"take", "sha1"} (the version it continues from), "again": {"part", "from"} (that part alone was made, the others are version `from`'s)}` (its shots in the order they lie in
-the file; `length_s` null where a shot had no time; a take without `shots` is laid by its job's until they change: the save that changes them keeps them as they were in the take's `filmed`), a paid one with `"resolution"`, `"draft"` and `"sent": "job"` (a
-job.json the platform wrote) or `"hand"`, or `null` when that is not known (a note on the take says so); a take promoted with its job also holds `promoted: {"from": "draft", "date", "by",
-"waiver"}`. A version note written from the desk panel has `note_by: "claude"`. A text version written in a turn that looked things up online has `looked_up: [{"question", "by", "sources": [{"title", "url"}]}]` (at most six questions; an edit in place adds to them). A take made before v4 has no
+the file; `length_s` null where a shot had no time; a version without `shots` is laid by its take's until they change: the save that changes them keeps them as they were in the version's `filmed`), a paid one with `"resolution"`, `"draft"` and `"sent": "job"` (a
+job.json the platform wrote) or `"hand"`, or `null` when that is not known (a note on the version says so); a version promoted with its take also holds `promoted: {"from": "draft", "date", "by",
+"waiver"}`. A version note written from the desk panel has `note_by: "claude"`. A text version written in a turn that looked things up online has `looked_up: [{"question", "by", "sources": [{"title", "url"}]}]` (at most six questions; an edit in place adds to them). A version of a take made before v4 has no
 `made_with` key. Ids `rNNN`, `LNNN`, `FNNN`, `RNNN` are never reused (`library_seq`, `learnings_seq`,
 `flags_seq`, `reports_seq`). A missing `grade` reads as `final`. Platform learnings (`PNNNN`) are not in the ledger:
 they live in `pipelines/film-platform/learnings.jsonl`, append-only, written by `scripts/film_production/learnings.py`.
@@ -135,9 +135,9 @@ per scene `"film": "f01"` (a scene is in exactly one film; one with `film` null 
 no film"; one naming a film the world does not hold, or a film without a title or its `story` and `script` slots,
 makes the ledger corrupt, exit 2); per cast member, place, prop and library entry the optional `state` (absent reads as `draft`) and
 `state_log: [{"state", "by": "claude|director", "date", "evidence", "note"}]`; a library entry that is ordered stands
-there from the start with what it sends, as a run does, and its tries are `takes: [{"n", "path", "sha1", "bytes", "date", "made_with", "label", "verdict"}]` (no key while there is none; `takes_seq`, a number is never given again; `verdict: "rejected"`: taken away from the ones to choose from; a file in `refs/candidates/` or `refs/`; no `date`: from before 2026-12-28). `take` is the number of the one in use: its file, its mark and what made it stand on the take alone. The director's own file is the entry's own `path`, `sha1` and `bytes`; with neither the picture is still to be made (`core/shelf.py`; a ledger from before, with `wanted`, `candidates` and a copy of the chosen one, is read into this shape and written at the next save; `pictures_from` is the last change written the old way). A take's `made_with` (written by `still_run.py`, or by `fp ref fill` on a picture `fp ref prepare` laid out: then `by: "hand"`, `route`, `prompt`, `references` and `prepared`, the date, and no recipe; by `picture_send.py`: `by: "sent"`, `route`, `model`, `prompt` as sent and `plain` as written, `references`, `size`, `width`, `height`, `usd`, `request_id`, and its cost is an entry of `costs` with the same `request_id` and `picture`, or `plan: true` with no `size`, `usd` and `request_id` when it was made on a plan; by the run on this PC: `route`, the whole `recipe` as sent with its prompt and seed, `prompt` as written, `look: {id, title, source, of}`, `references`, `graph`: whether the file carries its ComfyUI graph). The entry may hold `sent_as: {size, aspect}` (what the director chose for a model it is sent to), `prompt_fields` (a Krea 2 prompt as its nine fields, `krea_prompt.FIELDS`, the empty ones left out; they count only while they join to `prompt`, and go when the prompt is set as one text), `fills` (`cast:NAME`, `location:NAME` or `prop:NAME`: what fills the entry also becomes that sheet or plate, when it has none; `shot:ID`: the shot's own picture, when it has none or a rough still then, or when the press on that shot itself made it, which is written nowhere; it goes when the shot goes, and `words` is the mark of its prompt while that is the one written from the shot), `made_with.look.rough` (the whole size of the look, on a picture made as a rough still; the shot's `board` version has `rough: true`), `made_with.start: {of, path, denoise, steps}` on a take that started from take `of`, `parent: {of, path, change, sheet_of}` (the library picture a new look starts from, and the cast member whose sheet it was; `made_with.edit: {of, path}` when this PC made it) and `like` (`of`: the picture it was asked for after, with a copy of its `recipe` and `look` when recorded); the world's `looks: [{"id": "LK001", "title", "recipe", "source", "by", "date"}]` (`looks_seq`, never reused; `recipe` is `comfyui_recipe/v1` with an empty positive prompt and no seed, a LoRA row may hold `trigger`, the words that go first in the prompt; absent reads as none) and `look`, the id of the one chosen for the world, a film or a wanted entry (first of entry, `like`, film, world; absent: the Krea guide's settings); a cast member's `sheet` and a place's `plate` are optional: with none the picture is wanted, and a place then has its `about`; `sheet_sha1` and `plate_sha1` beside them are the contents when the picture was set, which a review on arrival holds the file to; a cast member, place or library entry from a real game or world has `"real": "<its name>"` and `"real_refs": ["r004"]` (library pictures of it); per take the optional `symptoms: ["identity", ...]`
-(`fp.SYMPTOMS` keys), held only while the take is rejected (a later verdict replaces or clears them). A film's `target_length_s` null means that none is set. A cut's `finished` is the director's word on it (`gates` keeps the
-world's, e.g. `method_proof`). Ids `fNN` and `KNNN` are never reused (`films_seq`, `locks_seq`). `removed_films` (absent until a film is removed): `[{id, title, date, ids, jobs: [{id, takes: [{n, usd, path, request_id}]}]}]`, the ids it held and what its takes cost; Undo takes its row out. `removed` (absent until something is) is the same list for a scene, shot, job or take, each row also with its `kind` and `film`; what its takes cost counts in that film's spend. A job's `takes_seq`: the highest take number it had when one was removed. `fp init` writes one
+there from the start with what it sends, as a run does, and its tries are `takes: [{"n", "path", "sha1", "bytes", "date", "made_with", "label", "verdict"}]` (no key while there is none; `takes_seq`, a number is never given again; `verdict: "rejected"`: taken away from the ones to choose from; a file in `refs/candidates/` or `refs/`; no `date`: from before 2026-12-28). `take` is the number of the one in use: its file, its mark and what made it stand on the version alone. The director's own file is the entry's own `path`, `sha1` and `bytes`; with neither the picture is still to be made (`core/shelf.py`; a ledger from before, with `wanted`, `candidates` and a copy of the chosen one, is read into this shape and written at the next save; `pictures_from` is the last change written the old way). A version's `made_with` (written by `still_run.py`, or by `fp ref fill` on a picture `fp ref prepare` laid out: then `by: "hand"`, `route`, `prompt`, `references` and `prepared`, the date, and no recipe; by `picture_send.py`: `by: "sent"`, `route`, `model`, `prompt` as sent and `plain` as written, `references`, `size`, `width`, `height`, `usd`, `request_id`, and its cost is an entry of `costs` with the same `request_id` and `picture`, or `plan: true` with no `size`, `usd` and `request_id` when it was made on a plan; by the run on this PC: `route`, the whole `recipe` as sent with its prompt and seed, `prompt` as written, `look: {id, title, source, of}`, `references`, `graph`: whether the file carries its ComfyUI graph). The entry may hold `sent_as: {size, aspect}` (what the director chose for a model it is sent to), `prompt_fields` (a Krea 2 prompt as its nine fields, `krea_prompt.FIELDS`, the empty ones left out; they count only while they join to `prompt`, and go when the prompt is set as one text), `fills` (`cast:NAME`, `location:NAME` or `prop:NAME`: what fills the entry also becomes that sheet or plate, when it has none; `shot:ID`: the shot's own picture, when it has none or a rough still then, or when the press on that shot itself made it, which is written nowhere; it goes when the shot goes, and `words` is the mark of its prompt while that is the one written from the shot), `made_with.look.rough` (the whole size of the look, on a picture made as a rough still; the shot's `board` version has `rough: true`), `made_with.start: {of, path, denoise, steps}` on a version that started from version `of`, `parent: {of, path, change, sheet_of}` (the library picture a new look starts from, and the cast member whose sheet it was; `made_with.edit: {of, path}` when this PC made it) and `like` (`of`: the picture it was asked for after, with a copy of its `recipe` and `look` when recorded); the world's `looks: [{"id": "LK001", "title", "recipe", "source", "by", "date"}]` (`looks_seq`, never reused; `recipe` is `comfyui_recipe/v1` with an empty positive prompt and no seed, a LoRA row may hold `trigger`, the words that go first in the prompt; absent reads as none) and `look`, the id of the one chosen for the world, a film or a wanted entry (first of entry, `like`, film, world; absent: the Krea guide's settings); a cast member's `sheet` and a place's `plate` are optional: with none the picture is wanted, and a place then has its `about`; `sheet_sha1` and `plate_sha1` beside them are the contents when the picture was set, which a review on arrival holds the file to; a cast member, place or library entry from a real game or world has `"real": "<its name>"` and `"real_refs": ["r004"]` (library pictures of it); per version of a take the optional `symptoms: ["identity", ...]`
+(`fp.SYMPTOMS` keys), held only while the version is rejected (a later verdict replaces or clears them). A film's `target_length_s` null means that none is set. A cut's `finished` is the director's word on it (`gates` keeps the
+world's, e.g. `method_proof`). Ids `fNN` and `KNNN` are never reused (`films_seq`, `locks_seq`). `removed_films` (absent until a film is removed): `[{id, title, date, ids, jobs: [{id, takes: [{n, usd, path, request_id}]}]}]`, the ids it held and what its versions cost; Undo takes its row out. `removed` (absent until something is) is the same list for a scene, shot, take or version, each row also with its `kind` and `film`; what its versions cost counts in that film's spend. A take's `takes_seq`: the highest version number it had when one was removed. `fp init` writes one
 film `f01` titled as the project, with the same format.
 
 The world may hold `bin_days`: how many days what was removed or edited over is kept in the backups, 0 for good; absent reads as 30, and a value
@@ -180,25 +180,25 @@ Each film holds its `cuts`, the id of the one in use (`cut`) and `cuts_seq` (`co
                       "piece": "pc1", "held": {"piece", "at_s"}}],
           "gone": [{...a piece, "after"}], "away": [{"id": "s02", "went": false, "arranged": false, "pieces", "left_out", "gone", "sounds"}]}]
 ```
-A piece is one shot and the take that plays for it, in the order they play; a shot and a take may be in several. `scene` is the stretch of the film it lies in.
+A piece is one shot and the version that plays for it, in the order they play; a shot and a version may be in several. `scene` is the stretch of the film it lies in.
 `takes` are those the director used for it, the last one used at the end; `take` is worked out from them at every save: the last that is still there and not set aside.
-`trims`, by take: `in_s` and `out_s` (both, or no trim: as planned) are where it starts and ends in that take's file, `lead_s` and `tail_s` how long its own sound is heard
+`trims`, by version: `in_s` and `out_s` (both, or no trim: as planned) are where it starts and ends in that version's file, `lead_s` and `tail_s` how long its own sound is heard
 before and after it. Every shot has a piece in every cut, or is in `left_out` with what it had and the piece it stood behind; every
-save sees to it. `left_out` also holds the pick of a run that names no shots (`shot` null). `arranged` names the scenes whose order is the director's; the others
+save sees to it. `left_out` also holds the pick of a take that names no shots (`shot` null). `arranged` names the scenes whose order is the director's; the others
 follow their plan, and so does a piece marked `loose` in an arranged one: nobody placed it yet. `gone` keeps the pieces of removed shots and `away` a removed or moved scene's
 part, so that Undo and a move back bring them back in every cut (`went`: the scene took this cut's part along to another film; `stood`, on a piece in `gone`: those it stood behind that went too, the last one first). A sound with a `piece` starts `at_s` after that piece does and goes with it; without one `at_s` is on its scene's clock. `held`: the piece it
 lay under before that one was left out. `step`, in a world from before: the place under a piece that a sound finds when the cut is next changed by hand.
 What a cut lists by scene (`sounds`, `left_out`, `arranged`) stands in the order of the scenes' ids. `in_s` of a sound: the seconds skipped at its file's head. Written by `fp scene cut`, `fp cut`, `fp audio` and `fp take`, checked by `fp verify`.
-A scene in no film holds one cut of its own, `cut`. Before 2026-12-27 a scene held `cut_order`, `cut_off` and `audio`, a take `trim`, a film `finish`; `cuts.migrate` takes them in at every load.
+A scene in no film holds one cut of its own, `cut`. Before 2026-12-27 a scene held `cut_order`, `cut_off` and `audio`, a version `trim`, a film `finish`; `cuts.migrate` takes them in at every load.
 
 A shot's `want`, `turn`, `reaction` and
-`pause` are how it is played. A job may hold `rehearses`: the id of the job it rehearses; such a job never carries a shot
+`pause` are how it is played. A take may hold `rehearses`: the id of the take it rehearses; such a take never carries a shot
 (`core/rehearsals.py`). All added 2026-12-25 with no schema bump.
 
 A slot's `current` names the version in use: the newest as it is registered, or the one the director went back to.
 A text's or picture's `verdict` is a mark: `approved` means kept (several may be), anything else no mark. `rejected` and
-`superseded` come from older ledgers and are history; they refuse nothing. A take's `verdict` is `pending | used |
-rejected`: `used` once a cut plays it or did; a rejected one plays in no cut; whether it plays now is what the pieces say. The commands and the pages say `approved` for a take the cut in use holds and `superseded` for one it held before. `retired` is history: set by `fp art ... retire vN --note`, the previous mark kept in
+`superseded` come from older ledgers and are history; they refuse nothing. A version's `verdict` is `pending | used |
+rejected`: `used` once a cut plays it or did; a rejected one plays in no cut; whether it plays now is what the pieces say. The commands and the pages say `approved` for a version the cut in use holds and `superseded` for one it held before. `retired` is history: set by `fp art ... retire vN --note`, the previous mark kept in
 `retired_from`, still verified; retiring the version in use hands `current` to the newest one left, or to none. `use` on a
 retired version brings it back. `notes[].t` is the time in seconds inside the artifact; the frame
 is `round(t x fps)`, derived, not stored.
@@ -215,7 +215,7 @@ Pure functions: `scripts/film_production/core/rows.py`.
 The scene's shots are the only home of what the plan says of them; `core/kinds.py` `PLANNED` names the fields. Pure functions: `core/rows.py`, `core/plan.py`.
 
 - **A plan text is read into the scene's rows once,** when it is registered or adopted: its shots, matched by id, and the scene's value, driver, tone and blocking (its purpose where the scene has none). A model's text leaves what the director set by hand. `read` on the version: true, or false for a text that fails its check, which then says nothing of the shots.
-- **`beside_plan`** on a shot: it is not in the plan in use. The value is the version it was added beside or left from (`v0`: none was before). It keeps its takes, runs and cut pieces.
+- **`beside_plan`** on a shot: it is not in the plan in use. The value is the version it was added beside or left from (`v0`: none was before). It keeps its takes, versions and cut pieces.
 - **A version that is not in use keeps its rows:** `rows: {"beats": "v2", "scene": {...}, "shots": {"sh010": {fields, cast, location, made_by}}}`. The one in use has none: they are the shots. Going back puts the kept ones on the shots, those set by hand too, after what is there now was kept on the version left; a shot the older version does not have stays, `beside_plan`.
 - **The file is a print.** It stays as it was registered; what a tool, a page or `fp plan <p> <sid> print [vN] [--to FILE]` reads is that text with every value the rows say otherwise put in (`fp.plan_words`), letter for letter the file where they agree. `beats_check.words` gives it for the path of a registered plan, so the check, the pre-vis and the blockout never read something the shots do not say.
 - **Undo** of a plan is refused, naming the later change, when a plan came into use since, a shot came or went, or a field it wrote was written since; of a planned field, when it was written since or a plan came into use since. The times of one scene are one field.
@@ -238,7 +238,7 @@ The scene's shots are the only home of what the plan says of them; `core/kinds.p
 ## Migrations
 Every older ledger is migrated in memory on every load, chained (v1 -> v2 -> v3 -> v4 -> v5 in one load). Read-only
 commands (`status`, `next`, `verify`, `board`, `handoff`, `affected`, `ready`, `package`, the `list` ops) never write
-it; the first write saves it as v5 and logs one line per step. Versions, verdicts, notes, takes, costs, log and paths
+it; the first write saves it as v5 and logs one line per step. Versions, verdicts, notes, videos, costs, log and paths
 never change.
 - **Beats as rows** (2026-12-27, no schema word of its own): each beats version without `rows` is read from its file (one that cannot be read is
   tried again at the next load), a shot's `"1-2"` becomes the ids of these beats, `out`, `came` and `swapped` go (`core/rows.migrate`). Log:
@@ -255,8 +255,8 @@ never change.
   `gates.finish` becomes its `finish`; `films_seq` 1, `locks []`. Log: `migrate film_production/v4 ->
   film_production/v5: one film f01 "<title>" holding N scene(s), the story and script[ and the finish gate]; locks`.
 - **v3 -> v4**: empty `story`/`script` slots, `library`, `learnings`, `flags`, `reports`; `motion none` on each scene;
-  each job `grade final` (it keeps its place on the ladder), `target` from the route (`h3` when it names h3, `seedance`
-  when it names seedance, else null), `waiver null`, `refs []`, `h3 null`; each take the job's `grade` and `target`.
+  each take `grade final` (it keeps its place on the ladder), `target` from the route (`h3` when it names h3, `seedance`
+  when it names seedance, else null), `waiver null`, `refs []`, `h3 null`; each version the take's `grade` and `target`.
   Log: `migrate film_production/v3 -> film_production/v4: ...`.
 - **v2 -> v3**: an empty `stills` slot on every scene; the derived `status` of a scene approved through blockout now
   stops at `plan` until its stills are approved.

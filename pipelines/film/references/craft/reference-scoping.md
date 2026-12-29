@@ -29,7 +29,7 @@ Every reference gets exactly one line: what to take from it and what to leave. A
 
 ## References leak
 
-- Whatever is in a reference turns up in every take. An empty plate on a table gives empty plates in every take; a stray object on a wall can change the whole generation. Clean a reference before it is used.
+- Whatever is in a reference turns up in every version. An empty plate on a table gives empty plates in every version; a stray object on a wall can change the whole generation. Clean a reference before it is used.
 - A reference shows up as a shot: add "never a shot" to its line.
 - The video copies a design's pose: add "appearance only, never its pose or framing".
 - A room's layout keeps breaking: make a second angle of the room and attach that, instead of fighting it in the prompt.

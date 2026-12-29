@@ -18,7 +18,7 @@
 | Tone | comedy, menace, wonder, calm, triumph, grief. |
 | Intensity target | low, rising, peak, release — where this scene sits on the video's curve. |
 | Type | **drama** (a value turns), **comedy** (a value turns through a gag), **breath** (no turn: rest, mood, geography), **performance/concept** (imagery carrying the song). |
-| Conceit (optional) | The one idea every action plays on, with a test: "Conceit (dance): every fight is a dance move carried on across the cut \| Test: name the move on both sides of each cut." Action beats then carry `[dance: ...]`; every stage downstream is checked for the tag (SKILL.md stage 1). Without a conceit, nothing after the Purpose card tests an action against the idea, which is how s01 take 1 lost the dance at Fury's beat (2026-11-08). |
+| Conceit (optional) | The one idea every action plays on, with a test: "Conceit (dance): every fight is a dance move carried on across the cut \| Test: name the move on both sides of each cut." Action beats then carry `[dance: ...]`; every stage downstream is checked for the tag (SKILL.md stage 1). Without a conceit, nothing after the Purpose card tests an action against the idea, which is how the first version of s01 lost the dance at Fury's beat (2026-11-08). |
 
 ## Beat functions
 | Function | Count | What it does | Camera tendency |

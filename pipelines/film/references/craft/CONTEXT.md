@@ -14,13 +14,13 @@ All files are in `pipelines/film/references/craft/`.
 | Assets | Stills with Nano Banana 3, on the Google plan or by hand | `stills-nano-banana.md` |
 | Assets | Stills sent to Seedream 5.5 (paid) | `stills-seedream.md` |
 | Storyboard, Assets | Lens and lighting plates, their text locks | `look-plates.md` |
-| Shoot | Performance lines; notes after a take | `performance-direction.md` |
+| Shoot | Performance lines; notes on a version | `performance-direction.md` |
 | Assets, Shots | A voice that holds | `voice-lock.md` |
 | Shots | Scoped reference lines, leaks, locks | `reference-scoping.md` |
 | Shoot | Plan, price, review and log generations | `generation-method.md`, `takes-tool.md` |
-| Shoot | Where a rejected take goes back to | `take-symptoms.md` |
+| Shoot | Where a rejected version goes back to | `take-symptoms.md` |
 | Assets | Castless guide, added shots (not in use) | `castless-guide.md` |
-| Shots | Guide-free prompt grammar (waits; a Seedance job with no guide clip follows the last section of `pipelines/film/06-seedance/prompt.md`) | `shot-block-grammar.md` |
+| Shots | Guide-free prompt grammar (waits; a Seedance take with no guide clip follows the last section of `pipelines/film/06-seedance/prompt.md`) | `shot-block-grammar.md` |
 
 ## Words and their guide
 
@@ -31,14 +31,14 @@ Read before writing, changing or judging them (`scripts/film_production/core/gui
 | A Seedance prompt | `pipelines/film/06-seedance/prompt.md`, `C/reference-scoping.md` |
 | A HappyWan prompt | `pipelines/film/08-happywan/prompt.md` |
 | A MAGI-2 prompt | `pipelines/film/09-magi/prompt.md` |
-| An H3 prompt | `pipelines/film/07-h3-local/prompt.md`; longer than one job `pipelines/film/07-h3-local/long-take.md` |
+| An H3 prompt | `pipelines/film/07-h3-local/prompt.md`; a long take `pipelines/film/07-h3-local/long-take.md` |
 | What somebody does, feels or how they say a line, in a plan or any video prompt | `C/performance-direction.md` |
 | A character, creature or prop that is designed here | `C/design-method.md` |
 | A reference picture's prompt | `C/reference-set.md`, with `C/stills-nano-banana.md`, `C/stills-seedream.md` or `C/krea-prompting.md` by its route |
 | A place's picture, its light | `C/look-plates.md` |
 | A voice | `C/voice-lock.md` |
 | The opening of a film | `C/story-hook.md` |
-| Why a take failed | `C/take-symptoms.md` |
+| Why a version failed | `C/take-symptoms.md` |
 
 - **Tool:** `scripts/film_production/takes.py` (no network, no money).
 - **Skills:** **cast-design**, **take-review**.

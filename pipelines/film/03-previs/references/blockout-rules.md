@@ -12,7 +12,7 @@ covers what this page does not (dimensions, lens table, rigs, handheld budgets).
 | Aspect, fps | 16:9, 24 fps, `fps_base` 1 | the song grid and Seedance's output |
 | Resolution | 1280x720 (default) or 960x540 (`--size`, faster turnaround) | Seedance's output size; never larger. The working Haunted Subway guide was 960x540 |
 | Frames | 1 .. 24 x seconds; shot i starts at 1 + 24 x (sum of earlier `dur`) | cuts on bar lines (bar = 1.0 s at 180 BPM 3/4) |
-| Clip length | 10-15 s per job clip | longer drifted (Scenario: 20-30 s; ours: 30 s) |
+| Clip length | 10-15 s per take | longer drifted (Scenario: 20-30 s; ours: 30 s) |
 | Engine | Eevee (`BLENDER_EEVEE`), 32 TAA samples, ray tracing off | lit, with soft shadows, about 0.13-0.18 s a frame at 1280x720 on a fast card |
 | View transform | Standard, look None | colours read as authored; AgX desaturates identity colours |
 | Materials | roughness 0.9, specular IOR level 0.2 (`matte_materials`) | clay: a glossy face mirrors the ceiling and loses its hue |

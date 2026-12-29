@@ -1,7 +1,7 @@
-# Seedance prompt: workflow, first paid job, outputs
+# Seedance prompt: workflow, first paid take, outputs
 
 ## Workflow
-**Written from:** the blockout in use and the job's clip cut from it (`fp status` shows both). With no guide clip the
+**Written from:** the blockout in use and the take's clip cut from it (`fp status` shows both). With no guide clip the
 prompt is written from the plan and the references, and the runner sends no video.
 
 1. Read the hand-off sheet and `fp status`. Confirm the refs and which label each takes (images in slot order,
@@ -28,14 +28,14 @@ press goes on past them. A runner started by hand refuses `--go` on them, before
 `--lint-override "<reason>"` (the director's word; the desk gives its own press as the reason). The reason is written into
 `projects/<p>/jobs/<jid>/take_N.json` (`prompt_lint.override`). The dry run always prints the result.
 
-## Verify on the first paid job
-Bare labels (`image_1`) are proven on ByteDance's own node only. The first fal job confirms them; if fal ignores them,
+## Verify on the first paid take
+Bare labels (`image_1`) are proven on ByteDance's own node only. The first fal take confirms them; if fal ignores them,
 add the bracket form as a second binding in the definitions block, in the entry's parentheses
 (`- `image_1` ([Image1]) — Name: ...`), never anywhere else. The lint accepts it there and nowhere else.
 
 ## Output contract
 1. `projects/<p>/jobs/<jid>/prompt.txt` (a desk turn writes no file: `fp art <p> <jid> prompt add -` with the words as the call's `text`), with the word count (record only) and the lint result.
-2. The job inputs. **fal:** `prompt`, `task` "reference", `image_urls`, `video_urls`, `audio_urls`, `resolution`,
+2. The take's inputs. **fal:** `prompt`, `task` "reference", `image_urls`, `video_urls`, `audio_urls`, `resolution`,
    `duration`, `aspect_ratio`, `generate_audio`. **Replicate:** `reference_images`, `reference_videos`,
    `reference_audios`, `duration`, `resolution`, `aspect_ratio`, `generate_audio`, `seed`. In `job.json` these are the
    `inputs` block.

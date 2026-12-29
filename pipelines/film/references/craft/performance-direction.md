@@ -98,10 +98,10 @@ After the line: she holds his look for one beat, then goes back to the coins. Mo
 
 A recurring creature or character gets one block that says how it moves and behaves every time it appears (each head of a many-headed creature has its own temperament). It is pasted word for word into every prompt that shows it (`pipelines/film/references/craft/reference-scoping.md`, Locks).
 
-## Notes after a take
+## Notes on a version
 
 ```
-Attached: the latest take (clip 1) and an earlier take (clip 2).
+Attached: the latest version (clip 1) and an earlier version (clip 2).
 Keep exactly as is: [the beats that worked].
 Fix: [one or two things]. e.g. the delivery on "[line]" is too angry: one degree softer, not soft; disbelief, not anger.
 Bring back: [the moment] from clip 2 at [timestamp], on [the right character].
@@ -109,6 +109,6 @@ Remove: [the repeated tic].
 Change only these. Touch nothing else.
 ```
 
-- **Salvage.** When a bad take holds one perfect moment, even on the wrong character, that exact movement is described in words and put on the right character in the next prompt.
+- **Salvage.** When a bad version holds one perfect moment, even on the wrong character, that exact movement is described in words and put on the right character in the next prompt.
 - **Lock what works.** A beat the director says landed is not reworded in any later version.
-- **What Claude reports on a take:** what it shows against the prompt, beat by beat with timestamps (which lines were spoken, who looked where, when each change fell). The director judges it. The review loop and its caps: `pipelines/film/references/craft/generation-method.md`.
+- **What Claude reports on a version:** what it shows against the prompt, beat by beat with timestamps (which lines were spoken, who looked where, when each change fell). The director judges it. The review loop and its caps: `pipelines/film/references/craft/generation-method.md`.

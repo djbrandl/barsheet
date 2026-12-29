@@ -27,13 +27,13 @@ Inside a shot: who, where, what they do, the light, the camera, then what is hea
 
 ## Rules
 
-1. **Files by type and number, in the order the job sends them:** `Image 1`, `Video 1`, `Audio 1`. Every file that is sent is named; none that is not.
+1. **Files by type and number, in the order the take sends them:** `Image 1`, `Video 1`, `Audio 1`. Every file that is sent is named; none that is not.
 2. **One job for each file, and what not to take from it.** Who it is, or the place, a prop, the look, the camera's path, a voice, the score. Several pictures of one person show the same clothes in a similar light.
    - The guide clip (our blockout: plain moving blocks and a moving camera): "The green block in Video 1 is the Baker. Follow its path, the camera and the timing. Take nothing of how Video 1 looks."
    - A recording of one line: "Audio 1 is the Baker saying 'We are closed.' in shot 2: this voice, these words, this timing, once. Her lips follow it. Take no room noise from it."
    - A score that is sent: "Audio 1 is the only music", so that no other is added.
    - A label or lettering that has to be read: its exact words, and that it stays sharp and in its place.
-3. **A header with its time before every shot,** `Shot 1 | 0-4 seconds | title`. The first begins at 0, each begins where the last one ended, the last ends at the job's length. Times that do not add up are squeezed. A shot that matters has 3 seconds or more; an insert can have 1. Over 15 seconds: timed shots, or one continuous take that says so.
+3. **A header with its time before every shot,** `Shot 1 | 0-4 seconds | title`. The first begins at 0, each begins where the last one ended, the last ends at the take's length. Times that do not add up are squeezed. A shot that matters has 3 seconds or more; an insert can have 1. Over 15 seconds: timed shots, or one continuous take that says so.
 4. **As much as fits.** About this much, so that nothing is rushed:
 
    | Length | Happens | Spoken words |
@@ -47,7 +47,7 @@ Inside a shot: who, where, what they do, the light, the camera, then what is hea
 7. **Light by its source, direction and colour:** "one amber lamp from the left, the window behind her blue". Words for a mood (epic, moody, cinematic) say nothing to it.
 8. **What a face and a body do, not what they feel,** each with its moment. It works out less of a story by itself than other models: what is not written does not happen.
 9. **Spoken words in quotes, with who says them, to whom, how fast and in what tone,** each line in its own time. In the language that is to be heard: it is not a translator. A voice from outside the picture: "off screen; nobody's lips move".
-10. **Sound on its own line: each one, with what makes it and on what** ("heels on wet stone"). Left out, the model chooses. "No music." unless a score was asked for. A silent take is the job's sound setting, off, not a sentence.
+10. **Sound on its own line: each one, with what makes it and on what** ("heels on wet stone"). Left out, the model chooses. "No music." unless a score was asked for. A silent take is the take's sound setting, off, not a sentence.
 11. **Locks once, at the end, as what stays:** the same coat, the lamp on the left, she never looks into the lens. "No ..." works too, for what must not appear.
 12. **Running and driving:** the step or the wheels touching the ground, and things that pass at their own distances. Never "the background scrolls". Speed and direction carry over a cut. A very fast movement gets its own shot, short, with a plain camera.
 13. **An art style is named early and once,** with one or two things one can see. For anything drawn, no words for real film or real skin.
@@ -58,13 +58,13 @@ Inside a shot: who, where, what they do, the light, the camera, then what is hea
 - Strong: speech with its own voice, several shots in one take, a camera path from a video, a cut on a beat of a sound that is sent ("the cut falls at 4.0 seconds, on the drum of Audio 1").
 - Weak: very fast movement (the path breaks, things change); small movements in a wide shot of a drawn style come out too smooth; many sounds at once lie flat on each other. Fewer, larger, closer.
 
-## When a take is off
+## When a version is off
 
 One block changes, the one that caused it.
 
 | What is seen or heard | What to change |
 |---|---|
-| Something happens too fast, or is left out | Fewer movements, or a longer job; check that the times add up |
+| Something happens too fast, or is left out | Fewer movements, or a longer take; check that the times add up |
 | It cuts where no cut was asked for, or does not cut | "one continuous take, no cuts"; or the header with its time, and "hard cut to" |
 | Someone changes between shots | The Locks line; the same name throughout; pictures that match each other |
 | A reference is copied wrong | Its one job, and what not to take from it |

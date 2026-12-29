@@ -1,6 +1,6 @@
-# Craft: the shot-block prompt (a job with no guide video)
+# Craft: the shot-block prompt (a take with no guide video)
 
-The source's grammar for a generation directed entirely in text, from one start frame or from reference images alone. The five-section grammar in `pipelines/film/06-seedance/prompt.md` stays the grammar here. The council's verdict: do not swap; add the locks and per-shot optics to the five sections; this guide-free grammar waits until a static dialogue shot needs it, because a job with no guide hands camera and position back to text, the weakest owner (`pipelines/film/references/craft/ownership.md`).
+The source's grammar for a generation directed entirely in text, from one start frame or from reference images alone. The five-section grammar in `pipelines/film/06-seedance/prompt.md` stays the grammar here. The council's verdict: do not swap; add the locks and per-shot optics to the five sections; this guide-free grammar waits until a static dialogue shot needs it, because a take with no guide hands camera and position back to text, the weakest owner (`pipelines/film/references/craft/ownership.md`).
 
 Not run here. Three things in it depart from standing rules, so its first use needs the director's ruling: it opens with a scene context (the standing rule is describe, never narrate, no premise); the camera is written in words; and time is written as ranges inside each shot, because there is no guide clip to take timestamps from. `scripts/film_production/prompt_lint.py` checks the five-section grammar only.
 
@@ -14,7 +14,7 @@ Not run here. Three things in it depart from standing rules, so its first use ne
    - **OPTICS:** a "lens lock" (focal length or field of view); depth of field; the distance of each layer from the lens ("the foreground head about 0.5 m from the lens and soft; focus fixed on her about 2.5 m away; everything behind her soft"); where focus stays for the whole shot.
    - **CAMERA:** height, angle to the subject, the mount (locked off, or handheld with a natural sway steady enough to hold focus), and one move with its distance over the shot ("a slow push in of about 1.5 m"; "booms straight down from about 3 m to about 0.5 m"), or "completely static, no movement of any kind".
    - **ACTION:** time ranges inside the shot, sub-second where a beat is fast. Each range says who, where in frame, the screen direction, what the body does, where the eyes are, and tags the reference at every appearance. It says what stays hidden and how the audience reads it ("the wound stays hidden; we read it from the motion: his hand never leaves his side"). The last range runs "until the cut".
-   - **EXPRESSION** (a single-shot performance job): the reaction restated as its own block: realism first, the one switch, restraint (`pipelines/film/references/craft/performance-direction.md`).
+   - **EXPRESSION** (a single-shot performance take): the reaction restated as its own block: realism first, the one switch, restraint (`pipelines/film/references/craft/performance-direction.md`).
    - **AUDIO:** the sounds in order, each with its source and its distance ("close to the lens"); "raw on-set location sound"; no music.
    - **HARD CUT.** between shots.
 5. **GLOBAL LOCK.** Every invariant restated: which reference supplies what (and that camera positions are original where a reference is look-only); each shot's camera in one clause; wardrobe and props in every shot; each figure's gaze in each shot; the rules of this world (what touches what, what never happens, which state a creature is in at which location); no music anywhere.
@@ -37,9 +37,9 @@ Not run here. Three things in it depart from standing rules, so its first use ne
 - **Screen direction stated** for every crossing ("left to right").
 - **One three-quarter rule:** shots sit at a slight three-quarter angle to their subject unless the shot is the one exception, and the global lock names the exception.
 
-## Which grammar for which job
+## Which grammar for which take
 
-| The job | Grammar | fal endpoint |
+| The take | Grammar | fal endpoint |
 |---|---|---|
 | A guide video is attached | five sections (`pipelines/film/06-seedance/prompt.md`) | reference-to-video |
 | No guide; one start frame; one performance beat | shot-block, a single shot | image-to-video (takes a first frame; no reference images or audio) |

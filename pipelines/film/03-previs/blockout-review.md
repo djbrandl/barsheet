@@ -21,18 +21,18 @@ set.json or scene.py and a new version, never a live edit left in the .blend.
 
 ## Handoff to seedance-prompt-writing
 
-The prompt is written from `handoff_vNNN.md`, the job clips (`jobs.json`: clip, start, end, shots) and the
+The prompt is written from `handoff_vNNN.md`, the takes' clips (`jobs.json`: clip, start, end, shots) and the
 refs. The sheet's legend maps every colour to what it becomes. Its artifacts and tie-breaks say which dark frames
 are story events. Never describe the blockout's look in the prompt: its proxies' shapes anchor the model on them.
 
 ## Fix ladder
 
-| Miss in the take | Goes back to |
+| Miss in the version | Goes back to |
 |---|---|
 | Camera path, framing, cut frame, position, scale, facing, a missing or invented event | this stage (geometry: blockout) |
 | Rhythm, shot order, a beat that lands wrong | blender-previs / cinematic-director |
 | Identity, face, wardrobe, look, palette | look refs or the prompt |
-| A good setup that rendered badly | a new take, one change logged as the rung |
+| A good setup that rendered badly | a new version, one change logged as the rung |
 
 ## Blender 5.2 traps (hit building this skill)
 

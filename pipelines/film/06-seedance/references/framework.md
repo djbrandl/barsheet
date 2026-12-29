@@ -62,7 +62,7 @@ The following descriptions establish visual content, identity, audio, and perfor
 ```
 
 ### One `###` subsection per shot or event phase, in time order, headed by its timestamps
-Read the phases off the sheet's Cut list and Events (with timecodes), shifted to the job clip's start. Head each
+Read the phases off the sheet's Cut list and Events (with timecodes), shifted to the start of the take's clip. Head each
 subsection with its timestamp range and what is shown (`### 00:07.000–00:10.000 — Plaza: the dragon lands`). Write each
 event's time inline where it starts ("At 00:02.000, ..."). Each subsection holds, as short plain sentences:
 

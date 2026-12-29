@@ -42,7 +42,7 @@ Within one generation the voice holds. Across generations a words-only voice dri
 1. Make one clean 5-15 s clip per speaking character, no music or room noise, from the **project's chosen voice
    source**. A recording of your own, an ElevenLabs voice, or a local voice program: clone or design the
    voice once, and keep the source clip in the project folder.
-2. Attach it as a reference audio (`reference_audios`; needs at least one reference image in the same job; cannot be
+2. Attach it as a reference audio (`reference_audios`; needs at least one reference image in the same take; cannot be
    used with a first-frame `image`).
 3. Bind it in its Subject definitions entry and mark it timbre-only: `- `audio_1` — Bronson's voice clip: Use for
    Bronson's voice timbre only. Do not speak any words from it.` Then tie it to the character in the cast list:

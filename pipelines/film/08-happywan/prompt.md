@@ -26,14 +26,14 @@ A single short shot needs only the files, one paragraph and the Sound line.
 
 ## Rules
 
-1. **Files by type and number, in the order the job sends them:** `Image 1`, `Video 1`, `Audio 1`. Every file that is sent is named; none that is not.
+1. **Files by type and number, in the order the take sends them:** `Image 1`, `Video 1`, `Audio 1`. Every file that is sent is named; none that is not.
 2. **One job for each file.** Say what it is and what to take from it, and what to ignore. A face, a place, a prop, a look or a voice; not two of them.
    - Name the few things to keep. Do not describe the picture again: a second description pulls away from the picture.
    - A look: "match the colour and brushwork of Image 4; do not copy what is in it."
    - The guide clip (our blockout: plain moving blocks and a moving camera): "The green block in Video 1 is the Baker. Follow its path, the camera and the timing. Take nothing of how Video 1 looks."
    - A voice: "Audio 1 is the Baker's voice, for every line she says."
    - A recording of one line: "Audio 1 is the Baker saying 'We are closed.' in shot 2: this voice, these words, this timing, once. Her lips follow it." The words stand in the prompt exactly as in the recording, and the shot is long enough for them.
-3. **A time range before every shot,** `0-4s:`. The first begins at 0, each begins where the last one ended, and the last ends at the job's length: a shorter last shot is stretched. Over 15 seconds this is a must; with cuts, always.
+3. **A time range before every shot,** `0-4s:`. The first begins at 0, each begins where the last one ended, and the last ends at the take's length: a shorter last shot is stretched. Over 15 seconds this is a must; with cuts, always.
 4. **One main action and one camera move in a shot.** Name the move in plain film words, where it starts and where it ends: "slow push-in from a medium shot to her eyes". Several moves in one shot shake. For one long take: "one continuous take, no cuts", and what the camera passes, in order.
 5. **Say how a shot ends,** and open the next one from there: the same pose, the same side of the room.
 6. **Say where everyone is.** "The baker on the left, the courier on the right", tied to a thing in the room. Two people without places run into each other.
@@ -49,9 +49,9 @@ A single short shot needs only the files, one paragraph and the Sound line.
 ## Strong and weak
 
 - Strong: camera work, wide shots, water, fire, weather, physical action, acting with sound, animation, one long take.
-- Weak: hands and small objects in close-up, small lettering, exact details of a product, the same style from one job to the next. Keep small things large in frame or still. For several jobs of one film send the same pictures and end on the same Rules line.
+- Weak: hands and small objects in close-up, small lettering, exact details of a product, the same style from one take to the next. Keep small things large in frame or still. For several takes of one film send the same pictures and end on the same Rules line.
 
-## When a take is off
+## When a version is off
 
 One block changes, the one that caused it.
 
@@ -62,7 +62,7 @@ One block changes, the one that caused it.
 | Two people swap or blend | Where each stands, and what each does |
 | Someone changes between shots | The Rules line: same person, clothes, light; the same name throughout |
 | A reference is copied wrong | Its one job, and what to ignore; take out the second description |
-| The end drags | The last range ends at the job's length |
+| The end drags | The last range ends at the take's length |
 | Hands or small things melt | A sharper picture, less movement, not in close-up |
 | Acting is too much | The exact expression and how strong; "slightly", "a brief pause" |
 | Lines rushed or words missing | Fewer words or a longer shot; "an unhurried pace" |
@@ -76,7 +76,7 @@ One block changes, the one that caused it.
 |---|---|---|
 | How a file is named | Higgsfield `@image1`; Pika `@Image 1`; Replicate `Image 1` | `Image 1`. The runner turns `@Image 1`, `@image_1`, `image_1` and `[Image1]` into it |
 | Describe the reference? | Higgsfield: no. Pika and Replicate: name what to keep | Name what to keep, in a few nouns |
-| First try | Higgsfield 720p; Pika 480p or 720p; Replicate 480p, short | 480p unless the job says otherwise |
+| First try | Higgsfield 720p; Pika 480p or 720p; Replicate 480p, short | 480p unless the take says otherwise |
 | A clip of a dancer or actor as motion reference | Pika offers it | Not used here: the guide stops at blocks and a camera |
 | 4K and HDR | Higgsfield, on Prime | Not on Replicate |
 

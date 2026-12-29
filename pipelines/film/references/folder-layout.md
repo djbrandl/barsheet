@@ -9,7 +9,7 @@ Every stage ends with an `fp` command: what it registers is the version in use, 
 without the director's go for that step. The stage skills own the method; this page owns the order, the hand-offs and the
 ledger.
 
-`<p>` is the project (`projects/<p>/`), `<sid>` a scene id (`s01`), `<jid>` a job id. The folder table and every `fp`
+`<p>` is the project (`projects/<p>/`), `<sid>` a scene id (`s01`), `<jid>` a take's id. The folder table and every `fp`
 command use paths relative to the project folder, which is how the ledger stores them (fp resolves them there). Every
 other command runs from the repo root and spells the path out: `projects/<p>/...`.
 
@@ -26,16 +26,16 @@ other command runs from the repo root and spells the path out: `projects/<p>/...
 | blockout files | `blockout/<sid>/guide_vNNN.mp4`, `guide_env_vNNN.mp4`, `guide_labeled_vNNN.mp4`, `handoff_vNNN.md`, `cutlist_vNNN.json`, `audit_vNNN.json`, `stills_vNNN/`, `contact_vNNN.png`, `blockout_vNNN.blend` | blender-blockout (`blockout_run.py --out blockout/<sid>`) |
 | review site (regenerated with the version, never hand-edited) | `previs/<sid>/vNNN/review/`; `blockout/<sid>/review/` (the newest version) | the stage runner, via `scripts/film_production/review_site/build_site.py` |
 | the director's review notes (never written by a rebuild; outside what the ledger hashes) | `previs/<sid>/notes_vNNN.json`; `blockout/<sid>/notes_vNNN.json` | the review site's server, `scripts/film_production/review_site/serve.py` |
-| job clips | one clip: `jobs/<jid>/`; several clips: `jobs/_slices_<sid>_vNNN/`, then each clip its own `jobs/<jid>/`; always with `jobs.json`, never in the blockout folder | `scripts/blender/slice_jobs.py` |
+| the takes' clips | one clip: `jobs/<jid>/`; several clips: `jobs/_slices_<sid>_vNNN/`, then each clip its own `jobs/<jid>/`; always with `jobs.json`, never in the blockout folder | `scripts/blender/slice_jobs.py` |
 | refs (look refs), one folder per version | e.g. `refs/<sid>/vNNN/`: `plate_<shot>.png` per shot, one character figure per image, voice clips | a depth-guided picture model of your own (plates), the character-sheet renders, Voicebox |
-| a job | `jobs/<jid>/`: `prompt.txt` (v1, then `prompt_vN.txt`), `package.json` (compiled from the ledger: `fp package`), `job.json` (seedance), `take_N.mp4`, `take_N.json` | the prompt stage, `fp package`, the target's runner |
+| a take | `jobs/<jid>/`: `prompt.txt` (v1, then `prompt_vN.txt`), `package.json` (compiled from the ledger: `fp package`), `job.json` (seedance), `take_N.mp4`, `take_N.json` | the prompt stage, `fp package`, the target's runner |
 | a picture asked of a provider | `sent/<rNNN>/take_N.json`, one a picture: the paid request; the picture itself goes to `refs/` | `scripts/film_production/picture_send.py` |
-| a take review | `jobs/<jid>/review_N/` | `scripts/film_production/side_by_side.py` |
+| a version's review | `jobs/<jid>/review_N/` | `scripts/film_production/side_by_side.py` |
 | a picture made by hand: its prompt and numbered copies of its references, replaced at each press | `by_hand/<rNNN>/` | `fp ref <p> prepare`, from the desk's press |
-| the take log: what changed per take and why it worked or failed (appended, never rewritten) | `takes/log.jsonl` | `scripts/film_production/takes.py` |
-| a reviewer's report on a take, video or picture (facts only; registered with `fp report`) | `reviews/<item>_<UTC stamp>.md`, its run log and the facts it lists (`.flags.json`) beside it | `scripts/film_production/review_run.py` |
+| the take log: what changed per version and why it worked or failed (appended, never rewritten) | `takes/log.jsonl` | `scripts/film_production/takes.py` |
+| a reviewer's report on a version, video or picture (facts only; registered with `fp report`) | `reviews/<item>_<UTC stamp>.md`, its run log and the facts it lists (`.flags.json`) beside it | `scripts/film_production/review_run.py` |
 | a discussion with Claude about one item, kept by the desk | `discussions/<kind>__<item>-<hash>.jsonl`; `project.jsonl` is the general one | the desk (`pipelines/film/references/desk.md`) |
-| a paid take started from the desk: the runner's output, the run in progress, and the label and change of a take sent but not yet fetched | `takes/runs/<jid>_take<N>_<stamp>.log`; `going.json` with its kept `going.lock` beside it; `kept_<jid>_take<N>.json` (goes once the take is fetched) | the desk (`pipelines/film/references/desk.md`) |
+| a paid take started from the desk: the runner's output, the run in progress, and the label and change of a version sent but not yet fetched | `takes/runs/<jid>_take<N>_<stamp>.log`; `going.json` with its kept `going.lock` beside it; `kept_<jid>_take<N>.json` (goes once the version is fetched) | the desk (`pipelines/film/references/desk.md`) |
 | a local render, a review or a voice run started from the desk | `takes/runs/<jid>_local_<stamp>.log`, `review_<stamp>.log`, `<sid>_desk_voice_<stamp>.log`; `review.json`, `voice.json`, each with its kept `.lock` (the run in progress; a local render shares `going.json`) | the desk |
 | a spoken line | `audio/voice/<sid>_<lNN>_<UTC stamp>.mp3` | `scripts/film_production/voice_run.py` |
 | the brief for music the director makes by hand | `story/song_vNNN.md` | the desk, through `fp art <p> project song add` |
@@ -45,8 +45,8 @@ other command runs from the repo root and spells the path out: `projects/<p>/...
 | a game session's notes; the campaign file as it was, and the copy with the change | `sessions/<nid>/notes.md`; `was_NNN.md`; `campaign_NNN.md` | the desk and a turn, through `fp session` |
 | the write locks of the ledger and the take log (kept, never deleted) | `production.json.lock`, `takes/log.jsonl.lock` | `fp.py`, `takes.py` |
 
-The job folder's name IS the ledger job id: the runners find the ledger by walking up from the job folder and register
-the take on the job of that name. One folder holds one job, with its own `job.json` pointing at its clip. Slicing has
+The folder's name IS the take's id in the ledger: the runners find the ledger by walking up from that folder and register
+the version on the take of that name. One folder holds one take, with its own `job.json` pointing at its clip. Slicing has
 two cases: one clip goes straight into `jobs/<jid>/`; several clips go into `jobs/_slices_<sid>_vNNN/` (the scene id
 keeps two scenes' `guide_v001` slices apart), and each clip then gets its own `jobs/<jid>/` whose `job.json` points
 at it.

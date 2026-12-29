@@ -15,8 +15,8 @@ A category noun alone ("a bear", "a knight", "a dragon") returns the model's ave
 
 ## The loop
 
-1. **Six takes.** Write six prompts for six different takes on the same subject. Change the base, or change the wrong thing, from take to take. Never hand over one design.
-2. **Merge.** The director names the parts they want from each take. Write one prompt that merges those parts and nothing else.
+1. **Six designs.** Write six prompts for six different designs of the same subject. Change the base, or change the wrong thing, from design to design. Never hand over one design.
+2. **Merge.** The director names the parts they want from each design. Write one prompt that merges those parts and nothing else.
 3. **One change per version.** Number every version. Each version changes one thing, so the director knows what that change did. A hero design can take dozens of versions (the source reports 88 for one); local renders cost time, not money.
 4. **Lock** (below).
 

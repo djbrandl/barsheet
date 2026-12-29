@@ -15,7 +15,7 @@ On the plan the director presses "Make it": Google's command-line tool (`agy`) m
 1. Claude writes the prompt and the list of references to attach, each with what to take and what to leave, on a wanted picture: `fp ref <p> want --kind image --route nano-banana-3 --about "..." --prompt-file F`. Name each cast member and place it shows (`--cast`, `--location`): their faces, sheets and plates are the references that go along. The whole set for one of them: `reference-set.md`. An art style in use (`style-words.md`) is added by the desk, with its example pictures as the last references. It stands under Wanted on Pictures, in Assets.
 2. The director presses "Copy prompt and open references" there: the prompt is on the clipboard and a folder opens with the references, numbered in the order the prompt names them. They run it in Google's own app, under the subscription. The desk sends nothing for these.
 3. The director drops the result on the same wanted picture, which keeps the prompt and references as laid out (`fp ref <p> fill <id> <file> --surface "<where it was made>" --uses N`). The surface and the number of generations are recorded: limits differ by surface, and the subscription's quota is finite.
-4. The picture starts as `draft`. It is `tested` once a take has used it; only the director locks it.
+4. The picture starts as `draft`. It is `tested` once a version was made with it; only the director locks it.
 
 The command-line extension with an API key is a different thing: it bills per picture, apart from the subscription. That is a paid service (`_shared/house-rules/process.md`) and needs the director's go for the spend. It is not built.
 

@@ -37,7 +37,7 @@ never edited once registered: stage 1 writes `beats_vNNN.md`; stage 2 writes a s
    line (opening -> closing, each + or -), the driver and what they want, tone, intensity target, and type: drama,
    comedy, breath or performance/concept. If nothing changes, it is a **breath scene** — shoot it as rest, not as
    drama.
-   **Conceit** (director 2026-11-08, after take 1 of s01 lost the dance at Fury's beat): when the scene has one idea
+   **Conceit** (director 2026-11-08, after the first version of s01 lost the dance at Fury's beat): when the scene has one idea
    every action plays on (s01: every fight is a dance move carried on across the cut), write it as a header line
    `Conceit (<key>): <sentence> | Test: <one-line test>` and tag the move on the beats, `[<key>: <the move on both
    sides of the cut>]`. `beats_check.py` then refuses a development block with no tagged beat (opt a block out with

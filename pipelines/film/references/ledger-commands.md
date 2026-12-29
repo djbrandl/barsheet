@@ -13,17 +13,17 @@ fp project <p> set --background T | --background-file F               # the worl
 fp project <p> set --bin-days N   # how long what was removed or edited over is kept: 1 to 3650, 0 for good; 30 when never set. A new time counts from today for what is kept already. The director's
 fp project <p> set --campaign-file F   # the director's own campaign file outside the platform, a whole path; "" clears. The director's
 fp film <p> add --title T [--about T] [--aspect W:H] [--fps N] [--length S] [--bpm N] [--meter B/U] [--order k]   # a new film fNN (never reused); its format is the world's where it is not given
-fp film <p> set <fid> [--title T] [--about T] [--aspect W:H] [--fps N] [--length S|""] [--bpm N|""] [--meter B/U] [--order k] | remove <fid> | list [--json]   # remove: whole, with all it holds; files stay, its takes' cost stays in the spend
+fp film <p> set <fid> [--title T] [--about T] [--aspect W:H] [--fps N] [--length S|""] [--bpm N|""] [--meter B/U] [--order k] | remove <fid> | list [--json]   # remove: whole, with all it holds; files stay, its versions' cost stays in the spend
 fp film <p> fork <fid> [--title T]                        # the director's: the film again as a variant, "<title> (variant)" by default
-    # new ids for its scenes, shots and current jobs, and an own file for each text (idea, script, beats, plan, prompts);
-    #   versions keep their mark, jobs start as drafts. Pictures, guides, clips and sounds
-    #   are named, not copied; cast, places, locks and library are shared. Takes, costs, caps, budget, flags, reports,
-    #   the finish and history jobs stay with the parent. A copied job's --context-from names the copy's take.
+    # new ids for its scenes, shots and current takes, and an own file for each text (idea, script, beats, plan, prompts);
+    #   versions keep their mark, takes start as drafts. Pictures, guides, clips and sounds
+    #   are named, not copied; cast, places, locks and library are shared. Versions, costs, caps, budget, flags, reports,
+    #   the finish and history takes stay with the parent. A copied take's --context-from names the copy's version.
     #   `remove <fid>` on a variant is the director's: it goes whole, its files stay, and it can be undone. Refused once one of
-    #   its jobs was run, a report is about it, or it holds a scene that was not copied with it
+    #   its takes was run, a report is about it, or it holds a scene that was not copied with it
     # add and set also take --budget USD (0.01 to 100000, "" clears; what the director means to spend: a desk turn may not
     #   set it, and going over it refuses nothing)
-    # set also takes --song FILE (the film's finished song; "" takes it off), and --review-arrivals on|off: from then on each take and picture the director adds to the film is uploaded
+    # set also takes --song FILE (the film's finished song; "" takes it off), and --review-arrivals on|off: from then on each version and picture the director adds to the film is uploaded
     #   to Google for Gemini's facts, by the running desk; off by default, and the director's alone (desk.md, Runs)
     # add and set also take --background T | --background-file F (the film's background, at most 12000 characters; "" clears)
 fp background <p> [--film F] [--json]                            # read: the world's background, or with --film that film's
@@ -43,7 +43,7 @@ fp guise <p> set KIND:NAME/gNN [--name N] [--about T] [--picture rNNN|FILE] [--a
 fp guise <p> remove KIND:NAME/gNN                            # a scene that had it has the first one; g01 is never removed
 fp guise <p> wear <sid> KIND:NAME[/gNN]                      # the look they have in a scene; without /gNN the first. The scene's runs send its picture
 fp scene <p> set <sid> --location NAME                       # the place a scene happens in; a shot with no place of its own is there ("" clears)
-fp cast|location <p> rename <name> <new name>                # one change: every text, shot, line and picture says the new name; finished takes keep theirs
+fp cast|location <p> rename <name> <new name>                # one change: every text, shot, line and picture says the new name; finished versions keep theirs
 fp cast|location <p> mentions <name>                         # where the word of an earlier name still stands as a plain word, each with its mark
 fp cast|location <p> settle <name> <mark>[,<mark>...]        # those are this one: they say the name from now on
 fp names <p> [--convert]                                     # who has which id; --convert: a world from before ids, once, with a copy kept
@@ -57,7 +57,7 @@ fp lock <p> state <KNNN> draft|tested|locked [--evidence E] [--note T] | remove 
     # set and remove are refused while the lock is locked
 fp scene <p> add <sid> --name N [--purpose "..."] [--order k] [--film F]   # default: the only film; also: list
 fp scene <p> set <sid> [--name N] [--purpose T] [--order k] [--film F] [--track quick|full|direct] [--motion none|context|chain] [--motion-note T]
-    # --film moves the scene with its shots, jobs and takes
+    # --film moves the scene with its shots, takes and versions
 fp continuity <p> set <sid> [--time dawn|morning|noon|afternoon|dusk|evening|night] [--time-why W] [--new-day on|off]
     # [--scene-props P [--scene-props-why W]]: props nobody carries, held against the last earlier scene in the same place
     # [--cast <Name> --wardrobe W --props P --injuries I, each with its -why]; a few words each, parts apart by commas; "" clears
@@ -65,17 +65,17 @@ fp continuity <p> set <sid> [--time dawn|morning|noon|afternoon|dusk|evening|nig
     # a value is held against the last earlier scene of the film that says something of the same thing; another one is a
     #   clash until its -why says the change is meant (the director's; a new value drops it). A notice
 fp continuity <p> list [--film F] [--json]
-fp scene <p> copy <sid>                                     # behind it, with its shots, texts and current jobs under new ids; no takes
+fp scene <p> copy <sid>                                     # behind it, with its shots, texts and current takes under new ids; no versions
 fp scene <p> remove <sid>                                   # with all it holds and the flags and reports on it. So do shot, job and take remove:
-    #   no file is deleted, what the takes cost stays in the film's spend, fp revert brings it back whole; refused while a run of it is going
+    #   no file is deleted, what the versions cost stays in the film's spend, fp revert brings it back whole; refused while a run of it is going
 fp scene <p> track <sid> quick|full|direct                  # the director's track
 fp scene <p> cut <sid> earlier|later|off|on|again --shot S [--piece pcN] | planned   # the order on the cut alone; again: it plays once more, right after. --piece: which one, of a shot that is there twice
-fp scene <p> cut <sid> take --shot S --take JOB/N [--piece pcN]   # another take that shows the shot, for this place alone
-fp scene <p> cut <sid> trim --shot S [--from S] [--to S] [--lead S] [--tail S] | whole --shot S   # where the shot starts and ends in its take; its own sound earlier or longer than its picture
+fp scene <p> cut <sid> take --shot S --take JOB/N [--piece pcN]   # another version that shows the shot, for this place alone
+fp scene <p> cut <sid> trim --shot S [--from S] [--to S] [--lead S] [--tail S] | whole --shot S   # where the shot starts and ends in its version; its own sound earlier or longer than its picture
 fp cut <p> list | new [--name N] [--note T] | set CUT [--name N] [--note T] | use CUT | remove CUT   [--film F]   # a film's cuts, one in use; new: a copy of it, in use from then on
 fp plan <p> <sid> add <plan.md> [--note "..."]   # reads Track:, sets the track and the shots (the director's own values stay); each beats_check problem is a notice
 fp plan <p> <sid> print [vN] [--to FILE]   # the plan as its shots are now, in the plan's own form; read this, not the version's file. --to: into a file, for a tool
-fp brief <p> <sid|shot|jid|cast:NAME|location:NAME|prop:NAME> [--json]    # all that is known of it and of what it points to; of a job, also what its prompt must hold
+fp brief <p> <sid|shot|jid|cast:NAME|location:NAME|prop:NAME> [--json]    # all that is known of it and of what it points to; of a take, also what its prompt must hold
 fp made <p> <scene:|shot:|job:|cast:|location:|prop:ID> [<property,...> hand|ai] [--json]   # who made each property; hand is kept as it is, ai may be reworked
 fp shots <p> <sid> import <plan.md | cutlist_vNNN.json | legacy shotlist.md> [--boards-dir D]
     # plan.md shot table (must pass beats_check): shots <sid>_<id>, range_s summed from dur; cutlist json: range_s
@@ -86,7 +86,7 @@ fp shot <p> <sid> add|set <shot_id> [--name "..."] [--range a b] [--beats ...] [
     #   so a model may change what they set by hand
 fp shot <p> <sid> copy <shot_id>                            # right after it, as long as it, without its pictures
 fp shot <p> <sid> picture-want <shot_id> [--prompt T]       # its picture as a wanted one, from its own words; made on this PC it is a rough still
-fp shot <p> <sid> remove <shot_id>                          # out of the jobs that make it too; the shots behind it close up
+fp shot <p> <sid> remove <shot_id>                          # out of the takes that make it too; the shots behind it close up
 fp art <p> <scope> <kind> add <path-or-dir> [--note "..."] [--parent vN] [--film F]   # then the one in use
     # a prompt from a file outside the world is copied into jobs/<jid>/ and the copy is registered (adopt too)
     # film:<fid>: story script (.md) | project: song (.md), and story script of --film F or the only film
@@ -117,7 +117,7 @@ fp art <p> <scope> <kind> remove <vN>|older|all [--expect v1,v2] [--film F]
 fp review <p> <scope> <kind> <vN> keep|unkeep|use [--note "..."] [--t SEC]   # the director's, each optional
     # keep: a mark for a version they like; use: go back to an earlier version (or forward again)
 fp note <p> <scope> [<kind> <vN> | take <N>] --text "..." [--t SEC] [--by director|claude]
-fp job <p> <sid> add <jid> --duration S [--name "..."] [--shots a,b] [--target seedance|happywan|magi|h3] [--route R] [--quality Q] [--grade draft|final] [--clip <job clip>] [--blockout vN] [--video P] [--images N] [--audio N] [--pictures JSON]   # a new job sends the sheets and plates of its shots' cast and places and the style's example pictures; --pictures '[{"cast": NAME}, {"location": NAME}]': only those
+fp job <p> <sid> add <jid> --duration S [--name "..."] [--shots a,b] [--target seedance|happywan|magi|h3] [--route R] [--quality Q] [--grade draft|final] [--clip <job clip>] [--blockout vN] [--video P] [--images N] [--audio N] [--pictures JSON]   # a new take sends the sheets and plates of its shots' cast and places and the style's example pictures; --pictures '[{"cast": NAME}, {"location": NAME}]': only those
     # a draft unless --grade final; --route defaults from the target (h3-local, else
     #   fal-seedance, happywan or fal-magi); --clip: the slice_jobs clip, blockout version from jobs.json beside it, --blockout overrides
 fp job <p> <sid> set <jid> [--shots a,b] [--duration S] [--target T] [--route R] [--quality 480p|720p|1080p|prime-480p|prime-720p|prime-1080p (HappyWan; Seedance: 720p|480p-preview; MAGI-2: 1080p)] [--video P] [--images N] [--audio N]
@@ -126,21 +126,21 @@ fp job <p> <sid> set <jid> [--shots a,b] [--duration S] [--target T] [--route R]
     # --context-from: the version it continues from; it sets --continuity context, and none sets it back (a chain stays one)
 fp job <p> <sid> ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | remove <rNNN> [--role R] | clear | fill   # --at: anchors only; fill: the pictures of its shots' cast, places and style it does not send yet
 fp job <p> <sid> ref <jid> set <rNNN> [--role R] [--new-role R2] [--at SEC|""] [--pos k]   # one entry; --role when it has several
-fp job <p> <sid> copy <jid> | remove <jid>                  # a copy is a draft with its settings, references and prompt, and no takes
-fp job <p> <sid> rehearse <jid>                       # the small free H3 run that shows a paid run's shots first, made or brought up to it; its prompt is written after
-fp job <p> <sid> grade <jid> draft|final              # a label: what its takes are meant for
+fp job <p> <sid> copy <jid> | remove <jid>                  # a copy is a draft with its settings, references and prompt, and no versions
+fp job <p> <sid> rehearse <jid>                       # the small free H3 take that shows a paid take's shots first, made or brought up to it; its prompt is written after
+fp job <p> <sid> grade <jid> draft|final              # a label: what its videos are meant for
 fp job <p> <sid> segment <jid> add --panel rNNN [--seed N] [--pos k] | set <k> [--panel rNNN] [--seed N] | remove <k> | clear
-    # a chained H3 job's panels (2 to 6, pictures from the library); the first sets frames_per_segment 209, steps 20
-    # and, on a job with no H3 settings yet, continuity chain
+    # a chained H3 take's panels (2 to 6, pictures from the library); the first sets frames_per_segment 209, steps 20
+    # and, on a take with no H3 settings yet, continuity chain
 fp job <p> <sid> segment <jid> again <k> [--from N] [--seed N]   # a new seed (without --seed the one set since that version, else a random one) for part k alone, to be made again with version N's other
     # parts (without --from the newest that fits); refused when no version kept its parts or anything but that seed changed since. It renders nothing: h3_run.py --part k does
 fp ref <p> add <file> [--tags a,b] [--about T] [--cast a,b] [--location a,b] [--prop a,b] [--scene s01,s02] [--route R] [--surface T] [--prompt T | --prompt-file F] [--uses N]
     # library entry rNNN; --route krea2|nano-banana-3-plan|nano-banana-3|seedream-5.5|blender|elevenlabs|by-hand|other
 fp ref <p> want --kind image|video|audio|text --about T [--tags ..] [--cast N] [--location N] [--prop N] [--scene S] [--route R] [--prompt T | --prompt-file F]
-    # a wanted entry rNNN, no file yet, state draft; no job sends it until filled; `ref state` to tested or locked
+    # a wanted entry rNNN, no file yet, state draft; no take sends it until filled; `ref state` to tested or locked
     #   is refused until filled: "rNNN has no file yet. Fill it first." + fp ref <p> fill rNNN FILE
 fp ref <p> prepare <rNNN>          # a picture made by hand: its prompt and numbered copies of its references in by_hand/<rNNN>/; the ledger is not changed
-fp ref <p> fill <rNNN> <file> [--surface T] [--uses N]       # the file of a wanted entry, of its kind: the director's own, or a take when `prepare` laid it out
+fp ref <p> fill <rNNN> <file> [--surface T] [--uses N]       # the file of a wanted entry, of its kind: the director's own, or a version when `prepare` laid it out
 fp ref <p> set <rNNN> --size 2K --aspect 16:9   # for a picture that a paid model makes: one of its own sizes and shapes; "" goes back to the usual
 fp ref <p> set <rNNN> --fields '{"camera": "...", "light": "..."}'   # a Krea 2 prompt as its nine fields, joined into `prompt` in this order:
     #   camera head hair skin clothing arms background light capture; a field not named stays; not with --prompt; prints the check
@@ -152,10 +152,10 @@ fp picture <p> want cast:NAME[/gNN] | location:NAME[/gNN] | prop:NAME[/gNN] [--r
 fp picture <p> add cast:NAME | location:NAME | prop:NAME [--about T] [--route R]   # one more picture of them, also when one is in use: --about says what it shows (none: the whole
     #   figure or the wide place). The first is the one in use when made; a later one joins their pictures, and the one in use goes along as its reference
 fp picture <p> make <rNNN> [--route R]   # gives a wanted picture the route (krea2) and the prompt it lacks; makes nothing by itself. krea2 sends words only, so no reference picture goes along
-fp picture <p> keep|remove|restore <rNNN> <N>   # the director's choice between the takes of a picture, by number: keep uses it, remove takes it away from the ones to choose from; no file goes
+fp picture <p> keep|remove|restore <rNNN> <N>   # the director's choice between the versions of a picture, by number: keep uses it, remove takes it away from the ones to choose from; no file goes
     # `still_run.py <p> <rNNN> --n 4 [--like N]` shows what making several, or more like one, would send
 fp picture <p> new cast:NAME | library:<rNNN> --change T [--route krea2|nano-banana-3-plan|nano-banana-3|seedream-5.5|by-hand] [--seen PATH]   # a wanted picture that is a change of one that is there; a sheet that is not in the library yet is added to it; the parent is not touched
-fp ref <p> remove <rNNN> | list [--tag T]   # remove keeps the file; refused while a job sends it or it is locked
+fp ref <p> remove <rNNN> | list [--tag T]   # remove keeps the file; refused while a take sends it or it is locked
 fp style <p> list [--film F] [--json] | add --title T [--note T] [--words T | --file F] [--refs rNNN,...]
     | set <STNNN> [the same fields] | use <STNNN|none|same> [--film F | --for rNNN] | remove <STNNN>
     # the art style of the pictures and films in words, with example pictures. The first one is in use at once for the world; a film or a
@@ -167,20 +167,20 @@ fp look <p> list [builds|loras|recipes [--words W]] [--json] | add [--title T] [
     # settings: --build FILE (one of list builds) --loras JSON (the whole stack: [{"path", "strength", "on", "trigger"}],
     # paths as list loras gives them) --size WxH --steps N --cfg N --sampler S --scheduler S --shift N|"" --clip FILE --vae FILE --negative T.
     # use: the world's look, a film's own, a wanted picture's own; none: no look of its own
-fp package <p> <jid> [--write | --models]    # targets.py compiles the job for its target; --write writes jobs/<jid>/package.json
-    # --models: read-only, the job against every model: what each refuses, is not sent, costs, and what it can take
+fp package <p> <jid> [--write | --models]    # targets.py compiles the take for its target; --write writes jobs/<jid>/package.json
+    # --models: read-only, the take against every model: what each refuses, is not sent, costs, and what it can take
     # without --write, each prompt law the current prompt breaks follows as a notice: line, with its line number
 fp learn <p> add --text T [--source S] [--by director|claude] [--platform]   # --platform also files it as PNNNN
 fp learn <p> set <LNNN> [--state kept|dropped] [--note T] | list
 fp affected <p> [--film F] [--json]   # read-only: everything that no longer agrees (ledger.md, What a change touches)
-fp ready <p> [--film F] [--scene S] [--job J] [--json]   # read-only: each shot's needs, and whether its job can run
+fp ready <p> [--film F] [--scene S] [--job J] [--json]   # read-only: each shot's needs, and whether its take can run
 fp symptoms [--json]              # the symptom table (no project)
-fp sends <p> <jid> [--json]       # read-only: what a run of the job would send, what stops it, what is missing or changed
+fp sends <p> <jid> [--json]       # read-only: what a run of the take would send, what stops it, what is missing or changed
 fp flag <p> add --item KEY --text T [--cause C] [--by claude|director|gemini|platform]
 fp flag <p> set <FNNN> --state open|addressed|task|ignored [--note T] | list [--state S] [--item KEY] [--json]
 fp report <p> add --item KEY --by gemini|claude --file <report.md> --of <reviewed file> [--model M] [--flags <flags.json>] [--brief arc|describe]
     # --flags (review_run.py writes it): each fact becomes an open flag on its shot, in the same save; open flags of earlier
-    # reviews of that file are closed. A rejection of the take, or of the scene's or shot's version, closes them too; a task stays
+    # reviews of that file are closed. A rejection of the version, or of the scene's or shot's version, closes them too; a task stays
     # --brief (review_run.py writes it): a story read or a description, not a review
 fp report <p> list [--item KEY] [--json]
 fp take <p> <jid> add <path> [--usd X] [--request-id ID] [--note "..." [--t SEC]] [--date ISO] [--verdict approved|rejected|pending] [--symptom K ...]
@@ -192,21 +192,21 @@ fp take <p> <jid> <N> price --usd X [--note "..."]           # a failed run's ch
 fp audio <p> <sid> add <path> --kind song|voice|sfx [--label T] [--at SEC] [--in SEC] [--gain DB] [--line lNN [--voice-id ID] [--model M]]   # also: list
 fp line <p> <sid> add --who <Name|narrator> --text T [--voice-id ID] [--at SEC] [--note T] [--pos k]   # ledger-sound.md
 fp line <p> <sid> set <lNN> [same flags] | remove <lNN> [--keep-audio | --with-audio] | list [--json]
-fp line <p> <sid> cut [lNN] --from <rNNN|FILE> --in SEC --out SEC [flags of add]   # the line's own recording, sent with its runs, on no cut
+fp line <p> <sid> cut [lNN] --from <rNNN|FILE> --in SEC --out SEC [flags of add]   # the line's own recording, sent with its takes, on no cut
 fp line <p> <sid> set <lNN> --clip <rNNN|FILE|"">              # a file that holds the line alone; "" takes it off
 fp audio <p> <sid> set <aNN> [--label T] [--at SEC] [--in SEC] [--gain DB] [--mute on|off]
 fp audio <p> <sid> remove <aNN>                              # the entry goes, the file stays; an id is never reused
 fp cost <p> add --usd X --what "..." [--route R] [--job J]
 fp gate <p> <name> pass|fail|pending [--evidence "..."] [--film F]   # finish: the film's; --evidence is a note, optional, kept when the finish is taken back (--film or the only film); others the world's
 fp adopt <p> <scope> <kind> <path-or-dir> [--v N] [--note "..."] [--verdict approved|rejected|pending] [--date ISO]
-fp verify <p>                     # every registered file, folder and job clip exists and matches its sha1 (wanted entries have none)
+fp verify <p>                     # every registered file, folder and take's clip exists and matches its sha1 (wanted entries have none)
 fp status <p> [--film F] [--json]   # one screen: asset states, per film its line, per scene step + status + track,
-                                    #   each kind, History, shots, jobs, same-failure notices, spend; --json: the
+                                    #   each kind, History, shots, takes, same-failure notices, spend; --json: the
                                     #   ledger, with --film only that film and its scenes
 fp next <p> [--film F]            # the single next step on the recommended path, prefixed with its step N/6;
                                   #   same-failure notices follow as notice: lines
 fp board <p> [--film F]           # writes production.md (production_<fid>.md with --film) next to the ledger
-fp handoff <p> [--note "..."] [--film F]   # writes HANDOFF_<YYYY-MM-DD>.md (status, takes to pick, log tail, next step)
+fp handoff <p> [--note "..."] [--film F]   # writes HANDOFF_<YYYY-MM-DD>.md (status, versions to pick, log tail, next step)
 ```
 Item keys (flags, reports, `affected`): `project`, `story`, `script` (the only film's; with several films an
 `affected` text names the film), `scene:<sid>`, `rung:<sid>/<kind>`, `shot:<id>`,
@@ -217,8 +217,8 @@ Item keys (flags, reports, `affected`): `project`, `story`, `script` (the only f
 ledger-sound.md); `film list` prints `fp.film_facts`; `ready` prints `fp.readiness`; `symptoms` prints `fp.SYMPTOMS`.
 
 **For the desk** (functions the server calls): `fp.film_facts(data, fid)` -> `{id, title, about, order, background_characters,
-target_length_s, format {aspect, fps, target_length_s, bpm, meter, bar_s} (`film_format.of`), budget_usd (or null), over (dollars past it, or null), review_arrivals (since when, or null), scenes [sid in order], planned_s (each scene's planned length: its shot ranges, else its current jobs' lengths, else its plan's runtime), spend {takes, costs
-(entries naming its jobs), outside (its jobs' takes the ledger does not hold: `fp.off_ledger`), total, unpriced (no figure, or one that cannot be read)}, waiting (takes to pick), step ("step N/6 name"), step_key, finish, forked_from {film, title, gone} or null}`;
+target_length_s, format {aspect, fps, target_length_s, bpm, meter, bar_s} (`film_format.of`), budget_usd (or null), over (dollars past it, or null), review_arrivals (since when, or null), scenes [sid in order], planned_s (each scene's planned length: its shot ranges, else its current takes' lengths, else its plan's runtime), spend {takes, costs
+(entries naming its takes), outside (its takes' versions the ledger does not hold: `fp.off_ledger`), total, unpriced (no figure, or one that cannot be read)}, waiting (versions to pick), step ("step N/6 name"), step_key, finish, forked_from {film, title, gone} or null}`;
 `fp.film_step(L, film)` (the step of `fp.next_work(L, film)`); `fp.readiness(L, film=None, scene=None, job=None)` -> `{"films": [{id, title, counts,
 scenes: [{id, name, track, counts, needs, shots: [{shot, range_s, job, needs [{key, kind, label, exists, state,
 own_job, note, optional[, notices]}], run {ready, unmet [sentence], notices [sentence]},
@@ -228,8 +228,8 @@ lock) is `optional: true`: an absent one is listed last, note "none yet", never 
 `run` is `fp.send_facts`' own judgement (run_gate's too): `unmet` what
 stops it, `notices` what is missing or changed; `fp.locks_for_job(L, job)` -> `[{id,
 kind, owner, title, state, present}]`, `fp.lock_notices(L, job)`; `fp.take_route(data, job, take)` -> `[{key, label,
-step, first, where, points_at}]`; `fp.same_failures(job)`, `fp.same_failure_notices_job(job)` (rejected takes since
-the job's most recent approved take); `fp.asset_counts(data)`;
+step, first, where, points_at}]`; `fp.same_failures(job)`, `fp.same_failure_notices_job(job)` (rejected versions since
+the take's most recent approved version); `fp.asset_counts(data)`;
 `fp.SYMPTOMS`, `fp.STILLS_ROUTES`, `fp.LIB_ROUTES`, `fp.LOCK_KINDS`, `fp.ASSET_STATES`, `fp.STEP_NAMES`.
 
 Platform inbox: `python scripts/film_production/learnings.py [--file F] add --text T [--project P] [--source S]
@@ -250,22 +250,22 @@ accept|decline [--words "<the director's>"] | close <PNNNN> --changed a.md,b.md 
 | camera | The camera path, the framing or the cut frame is not the plan's | assets | The blockout's camera; the shot's plate owns its framing |
 | missing | An event never appears, or one was invented | assets | The blockout: every event the audience must see is keyed there. With no guide, the beat line in the prompt |
 | pacing | Shot order, a hold too long, a beat that lands wrong | storyboard | The plan or the beats, then the pre-vis |
-| artefact | A sound setup that rendered badly: a glitch, burned-in text, extra limbs or people | shots | A new take with the same inputs, once; then name it in the prompt's exclusions |
+| artefact | A sound setup that rendered badly: a glitch, burned-in text, extra limbs or people | shots | A new version with the same inputs, once; then name it in the prompt's exclusions |
 | sound | Music or sound is wrong | cut | The sound laid under the cut, or the sound reference |
 | other | Something else | shots | Say what in the note |
 
 `fp.take_route` points staging, camera and missing at `rung:<sid>/blockout` (its current version, "no version yet"
 when none) on the quick and full tracks, at `job:<jid>` (its prompt) on direct; pacing at the scene's plan and beats;
-identity, place, look and voice at the cast, place and locks of the job's shots; acting and artefact at the prompt.
+identity, place, look and voice at the cast, place and locks of the take's shots; acting and artefact at the prompt.
 
-**What `fp affected` reports** (read-only facts, `{"item", "kind", "text", "cause"}`): `stale-take` (a take's
+**What `fp affected` reports** (read-only facts, `{"item", "kind", "text", "cause"}`): `stale-take` (a version's
 `made_with` (prompt, reference sha1 or role, chain panel, sha1 or seed, guide, the version it continues from, duration) differs from the compile now, or its shots were reordered, re-timed, added or taken out since);
 `stale-package` (`fp.package_drift`: package.json against the whole compile bar `compiled`, `written_by`,
-`generated_by`; unparsable; or missing while the job has v4 takes); `changed-file` (`fp verify`, naming its users); `length` (a job against its shots' span, over 0.5 s; a scene's ladder jobs against the plan's
+`generated_by`; unparsable; or missing while the take has v4 versions); `changed-file` (`fp verify`, naming its users); `length` (a take against its shots' span, over 0.5 s; a scene's ladder takes against the plan's
 runtime; a sound or timed note past the scene; a film's scenes over its target length,
 or under it once every scene has a plan); `older-than` (script made from another story than the one in use, beats from another script, plan from other beats: by the `sources` each version keeps, else by date; the prompt of a ladder
-job before its plan; history jobs are left out); `older-guide` (pre-vis or blockout made from another plan); `missing` (a shot, a library entry or a chain panel a job names);
-`carried` (a job continues from a version that is not the one in use, or whose file changed or is gone);
+take before its plan; history takes are left out); `older-guide` (pre-vis or blockout made from another plan); `missing` (a shot, a library entry or a chain panel a take names);
+`carried` (a take continues from a version that is not the one in use, or whose file changed or is gone);
 `stale-report`; `stale-voice` (ledger-sound.md); `continuity` (two scenes of a film that clash in time of day,
 wardrobe, props or injuries, with no reason given). Pictures made before what they show was changed are listed apart, as "worth a look". `fp still-right <p> <item>` (the director's) keeps an item as made from what is in use now.
 
@@ -274,8 +274,8 @@ one item and what is inside it (KEY: an item key as above). `fp revert <p> <n> [
 changed, as a new change that can itself be undone. An edit in place and a removed version come back with their words, from the copy
 kept before them. It is refused, with the reason, when: that copy is gone (older than --bin-days, or from before copies were made); an edited file
 was written over since outside the ledger, or its version is not the current one any more (it names the change to undo first);
-it brought in a take,
-a cost, a review report or a job that was run, or a prompt version or library entry a take was made with or a run may have
+it brought in a version,
+a cost, a review report or a take that was run, or a prompt version or library entry a version was made with or a run may have
 used (they stay on record); an entry, a verdict, a state or a current version was changed again since (a plain field goes
 back whatever it holds now); the result would break a rule of the commands that holds now (`fp.ledger_problems`: every rule
 is the function the command itself calls, so a new rule belongs in a `check_*` that both call); a registered file is gone
@@ -299,9 +299,9 @@ world, never over a folder, and leaves nothing when the archive is damaged; `tak
 unfetched paid requests that stay with the world that sent them.
 
 **A conversation on the desk** (`FILM_DESK_PANEL` set, any value): exit 3, "that is the director's to do on the desk:
-...", for `review`, a take `approve|reject`, `scene cut take`, `cut use|remove` or `--verdict approved|rejected`, `adopt --verdict approved|rejected`,
-`art amend` of a version the director kept, `job grade final`, `job add --grade final`, `job grade draft` of a final job
-("making final job <jid> a draft"), every `gate` write, every `revert`, `archive`, `open-archive`, `session settle|write|strike|remove`, `project set --campaign-file`, `learn set --state`, `flag set --state addressed|ignored`, `report add --flags`,
+...", for `review`, `take approve|reject`, `scene cut take`, `cut use|remove` or `--verdict approved|rejected`, `adopt --verdict approved|rejected`,
+`art amend` of a version the director kept, `job grade final`, `job add --grade final`, `job grade draft` of a final take
+("making final take <jid> a draft"), every `gate` write, every `revert`, `archive`, `open-archive`, `session settle|write|strike|remove`, `project set --campaign-file`, `learn set --state`, `flag set --state addressed|ignored`, `report add --flags`,
 a `cast|location|ref|lock state` to `locked` or of a thing that is locked; takes.py: `log judge`, `log cap`, `log add` with a verdict, `check --cap-usd` or a raised `--cap-takes`. Under it a version's
 note is Claude's (`note_by: claude`).
 
@@ -309,9 +309,9 @@ note is Claude's (`note_by: claude`).
 registered_sha1, sha1_now, bytes, exists, matches_registered}, since{date, what}, files[{role, ref, path, bytes, exists,
 registered_sha1, sha1_now, changed, changed_since[, says]}], package_drift, problems, notices, cannot_know}`. `prompt` is the file the
 run sends (`as_sent`: its words as a take that continues from another sends them): the one a job.json written by hand names, with a notice when that is not the version in use. `problems` stop a
-run (`run_gate`), and so does `package_drift` by hand; `notices` stop nothing. `since` is the last take, or the writing or mark
+run (`run_gate`), and so does `package_drift` by hand; `notices` stop nothing. `since` is the last version, or the writing or mark
 of the prompt in use when that is later: a reference, target, length or H3 setting (segments included) changed or
-undone after it is the notice "the length changed since take 2".
+undone after it is the notice "the length changed since version 2".
 
 A typed path is tried against the working directory, then the project folder. Exit codes: 0 ok, 1 refusal (a plain
 sentence, a hint may follow), 2 ledger missing or corrupt, 3 refused on the desk panel. Plain UTF-8 text; no command touches the

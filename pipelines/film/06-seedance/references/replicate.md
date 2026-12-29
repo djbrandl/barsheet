@@ -38,7 +38,7 @@ seconds, so `duration` is the cost lever. Seedance 2.0 for comparison: $0.08 / $
   number of event phases (`framework.md` section 8). The runner prints the word count and enforces a limit only when
   `job.json` sets `word_cap` to a number.
 
-## Things that make a job fail or misbehave
+## Things that make a take fail or misbehave
 - **Faces:** Seedance 2.5 refuses references with real human faces upstream, and the classifier has also flagged
   synthetic ones (error like `InputImageSensitiveContentDetected.PrivacyInformation`). Replicate appears to proxy
   BytePlus, so expect the same check. Painterly references pass more often than photoreal ones. Treat this error as a
@@ -46,19 +46,19 @@ seconds, so `duration` is the cost lever. Seedance 2.0 for comparison: $0.08 / $
 - **Reference size:** high-resolution references cause a fingerprint-like texture in dense areas. Downscale each
   reference to no more than the output resolution (about 854 px on the long side for 480p, 1280 px for 720p).
 - **Mode words:** with a reference video attached, "edit", "add", "remove", "replace", "change", "extend",
-  "continue" can flip the job into edit or extend mode (locks aspect ratio and duration). Avoid them unless intended.
+  "continue" can flip the take into edit or extend mode (locks aspect ratio and duration). Avoid them unless intended.
   The grammar's prohibitions use "add", "extend" and "change" ("Do not add or extend pauses", "no changes to the
   blockout timing"). The ByteDance node and the fal runner set task `reference` explicitly, which makes that safe there.
-  Replicate has no task field, so on the first Replicate take check that duration and aspect ratio were honoured.
-- **Complex jobs:** many references plus edits in one job is unstable — split into separate passes.
+  Replicate has no task field, so on the first Replicate version check that duration and aspect ratio were honoured.
+- **Complex takes:** many references plus edits in one take is unstable — split into separate passes.
 - **Soft keyframe (untested on Replicate; first-frame mode is not used on our ladder, the blockout owns the opening):**
   a keyframe still can go in as an ordinary reference image named in the prompt — "`image_4` is the first frame" or
   "Use `image_4` to `image_6` in order as keyframes". ByteDance documents it as
-  approximate, not exact, but it lets keyframes and character sheets share one job despite the exclusivity rule.
+  approximate, not exact, but it lets keyframes and character sheets share one take despite the exclusivity rule.
 
-## Running a job
+## Running a take
 - In ComfyUI: the **🎬 Seedance 2.5 (Replicate)** node (`custom_nodes/comfyui_replicate_video`, updated 2026-10-28).
   Wire references top-down so `reference_image_N` = `image_N` / `[ImageN]` and `reference_audio_N` (a file path) =
-  `audio_N` / `[AudioN]`. It checks the job against the model's limits before uploading or billing and downscales
+  `audio_N` / `[AudioN]`. It checks the take against the model's limits before uploading or billing and downscales
   images to the output resolution. Outside ComfyUI: Replicate's web playground or the HTTP API with the user's token.
 - Never submit without the user's go-ahead on that specific spend.

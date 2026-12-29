@@ -5,7 +5,7 @@ The page the council asked for first (2026-12-20). The video model copies what i
 | Variable | Owner in force | What that input also shows | The source's owner | Standing |
 |---|---|---|---|---|
 | Camera path, timing, cuts | the guide video | the stand-ins' shapes; the set's flat look | the guide video; text where there is none | in force |
-| Where each figure stands and goes | the guide video, as moving blocks | the block's shape (an early take copied box limbs); a parked block locks its figure | the prompt, by measurable position, over a castless guide | trial (a) |
+| Where each figure stands and goes | the guide video, as moving blocks | the block's shape (an early version copied box limbs); a parked block locks its figure | the prompt, by measurable position, over a castless guide | trial (a) |
 | A shot's framing | that shot's plate | its light and dressing | the prompt; location images are look-only | in force: here a plate's framing beat the guide's |
 | Identity, wardrobe, proportions | the character figure, one per image | pose, expression, backdrop | a design image or a multi-panel sheet | in force; the council keeps it |
 | Place: materials, palette, dressing | the plate | its framing (owned, above) | a look reference | in force |
@@ -48,7 +48,7 @@ Nothing below is in force. Each is a place where the method needs a ruling befor
 1. A lighting plate as a kind of image sent to a video model (`pipelines/film/rules.md`, rule 5), after trial (d).
 2. The lens lock, the lighting lock and per-shot optics added to the five-section grammar, and to its lint.
 3. The cast sheets' draft contract: `pipelines/film/references/craft/design-method.md` proposes answers to its three open points (how many views, what locked allows, the motion test before the lock).
-4. Generation labels in the plan's shot table; a rough-cut rung after the takes; draft resolution as the runner's default; the cap check inside the runners' `--go`.
+4. Generation labels in the plan's shot table; a rough-cut rung after the versions; draft resolution as the runner's default; the cap check inside the runners' `--go`.
 5. First use of the guide-free grammar, the group image, the multi-panel sheet and the video character sheet. The council's advice on the last three is to leave them out.
 
 ## Evidence expires

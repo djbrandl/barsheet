@@ -10,7 +10,7 @@ One plate per shot camera, empty of people and creatures, painted from the block
 
 - **Tool:** a depth-guided picture model of your own in ComfyUI; barsheet has no workflow for it. A render needs my go, and the plate comes in as a file.
 - **Out:** `refs/<sid>/vNNN/plate_<shot>.png`; a conform makes the next blockout version.
-- **Check:** the void check shows no blue; the edge overlay matches; every image at output size; at most 30 images per job.
+- **Check:** the void check shows no blue; the edge overlay matches; every image at output size; at most 30 images per take.
 - **Done when:** the refs folder (the cast sheets' figures and these plates together) is registered and I have seen it.
 - **Craft:** `pipelines/film/references/craft/CONTEXT.md`, this step's rows.
 - **Do NOT load:** Seedance prompt files.

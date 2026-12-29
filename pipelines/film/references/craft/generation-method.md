@@ -6,7 +6,7 @@ Holds on every step; most of it bites at Shots. Its aim is fewer wasted generati
 
 - The whole scene or script, start to finish.
 - The locked assets for it: figures, plates, voice clips, props. An asset with no motion test is flagged before anything is planned.
-- What already exists: which performance takes and which action takes are approved.
+- What already exists: which performances and which actions have an approved version.
 - What the edit has asked for, if a rough cut exists.
 
 ## Seven rules
@@ -18,20 +18,20 @@ Holds on every step; most of it bites at Shots. Its aim is fewer wasted generati
    - **PERFORMANCE:** strong deliveries and clean dialogue. Only the blocking the story needs (who is lying down, who stands, who does what on which line). No loud effect over any line.
    - **BLOCKING / ACTION:** the action moment itself. No dialogue; figures start in position and go straight to the action.
    - No prompt is written without its label.
-   - Check the inventory of approved takes first: performances covered, generate action; action covered, generate performances.
+   - Check the inventory of approved versions first: performances covered, generate action; action covered, generate performances.
 5. **Performances are not rushed.** A scene that reads as rushed is usually a duration problem (`pipelines/film/references/craft/performance-direction.md`, Timing).
-6. **Deliver what the edit needs.** Three or four confident takes per shot, not everything generated. No editing while generating: aim for the closest usable material, not a perfect sequence. Once a rough cut exists, a revision targets the exact moment asked for and never re-runs a scene. A take can be right alone and still fail in the cut when its blocking does not match the next shot: check it against its neighbours.
+6. **Deliver what the edit needs.** Three or four confident versions per shot, not everything generated. No editing while generating: aim for the closest usable material, not a perfect sequence. Once a rough cut exists, a revision targets the exact moment asked for and never re-runs a scene. A version can be right alone and still fail in the cut when its blocking does not match the next shot: check it against its neighbours.
 7. **Log why generations work and fail** (below), and read the log before writing any prompt.
 
 ## The review loop
 
-- Watch every take before another is run. Generating again without reviewing is how budgets disappear.
-- Run the same prompt 2 to 3 times before changing it. One bad take can be a fluke; change the prompt only when the same fault shows in every take.
+- Watch every version before another is run. Generating again without reviewing is how budgets disappear.
+- Run the same prompt 2 to 3 times before changing it. One bad version can be a fluke; change the prompt only when the same fault shows in every version.
 - Claude is given the clip, not only notes, and reports what it shows against the prompt.
 - Fix one or two things per round. A long list of changes breaks what already worked.
-- Lock what works; salvage a good moment from a bad take by describing it (`pipelines/film/references/craft/performance-direction.md`, Notes after a take).
+- Lock what works; salvage a good moment from a bad version by describing it (`pipelines/film/references/craft/performance-direction.md`, Notes on a version).
 - Save every prompt that works.
-- **The cap:** about 5 generations per usable clip. Past 7, stop and splice the best parts of the takes in hand. The council adds a cap in dollars, set by the director before the first take, because a take count means nothing without a price.
+- **The cap:** about 5 generations per usable clip. Past 7, stop and splice the best parts of the versions in hand. The council adds a cap in dollars, set by the director before the first version, because a count of versions means nothing without a price.
 
 ## Breaking a scene into generations
 
@@ -58,16 +58,16 @@ Camera: [the coverage needed].
 - Is this a test? Then draft, or a shorter clip.
 - Is every asset in the shot locked and tested?
 - PERFORMANCE or BLOCKING / ACTION?
-- Are there already enough takes of this? Check the inventory.
+- Are there already enough versions of this? Check the inventory.
 - Is a video reference really needed, or will an audio clip do?
-- Was the last take reviewed, and did something specific change?
+- Was the last version reviewed, and did something specific change?
 - Has the director seen this price and said go?
 
 ## The take log
 
-One entry per take:
+One entry per version:
 
-- **What Changed** since the previous take: one variable.
+- **What Changed** since the previous version: one variable.
 - **WIN:** the part of the prompt that worked and what it got right (camera, staging, performance, timing).
 - **FAIL:** what went wrong and the likely cause.
 - **FLAG:** the exact words that tripped a content filter. Flags are not always the words expected.
@@ -89,4 +89,4 @@ fal Seedance 2.5 at 16:9, per the 2026-10-31 rate card; the runner's dry-run pri
 
 - Image and audio references are free. `draft: true` renders 480p and can be completed later at 1080p only.
 - At the source's cap, a 10 s guided clip is four 480p drafts and one 720p finish: $16.27 (about $98 per finished minute); with a 1080p finish, $24.56 (about $147).
-- The source's platform, Dreamina, at November 2026 list prices: a 30 s draft about $4.50, full quality about $30, with video references $60 to $90 or more. The same 30 s on fal: $6.62 at 480p, $34.92 at 1080p, and with a 30 s guide video $17.03 at 720p or $41.90 at 1080p. Guided jobs cost less on fal; unguided drafts cost less on Dreamina, which has no API route here.
+- The source's platform, Dreamina, at November 2026 list prices: a 30 s draft about $4.50, full quality about $30, with video references $60 to $90 or more. The same 30 s on fal: $6.62 at 480p, $34.92 at 1080p, and with a 30 s guide video $17.03 at 720p or $41.90 at 1080p. Guided takes cost less on fal; unguided drafts cost less on Dreamina, which has no API route here.

@@ -1,6 +1,6 @@
 # Craft: the reference pictures of a cast member or a place
 
-Used in Assets, by the routine `pipelines/film/routines/asset-pictures.md`. The design itself (the base, the wrong things, six takes) is `design-method.md`; what is special to Nano Banana 3 is `stills-nano-banana.md`, to Seedream 5.5 `stills-seedream.md`; how a job uses the pictures is `reference-scoping.md`. All in `pipelines/film/references/craft/`.
+Used in Assets, by the routine `pipelines/film/routines/asset-pictures.md`. The design itself (the base, the wrong things, six designs) is `design-method.md`; what is special to Nano Banana 3 is `stills-nano-banana.md`, to Seedream 5.5 `stills-seedream.md`; how a take uses the pictures is `reference-scoping.md`. All in `pipelines/film/references/craft/`.
 
 A reference picture is there to be copied by another model. It shows what somebody looks like and nothing else: no story, no mood, no scene, no drama in the light.
 
@@ -53,4 +53,4 @@ A place takes the assembly order of `look-plates.md`, with its own light, and "n
 
 - The director picks the face (of a place, the plate) before the others are made: one changed later makes all of them out of date.
 - Compare every later picture with the face and the sheet, on facts: face, hair, clothes, proportions, marks.
-- In a job, attach the face and the sheet, and beyond them only the pictures its shots need, each with its one line of what to take and what to leave.
+- In a take, attach the face and the sheet, and beyond them only the pictures its shots need, each with its one line of what to take and what to leave.

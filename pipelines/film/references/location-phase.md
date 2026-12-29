@@ -29,8 +29,8 @@ Director 2026-11-04: a location runs golden image -> set -> plates -> conform. B
    - Plate and blockout already agree (the bridge at 0.8): no conform, the step is skipped.
    - Conformed masses render as the next blockout version, which the director sees as "same cameras, set
      conformed to the plates" in a side-by-side. Written as a `conform` block in the blockout's `set.json` ("Conform geometry" below).
-   - The conform version is the one in use as it is registered, and every job cut from the earlier blockout drops to
-     history: re-slice and re-add the jobs. Conform therefore runs BEFORE any job of the scene is sliced.
+   - The conform version is the one in use as it is registered, and every take cut from the earlier blockout drops to
+     history: re-slice and re-add the takes. Conform therefore runs BEFORE any take of the scene is sliced.
    - Tooling: the disagreement check is by eye today (the workflow's edge overlay and wipe). An automatic disagreement
      map (the plate's estimated depth minus the blockout's depth, same camera) is planned, not built.
 
