@@ -406,7 +406,7 @@ def test_the_one_kept_fills_the_entry_and_the_sheet_and_another_can_take_its_pla
     e = led["library"][0]
     assert e["take"] == 2 and fp.shelf.path(e) == e["takes"][1]["path"] == picture_of(led, "Ada") and "path" not in e
     assert fp.shelf.in_use(e)["made_with"]["recipe"]["sampler"]["seed"] == 11
-    assert "is take 2 already" in no(capsys, four.p, "picture", "keep", "r001", "2")
+    assert "is version 2 already" in no(capsys, four.p, "picture", "keep", "r001", "2")
     assert "Use another one instead first" in no(capsys, four.p, "picture", "remove", "r001", "2")
     assert fp_run(four.p, "picture", "keep", "r001", "3") == 0
     led = ledger(four.p)
@@ -460,7 +460,7 @@ def test_more_like_one_starts_from_its_picture(four):
 
 def test_more_like_one_that_cannot_be(four, capsys):
     code, out = four.run("r001", "--like", "9", "--go")
-    assert code != 0 and "has no take 9" in out
+    assert code != 0 and "has no version 9" in out
     (four.p / entry(four.p)["takes"][0]["path"]).unlink()
     assert "is not there any more" in four.run("r001", "--like", "1")[1]
     assert "no" in no(capsys, four.p, "picture", "keep", "r001", "1") and fp.shelf.to_make(entry(four.p))

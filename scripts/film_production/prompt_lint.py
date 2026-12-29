@@ -947,7 +947,7 @@ def _law_timing(p):
     for m in MARK_RE.finditer(p.words):
         v = int(m.group(1)) * 60 + float(m.group(2))
         if p.duration is not None and v > p.duration + 1e-6:
-            out.append((m.start(), f"{m.group(0)} is past the {'segment' if p.chain else 'job'}'s {p.duration:g} s"))
+            out.append((m.start(), f"{m.group(0)} is past the {'segment' if p.chain else 'take'}'s {p.duration:g} s"))
     if not p.chain:
         for i, (name, a, _, start, _) in enumerate(p.shots):
             if i and start is None:
@@ -1059,12 +1059,12 @@ def main():
     ap.add_argument("--images", type=int, default=0)
     ap.add_argument("--videos", type=int, default=0)
     ap.add_argument("--audios", type=int, default=0)
-    ap.add_argument("--duration", type=float, required=True, help="job duration in seconds")
+    ap.add_argument("--duration", type=float, required=True, help="the take's duration in seconds")
     ap.add_argument("--sheet", help="the blockout hand-off sheet; its '## Conceit' table gives each tagged shot's move")
-    ap.add_argument("--shots", help="comma-separated shot ids of the job clip (with --sheet)")
+    ap.add_argument("--shots", help="comma-separated shot ids of the take's clip (with --sheet)")
     ap.add_argument("--target", choices=["seedance", "h3"], default="seedance",
                     help="h3: the prompt laws only (the Seedance grammar is not asked of an H3 prompt)")
-    ap.add_argument("--music", action="store_true", help="the job sends a music reference: a score was asked for")
+    ap.add_argument("--music", action="store_true", help="the take sends a music reference: a score was asked for")
     args = ap.parse_args()
     text = idents.read(args.prompt)
     broken = law_lines(laws(text, args.target, args.duration, args.music or args.audios > 0 and args.target == "h3"))

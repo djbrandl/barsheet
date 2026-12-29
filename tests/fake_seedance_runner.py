@@ -55,7 +55,7 @@ def finish(job_dir: Path, job: dict, r, register: bool) -> None:
         return
     proj = next((d for d in (job_dir, *job_dir.parents) if (d / "production.json").is_file()), None)
     if proj is None:
-        print("  ledger: no production.json above the job; take not registered", flush=True)
+        print("  ledger: no production.json above the job; version not registered", flush=True)
         return
     r = subprocess.run([sys.executable, str(FP), "take", str(proj), job_dir.name, "add", str(dst),
                         f"--usd={r.usd}", f"--request-id={r.id}"],

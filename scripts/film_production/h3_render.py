@@ -585,7 +585,7 @@ def cmd_chain(a) -> None:
         try:
             had = read_parts(a.kept)
         except Refused as e:
-            raise Refused(f"the take in {Path(a.kept).name} cannot be made again in part: {e}") from None
+            raise Refused(f"the version in {Path(a.kept).name} cannot be made again in part: {e}") from None
         if (len(had["files"]), had["width"], had["height"], had["frames"]) != (n, spec["width"], spec["height"], frames):
             raise Refused(f"the parts in {Path(a.kept).name} are {len(had['files'])} of {had['frames']} frames, {had['width']}x{had['height']}, and this take is another")
     try:
@@ -661,7 +661,7 @@ def arguments() -> argparse.ArgumentParser:
     k.add_argument("--out", required=True)
     k.add_argument("--parts", metavar="FOLDER", help="keep the parts there")
     k.add_argument("--again", type=int, metavar="K", help="make this part again, and no other")
-    k.add_argument("--kept", metavar="FOLDER", help="with --again: the parts of the take it starts from")
+    k.add_argument("--kept", metavar="FOLDER", help="with --again: the parts of the version it starts from")
     k.set_defaults(fn=cmd_chain)
     q = sp.add_parser("check", help="what this ComfyUI lacks", allow_abbrev=False)
     q.add_argument("--ref", action="store_true")

@@ -226,7 +226,7 @@ def test_a_request_that_was_not_made_is_closed_by_the_directors_word(ui):
     ui.go()
     ui.s.history.clear()
     pid = ui.s.queued[0][0]
-    assert ui.run("--resume", pid).startswith(f"NOT FETCHED: ComfyUI does not know the id {pid}. Take 1 stays as it is.")
+    assert ui.run("--resume", pid).startswith(f"NOT FETCHED: ComfyUI does not know the id {pid}. Version 1 stays as it is.")
     assert [u["take"] for u in fp.unanswered(ui.jd)] == [1]
     ui.s.mode = "ok"
     assert ui.go("--not-made", "1") == "" and [Path(t["path"]).name for t in ui.takes()] == ["take_2.mp4"] and fp.unanswered(ui.jd) == []
@@ -250,7 +250,7 @@ def test_a_typed_id_is_taken_only_for_a_seedance_job(ui):
     ui.s.mode = "cut"
     ui.go()
     ui.s.history["picture"] = {"prompt": [1, "picture", {"9": {"class_type": "SaveImage"}}, {}, []], "status": {}, "outputs": {}}
-    assert ui.run("--resume", "picture", "--take", "1").startswith("NOT FETCHED: ComfyUI has another kind of job under the id picture. Take 1 stays")
+    assert ui.run("--resume", "picture", "--take", "1").startswith("NOT FETCHED: ComfyUI has another kind of job under the id picture. Version 1 stays")
     ui.s.history["typed"] = ui.s.entry("typed", ui.s.queued[0][1])
     assert ui.run("--resume", "typed", "--take", "1") == "" and ui.takes()[0]["request_id"] == "typed"
 
@@ -286,14 +286,14 @@ def test_a_job_that_comfyui_forgot_is_open_until_the_director_looked(ui, tmp_pat
                                        ("nothing", "ComfyUI ended the job and names no video")])
 def test_a_job_that_fails_in_the_node_is_a_failed_run_of_an_unknown_price(ui, node, why):
     ui.s.node = node
-    assert ui.go() == f"job failed: {why}"
+    assert ui.go() == f"no version was made: {why}"
     [t] = ui.takes()
     assert (t["path"], t["usd"], t["request_id"]) == ("jobs/j/take_1.json", None, ui.s.queued[0][0]) and why in json.dumps(t["notes"])
 
 
 def test_an_earlier_result_that_comfyui_gives_again_is_said(ui, capsys):
     ui.s.node = "cached"
-    assert ui.go() == "" and "gave the video of an earlier job again; nothing was made or billed" in capsys.readouterr().out
+    assert ui.go() == "" and "gave the video of an earlier run again; nothing was made or billed" in capsys.readouterr().out
     assert [t["usd"] for t in ui.takes()] == [0] and ui.off() == []
 
 
@@ -329,7 +329,7 @@ def test_the_other_runner_does_not_fetch_it_and_says_who_does(ui, monkeypatch):
     assert str(e.value) == f"NOT FETCHED: {store.one(ui.jd, 1).comfy}" and f"seedance_comfy.py <job folder> --resume {pid}" in str(e.value)
     touch(ui.jd / "take_2.json", json.dumps({"route": "fal-seedance", "prediction_id": "req-2"}))
     assert ui.run("--resume", "req-2").startswith("NOT FETCHED: this request did not go out through ComfyUI")
-    assert ui.run("--resume", "nobodys").startswith("NOT FETCHED: no request of this job has the id nobodys")
+    assert ui.run("--resume", "nobodys").startswith("NOT FETCHED: no request of this take has the id nobodys")
 
 
 def test_only_an_address_of_this_pc_is_taken_and_no_proxy_is_asked(ui, monkeypatch):

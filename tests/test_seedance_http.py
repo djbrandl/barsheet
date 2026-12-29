@@ -207,20 +207,20 @@ def test_a_job_changed_after_its_price_was_confirmed_is_not_sent(live):
     was = live.confirmed()
     live.change()
     said = live.go("--go", was)
-    assert said.startswith("NOT SENT: the job changed after its price was confirmed (image 1, ")
+    assert said.startswith("NOT SENT: the take changed after its price was confirmed (image 1, ")
     assert "the prompt, the run's settings)" in said and "Nothing was uploaded or billed" in said and live.net.uploads == live.net.sent == []
     assert not list(live.jd.glob("take_*"))
 
 
 @pytest.mark.parametrize("other", [{"the prompt": "0" * 40}, {"the run's settings": None}, {"video 1, clip.mp4": "0" * 40}])
 def test_each_file_is_held_to_the_one_that_was_confirmed(live, other):
-    assert live.go("--go", live.confirmed(**other)).startswith(f"NOT SENT: the job changed after its price was confirmed ({next(iter(other))})")
+    assert live.go("--go", live.confirmed(**other)).startswith(f"NOT SENT: the take changed after its price was confirmed ({next(iter(other))})")
     assert live.net.uploads == live.net.sent == []
 
 
 def test_another_price_than_the_one_confirmed_is_not_sent(live):
     assert live.go("--go", live.confirmed(usd=2.84)) == (
-        "NOT SENT: this take costs $2.36 and $2.84 was confirmed. Nothing was uploaded or billed. Start the take again.")
+        "NOT SENT: this version costs $2.36 and $2.84 was confirmed. Nothing was uploaded or billed. Start the take again.")
     assert live.net.uploads == live.net.sent == []
 
 
@@ -308,7 +308,7 @@ def test_a_copy_that_cannot_be_removed_does_not_decide_how_the_run_ends(live, mo
         assert len(job_of(live.p)["takes"]) == 1
         real = live.mod.check_price
         monkeypatch.setattr(live.mod, "check_price", lambda *a: (hold(), real(*a)))
-        assert live.go("--go", live.confirmed(usd=2.84)).startswith("NOT SENT: this take costs")
+        assert live.go("--go", live.confirmed(usd=2.84)).startswith("NOT SENT: this version costs")
     finally:
         for f in held:
             f.close()
@@ -422,7 +422,7 @@ def test_what_another_world_asked_for_is_not_open_in_the_opened_copy(live):
     touch(live.p / "takes/runs" / fp.OPENED, json.dumps({"a1": "the other world"}))
     assert fp.unanswered(live.jd) == [] and live.go("--go", live.confirmed()) == ""
     touch(live.p / "takes/runs" / fp.OPENED, "{")  # whose it is cannot be told
-    assert live.go("--go", live.confirmed()).startswith("NOT SENT: the earlier requests of this job could not be read")
+    assert live.go("--go", live.confirmed()).startswith("NOT SENT: the earlier requests of this take could not be read")
     assert len(live.net.sent) == 1
 
 
@@ -490,7 +490,7 @@ def test_an_id_the_provider_does_not_know_leaves_the_request_open(live):
     f = ask_for(live, 1)
     was, live.net.down = f.read_bytes(), True
     said = live.go("--resume", "typo-1")
-    assert said.startswith("NOT FETCHED: the provider gave no take for the request typo-1 (HTTP 404)")
+    assert said.startswith("NOT FETCHED: the provider gave no video for the request typo-1 (HTTP 404)")
     assert f.read_bytes() == was and [u["take"] for u in fp.unanswered(live.jd)] == [1] and job_of(live.p)["takes"] == []
 
 
@@ -515,7 +515,7 @@ def test_a_request_is_said_to_be_running_while_its_run_waits(live):
             fp.clear_unanswered(live.jd, 1)
         with pytest.raises(fp.UserError, match="still running"):
             fp.which_open(live.jd, 1)
-        with pytest.raises(SystemExit, match="another run of this job still waits"), live.mod.asking(live.jd):
+        with pytest.raises(SystemExit, match="another run of this take still waits"), live.mod.asking(live.jd):
             pass
     live.net.meanwhile, live.net.answer = look, live.net.RequestException("x")
     live.go("--go", live.confirmed())
@@ -917,7 +917,7 @@ def test_a_request_after_a_deleted_take_of_its_name_is_its_own(live, answers):
 
 def test_a_send_lock_that_cannot_be_opened_sends_nothing(live):
     (live.jd / "send.lock").mkdir()
-    assert live.go("--go", live.confirmed()).startswith("NOT SENT: another run of this job still waits") and live.net.sent == []
+    assert live.go("--go", live.confirmed()).startswith("NOT SENT: another run of this take still waits") and live.net.sent == []
 
 
 @pytest.mark.parametrize("when", ["answer", "keep", "done", "result"])

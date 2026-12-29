@@ -85,7 +85,7 @@ REVIEWS = "reviews"
 NOT_AS_KEPT = "what is in its place now is not what was added to the world, so it does not go without a press"
 OUTSIDE = "its file is not in the world's folder, so it does not go without a press"
 NOT_YOURS = "Claude added it after the switch went on, so it does not go without a press"
-OVER = ("it no longer goes by itself: review on arrival was switched off, or the take or picture was ruled, replaced, reviewed or "
+OVER = ("it no longer goes by itself: review on arrival was switched off, or the version or picture was ruled, replaced, reviewed or "
         "moved out of the film meanwhile")
 AGAIN = "then send the review again"
 HANDED = "handed to Gemini's tool: "  # the output's line from which on the files may have left this PC
@@ -434,7 +434,7 @@ def pictures_of(root: Path) -> list[Path]:
 def find_job(L, jid: str):
     hit = next(((o, sc) for c, o, sc in fp.id_owners(L.data, jid) if c == "job"), None)
     if hit is None:
-        raise fp.UserError(f"no job {jid}")
+        raise fp.UserError(f"no take {jid}")
     return hit
 
 
@@ -605,7 +605,7 @@ def plan_cut(L, item: Item, cap: int, ffprobe, ffmpeg) -> tuple[list[dict], list
 
 
 def part_name(x: dict) -> str:
-    return f"take {x['n']} of {x['job']}" if "job" in x else f"sound {x['id']} of {x['scene']}"
+    return f"version {x['n']} of {x['job']}" if "job" in x else f"sound {x['id']} of {x['scene']}"
 
 
 def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]]:
@@ -656,7 +656,7 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
             pics, what = pictures(entry, lambda: arrivals.look_vouched(L.data, film, L.dir, kind, n, gid, entry)), f"the {field} of {n}"
             if not pics:
                 pics = [p for e in sent if n in (e.get(book) or []) for p in pictures(e, lambda: sent_by(e))]
-                what = f"a picture of {n} the job sends"
+                what = f"a picture of {n} the take sends"
             if not pics:
                 none.append(f"the {field} of {n}: {kept[stored]}" if stored in kept else
                             f"the {field} of {n} is not a picture on this PC" if stored else f"{n} has no {field} yet")
@@ -818,7 +818,7 @@ def prompt_text(L, job: dict, take: dict | None, as_kept: bool = False) -> tuple
     return f"prompt {fp.version_words(v)}", text, None
 
 
-KINDS = {"scenes": "scene", "shots": "shot", "jobs": "job", "takes": "take", "library": "library entry", "films": "film",
+KINDS = {"scenes": "scene", "shots": "shot", "jobs": "take", "takes": "version", "library": "library entry", "films": "film",
          "cast": "cast member", "locations": "place", "props": "prop", "lines": "line", "audio": "sound", "locks": "lock"}
 
 
@@ -876,24 +876,24 @@ def brief_take(L, item: Item, sends) -> list[str]:
     mine = [sh for _, sh, _ in held if sh]
     have = {sh["id"] for sh in sc["shots"]}
     d = job.get("duration_s")
-    lines = [f"Item: a generated video take, take {take['n']} of job {job['id']}, target "
+    lines = [f"Item: a generated video, version {take['n']} of take {job['id']}, target "
              f"{job.get('target') or 'not set'}, planned length {num(d) + ' s' if d is not None else 'not set'}.",
              *scene_head(sc), files_line(sends), "",
-             "Shots this take covers" + (" (the file's clock starts at the first shot's start):" if any(at for *_, at in held)
+             "Shots this version covers" + (" (the file's clock starts at the first shot's start):" if any(at for *_, at in held)
                                          else ":")]
-    lines += [shot_line(sh, at) for _, sh, at in held if sh] or ["- no shots listed for this job"]
+    lines += [shot_line(sh, at) for _, sh, at in held if sh] or ["- no shots listed for this take"]
     missing = [s for s, sh, _ in held if not sh] or ([] if cut_.filmed(take) else [s for s in job.get("shots") or [] if s not in have])
     if missing:
         lines.append(f"- not in the scene any more: {', '.join(missing)}")
     label, text, _ = prompt_text(L, job, take, bool(item.ctx.get("arrival")))
-    lines += ["", f"The prompt the take was made from ({label}):", "<<<", text.strip() or "(none)", ">>>", ""]
+    lines += ["", f"The prompt the version was made from ({label}):", "<<<", text.strip() or "(none)", ">>>", ""]
     refs = targets.ref_entries(L, job, [])
-    lines.append("References sent with the job:")
+    lines.append("References sent with the take:")
     lines += [f"- {e['id']}, role {e['role']}, {e.get('kind') or 'file'}: {q(e['about'] or 'no description')}"
               for e in refs] or ["- none listed"]
     beside = [s for s in sends if s.get("shows")]
     if beside:
-        lines += ["Pictures attached to compare the take with (they are not under review):",
+        lines += ["Pictures attached to compare the version with (they are not under review):",
                   *(f"- {s['name']}: {s['shows']}" for s in beside)]
     names = sorted({c for sh in mine for c in sh.get("cast") or []})
     places = sorted({sh["location"] for sh in mine if sh.get("location")})
@@ -1094,7 +1094,7 @@ def brief_style(L, item: Item, sends) -> list[str]:
 def brief_cut(L, item: Item, sends) -> list[str]:
     cut, film, most = item.ctx["cut"], item.ctx["film"], item.ctx.get("words", CUT_WORDS[0])
     shots = {sh["id"]: sh for sh in item.ctx["sc"]["shots"]}
-    lines = [f"Item: the whole cut of a film, {q(film.get('title') or film['id'])}: its approved takes joined in order, with "
+    lines = [f"Item: the whole cut of a film, {q(film.get('title') or film['id'])}: its final versions joined in order, with "
              f"the sound laid under them, {clock(cut['length_s'])} long.", files_line(sends)]
     scene = None
     for s in cut["shots"]:
@@ -1108,7 +1108,7 @@ def brief_cut(L, item: Item, sends) -> list[str]:
     if cut["gaps"]:
         lines += ["", "Where this file is black, and why:", *(f"- {clock(a)}-{clock(b)}: {why}" for a, b, _, why in cut["gaps"])]
     if cut["sounds"]:
-        lines += ["", "The sounds laid under the takes:"]
+        lines += ["", "The sounds laid under the versions:"]
         lines += [f"- {clock(x['at_s'])}-{clock(x['end_s'])}: {str(x['label'])[:80]}" + (f", the line {q(x['words'][:most])}" if x["words"] and most else "")
                   for x in cut["sounds"]]
     return lines + ["", "Write a timed report of facts in these sections:",

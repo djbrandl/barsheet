@@ -269,7 +269,7 @@ def test_library_cast_location_and_board_briefs(env, capsys):
 
 @pytest.mark.parametrize("key,words", [("rung:s01/beats", "is text"), ("library:r002", "not a picture"),
                                        ("story:x", "is not one of those"), ("take:j_a/9", "no take 9"),
-                                       ("take:nope/1", "no job nope"), ("rung:s01/refs", "no current version")])
+                                       ("take:nope/1", "no take nope"), ("rung:s01/refs", "no current version")])
 def test_bad_items_are_refused_as_input(env, capsys, key, words):
     code, out = run(env, key, capsys=capsys)
     assert code == 1 and words in out
@@ -310,7 +310,7 @@ def test_go_writes_the_report_registers_it_and_removes_the_temp_folder(env, caps
     assert args[args.index("--model") + 1] == "gemini-3-pro"
     assert not any("dangerously" in x or x in ("-y", "--yolo") for x in args)
     brief = prompt_of(call)
-    assert "Shots this take covers" in brief and brief.rstrip().endswith("before you answer.")
+    assert "Shots this version covers" in brief and brief.rstrip().endswith("before you answer.")
     [rep] = reports(env)
     assert re.fullmatch(r"take-j_a-1_\d{8}T\d{6}Z\.md", rep.name)
     assert rep.with_suffix(".log").is_file()
@@ -653,7 +653,7 @@ def test_who_has_no_picture_is_named_and_a_picture_the_job_sends_stands_in(env, 
     ledger(env, change)
     code, out = run(env, "take:j_a/1", capsys=capsys)
     assert code == 0 and sent_lines(out)[1:] == [
-        "  refs/ana.png (0.0 MB) as ana.png, as it is; a picture of Ana the job sends", "  not sent: Bo has no sheet yet",
+        "  refs/ana.png (0.0 MB) as ana.png, as it is; a picture of Ana the take sends", "  not sent: Bo has no sheet yet",
         "  not sent: the plate of Hall is not a picture on this PC"]
     code, out = run(env, "take:j_a/1", "--go", capsys=capsys)
     assert code == 0 and "- not sent: Bo has no sheet yet" in reports(env)[0].read_text(encoding="utf-8")

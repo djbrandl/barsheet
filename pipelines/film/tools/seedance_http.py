@@ -178,13 +178,13 @@ def check_mark(said, job_dir, route, job, files):
     now = load_fp().run_mark(job_dir, route, job, files)
     other = sorted(k for k in {*now, *said["mark"]} if now.get(k) != said["mark"].get(k))
     if other:
-        sys.exit(f"NOT SENT: the job changed after its price was confirmed ({', '.join(other)}). Nothing was uploaded or "
+        sys.exit(f"NOT SENT: the take changed after its price was confirmed ({', '.join(other)}). Nothing was uploaded or "
                  f"billed. Start the take again.")
 
 
 def check_price(said, usd):
     if said and (usd is None or round(usd * 100) != said["cents"]):
-        sys.exit(f"NOT SENT: this take costs {'an unknown price' if usd is None else f'${usd:.2f}'} and "
+        sys.exit(f"NOT SENT: this version costs {'an unknown price' if usd is None else f'${usd:.2f}'} and "
                  f"${said['cents'] / 100:.2f} was confirmed. Nothing was uploaded or billed. Start the take again.")
 
 
@@ -222,7 +222,7 @@ def ledger_take(r, path, route, error=None):
         msg = load_fp().record_take(r.folder, path, usd=None if error else r.usd, request_id=r.id, route=route,
                                     lint=r.record.get("prompt_lint"), error=error)
     except Exception as e:  # a broken ledger module must not lose a paid take; the file is on disk either way
-        msg = f"ledger: {type(e).__name__}: {e}; take not registered (fp take ... add {path})"
+        msg = f"ledger: {type(e).__name__}: {e}; version not registered (fp take ... add {path})"
     print("  " + msg)
 
 
@@ -261,7 +261,7 @@ def take_for(job_dir, pid, take=None):
     except base.UserError as e:
         sys.exit(f"NOT FETCHED: {str(e).replace('--asked N', '--take N')}")
     except Exception as e:  # the ledger does not read
-        sys.exit(f"NOT FETCHED: the requests of this job could not be read ({type(e).__name__})")
+        sys.exit(f"NOT FETCHED: the requests of this take could not be read ({type(e).__name__})")
 
 
 # ---------------------------------------------------------------- pre-flight (shared, route-parameterised)
@@ -509,10 +509,10 @@ def answered(r, submit, more, said):
         pid, extra = submit()
     except NotMade as e:
         left = unwritten(lambda: store.refuse(r))
-        raise NotMade(f"{e}\n  note: the record of take {r.take} could not be removed ({left})") if left else e
+        raise NotMade(f"{e}\n  note: the record of version {r.take} could not be removed ({left})") if left else e
     except NoAnswer as e:
         left = unwritten(lambda: moved(r, store.lose(r, e.pid)))
-        raise NoAnswer(f"{e}\n  note: its id {e.pid} could not be written to take {r.take} ({left})") if left else e
+        raise NoAnswer(f"{e}\n  note: its id {e.pid} could not be written to version {r.take} ({left})") if left else e
     try:
         r = moved(r, store.answer(r, pid, {**extra, **more}))  # the id first, before anything else
     finally:  # into the run's log whatever became of the record; an output that is closed costs neither
@@ -555,7 +555,7 @@ def asking(job_dir):
     run still waits, two runs never ask at once, and the system lets go of it when the run is killed."""
     lock = store.send_lock(job_dir)
     if not store.got(lock, 2):
-        sys.exit("NOT SENT: another run of this job still waits for the provider's answer. Nothing was billed.")
+        sys.exit("NOT SENT: another run of this take still waits for the provider's answer. Nothing was billed.")
     try:
         no_open_request(job_dir, mine=True)  # one may have been asked for while this run checked and uploaded
         yield
@@ -576,7 +576,7 @@ def no_open_request(job_dir, not_made=None, mine=False):
         if any(r.state == store.WHOSE for r in still):
             raise base.Unreadable
     except Exception as e:
-        sys.exit(f"NOT SENT: the earlier requests of this job could not be read ({type(e).__name__}). Nothing was uploaded "
+        sys.exit(f"NOT SENT: the earlier requests of this take could not be read ({type(e).__name__}). Nothing was uploaded "
                  f"or billed.")
     if still:
         r = still[0]
@@ -632,14 +632,14 @@ def run(route, job_dir, args, loaded=(), found=None):
             said = re.search(r"HTTP \d{3}\b", info) if state == "stop" else \
                 re.search(r"HTTP 404\b", str(info[0])) if state == "failed" else None
             if state == "stop" or said:  # not known there, or not given: the take stays open
-                sys.exit(f"NOT FETCHED: the provider gave no take for the request {pid}{f' ({said[0]})' if said else ''}. Look at the id on its "
-                         f"own page. Take {r.take} stays as it is.")
+                sys.exit(f"NOT FETCHED: the provider gave no video for the request {pid}{f' ({said[0]})' if said else ''}. Look at the id on its "
+                         f"own page. Version {r.take} stays as it is.")
             try:
                 n, r = r.take, store.find(job_dir, r.take, pid)
             except base.UserError as e:
                 sys.exit(f"NOT FETCHED: {e}")
             if r is None:
-                sys.exit(f"NOT FETCHED: the request of take {n} is not open any more. Look again.")
+                sys.exit(f"NOT FETCHED: the request of version {n} is not open any more. Look again.")
             opened = False
         if state in ("done", "failed"):  # with the address it was fetched at
             r = store.adopt(job_dir, rec) if r is None else r if rec == r.record else moved(r, store.keep(r, rec))
@@ -652,7 +652,7 @@ def run(route, job_dir, args, loaded=(), found=None):
             ledger_take(r, r.file, route.name, error=f"{status}: {str(error)[:300]}")
             sys.exit(f"request {pid} {status}: {error}")
         if state == "stop":
-            sys.exit(f"poll stopped: {info}; the job may still be running; resume with --resume {pid}")
+            sys.exit(f"poll stopped: {info}; it may still be running; resume with --resume {pid}")
         if state == "retry":
             print(f"  poll: {info}; retrying in {backoff} s")
             time.sleep(backoff)
@@ -691,17 +691,17 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # the price line carries a non-cp1252 sign
     ap = argparse.ArgumentParser(allow_abbrev=False)  # "--g" must never read as --go
     ap.add_argument("job")
-    ap.add_argument("--go", action="store_true", help="submit the PAID job")
+    ap.add_argument("--go", action="store_true", help="submit the PAID request for one version")
     ap.add_argument("--resume", metavar="REQUEST_ID", help="poll and download an existing request (no new charge)")
-    ap.add_argument("--route", choices=sorted(ROUTES), help="override the job's route")
+    ap.add_argument("--route", choices=sorted(ROUTES), help="override the take's route")
     ap.add_argument("--lint-override", metavar="REASON",
                     help="with --go: run although the prompt lint failed; the reason is written into take_N.json")
     ap.add_argument("--confirmed", metavar="JSON", type=confirmed_text,
                     help="with --go: the price that was confirmed and the mark of what it was for; anything else is not sent")
     ap.add_argument("--not-made", metavar="N", type=int,
-                    help="with --go: you looked at the provider's page, and the request of take N that got no answer was not made")
+                    help="with --go: you looked at the provider's page, and the request of version N that got no answer was not made")
     ap.add_argument("--take", metavar="N", type=int,
-                    help="with --resume: the id is that of take N, which got no answer")
+                    help="with --resume: the id is that of version N, which got no answer")
     args = ap.parse_args()
     if args.go and "FILM_DESK_PANEL" in os.environ:  # set at all, even to nothing
         sys.exit("refused: a paid run cannot be started from a conversation on the desk. The director starts it.")
@@ -753,7 +753,7 @@ def dry_run(route, job_dir, job, inp, prompt, media, origin, read):
                 print("  " + route.dry_quote(route, requests, requests.Session(), key, job_dir, inp, ctx))
         else:
             print(f"  {route.name} quote: skipped, no {route.name} key yet")
-    print("dry run OK - no job submitted" + ("" if ctx.get("lint_ok", True) else
+    print("dry run OK - nothing submitted" + ("" if ctx.get("lint_ok", True) else
           " (prompt lint FAILED: --go is refused unless --lint-override \"<reason>\" is given)"))
 
 

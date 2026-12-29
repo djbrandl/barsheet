@@ -19,6 +19,7 @@ from film_production.core import film_format, guises, shelf, stills
 
 BOOKS = {kind: (book, word) for kind, (book, word, _) in guises.KINDS.items()}  # kind: its book in the bible, the word for its picture
 ROLES = {kind: role for kind, (*_, role) in guises.KINDS.items()}  # what its picture is for a job: the tag that "Add to library" gives it
+LOGGED_TAKE = re.compile(r"^(library \S+ (?:is )?)take (?=\d)")  # what keep() and remove() log of one, which is printed as a version
 FOLDER = "refs/candidates"  # where the takes made to choose from are written
 SHOT_TAG = "shot-"  # names.shot_mark: the tag of a picture made for one shot
 SET, FACE = "reference-set", "face"  # tags: a picture of the set planned for one member or place, and the face of the set
@@ -207,7 +208,7 @@ def plan(fp, L, entry, like: int | None = None) -> tuple[dict, str, dict | None,
     t = _take(fp, entry, like)
     made = looks.made_with(t)
     if not made:
-        raise fp.refusal(f"How take {like} was made is not on record, so none like it can be made.")
+        raise fp.refusal(f"How version {like} was made is not on record, so none like it can be made.")
     recipe, was = looks.look_of(made["recipe"]), looks.as_dict(made.get("start"))
     steps = was.get("steps") or looks.as_dict(recipe.get("sampler")).get("steps") or 1
     start = {"of": t["n"], "path": t["path"], "denoise": REPAINT, "steps": steps}
@@ -442,7 +443,7 @@ def record(fp, proj, rid: str, file, made: dict, label: str | None = None, cost:
             sha1, size, _ = fp.facts(file)
             n = shelf.add(entry, {"path": stored, "sha1": sha1, "bytes": size, "date": fp.now(), "made_with": made, **({"label": label} if label else {})})
             L.save(f"library {rid} take {n} made by {maker_said(made)}: {stored}{spent(L, cost)}")
-            return f"ledger: library {rid} take {n} registered (draft): {stored}"
+            return f"ledger: library {rid} version {n} registered (draft): {stored}"
     except (fp.UserError, fp.LedgerError, OSError) as e:
         return f"ledger: {str(e).splitlines()[0]}; the picture is not registered"
 
@@ -450,7 +451,7 @@ def record(fp, proj, rid: str, file, made: dict, label: str | None = None, cost:
 def _take(fp, entry, n) -> dict:
     hit = shelf.take(entry, n)
     if hit is None:
-        raise fp.refusal(f"Library {entry['id']} has no take {n}.")
+        raise fp.refusal(f"Library {entry['id']} has no version {n}.")
     return hit
 
 
@@ -462,11 +463,11 @@ def keep(fp, L, entry, n) -> str:
     fp.check_unlocked("library", rid, entry)
     before = shelf.path(entry)
     if shelf.in_use(entry) is t:
-        raise fp.refusal(f"Library {rid} is take {n} already.")
+        raise fp.refusal(f"Library {rid} is version {n} already.")
     if before:
         job = fp.run_used(L).get(("library", rid))
         if job:
-            raise fp.refusal(f"Library {rid} was used by a run of job {job}, so its picture stays. Ask for another like it.")
+            raise fp.refusal(f"Library {rid} was sent by take {job}, so its picture stays. Ask for another like it.")
         if fp.state_of(entry) != "draft":
             entry["state"] = "draft"  # what was tested was the other picture
     f = fp.need_file(L, t["path"])
@@ -490,13 +491,13 @@ def stays(fp, L, entry, n) -> str | None:
     those to choose from."""
     whose = [name for kind, name, gid in guises.holders(L.data, entry["id"]) if held(fp, guises.member(L.data, kind, name), gid)]
     _take(fp, entry, n)
-    return f"{fp.names_.listed(whose)} {'is' if len(whose) == 1 else 'are'} locked: take {n} is kept with the others, and the picture in use stays until you unlock {'it' if len(whose) == 1 else 'them'}" if whose else None
+    return f"{fp.names_.listed(whose)} {'is' if len(whose) == 1 else 'are'} locked: version {n} is kept with the others, and the picture in use stays until you unlock {'it' if len(whose) == 1 else 'them'}" if whose else None
 
 
 def remove(fp, entry, n, off: bool) -> str:
     t = _take(fp, entry, n)
     if off and shelf.in_use(entry) is t:
-        raise fp.refusal(f"Library {entry['id']} is take {n} now. Use another one instead first.")
+        raise fp.refusal(f"Library {entry['id']} is version {n} now. Use another one instead first.")
     if off:
         t["verdict"] = shelf.ASIDE
     else:
@@ -684,11 +685,11 @@ def command(fp, a) -> int:
         print(f"library {rid} is ready to be made" + (f"; set: {', '.join(done)}" if done else ""))
         return 0
     if not a.value:
-        raise fp.refusal("Name the take, by its number.", f"fp picture {L.cli} {a.op} {entry['id']} 1")
+        raise fp.refusal("Name the version, by its number.", f"fp picture {L.cli} {a.op} {entry['id']} 1")
     if a.op == "keep" and (why := stays(fp, L, entry, a.value)):
         print(why)
         return 0
     said = keep(fp, L, entry, a.value) if a.op == "keep" else remove(fp, entry, a.value, a.op == "remove")
     L.save(said)
-    print(said)
+    print(LOGGED_TAKE.sub(r"\1version ", said))
     return 0

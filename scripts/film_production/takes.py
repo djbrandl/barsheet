@@ -1,4 +1,4 @@
-"""Price a generation plan, keep the take log, and check a job before a paid take.
+"""Price a generation plan, keep the take log, and check a take before a paid version.
 
     python scripts/film_production/takes.py price --seconds 10 [--res 480p] [--guide 10] [--runs 3] [--route fal]
     python scripts/film_production/takes.py plan <plan.json>
@@ -43,6 +43,7 @@ from film_production.core import idents, paid  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LABELS = ("performance", "action", "test")
+FIRST = "first take"  # what the log holds as `changed` of a job's first entry
 RESOLUTIONS = ("480p", "720p", "1080p")
 # dollars per second, by the log's route: each paid model's own (core/paid.py), and Seedance over Replicate, which old entries name
 RATES = {**{m.log_name(r): way.rates for m in paid.PAID.values() for r, way in m.ways.items()}, "replicate": {"480p": 0.4304, "720p": 0.9676}}
@@ -248,9 +249,14 @@ def ledger_of(proj: Path) -> dict:
         raise UserError(f"{path} does not read as a ledger")
 
 
+def changed_words(e: dict) -> str | None:
+    """What an entry says was changed, as it is printed: the log's own word for the first one is kept in the log."""
+    return "first version" if e.get("changed") == FIRST else e.get("changed")
+
+
 def entry_line(e: dict) -> str:
     if not e.get("logged", True):
-        rows = [f"{e['job']} take {e['take']} (not in the log) judged {(e.get('judged') or '?')[:10]}"]
+        rows = [f"version {e['take']} of {e['job']} (not in the log) judged {(e.get('judged') or '?')[:10]}"]
         if e.get("passed"):
             rows.append("    asset test: passed")
         for key, name in (("win", "WIN"), ("fail", "FAIL"), ("verdict", "verdict")):
@@ -259,13 +265,13 @@ def entry_line(e: dict) -> str:
         return "\n".join(rows)
     guide = f" + {e['guide']:g} s guide" if e.get("guide") else ""
     est = " est" if e.get("usd_est") else ""
-    head = (f"{e['job']} take {e['take']} [{e['label']}] {e['seconds']:g} s{guide} {e['res']} "
+    head = (f"version {e['take']} of {e['job']} [{e['label']}] {e['seconds']:g} s{guide} {e['res']} "
             f"{money(float(e.get('usd') or 0))}{est} | {e.get('model', '?')} via {e.get('route', '?')} | {e['date'][:10]}")
     rows = [head]
     if e.get("assets"):
         rows.append(f"    asset test: {', '.join(e['assets'])}: {'passed' if e.get('passed') else 'no pass recorded'}")
     if e.get("changed"):
-        rows.append(f"    changed: {e['changed']}")
+        rows.append(f"    changed: {changed_words(e)}")
     for f in e.get("facts", []):
         rows.append(f"    fact: {f}")
     for key, name in (("win", "WIN"), ("fail", "FAIL"), ("verdict", "verdict")):
@@ -300,7 +306,7 @@ def _log_add(a, proj: Path) -> int:
     entry = {
         "job": a.job, "take": take, "label": a.label, "seconds": a.seconds, "guide": a.guide, "res": a.res,
         "route": a.route, "model": a.model or model_of(a.route), "usd": round(usd, 4), "usd_est": estimated, "date": now(),
-        "changed": a.changed or "first take", "facts": a.fact, "flags": a.flag, "win": a.win, "fail": a.fail,
+        "changed": a.changed or FIRST, "facts": a.fact, "flags": a.flag, "win": a.win, "fail": a.fail,
         "verdict": a.verdict, "assets": a.asset, "passed": bool(a.passed),
     }
     path = log_path(proj)
@@ -309,10 +315,10 @@ def _log_add(a, proj: Path) -> int:
         fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     mine.append(entry)
     print(entry_line(entry))
-    print(f"{a.job}: {len(mine)} take(s), {money(spent(mine))} so far")
+    print(f"{a.job}: {len(mine)} version(s), {money(spent(mine))} so far")
     if len(mine) >= NOTE_AT_TAKES:
-        print(f"note: {len(mine)} takes on {a.job}. The method's cap is about {NOTE_AT_TAKES} per usable clip; "
-              f"at {CAP_TAKES} stop and splice the takes in hand.")
+        print(f"note: {len(mine)} versions of {a.job}. The method's cap is about {NOTE_AT_TAKES} per usable clip; "
+              f"at {CAP_TAKES} stop and splice the versions in hand.")
     return 0
 
 
@@ -324,7 +330,7 @@ def cmd_log_show(a) -> int:
     caps = {e["job"]: cap_for(raw, e["job"]) for e in raw
             if e.get("kind") == "cap" and (not a.job or e["job"] == a.job)}
     if not entries and not caps:
-        print("no takes logged")
+        print("no versions logged")
         return 0
     for e in entries:
         print(entry_line(e))
@@ -339,9 +345,9 @@ def cmd_log_show(a) -> int:
         labels = ", ".join(f"{sum(1 for e in es if e['label'] == lab)} {lab}" for lab in LABELS
                            if any(e["label"] == lab for e in es))
         cap = f", cap {money(caps[job])}" if caps.get(job) is not None else ""
-        print(f"{job}: {len(es)} take(s)" + (f" ({labels})" if labels else "") + f", {money(spent(es))}{cap}")
+        print(f"{job}: {len(es)} version(s)" + (f" ({labels})" if labels else "") + f", {money(spent(es))}{cap}")
     real = logged(entries)
-    print(f"total: {len(real)} take(s), {money(spent(real))}")
+    print(f"total: {len(real)} version(s), {money(spent(real))}")
     return 0
 
 
@@ -393,7 +399,7 @@ def cmd_log_judge(a) -> int:
     append_record(proj, record)
     said = [name for name, on in (("WIN", text["win"]), ("FAIL", text["fail"]), ("verdict", text["verdict"]),
                                   ("pass", a.passed)) if on]
-    print(f"{a.job} take {a.take}: director's {', '.join(said)} recorded")
+    print(f"version {a.take} of {a.job}: director's {', '.join(said)} recorded")
     return 0
 
 
@@ -562,7 +568,7 @@ def cmd_check(a) -> int:
     if fails:
         print("read before writing (the director's FAIL notes on this take):")
         for e in fails:
-            print(f"  version {e['take']}: {e['fail']}  [changed: {e.get('changed') or 'not logged'}]")
+            print(f"  version {e['take']}: {e['fail']}  [changed: {changed_words(e) or 'not logged'}]")
     for n in notes:
         print(f"note: {n}")
     for r in refusals:
@@ -612,8 +618,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--label", required=True, choices=LABELS)
     add_shape(p)
     p.add_argument("--take", type=int)
-    p.add_argument("--changed", help='the one variable changed since the last take, or "none" for a rerun')
-    p.add_argument("--fact", action="append", default=[], help="an observed fact about the take (repeatable)")
+    p.add_argument("--changed", help='the one variable changed since the last version, or "none" for a rerun')
+    p.add_argument("--fact", action="append", default=[], help="an observed fact about the version (repeatable)")
     p.add_argument("--flag", action="append", default=[], help="exact wording that tripped a content filter")
     p.add_argument("--win", help="the director's words: what worked, and which part of the prompt")
     p.add_argument("--fail", help="the director's words: what went wrong, and the likely cause")
@@ -623,7 +629,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--usd", type=positive, help="the charge, when known; otherwise estimated from the rates")
     p.add_argument("--model", help="default: the route's own")
     p.set_defaults(fn=cmd_log_add)
-    p = lsub.add_parser("judge", help="record the director's WIN, FAIL, verdict or pass for a take")
+    p = lsub.add_parser("judge", help="record the director's WIN, FAIL, verdict or pass for a version")
     p.add_argument("--job", required=True)
     p.add_argument("--take", type=int, required=True)
     p.add_argument("--win", help="the director's words: what worked, and which part of the prompt")
@@ -632,7 +638,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--passed", action="store_true", help="the director passed the asset test (needs --verdict)")
     p.add_argument("--change", type=int, help="the ledger change (the verdict) these words came with")
     p.set_defaults(fn=cmd_log_judge)
-    p = lsub.add_parser("cap", help="record the dollar cap the director set for a job")
+    p = lsub.add_parser("cap", help="record the dollar cap the director set for a take")
     p.add_argument("--job", required=True)
     p.add_argument("--usd", type=positive, required=True)
     p.set_defaults(fn=cmd_log_cap)
@@ -643,13 +649,13 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("words", nargs="+")
     p.set_defaults(fn=cmd_log_find)
 
-    p = sub.add_parser("check", help="refuse a take past the dollar cap, the take cap or an untested asset")
+    p = sub.add_parser("check", help="refuse a version past the dollar cap, the version cap or an untested asset")
     p.add_argument("project")
     p.add_argument("--job", required=True)
     p.add_argument("--cap-usd", type=positive, help="the director's dollar cap (default: the recorded cap)")
-    p.add_argument("--price-usd", type=positive, help="the runner's dry-run price of the next take (default: the rates here)")
+    p.add_argument("--price-usd", type=positive, help="the runner's dry-run price of the next version (default: the rates here)")
     p.add_argument("--cap-and-spend-only", action="store_true",
-                   help="check the cap, the spend and the take count only; the take is not priced (the desk's "
+                   help="check the cap, the spend and the version count only; the version is not priced (the desk's "
                         "first stage, before the runner's dry run gives the price)")
     add_shape(p)
     p.add_argument("--prompt")

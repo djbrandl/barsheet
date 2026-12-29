@@ -63,7 +63,7 @@ def test_a_prompt_that_keeps_the_laws_breaks_none_and_spoken_words_are_not_judge
     ("non_diegetic_music: N/A", "non_diegetic_music: none", "audio", 9, "write N/A, exactly"),
     ("non_diegetic_music: N/A", "non_diegetic_music: A slow piano at 60 BPM.", "audio", 9, "unless you asked for one"),
     ("The kettle's handle clicks.", "One. Two. Three. Four.", "audio", 7, "5 sentences, 4 at most"),
-    ("At 00:04.200", "At 00:05.500", "timing", 4, "past the job's 5 s"),
+    ("At 00:04.200", "At 00:05.500", "timing", 4, "past the take's 5 s"),
     ("[Shot 2] At 00:03.000, cut", "[Shot 2] Cut", "timing", 4, "does not open with its time"),
     ("she (S1) says: <d>[English] No", "she says: <d>No", "speakers", 3, "no speaker id"),
     ("a white cup. At", "a white cup, without a sound. At", "positive", 3, "without"),

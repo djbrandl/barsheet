@@ -239,7 +239,7 @@ def test_the_table_sets_the_plan_against_what_was_seen(env):
 def test_the_dry_run_names_every_part_and_the_one_file(cut, capsys):
     code, out = run(cut, "film:f01", capsys=capsys)
     assert code == 0 and "blocked" not in out and cut.calls() == [] and not (cut.p / "reviews").exists()
-    assert "  jobs/j_a/take_1.mp4 (0.0 MB) as cut.mp4, joined: take 1 of j_a, 00:00.0-00:08.0\n" in out
+    assert "  jobs/j_a/take_1.mp4 (0.0 MB) as cut.mp4, joined: version 1 of j_a, 00:00.0-00:08.0\n" in out
     assert "as cut.mp4, joined: sound a01 of s01, 00:01.0-00:08.0" in out and "\n  one file: 00:13.0, at most " in out
     assert "  not sent: 00:08.0-00:09.0 (s02) is black: no approved take" in out
     assert "- s02_02: 00:11.0-00:13.0; WS; hold" not in out  # it has no move of its own

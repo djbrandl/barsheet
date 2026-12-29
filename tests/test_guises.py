@@ -567,7 +567,7 @@ def test_what_a_lock_holds_is_the_picture_in_use(capsys, shot_world):
     ok(capsys, "cast", w, "state", "Vera", "locked")
     raw = f.read_bytes()
     out = ok(capsys, "picture", w, "keep", "r001", "1")
-    assert "Vera is locked: take 1 is kept with the others, and the picture in use stays until you unlock it" in out and f.read_bytes() == raw
+    assert "Vera is locked: version 1 is kept with the others, and the picture in use stays until you unlock it" in out and f.read_bytes() == raw
     ok(capsys, "picture", w, "add", "cast:Vera", "--about", "from behind")
     ok(capsys, "guise", w, "add", "cast:Vera", "--name", "Gown")
     ok(capsys, "guise", w, "set", "cast:Vera/g02", "--picture", "r003")  # its first: nothing in use changes
