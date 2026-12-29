@@ -238,12 +238,6 @@ del.old { color: var(--faint); }
 .stage .fl-line { margin: 10px 0; max-width: 62ch; }
 .fl-line a:hover { text-decoration: underline; }
 .stage .fl-first { margin-top: 4px; }
-.fl-table { width: 100%; border-collapse: collapse; margin-top: 6px; }
-.fl-table th { text-align: left; font-weight: 400; font-size: 13px; color: var(--muted); padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); }
-.fl-table td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
-.fl-table a { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
-.fl-table a:hover { text-decoration-color: currentColor; }
-.fl-table a.you { color: var(--you); }
 .fl-notices { padding-left: 18px; margin-top: 18px; }
 
 /* the idea and the script */
