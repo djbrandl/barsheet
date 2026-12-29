@@ -14,6 +14,7 @@ import { redraw } from "./thing.js";
 import { titleOf, shortTitle, say } from "./names.js";
 import { mark, stateWords } from "./kinds.js";
 import { waveFor, drawWave } from "./wave.js";
+import { voicesHere, readLine, stopReading } from "./speech.js";
 import { stepHref } from "./nav.js";
 import { ai } from "./models.js";
 
@@ -45,8 +46,6 @@ const thousandth = (x) => Math.round(x * 1000) / 1000;
 /** The beat nearest to a moment. */
 export const onBeat = (T, t) => thousandth(Math.round(t / T.beat_s) * T.beat_s);
 
-/** Voices that are on this PC: words read by another would be sent to its maker. */
-const voicesHere = () => (window.speechSynthesis ? speechSynthesis.getVoices().filter((v) => v.localService) : []);
 
 /** The shots' places when one of them lasts another time: the ones after it move along. */
 export function stretched(shots, id, length) {
@@ -117,7 +116,7 @@ export function rehearsal(host) {
 
   // ------------------------------------------------------------------- what is said
   function quiet() {
-    if (window.speechSynthesis) speechSynthesis.cancel();
+    stopReading();
     for (const a of R.sounds.values()) a.pause();
     for (const v of films) v.pause();
   }
@@ -142,13 +141,7 @@ export function rehearsal(host) {
       a.play().catch(() => {});
       return;
     }
-    const have = voicesHere();
-    if (!have.length || late > 0.3) return; // a line is not begun in its middle
-    const words = new SpeechSynthesisUtterance(ln.text);
-    const who = [...new Set(R.D.lines.map((x) => x.who))].indexOf(ln.who);
-    words.voice = have[Math.max(0, who) % have.length];
-    words.lang = words.voice.lang;
-    speechSynthesis.speak(words);
+    readLine(ln, R.D.lines.map((x) => x.who), late);
   }
 
   // ------------------------------------------------------------------- the clock

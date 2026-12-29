@@ -743,7 +743,7 @@ function stepNav() {
   const row = modes.find((m) => m.current && m.pages.length > 1);
   return {
     modes: h("nav", { class: "top-modes", attrs: { "aria-label": "Modes of the film" } }, modes.map((m) => link(m.go, m.label, m.pages.reduce((n, k) => n + waits(k), 0),
-      { cls: "top-mode", current: m.current ? (m.pages.length > 1 ? "true" : "page") : null }))), // with no row under it the mode is the page
+      { cls: "top-mode", s: m.pages.length > 1 ? null : (stepOf(m.pages[0]) || {}).state, current: m.current ? (m.pages.length > 1 ? "true" : "page") : null }))), // with no row under it the mode is the page, and carries its state
     pages: row ? h("nav", { class: "top-nav", attrs: { "aria-label": `Pages of ${row.label}` } }, row.pages.map((key) => link(key, PAGE_LABELS[key], waits(key),
       { cls: "top-step", s: (stepOf(key) || {}).state, current: key === open ? "page" : null, lead: icon(key) }))) : null,
   };
@@ -899,7 +899,7 @@ async function renderHead(fresh = false) {
   const name = state.project;
   const fid = state.film;
   const mine = ++headSeq;
-  if (!name || !fid || !state.data || !IN_SCENE.includes(state.tab) || (state.tab === "storyboard" && state.params[0] === "reel")) return void clear(els.head); // the reel is of every scene
+  if (!name || !fid || !state.data || !IN_SCENE.includes(state.tab)) return void clear(els.head);
   let F;
   try {
     const reads = readFilm(name, state.data, { fresh, film: fid });
