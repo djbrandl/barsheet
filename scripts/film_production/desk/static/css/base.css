@@ -137,14 +137,16 @@ body.no-project #dock, body.dock-closed #dock { display: none; }
 .top-brand { font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; }
 .top-where { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .top-sep { color: var(--faint); }
-/* the steps of the film, in order: the page shown is underlined; done is a tick, a dash one the film
+/* the film's three modes stand in the bar, the pages of the open one in a row under it: what is shown is underlined. A step: done is a tick, a dash one the film
    went on without, a hollow ring one that is begun and lacks something, a filled dot where what comes next is,
    a count in filled amber waits on the director; a step ahead is plain */
-.top-nav { order: 3; flex: 1 0 100%; margin: 0 -16px; padding: 0 8px; display: flex; gap: 0 4px; flex-wrap: wrap; }
-.top-nav a { display: inline-flex; align-items: center; gap: 7px; padding: 10px 12px 8px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
-.top-nav a:hover { color: var(--text); background: var(--head); }
-.top-nav a:focus-visible { outline-offset: -2px; }
-.top-nav a[aria-current="page"] { color: var(--text); font-weight: 600; border-bottom-color: var(--text); }
+.top-modes { display: flex; align-self: stretch; gap: 0 2px; }
+.top-nav { order: 3; flex: 1 0 100%; margin: 0 -16px; padding: 0 8px; display: flex; gap: 0 4px; flex-wrap: wrap; border-top: 1px solid var(--line); }
+.top-modes a, .top-nav a { display: inline-flex; align-items: center; gap: 7px; padding: 10px 12px 8px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
+.top-nav a { padding: 7px 12px 5px; }
+.top-modes a:hover, .top-nav a:hover { color: var(--text); background: var(--head); }
+.top-modes a:focus-visible, .top-nav a:focus-visible { outline-offset: -2px; }
+.top-modes a[aria-current], .top-nav a[aria-current] { color: var(--text); font-weight: 600; border-bottom-color: var(--text); }
 .top-step.current { color: var(--text); }
 .top-step-mark { flex: none; display: inline-block; }
 .top-step-mark.current { width: 7px; height: 7px; border-radius: 50%; background: var(--text); }
@@ -436,10 +438,17 @@ h5.md-h { font-size: 15px; color: var(--muted); }
 .top-menu-list .top-tools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 24px; padding: 10px 16px 12px; background: var(--panel); border-top: 1px solid var(--line); }
 .top-menu-list .top-tool:first-child { grid-column: 1 / -1; }
 .top-menu-list .top-tool b { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
+/* a narrow window: the name and the spare room go, and a long title is cut short, so the modes and what stands at the right share one row */
+@media (max-width: 1279px) {
+  #topbar { column-gap: 12px; }
+  .top-brand { display: none; }
+  .top-where .top-menu > summary { max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+  .top-modes a { padding: 10px 9px 8px; }
+  .top-right { column-gap: 10px; }
+}
 @media (max-width: 1099px) {
   .top-nav { margin: 0 -12px; padding: 0 4px; }
-  .top-nav a { padding: 8px 8px 6px; }
-  .top-brand { display: none; }
+  .top-modes a, .top-nav a { padding: 8px 8px 6px; }
   #app, body.dock-closed #app { grid-template-columns: minmax(0, 1fr); }
   #dock { display: none; position: fixed; top: 0; right: 0; bottom: 0; width: min(420px, 92vw); z-index: 45; box-shadow: -16px 0 40px rgba(0, 0, 0, .6); }
   body.sheet-open:not(.no-project) #dock { display: flex; }

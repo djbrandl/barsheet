@@ -559,13 +559,43 @@ export const LINKS = {
  }
 };
 export const PAGES = {
- "film": "Film",
+ "film": "Bar Sheet",
  "idea": "Idea",
  "script": "Script",
  "storyboard": "Storyboard",
  "assets": "Assets",
  "shoot": "Shoot",
  "cut": "Cut"
+};
+export const MODES = [
+ {
+  "key": "write",
+  "label": "Write & Board",
+  "pages": [
+   "film",
+   "idea",
+   "script",
+   "storyboard"
+  ]
+ },
+ {
+  "key": "shoot",
+  "label": "Shoot",
+  "pages": [
+   "shoot",
+   "assets"
+  ]
+ },
+ {
+  "key": "cut",
+  "label": "Cut & Ship",
+  "pages": [
+   "cut"
+  ]
+ }
+];
+export const PAGE_IN_MODE = {
+ "shoot": "Takes"
 };
 export const WAS_STEP = {
  "shots": "shoot",

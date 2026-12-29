@@ -294,8 +294,11 @@ ACTS = {  # key: (words, icon). A menu has its rows in this order; "remove" is t
 }
 
 # ----------------------------------------------------------------------------- the steps of a film, and which need belongs to which
-PAGES = (("film", "Film"), ("idea", "Idea"), ("script", "Script"), ("storyboard", "Storyboard"), ("assets", "Assets"), ("shoot", "Shoot"), ("cut", "Cut"))
+PAGES = (("film", "Bar Sheet"), ("idea", "Idea"), ("script", "Script"), ("storyboard", "Storyboard"), ("assets", "Assets"), ("shoot", "Shoot"), ("cut", "Cut"))
 STEP_NAMES = tuple(k for k, _ in PAGES if k != "film")
+# the top menu's three modes, each a row of pages; PAGE_IN_MODE: what a page is called in that row where its step is named otherwise
+MODES = (("write", "Write & Board", ("film", "idea", "script", "storyboard")), ("shoot", "Shoot", ("shoot", "assets")), ("cut", "Cut & Ship", ("cut",)))
+PAGE_IN_MODE = {"shoot": "Takes"}
 WAS_STEP = {"shots": "shoot", "pick": "shoot"}  # what a ledger or an address of before 2026-12-25 calls a step
 RUNG_STEP = {  # what is made on the way (a rung, or a part of a film), and the step it is made on
     "story": "idea", "song": "idea", "script": "script", "beats": "storyboard", "plan": "storyboard", "stills": "storyboard", "board": "storyboard",
@@ -583,6 +586,8 @@ def schema() -> dict:
         "STATES": {k: {s: {"words": w, "mark": m, **({"icon": i} if (i := DRAWN.get(k, {}).get(s)) else {})} for s, (w, m) in v.items()} for k, v in STATES.items()},
         "LINKS": LINKS,
         "PAGES": dict(PAGES),
+        "MODES": [{"key": k, "label": words, "pages": list(pages)} for k, words, pages in MODES],
+        "PAGE_IN_MODE": PAGE_IN_MODE,
         "WAS_STEP": WAS_STEP,
         "RUNG_STEP": RUNG_STEP,
         "KIND_STEP": KIND_STEP,

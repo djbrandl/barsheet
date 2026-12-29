@@ -1,5 +1,5 @@
-// barsheet: the shell. Routes, the top bar (the world menu, the film menu, the steps of the film, the spend and the
-// tools), the head (the slim strip of the film on every step but Film, which draws its own), the Claude dock and the
+// barsheet: the shell. Routes, the top bar (the world menu, the film menu, the modes of the film and their pages, the spend and
+// the tools), the head (the slim strip of the film on every step but Film, which draws its own), the Claude dock and the
 // refresh poll. Views live in ./views/ and follow one shape: export default { mount(el, ctx), update?(ctx), unmount?(),
 // step?(dir), byClick?: for the keys (keys.js) }.
 //
@@ -15,7 +15,7 @@ import { h, add, clear, fmt, toast, errorText, button, modal, closeOverlays, ove
 import { flag, marksKey } from "./kinds.js";
 import { act, icon } from "./icons.js";
 import { setReviewStarter } from "./form.js";
-import { STEPS, STEP_LABELS, stepHref, pieceHref, spendHref, runningHref, QUEUE_HREF } from "./nav.js";
+import { STEPS, STEP_LABELS, PAGE_LABELS, modesFor, stepHref, pieceHref, spendHref, runningHref, QUEUE_HREF } from "./nav.js";
 import { bindKeys } from "./keys.js";
 import { openJump } from "./jump.js";
 import { openUndo } from "./activity.js";
@@ -403,8 +403,8 @@ function setFocus(focus) {
   if (f && f.job && state.tab === "shoot") shown(f);
   const ff = filmFacts();
   if (f && ff && typeof f.label === "string") {
-    const step = state.tab ? STEP_LABELS[state.tab] : "Film";
-    f = { ...f, film: ff.id, label: `${f.label}, on the ${step} step of the film ${ff.title || ff.id} (${ff.id}) in ${worldTitle()}` };
+    const at = state.tab ? `${STEP_LABELS[state.tab]} step` : `${STEP_LABELS.film} page`;
+    f = { ...f, film: ff.id, label: `${f.label}, on the ${at} of the film ${ff.title || ff.id} (${ff.id}) in ${worldTitle()}` };
   }
   state.focus = f;
   if (panel) panel.setFocus(f);
@@ -707,30 +707,43 @@ function filmMenu() {
 }
 
 // skipped: the film went past this step without a version of it; it blocks nothing
-/** The steps of the open film: each one's state from the project read (done, current, skipped, waiting on the director). */
+const lastPages = new Map(); // "<world>/<film>" -> {mode: the page of it last open}; for this session only
+
+/** The open film's menu, {modes, pages}: the three modes, and the row of the pages of the open one (null where it has one page).
+ *  A page shows its step's state from the project read (done, current, skipped) and what waits; a mode the sum of what waits. */
 function stepNav() {
   const d = state.data;
   const fid = state.film;
   const byKey = new Map((d && Array.isArray(d.steps) ? d.steps : []).map((s) => [s.key, s]));
-  const link = (key) => {
-    const st = key === "film" ? null : (byKey.get(key) || {}).films;
-    const mine = st && st[fid] ? st[fid] : null;
-    const waiting = (mine && mine.waiting) || 0; // counted once, on the step where it is settled
-    const s = mine ? mine.state : null;
-    const here = (key === "film" ? "" : key) === state.tab;
-    const words = [STEP_LABELS[key], (STEP_STATES[s] || {}).words, waiting ? `${waiting} waiting on you` : ""].filter(Boolean);
+  const stepOf = (key) => (key === "film" ? null : ((byKey.get(key) || {}).films || {})[fid]) || null;
+  const waits = (key) => (stepOf(key) || {}).waiting || 0; // counted once, on the step where it is settled
+  const open = state.tab || "film";
+  const at = `${state.project}/${fid}`;
+  if (!lastPages.has(at)) lastPages.set(at, {});
+  const last = lastPages.get(at);
+  const now = modesFor(state.tab).find((m) => m.current);
+  if (now) last[now.key] = open;
+  const modes = modesFor(state.tab, last);
+  const link = (key, label, waiting, { s = null, current = null, cls, lead = null }) => {
+    const words = [label, (STEP_STATES[s] || {}).words, waiting ? `${waiting} waiting on you` : ""].filter(Boolean);
     return h("a", {
-      class: `top-step${s ? ` ${s}` : ""}`,
-      href: IN_SCENE.includes(key) ? placeHref(state.project, fid, key) : stepHref(state.project, fid, key === "film" ? "" : key),
+      class: `${cls}${s ? ` ${s}` : ""}`,
+      href: IN_SCENE.includes(key) ? placeHref(state.project, fid, key) : stepHref(state.project, fid, key),
       title: words.join(", "),
-      attrs: { "aria-label": words.join(", "), ...(here ? { "aria-current": "page" } : {}) },
+      attrs: { "aria-label": words.join(", "), ...(current ? { "aria-current": current } : {}) },
     },
-    icon(key),
-    STEP_LABELS[key],
+    lead,
+    label,
     STEP_STATES[s] && s !== "ahead" ? h("span", { class: `top-step-mark ${s}`, attrs: { "aria-hidden": "true" } }, STEP_STATES[s].icon ? icon(STEP_STATES[s].icon) : null) : null,
     waiting ? h("span", { class: "top-step-wait", attrs: { "aria-hidden": "true" } }, String(waiting)) : null);
   };
-  return h("nav", { class: "top-nav", attrs: { "aria-label": "Steps of the film" } }, ["film", ...STEPS].map(link));
+  const row = modes.find((m) => m.current && m.pages.length > 1);
+  return {
+    modes: h("nav", { class: "top-modes", attrs: { "aria-label": "Modes of the film" } }, modes.map((m) => link(m.go, m.label, m.pages.reduce((n, k) => n + waits(k), 0),
+      { cls: "top-mode", current: m.current ? (m.pages.length > 1 ? "true" : "page") : null }))), // with no row under it the mode is the page
+    pages: row ? h("nav", { class: "top-nav", attrs: { "aria-label": `Pages of ${row.label}` } }, row.pages.map((key) => link(key, PAGE_LABELS[key], waits(key),
+      { cls: "top-step", s: (stepOf(key) || {}).state, current: key === open ? "page" : null, lead: icon(key) }))) : null,
+  };
 }
 
 /** What is not a step of the film: the world's settings, the queue, the tools and what each is wired to. */
@@ -769,7 +782,9 @@ function renderTop() {
   if (topMenus.some((m) => m.open)) return void (topWaits = true);
   topWaits = false;
   const at = document.activeElement;
-  const held = els.top.contains(at) ? at.getAttribute("href") || at.textContent : null;
+  // a mode and a page of its row can lead to one address: the nav it stood in tells them apart
+  const mark = (x) => `${(x.closest("nav") || {}).className || ""} ${x.getAttribute("href") || x.textContent}`;
+  const held = els.top.contains(at) ? mark(at) : null;
   topMenus.length = 0;
   clear(els.top);
   const d = state.project ? state.data : null;
@@ -785,12 +800,13 @@ function renderTop() {
     dockToggle.setAttribute("aria-expanded", open ? "true" : "false");
     dockToggle.setAttribute("aria-controls", "dock");
   }
+  const menu = d && state.film ? stepNav() : null;
   add(els.top,
     h("span", { class: "top-brand" }, "barsheet"),
     h("div", { class: "top-where" },
       worldMenu(),
       d ? [h("span", { class: "top-sep", attrs: { "aria-hidden": "true" } }, "/"), filmMenu()] : null),
-    d && state.film ? stepNav() : null,
+    menu && menu.modes,
     h("div", { class: "top-right" },
       panel ? panel.away : null,
       d && state.run ? h("a", { class: "top-running", href: runningHref(d.name, state.film, d.films, state.still) }, "a render is going") : null,
@@ -799,8 +815,9 @@ function renderTop() {
         h("b", { class: overBudget(ff) ? "red" : "" }, spent), budget ? null : ` ${spentOn}`) : null,
       waitingLink(),
       settingsMenu(),
-      dockToggle));
-  const again = held && [...els.top.querySelectorAll("a, button, summary")].find((x) => (x.getAttribute("href") || x.textContent) === held);
+      dockToggle),
+    menu && menu.pages); // last, so Tab reaches the row after the bar it stands under
+  const again = held && [...els.top.querySelectorAll("a, button, summary")].find((x) => mark(x) === held);
   if (again) again.focus({ preventScroll: true });
   if (panel) panel.repaint(); // the panel may have come or gone
 }

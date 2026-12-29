@@ -1488,7 +1488,7 @@ def how_to(L: Ledger, need: standing.Need) -> str:
                    f"fp art {p} {ident} prompt add {words_hint('prompt.txt')}")
     if rung == "draft":
         if target == OWN:
-            return say(f": {ident} takes the director's own video, which they add to it on the desk's Shoot page")
+            return say(f": {ident} takes the director's own video, which they add to it on the desk's Takes page")
         return say(f": dry-run {ident} for the price line, run it on the user's go-word; the runner "
                    f"registers the take (by hand: fp take {p} {ident} add <take.mp4> --usd X --request-id ID)")
     if need.why:

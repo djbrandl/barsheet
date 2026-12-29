@@ -326,7 +326,7 @@ function paintBar(L, x, version, earlier) {
   const off = onlyRead || (busy ? "It is being saved." : whyNot(x));
   const noCancel = onlyRead || (busy ? "It is being saved." : x.F.dirty() ? "" : "Nothing is changed");
   const noDraft = versions.length ? `${W.name} is written already. Ask AI changes it.`
-    : kind === "story" && !hasBasis(L) ? "Nothing is written about the film yet. Its background, on the Film page, is what the idea is drafted from."
+    : kind === "story" && !hasBasis(L) ? "Nothing is written about the film yet. Its background, on the Bar Sheet page, is what the idea is drafted from."
       : kind === "script" && !blockOf(L, "story").current ? "There is no idea yet. The script is drafted from it." : "";
   const all = boardPress(L.ctx);
   const row = (label, onClick, why) => [label, why ? none : onClick, why];

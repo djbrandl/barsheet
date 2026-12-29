@@ -1,18 +1,26 @@
 // The step navigation's words and addresses, shared by every page.
 // A film's address is #/p/<world>/f/<film>/<step>[/<item>]; #/p/<world> is the world page.
 
-import { PAGES } from "./schema.js";
+import { PAGES, MODES, PAGE_IN_MODE } from "./schema.js";
 
 /** {step: its name}, the film's own page first: the model's (schema.js). */
 export const STEP_LABELS = PAGES;
 export const STEPS = Object.keys(PAGES).slice(1);
+/** {page: its name in the row under its mode}. */
+export const PAGE_LABELS = { ...PAGES, ...PAGE_IN_MODE };
+
+/** The top menu's modes for the open page (`tab`, "" for the film's own): {key, label, pages, current, go}. `go` is the page a
+ *  press on the mode opens: the one of it last open (`last`, {mode: page}), else its first. */
+export function modesFor(tab, last = {}) {
+  return MODES.map((m) => ({ ...m, current: m.pages.includes(tab || "film"), go: m.pages.includes(last[m.key]) ? last[m.key] : m.pages[0] }));
+}
 
 export function stepHref(world, film, step, item) {
   const w = `#/p/${encodeURIComponent(world)}`;
   if (!film) return w;
   let h = `${w}/f/${encodeURIComponent(film)}`;
   const hasItem = item != null && item !== "";
-  if (step && step !== "film") { // the bare address is the Film page
+  if (step && step !== "film") { // the bare address is the film's own page, the Bar Sheet
     h += `/${step}`;
     if (hasItem) h += `/${encodeURIComponent(item)}`;
   }
