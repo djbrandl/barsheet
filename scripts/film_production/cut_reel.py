@@ -119,6 +119,8 @@ def layout(L, film: dict, probe=None, also=None) -> dict:
             elif b > a:
                 out["gaps"].append([off + a / fps, off + b / fps, sid, why])
 
+        pictures, said = also(sc, shots, older) if also and length else ({}, [])
+        muted = {x["line"]["id"] for x in said if x["heard_in"] == "sound" and x["laid"] == "muted"}
         split = cut_.heard(pieces, length)  # the takes' own sound that is not simply heard with its picture
         apart = {i for y in split for i in y["of"]}
         for i, x in enumerate(pieces):
@@ -156,12 +158,14 @@ def layout(L, film: dict, probe=None, also=None) -> dict:
                 laid[-1]["end_s"] = off + length
             else:
                 out["gaps"][-1][1] = off + length
+        voices = [(f"{t['job']}/{t['n']}", t["src_s"], t["src_s"] + t["end_s"] - t["at_s"]) for t in laid if t["sound"]]  # what is heard of the takes
         for y in split if probe else []:
             f = _file(L, y["take"].get("path"), "video")
             facts = (probe(f) if f else None) or {}
             b = min(y["end_s"], y["start_s"] + (facts.get("duration") or 0) - y["in_s"])
             if facts.get("sound") and b - y["start_s"] > 0.5 / fps:
                 name = f"take {y['take']['n']} of {y['job']['id']}"
+                voices.append((cut_.cuts.ref(y["job"], y["take"]), y["in_s"], y["in_s"] + b - y["start_s"]))
                 out["own"].append({"scene": sid, "label": f"{name}, its own sound", "path": y["take"]["path"],
                                    "sha1": y["take"].get("sha1"), "file": f, "src_s": y["in_s"], "at_s": off + y["start_s"], "end_s": off + b, "gain_db": 0.0})
         for sh in [*played, *cut_.left_over(data, sc, shots, older)]:
@@ -175,6 +179,10 @@ def layout(L, film: dict, probe=None, also=None) -> dict:
             name = f"{sid}: sound {x.get('id')}"
             f = _file(L, x.get("path"), "audio")
             facts = probe(f) if f else None
+            if x.get("mute") and (lid := (x.get("made_from") or {}).get("line")) in muted:
+                ln = next(y["line"] for y in said if y["line"]["id"] == lid)
+                out["left_out"].append(f"{sid}: the line \"{ln.get('who') or 'someone'}: {ln['text']}\" is laid as a sound that is muted, and is not heard")
+                continue
             if x.get("mute") or not f or not facts or facts.get("duration") is None:
                 out["left_out"].append(f"{name} " + ("is muted" if x.get("mute") else "has no file on this PC" if not f
                                                      else "could not be read"))
@@ -192,7 +200,6 @@ def layout(L, film: dict, probe=None, also=None) -> dict:
                                   "sha1": x.get("sha1"), "file": f, "src_s": src, "at_s": off + a, "end_s": off + b,
                                   "gain_db": _num(x.get("gain_db"))})
         if also and length:
-            pictures, said = also(sc, shots, older)
             shown = {s: p for s, ps in pictures.items() if (p := next((p for p in ps if _file(L, p, "image")), None))}
             spans = []
             for sh in sorted((s for s in [*played, *cut_.left_over(data, sc, shots, older)] if s["range_s"]), key=lambda s: s["range_s"][0]):
@@ -205,6 +212,8 @@ def layout(L, film: dict, probe=None, also=None) -> dict:
             says = [x for x in said if not x["heard_in"]]
             out["held"].append([sid, [[sh["id"], shown.get(sh["id"])] for sh in played if sh["id"] not in filmed],
                                 [[x["line"]["id"], x["at_s"], x["path"], x["in_s"]] for x in says if _file(L, x["path"], "audio")]])
+            if probe:  # a version that was sent the line and whose file ends before it, or has no sound, does not say it
+                says = [x for x in said if not x["laid"] and not any(y["take"] == ref and cut_.in_part(y["at_s"], *part) for y in x["said_by"] for ref, *part in voices)]
             stills, out["gaps"][first_gap:] = _pictured(out["gaps"][first_gap:], spans, laid, fps)
             out["stills"] += stills
             if mute := sum(not _file(L, x["path"], "audio") for x in says):

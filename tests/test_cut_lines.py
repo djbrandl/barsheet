@@ -102,7 +102,58 @@ def test_what_says_a_line_already(env, how, heard):  # noqa: F811
         (env.p / "jobs/j_a/take_1.mp4").unlink()
     x = lines(env.p)
     assert x["l02"]["heard_in"] == heard and x["l01"]["heard_in"] is None
-    assert x["l02"]["said_by"] == {"another take has it": ["j_a/2"], "laid": [], "nothing": [], "a silent take": []}.get(how, ["j_a/1"])
+    assert x["l02"]["laid"] == ("heard" if how == "laid" else None)
+    assert [(y["take"], y["at_s"]) for y in x["l02"]["said_by"]] == {"another take has it": [("j_a/2", 6.5)], "laid": [], "nothing": [], "a silent take": []}.get(how, [("j_a/1", 6.5)])
+
+
+def sent(d):
+    """The second line's recording was sent to the take that plays both shots."""
+    said(d)
+    d["scenes"][0]["jobs"][0]["takes"][0]["made_with"] = {"refs": [{"id": "r009", "role": "voice"}]}
+
+
+def labels(p, long=8.0) -> list:
+    L = fp.Ledger(str(p)).load()
+    c = cut_reel.layout(L, L.data["films"][0], lambda f: {**probe(f), **({"duration": long} if f.suffix == ".mp4" else {})}, also(L))
+    assert cut_reel.mark(c) == cut_reel.mark(cut_reel.layout(L, L.data["films"][0], also=also(L)))
+    return [(x["label"], x["at_s"]) for x in c["lines"]]
+
+
+@pytest.mark.parametrize("a, b, heard, at", [("4", "8", "take", 6.5), ("4", "6", None, 4.8), ("5.5", "8", "take", 5), ("7", "8", None, 4), ("4", "6.6", "take", 6.5), ("4", "6.5", None, 5.3)])
+def test_a_take_says_a_line_only_where_the_part_that_plays_holds_its_moment(env, a, b, heard, at):  # noqa: F811
+    film_of(env.p, sent)
+    fp_(env.p, "scene", "cut", "s01", "trim", "--shot", "s01_02", "--from", a, "--to", b)
+    x = lines(env.p)["l02"]
+    assert (x["heard_in"], x["at_s"]) == (heard, at)
+    assert labels(env.p) == ([] if heard else [("Bo: Only the wind.", at)])
+
+
+def test_a_take_whose_file_ends_before_the_line_does_not_say_it_in_the_preview(env):  # noqa: F811
+    film_of(env.p, sent)
+    assert labels(env.p) == [] and labels(env.p, 6.0) == [("Bo: Only the wind.", 6.5)]
+
+
+@pytest.mark.parametrize("a, at", [("5.5", 5.0), ("4.5", 6.0), ("3", 7.5)])
+def test_a_line_keeps_its_moment_in_the_picture_as_a_laid_sound_does(env, a, at):  # noqa: F811
+    def both(d):
+        said(d)
+        d["scenes"][0]["audio"] = [{"id": "a01", "kind": "sfx", "path": "audio/line.wav", "label": "", "at_s": 6.5}]
+    film_of(env.p, both)
+    fp_(env.p, "scene", "cut", "s01", "trim", "--shot", "s01_02", "--from", a, "--to", "8")
+    L = fp.Ledger(str(env.p)).load()
+    assert lines(env.p)["l02"]["at_s"] == next(x for x in fp.scene_sounds(L, L.data["scenes"][0]) if x["id"] == "a01")["at_s"] == at
+
+
+def test_a_line_laid_as_a_muted_sound_is_silent_and_is_named(env):  # noqa: F811
+    def muted(d):
+        said(d)
+        d["scenes"][0]["audio"] = [{"id": "a01", "kind": "voice", "path": "audio/line.wav", "label": "", "at_s": 6.5, "mute": True, "made_from": {"line": "l02"}}]
+    L, film = film_of(env.p, muted)
+    x = lines(env.p)["l02"]
+    assert (x["heard_in"], x["laid"]) == ("sound", "muted") and labels(env.p) == []
+    out = cut_reel.layout(L, film, probe, also(L))["left_out"]
+    assert 's01: the line "Bo: Only the wind." is laid as a sound that is muted, and is not heard' in out and "s01: sound a01 is muted" not in out
+    assert "s01: sound a01 is muted" in cut_reel.layout(L, film, probe)["left_out"]  # the saved film's words are as before
 
 
 def test_the_cut_page_and_the_rehearsal_are_told_the_same_lines(pdesk):  # noqa: F811
@@ -110,7 +161,7 @@ def test_the_cut_page_and_the_rehearsal_are_told_the_same_lines(pdesk):  # noqa:
     ok(d, {"op": "line.add", "scene": "s01", "who": "narrator", "text": "Shut the door.", "at": 3})
     (x,) = d.get("/api/projects/beta/timeline?film=f01")[1]["lines"]
     (y,) = [y for y in d.get("/api/projects/beta/rehearsal?scene=s01")[1]["lines"] if y["id"] == x["id"]]
-    assert set(x) == {"id", "who", "text", "at_s", "len_s", "placed", "in_s", "heard_in", "said_by", "sound"}
+    assert set(x) == {"id", "who", "text", "at_s", "len_s", "placed", "in_s", "heard_in", "laid", "said_by", "sound"}
     assert (x["who"], x["placed"], x["sound"], x["heard_in"], x["len_s"], x["at_s"]) == (y["who"], True, None, None, y["len_s"], y["at_s"])
 
 
@@ -272,9 +323,12 @@ def test_the_lane_of_lines_says_which_are_heard_elsewhere_and_plays_the_others(p
     data = cut_answers(pdesk)
     t = data["timeline"]
     sound = {**t["audio"][0]["file"], "url": "/f/l.wav"}
-    row = {"who": "Ana", "at_s": 0.0, "len_s": 1.5, "placed": True, "in_s": 0, "heard_in": None, "said_by": [], "sound": sound}
-    t["lines"] = [{**row, "id": "l01", "text": "Mine"}, {**row, "id": "l02", "text": "Bare", "sound": None, "placed": False}, {**row, "id": "l03", "text": "Taken", "heard_in": "take"},
-                  {**row, "id": "l04", "text": "Laid", "heard_in": "sound"}]
+    row = {"who": "Ana", "at_s": 0.0, "len_s": 1.5, "placed": True, "in_s": 0, "heard_in": None, "laid": None, "said_by": [], "sound": sound}
+    t["cut"] = [{"job": t["jobs"][0]["id"], "start_s": 0, "end_s": 2, "in_s": 3, "lead_s": 0, "tail_s": 0, "shots": [], "take": {"n": 1, "verdict": "approved", "file": {**sound, "url": "/f/v.mp4", "kind": "video"}}}]
+    ref = f"{t['jobs'][0]['id']}/1"
+    t["lines"] = [{**row, "id": "l01", "text": "Mine"}, {**row, "id": "l02", "text": "Bare", "sound": None, "placed": False}, {**row, "id": "l03", "text": "Taken", "heard_in": "take", "said_by": [{"take": ref, "at_s": 3}]},
+                  {**row, "id": "l04", "text": "Laid", "heard_in": "sound", "laid": "heard"},
+                  {**row, "id": "l05", "text": "Off", "heard_in": "sound", "laid": "muted"}, {**row, "id": "l06", "text": "Cut away", "said_by": [{"take": ref, "at_s": 5.5}]}]
     got = page(CUT + """
       const read = [];
       globalThis.speechSynthesis = { getVoices: () => [{ localService: false, lang: 'xx' }, { localService: true, lang: 'en' }], speak: (w) => read.push([w.text, w.lang]), cancel: () => read.push('quiet') };
@@ -294,11 +348,11 @@ def test_the_lane_of_lines_says_which_are_heard_elsewhere_and_plays_the_others(p
       const off = [run(), toggle.attrs['aria-pressed'], read.at(-1)];
       out({ chips, still, on, pressed, off, at: el.querySelectorAll('.tl-row').map((x) => x.className) });
       """, data)
-    assert [x[:3] for x in got["chips"]] == [["Ana Mine", False, False], ["Ana Bare", True, False], ["Ana Taken", False, True], ["Ana Laid", False, True]]
-    assert [x[3].split(".")[0] for x in got["chips"]] == ["Its recording plays here", "Not recorded yet: a voice of this PC reads it", "Said in the take", "Laid as a sound below"]
+    assert [x[:3] for x in got["chips"]] == [["Ana Mine", False, False], ["Ana Bare", True, False], ["Ana Taken", False, True], ["Ana Laid", False, True], ["Ana Off", False, True], ["Ana Cut away", False, False]]
+    assert [x[3].split(".")[0] for x in got["chips"]] == ["Its recording plays here", "Not recorded yet: a voice of this PC reads it", "Said in the take", "Laid as a sound below", "Laid as a sound below, muted", "Its recording plays here"]
     assert all("moved on the film's Bar Sheet page" in x[3] for x in got["chips"])
-    assert got["still"] == [True] * 3 and got["on"] == [[False, True, True], [["Bare", "en"]]] and got["pressed"] == "true"
-    assert got["off"] == [[True] * 3, "false", "quiet"]
+    assert got["still"] == [True] * 5 and got["on"] == [[False, True, True, True, False], [["Bare", "en"]]] and got["pressed"] == "true"
+    assert got["off"] == [[True] * 5, "false", "quiet"]
     lanes = got["at"]
     assert lanes.index("tl-row tl-lines") == lanes.index("tl-row tl-takes") + 1 < lanes.index("tl-row tl-audio-row")
 

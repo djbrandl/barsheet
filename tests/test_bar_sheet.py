@@ -176,6 +176,72 @@ def test_videos_are_shown_when_a_shot_has_one_and_pictures_else(pdesk, page):  #
     assert page(look, data) == {"hidden": False, "shown": [["Videos", "true"], ["Pictures", "false"]]}
 
 
+def test_a_line_is_told_whether_the_video_of_its_shot_says_it_and_a_trimmed_one_where_it_ends(paid):  # noqa: F811
+    d = paid
+    p = d.app.load("beta")[0].dir
+    ok(d, {"op": "cast.set", "name": "Ada", "about": "x"})
+    ok(d, {"op": "line.add", "scene": "s01", "who": "Ada", "text": "Shut the door.", "at": 6.5})
+    film_a_take(d, "j_paid", 1)
+    assert fp.main(["take", str(p), "j_paid", "1", "approve"]) in (0, None)
+
+    def now():
+        r = d.get("/api/projects/beta/rehearsal?film=f01")[1]
+        s = next(s for s in r["shots"] if s["id"] == "s01_sh020")
+        return [x["said_in"]["take"] for x in r["lines"] if x["text"] == "Shut the door."], s["take"]["in_s"], s["take"]["out_s"]
+
+    def made(**k):
+        L = d.app.load("beta")[0]
+        data = json.loads(L.path.read_text("utf-8"))
+        t = next(jb for jb in data["scenes"][0]["jobs"] if jb["id"] == "j_paid")["takes"][0]
+        t["made_with"] = {**(t.get("made_with") or {}), **k}
+        next(ln for ln in data["scenes"][0]["lines"] if ln["text"] == "Shut the door.")["clip"] = "r900"
+        L.path.write_text(json.dumps(data), "utf-8")
+    assert now() == ([None], 4, 8)  # never sent the line
+    made(own=False, refs=[{"id": "r900", "role": "voice"}])
+    assert now() == ([6.5], 4, 8)
+    assert fp.main(["scene", str(p), "cut", "s01", "trim", "--shot", "s01_sh020", "--from", "4", "--to", "6"]) in (0, None)
+    assert now() == ([None], 4, 6)
+    assert fp.main(["scene", str(p), "cut", "s01", "trim", "--shot", "s01_sh020", "--from", "5.5", "--to", "8"]) in (0, None)
+    assert now() == ([6.5], 5.5, 8)
+    made(settings={"sound": False})
+    assert now()[0] == [None]
+    made(settings={}, own=True)
+    assert now()[0] == [None]
+
+
+@NODE
+def test_a_video_plays_as_far_as_it_was_kept_and_only_its_own_lines_are_not_read(pdesk, page):  # noqa: F811
+    data = answers(pdesk)
+    r = data["rehearsal"]
+    s = r["shots"][0]
+    long = s["end_s"] - s["start_s"]
+    s.update(picture={"url": "/media/beta/p.png", "exists": True, "kind": "image"}, action="She turns.")
+    s["take"] = {"job": "j_a", "n": 1, "in_s": 1, "out_s": 1 + long / 2, "file": {"url": "/media/beta/x.mp4", "exists": True, "kind": "video"}}
+    line = {"scene": s["scene"], "shot": s["id"], "who": "Ada", "note": None, "placed": True, "at_s": s["start_s"], "len_s": 1, "timed": False, "in_s": 0, "sound": None}
+    r["lines"] = [{**line, "id": "l1", "text": "In it", "said_in": {"take": 1, "played": None}}, {**line, "id": "l2", "text": "Not in it", "said_in": {"take": None, "played": None}},
+                  {**line, "id": "l3", "text": "Past the file", "said_in": {"take": 90, "played": None}}]
+    look = SHEET + f"""
+      const read = [];
+      globalThis.speechSynthesis = {{ getVoices: () => [{{ localService: true, lang: 'en' }}], speak: (w) => read.push(w.text), cancel() {{}} }};
+      globalThis.SpeechSynthesisUtterance = class {{ constructor(t) {{ this.text = t; }} }};
+      const create = document.createElement;
+      document.createElement = (t) => {{ const x = create(t); if (t === 'video') Object.assign(x, {{ duration: 60, currentTime: 0, paused: true, play() {{ x.paused = false; return Promise.resolve(); }}, pause() {{ x.paused = true; }} }}); return x; }};
+      let clock = 0, next = null;
+      performance.now = () => clock;
+      globalThis.requestAnimationFrame = (f) => {{ next = f; return 1; }};
+      await settled(view.mount(el, ctx()));
+      const seen = () => [el.querySelectorAll('.tl-video').some((v) => v.classList.contains('on')), !el.querySelector('.tl-still').hidden, el.querySelectorAll('.tl-video').map((v) => v.currentTime).reduce((a, b) => Math.max(a, b))];
+      hit('Play', el);
+      const at = [seen()];
+      for (const t of [{long * 0.4}, {long * 0.6}, {long * 0.9}]) {{ clock = t * 1000; next(); at.push(seen()); }}
+      out({{ at, read }});
+    """
+    got = page(look, data)
+    assert got["read"] == ["Not in it", "Past the file"]
+    assert [x[:2] for x in got["at"]] == [[True, False], [True, False], [False, True], [False, True]]
+    assert max(x[2] for x in got["at"]) < 1 + long / 2  # nothing of what was cut away
+
+
 @NODE
 def test_a_shot_is_added_at_the_end_of_its_scene_and_is_then_the_one_chosen(pdesk, page):  # noqa: F811
     data = answers(pdesk)

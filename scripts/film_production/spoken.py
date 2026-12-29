@@ -53,7 +53,7 @@ def _there(L, stored) -> bool:
     return isinstance(stored, str) and bool(stored) and fp.abs_path(L, stored).is_file()
 
 
-def _says(L, sc: dict):
+def sent(L, sc: dict):
     """(line, job, take) -> whether the take was sent the line: its recording, or its words in the prompt it was made with."""
     @functools.lru_cache(maxsize=None)
     def told(jid: str, n) -> tuple[str, frozenset]:
@@ -78,11 +78,31 @@ def _says(L, sc: dict):
     return says
 
 
+def moment(sc: dict, jb: dict, t: dict, shots: list[dict], x: dict) -> float | None:
+    """When a take says a line (a row of placed), on the clock of its own file; None: where its shot is in the file is not known. A line with no time of
+    its own is said inside its shot, however late the guess is."""
+    s = next((s for s in spans(shots) if s["id"] == x["shot"]), None)
+    at = cut.starts_at(sc, jb, t, shots, s["id"]) if s else None
+    if at is None:
+        return None
+    into, long = max(0.0, x["at_s"] - s["start_s"]), dict(cut.filmed(t).short(sc)).get(cut.short_id(sc, s["id"])) or s["end_s"] - s["start_s"]
+    return fp.num(round(at + (into if x["placed"] else min(into, max(0.0, long - 2 * cut.MOMENT_S))), 3))
+
+
+def _playing(L, sc: dict, shots: list[dict], older: list[dict]) -> list[tuple[str, float, float]]:
+    """(version, start, end in its file) of what is heard of the versions on the cut: as their pictures play, or as their own sound was set apart."""
+    pieces = [x for x in cut.lay(L.data, sc, shots, older) if _there(L, x["take"].get("path"))]
+    split = cut.heard(pieces, max((x["end_s"] for x in pieces), default=0.0))
+    apart = {i for y in split for i in y["of"]}
+    return [(cuts.ref(x["job"], x["take"]), x["in_s"], x["in_s"] + x["end_s"] - x["start_s"]) for x in [*(x for i, x in enumerate(pieces) if i not in apart), *split]]
+
+
 def on_cut(L, sc: dict, shots: list[dict], older: list[dict] = ()) -> list[dict]:
-    """placed, on the cut's clock: at_s is where its shot plays there and as far into it as in the plan, inside what plays of it; a shot that plays
-    twice says its lines the first time, and one that is left out takes them along. heard_in: "take" when the version that plays
-    there says it, "sound" when a sound laid on the cut was made for it, else None; said_by: the versions of its shot that say
-    it, for a page that plays another than the cut's. shots, older: as cut.lay takes them."""
+    """placed, on the cut's clock: a line keeps its moment in the picture, as a laid sound does, and is said inside what plays of its shot when that
+    moment is trimmed off; a shot that plays twice says its lines the first time, and one that is left out takes them along. heard_in: "take" when a
+    version that plays was sent it and plays its moment, "sound" when a sound laid on the cut was made for it, else None. laid: "heard" or
+    "muted", of that sound, whatever else says the line. said_by: [{take, at_s}], the versions of its shot that were sent it and when each
+    says it in its own file, for who plays others than the cut's or knows how long the files are. shots, older: as cut.lay takes them."""
     data = L.data
     plan = spans(shots)
     plan += [s for s in spans(older) if not any(x["id"] == s["id"] for x in plan)]
@@ -92,22 +112,28 @@ def on_cut(L, sc: dict, shots: list[dict], older: list[dict] = ()) -> list[dict]
         if cut.range_of(s):
             played.setdefault(s["id"], s)
             end = max(end, cut.range_of(s)[1])
-    laid = {(x.get("made_from") or {}).get("line") for x in fp.scene_sounds(L, sc) if _there(L, x.get("path"))}
-    says, out = _says(L, sc), []
+    laid = {}
+    for x in fp.scene_sounds(L, sc):
+        if (lid := (x.get("made_from") or {}).get("line")) and _there(L, x.get("path")) and laid.get(lid) != "heard":
+            laid[lid] = "muted" if x.get("mute") else "heard"
+    says, every, heard, out = sent(L, sc), [*shots, *older], _playing(L, sc, shots, list(older)), []
     for x in placed(L, sc, spans(shots) or plan):
         s = played.get(x["shot"])
         if not s:
             continue
         a, b = cut.range_of(s)
+        on = cut.playing(data, sc, s.get("piece"))
+        # as far as the start of the piece was moved in its file, its lines move the other way: what cut.follow does for the laid sounds
+        by = (cut.starts_at(sc, *on, every, x["shot"]) or 0) - src[0] if on and (src := cut.source_of(data, sc, every, s["piece"])) else 0
         into, planned = max(0.0, x["at_s"] - at[x["shot"]]["start_s"]), at[x["shot"]]["end_s"] - at[x["shot"]]["start_s"]
         over = into - planned  # not below 0: it comes after others of its shot and runs on past its end, as in the plan
-        t = b + over if over >= 0 else a + into
+        t = b + over if over >= 0 else max(a, a + into + by)
         if t >= (end if over >= 0 else b) - 1e-6:  # its moment was trimmed off: it is said as late in the shot as it fits
             t = max(a, b - x["len_s"])
-        on = cut.playing(data, sc, s.get("piece"))
         takes = [on] if on else []
         takes += [(jb, v) for jb in sc["jobs"] if cut.holds(sc, jb, s["id"]) for v in cut.videos(jb)[-1:] if not (on and v is on[1])]
-        said = [cuts.ref(*y) for y in takes if says(x["line"], *y)]
-        heard = "take" if on and cuts.ref(*on) in said and _there(L, on[1].get("path")) else "sound" if x["line"]["id"] in laid else None
-        out.append({**x, "at_s": fp.num(round(t, 3)), "heard_in": heard, "said_by": said})
+        said = [{"take": cuts.ref(*y), "at_s": m} for y in takes if says(x["line"], *y) and (m := moment(sc, *y, every, x)) is not None]
+        own = any(y["take"] == ref and cut.in_part(y["at_s"], *part) for y in said for ref, *part in heard)
+        lies = laid.get(x["line"]["id"])
+        out.append({**x, "at_s": fp.num(round(t, 3)), "heard_in": "take" if own else "sound" if lies else None, "laid": lies, "said_by": said})
     return sorted(out, key=lambda x: x["at_s"])

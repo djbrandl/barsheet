@@ -124,6 +124,15 @@ export function rehearsal(host) {
   const some = (what) => arr(R.D && R.D.shots).some((s) => there(s[what]));
   /** The version that shows a shot, when that is what is asked for: its take's, or its H3 rehearsal's. */
   const acting = (s) => (s && R.show !== "pictures" ? there(s[R.show]) : null);
+  /** The same at a moment: a version on the cut that ends before its shot does shows nothing of what was cut away. */
+  const actingAt = (s, t) => { const on = acting(s); return on && !(R.show === "take" && t - s.start_s >= on.out_s - on.in_s - 0.001) ? on : null; };
+  /** Whether the version that shows a line's shot says it: it was sent the line, and what plays of its file holds that moment. */
+  function saidThere(ln) {
+    const on = acting(R.D.shots.find((s) => s.id === ln.shot));
+    const at = on && ln.said_in ? ln.said_in[R.show] : null;
+    const long = on && (films.find((v) => v.dataset.url === on.file.url) || {}).duration;
+    return typeof at === "number" && !(long > 0 && at >= long - 0.05);
+  }
 
   // ------------------------------------------------------------------- what is said
   function quiet() {
@@ -202,7 +211,7 @@ export function rehearsal(host) {
       const key = ln.at_s + ln.text;
       if (R.fired.has(key) || t < ln.at_s || t >= ln.at_s + lasts(ln)) continue;
       R.fired.add(key);
-      if (!acting(shotAt(t))) speak(ln, t - ln.at_s); // a version says its own lines
+      if (!saidThere(ln)) speak(ln, t - ln.at_s);
     }
     under(t);
     paint();
@@ -238,7 +247,7 @@ export function rehearsal(host) {
   /** The version stands where the clock is: from the shot's start in its file, and on its last frame when the shot lasts longer now. */
   function playAlong(on, s, t) {
     load(on.file.url);
-    const next = Math.min(...R.D.shots.map(acting).filter((x) => x && x.file.url === on.file.url && x.in_s > on.in_s + 0.01).map((x) => x.in_s), film.duration || Infinity);
+    const next = Math.min(R.show === "take" ? on.out_s : Math.min(...R.D.shots.map(acting).filter((x) => x && x.file.url === on.file.url && x.in_s > on.in_s + 0.01).map((x) => x.in_s)), film.duration || Infinity);
     const want = Math.min(on.in_s + (t - s.start_s), next - 0.05);
     const ended = want >= next - 0.06;
     if (Math.abs(film.currentTime - want) > (R.playing && !ended ? 0.25 : 0.02) && !film.seeking) film.currentTime = want;
@@ -273,7 +282,7 @@ export function rehearsal(host) {
     const said = R.D.lines.filter((ln) => t >= ln.at_s && t < ln.at_s + lasts(ln));
     const words = said.map((ln) => `${ln.who ? `${ln.who}: ` : ""}${ln.text}`).join("\n");
     if (caption.textContent !== words) caption.textContent = words;
-    const on = acting(s);
+    const on = actingAt(s, t);
     if (on) playAlong(on, s, t);
     const key = s ? JSON.stringify([s.id, s.picture && s.picture.url, s.action, on]) : "";
     if (key === shown) return;

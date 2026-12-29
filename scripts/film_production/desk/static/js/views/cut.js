@@ -32,6 +32,7 @@ import { voicesHere, readLine, stopReading } from "../speech.js";
 
 const DEFAULT_FPS = 24;
 const SPEEDS = [0.5, 1];
+const MOMENT_S = 0.05; // a moment this close to the end of what plays is cut off, as on the server (cut.in_part)
 const DRIFT_S = 0.15; // playing: an element is corrected only past this
 const PARK_S = 0.02; // paused: an element is put back when it is further than this from its place
 const FIX_GAP_MS = 400; // playing: at most one correction per element in this time, so a slow file cannot thrash
@@ -140,7 +141,7 @@ function normalize(raw) {
   const byStart = (a, b) => a.start - b.start || a.end - b.end;
   const pieces = (list) => objs(list).map((p) => { const sp = spanOf(p); return sp && { job: str(p.job), ...sp, in: num(p.in_s), apart: false, take: takeOf(p.take) }; }).filter(Boolean);
   // the takes' own sound where it starts or ends apart from its picture: those pieces are silent themselves
-  const heard = objs(d.heard).map((x) => { const sp = spanOf(x); return sp && { ...sp, in: num(x.in_s), file: x.file && typeof x.file === "object" ? x.file : null }; }).filter(Boolean);
+  const heard = objs(d.heard).map((x) => { const sp = spanOf(x); return sp && { ...sp, in: num(x.in_s), take: `${x.job}/${x.n}`, file: x.file && typeof x.file === "object" ? x.file : null }; }).filter(Boolean);
   const apart = new Set(objs(d.heard).flatMap((x) => (Array.isArray(x.of) ? x.of : [])));
   const cut = objs(d.cut).flatMap((p, i) => pieces([p]).map((x) => ({ ...x, apart: apart.has(i) })));
   return {
@@ -188,7 +189,7 @@ function normalize(raw) {
     })).filter((a) => a.id),
     lines: objs(d.lines).map((x) => ({
       id: str(x.id), who: str(x.who), text: str(x.text), at: num(x.at_s), len: Math.max(0, num(x.len_s)), in: Math.max(0, num(x.in_s)), placed: x.placed === true,
-      file: playable(x.sound, "audio") ? x.sound : null, heardIn: str(x.heard_in), saidBy: Array.isArray(x.said_by) ? x.said_by.map(str) : [],
+      file: playable(x.sound, "audio") ? x.sound : null, laid: str(x.laid), saidBy: objs(x.said_by).map((y) => ({ take: str(y.take), at: num(y.at_s) })),
     })).filter((x) => x.id),
     notes: objs(d.notes).map((n) => ({ t: num(n.t, NaN), text: str(n.text), by: str(n.by), date: n.date })).filter((n) => Number.isFinite(n.t)),
   };
@@ -475,10 +476,11 @@ function sync(mine, force) {
 
 /** What says a line already where the picture is taken from now: "take", "sound", or "" when the lane of lines says it. */
 function lineHeard(mine, x) {
-  if (x.heardIn === "sound") return "sound";
-  if (mine.source === "cut" && x.heardIn === "take") return "take";
-  const seg = segmentAt(mine.eng.segs, x.at, mine.D.length); // a version that waits, or the newest, can play there too
-  return seg && seg.take && x.saidBy.includes(seg.take) ? "take" : "";
+  // the parts of the versions that are heard, a version's own sound set apart from its picture too: one says the line when its part holds that moment
+  const parts = mine.eng.segs.filter((s) => s.take && !s.apart).map((s) => [s.take, s.mediaAt, s.end - s.start]);
+  if (mine.source === "cut") for (const y of mine.D.heard) parts.push([y.take, y.in, y.end - y.start]);
+  if (x.saidBy.some((y) => parts.some(([take, from, s]) => take === y.take && y.at >= from - MOMENT_S && y.at < from + s - MOMENT_S))) return "take";
+  return x.laid ? "sound" : "";
 }
 
 /** No voice of this PC reads now, and every line that begins from here on is still to be read. */
@@ -1849,7 +1851,7 @@ function lineSpan(mine, x) {
 
 function lineChip(mine, x, place) {
   const heard = lineHeard(mine, x);
-  const why = heard === "take" ? "Said in the take" : heard === "sound" ? "Laid as a sound below"
+  const why = heard === "take" ? "Said in the take" : heard === "sound" ? `Laid as a sound below${x.laid === "muted" ? ", muted" : ""}`
     : !x.file ? "Not recorded yet: a voice of this PC reads it" : mine.eng.lines.get(x.id)?.rec.failed ? "Its recording could not be played" : "Its recording plays here";
   const who = x.who || "Somebody";
   return h("button", { type: "button", class: `tl-block tl-line${x.file ? "" : " bare"}${heard ? " heard" : ""}`, style: place(x.at, x.at + lineSpan(mine, x)), dataset: { key: `line:${x.id}` },

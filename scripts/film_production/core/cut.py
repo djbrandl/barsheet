@@ -365,9 +365,22 @@ def by_hand(data: dict, sc: dict) -> bool:
 
 
 # --------------------------------------------------------------------------- which part of its take a piece plays
+MOMENT_S = 0.05  # a time this close is the same
+
+
 def begins(data: dict, sc: dict, shots: list[dict], p: dict) -> float:
     """Where in its take's file a piece starts; 0 when no take plays for it or its place in the file is not known."""
     return (source_of(data, sc, shots, p) or (0.0,))[0]
+
+
+def starts_at(sc: dict, jb: dict, t: dict, shots: list[dict], shot_id: str) -> float | None:
+    """Where in a take's file a shot starts, before any trim; None: not known."""
+    return (filmed(t) or to_film(sc, jb, shots)).starts(sc).get(short_id(sc, shot_id))
+
+
+def in_part(at: float, start: float, end: float) -> bool:
+    """Whether a moment of a file lies in the part of it from start to end that plays; one that begins within MOMENT_S of the end is cut off."""
+    return start - MOMENT_S <= at < end - MOMENT_S
 
 
 def source_of(data: dict, sc: dict, shots: list[dict], p: dict) -> tuple[float, float] | None:
@@ -377,7 +390,7 @@ def source_of(data: dict, sc: dict, shots: list[dict], p: dict) -> tuple[float, 
     if tr := cuts.trim(p):
         return tr["in_s"], tr["out_s"]
     row = next((r for s in shots if short_id(sc, s["id"]) == short_id(sc, p["shot"]) and (r := range_of(s))), None)
-    at = (filmed(on[1]) or to_film(sc, on[0], shots)).starts(sc).get(short_id(sc, p["shot"]))
+    at = starts_at(sc, *on, shots, p["shot"])
     return (at, base.num(round(at + played_s(data, sc, p, row[1] - row[0]), 6))) if row and at is not None else None
 
 

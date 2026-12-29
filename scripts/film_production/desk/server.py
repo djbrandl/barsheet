@@ -3364,7 +3364,7 @@ class App:
         lines = []
         for x in spoken.on_cut(L, sc, plan, story["history"]):
             f = self.file_obj(name, base, x["path"])
-            lines.append({**{k: x["line"].get(k) for k in ("id", "who", "text")}, **{k: x[k] for k in ("at_s", "len_s", "placed", "in_s", "heard_in", "said_by")},
+            lines.append({**{k: x["line"].get(k) for k in ("id", "who", "text")}, **{k: x[k] for k in ("at_s", "len_s", "placed", "in_s", "heard_in", "laid", "said_by")},
                           "sound": f if f and f["exists"] else None})
         return {"scene": {"id": sc["id"], "name": sc.get("name"), "film": sc.get("film")}, "planned_s": story["planned_s"],
                 "film": film["id"] if film else None, "lines": lines,
@@ -3411,7 +3411,7 @@ class App:
 
     def rehearsed(self, L, name: str, base: Path, sc: dict, before: float | None) -> dict:
         """One scene of a rehearsal on its own clock: each shot at its planned time, how it is played, its picture and the rehearsal take that
-        shows it, and its take; what is said, when, and its recorded voice; the other sounds laid under it; what the clock says of the timing (core/pace.py).
+        shows it, and its take; what is said, when, its recorded voice, and whether those takes say it (said_in); the other sounds laid under it; what the clock says of the timing (core/pace.py).
         before: how long the scenes ahead of it last here, when the whole film is played."""
         story = self.story_scene(L, name, base, sc)
         one = fp.model.World(fp, L).scene(sc["id"])
@@ -3423,21 +3423,31 @@ class App:
         for s in sorted((s for s in story["shots"] if s["range_s"]), key=lambda s: s["range_s"][0]):
             p = s["pictures"]
             seen = next(((jb, t, at) for jb, t, starts in played if (at := starts.get(s["id"])) is not None), None)
-            shots.append({"id": s["id"], "played": seen and {"job": seen[0]["id"], "n": seen[1]["n"], "in_s": seen[2], "file": self.file_obj(name, base, seen[1].get("path"))},
+            shots.append({"id": s["id"], "played": seen and {"job": seen[0]["id"], "n": seen[1]["n"], "in_s": seen[2], "out_s": self.ends(sc, seen[1], s, seen[2]), "file": self.file_obj(name, base, seen[1].get("path"))},
                           "take": self.shown_by(L, name, base, sc, story["shots"], s["id"]),
                           "start_s": s["range_s"][0], "end_s": s["range_s"][1], "picture": self.shot_face(p), "rough": bool(p.get("rough")), **{k: s.get(k) for k in ("action", *fp.model.ACTING)}})
         length = shots[-1]["end_s"] if shots else 0
-        lines = [{**{k: x["line"].get(k) for k in ("id", "who", "text", "note")}, **{k: x[k] for k in ("placed", "at_s", "len_s", "timed", "in_s")},
+        lines = [{**{k: x["line"].get(k) for k in ("id", "who", "text", "note")}, **{k: x[k] for k in ("shot", "placed", "at_s", "len_s", "timed", "in_s")},
                   "sound": self.file_obj(name, base, x["path"])} for x in spoken.placed(L, sc, shots)]  # its recording is what the runs are sent
+        clips = {ln["id"]: ln.get("clip") for ln in sc.get("lines") or []}
         flat = spoken.flat
         told = {flat(x["text"]) for x in lines}
         for s in shots:  # words that stand in a shot's action alone
             for words in objects[s["id"]].says() if s["id"] in objects else ():
                 if flat(words) not in told:
                     told.add(flat(words))
-                    lines.append({"id": None, "who": objects[s["id"]].speaker(words), "text": words, "note": None, "placed": False,
+                    lines.append({"id": None, "who": objects[s["id"]].speaker(words), "text": words, "note": None, "shot": s["id"], "placed": False,
                                   "at_s": fp.num(round(spoken.after(lines, s["start_s"] + spoken.GAP_S), 3)), "len_s": pace.line_s(words), "sound": None, "in_s": 0})
         lines.sort(key=lambda x: x["at_s"])
+        says, jobs, by = spoken.sent(L, sc), {jb["id"]: jb for jb in sc["jobs"]}, {s["id"]: s for s in shots}
+        for x in lines:  # when each video its shot is shown by says it, in that file; None: it does not, and the line is read
+            x["said_in"] = {}
+            for how in ("take", "played"):
+                v = (by.get(x["shot"]) or {}).get(how)
+                jb = v and jobs[v["job"]]
+                t = v and cut.take_of(jb, v["n"])
+                at = spoken.moment(sc, jb, t, story["shots"], x) if t and says({**x, "clip": clips.get(x["id"])}, jb, t) else None
+                x["said_in"][how] = at if at is not None and cut.in_part(at, v["in_s"], v["out_s"]) else None
         sounds = []
         for x in fp.scene_sounds(L, sc):
             of = (x.get("made_from") or {}).get("line")
@@ -3452,16 +3462,23 @@ class App:
 
     def shown_by(self, L, name: str, base: Path, sc: dict, plan: list[dict], sid: str) -> dict | None:
         """The version a shot is seen in: the one on the cut, else the newest that was not set aside; None while no video of it is there. A rehearsal
-        is none. in_s: where in its file the shot starts, on the cut as it was trimmed."""
+        is none. in_s, out_s: where in its file the shot starts and ends, on the cut as it was trimmed."""
         c = cut.cuts.of(L.data, sc)
         on = next(((*at, p) for p in (*cut.cuts.pieces(c, sc["id"], sid), *cut.cuts.left(c, sc["id"], sid)) if (at := cut.playing(L.data, sc, p))), None)
         rest = [(jb, t, None) for jb, t in cut.takes_of(sc, sid) if not jb.get("rehearses") and t.get("verdict") != "rejected"]
         for jb, t, p in ([on] if on else []) + rest:
             f = self.file_obj(name, base, t.get("path"))
             if f and f["exists"] and f["kind"] == "video":
-                in_s = cut.begins(L.data, sc, plan, p) if p else (cut.filmed(t) or cut.to_film(sc, jb, plan)).starts(sc).get(cut.short_id(sc, sid)) or 0
-                return {"job": jb["id"], "n": t["n"], "in_s": fp.num(round(in_s, 3)), "file": f}
+                in_s, out_s = p and cut.source_of(L.data, sc, plan, p) or (cut.starts_at(sc, jb, t, plan, sid) or 0, None)
+                out_s = self.ends(sc, t, next(s for s in plan if s["id"] == sid), in_s) if out_s is None else out_s
+                return {"job": jb["id"], "n": t["n"], "in_s": fp.num(round(in_s, 3)), "out_s": fp.num(round(out_s, 3)), "file": f}
         return None
+
+    @staticmethod
+    def ends(sc: dict, t: dict, shot: dict, in_s: float) -> float:
+        """Where in a take's file a shot that starts at in_s ends: as long as it was filmed, else as it is planned."""
+        a, b = cut.range_of(shot) or (0, 0)
+        return fp.num(round(in_s + (dict(cut.filmed(t).short(sc)).get(cut.short_id(sc, shot["id"])) or b - a), 3))
 
     @staticmethod
     def plays(piece: dict) -> bool:
