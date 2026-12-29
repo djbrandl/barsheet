@@ -379,7 +379,13 @@ def test_the_logged_words_are_said_without_marks_and_paths(capsys, world):
     ("cut of s01: sh010 plays take j1/2", "cut of s01: sh010 plays version 2 of j1"),
     ("flag F001 on take:j1/2 by claude: job x", "flag F001 on version 2 of j1 by claude: job x"),
     ("reverted change 4: take j1/2 approved", "Undid change 4: version 2 of j1 approved"),
-    ("library r001 take 2 made by Krea 2: a.png", "library r001 take 2 made by Krea 2: a.png"),
+    ("library r001 take 2 made by Krea 2: a.png", "library r001 version 2 made by Krea 2: a.png"),
+    ("library r001 is take 2 now: a.png", "library r001 is version 2 now: a.png"),
+    ("take j1/2 approved; superseded take 1", "version 2 of j1 approved; superseded version 1"),
+    ("film f02 removed with 1 scene, 2 takes, 1 flag: The door", "film f02 removed with 1 scene, 2 versions, 1 flag: The door"),
+    ("film f02 removed with 1 take", "film f02 removed with 1 version"),
+    ("line l01 set on s01: Ana: sent by job, she says; sent by jobs j1, j2; not sent by job j3", "line l01 set on s01: Ana: sent by job, she says; sent by takes j1, j2; not sent by take j3"),
+    ("emptied after 30 days: take j1/2 removed (change 5); job j3 removed (change 6)", "emptied after 30 days: version 2 of j1 removed (change 5); take j3 removed (change 6)"),
     ("j1 prompt v2 registered: jobs/j1/prompt_v002.txt", "j1 prompt v2 registered: jobs/j1/prompt_v002.txt")])
 def test_the_desk_says_take_and_version_where_the_log_says_job_and_take(logged, said):
     assert fp.desk_event(logged) == said == fp.desk_event(said) and (logged.startswith("reverted") or fp.plain_event(logged) == logged)

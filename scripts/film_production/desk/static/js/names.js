@@ -34,7 +34,7 @@ export function setNames(names) {
     }
   }
   const any = [...new Set(ids)].sort((a, b) => b.length - a.length).map(esc).join("|");
-  codes = any ? new RegExp(`(?<![\\w/.-])(?:(take|version) (\\d+) of |(?:(shot|job|take|scene|lock|film|picture|library) )?)(${any})(?:/(\\d+))?(?![\\w/-]|\\.\\w)`, "gi") : null;
+  codes = any ? new RegExp(`(?<![\\w/.-])(?:(take|version) (\\d+) of (?:(?:take|job) )?|(?:(shot|job|take|version|scene|lock|film|picture|library) )?)(${any})(?:/(\\d+))?(?![\\w/-]|\\.\\w)`, "gi") : null;
 }
 
 /** What build() makes, said with the names of another world. */

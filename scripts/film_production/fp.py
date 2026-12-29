@@ -8948,6 +8948,10 @@ def plain_event(event: str) -> str:
 
 SAID_JOB = re.compile(r"(^|; |\b(?:as|of|on) )job[ :](?=[\w-])")
 SAID_TAKE = re.compile(r"\btake[ :]([\w-]+)/(\d+)")
+SAID_OVER = re.compile(r"; superseded take (?=[\d, ]+(?:; symptoms [\w, -]+)?$)")
+SAID_WITH = re.compile(r"^(film [\w-]+ removed with (?:\d+ \w+, )*\d+ )take(?=s?(?:,|$))")
+SAID_TRY = re.compile(r"^(library [\w-]+ (?:is )?)take (?=\d)")  # a picture's tries are its versions
+SAID_SENT = re.compile(r"(; (?:not )?sent by )job(s?) (?=[\w., -]+(?:; not sent by jobs? [\w., -]+)?$)")
 
 
 def desk_event(event: str) -> str:
@@ -8956,12 +8960,14 @@ def desk_event(event: str) -> str:
     undid, body = re.match(r"((?:Undid change \d+: )*)(.*)", plain_event(event), re.S).groups()
     words = lambda x: SAID_JOB.sub(r"\1take ", SAID_TAKE.sub(r"version \2 of \1", x))  # noqa: E731
     head, colon, rest = body.partition(": ")
-    if head.startswith(("job ", "cut of ")):
+    if head.startswith(("job ", "cut of ", "emptied after ")):  # the last names what was kept of, each by its own event
         rest = words(rest)
     elif head.startswith("take "):
-        rest = re.sub(r"; superseded take (?=[\d, ]+(?:; symptoms [\w, -]+)?$)", "; superseded version ", rest)
+        head, rest = (head, SAID_OVER.sub("; superseded version ", rest)) if colon else (SAID_OVER.sub("; superseded version ", head), rest)
     head = re.sub(r"^note on ([\w-]+) take (\d+)", r"note on version \2 of \1", head)
-    return f"{undid}{words(head)}{colon}{rest}"
+    head = SAID_TRY.sub(r"\1version ", SAID_WITH.sub(r"\1version", head))
+    said = f"{words(head)}{colon}{rest}"
+    return undid + SAID_SENT.sub(r"\1take\2 ", said)
 
 
 def revert_notices(L: Ledger, save: dict) -> list[str]:
