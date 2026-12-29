@@ -22,7 +22,9 @@ const arr = (x) => (Array.isArray(x) ? x : []);
 const LABEL_W = 176; // as on the Cut page
 const LEAST_S = 0.3; // the shortest a shot is dragged to
 const SHEET_LABEL_W = 92;
-const LEAST_PX = { scene: 20, film: 24 }; // a second on the clock, at the least: a longer one scrolls
+const LEAST_PX = 24; // a second on the bar sheet, until the director sets another scale: a longer film scrolls
+const MOST_PX = 240;
+const ZOOM_STEP = 1.5;
 const THUMB_PX = 48; // a shot as wide as this shows its picture on the bar sheet
 const WAVE_MAX_BYTES = 60 * 1024 * 1024; // a larger file is a plain block, as on Cut
 const KEYS_MS = 700;
@@ -92,7 +94,11 @@ export function rehearsal(host) {
   const body = h("div", { class: "tl-body" });
   const lanes = h("div", { class: "tl-lanes" }, h("div", { class: "tl-rows" }, body, playhead));
   const transport = h("div", { class: "row wrap tl-transport" }, playBtn,
-    button(act("to_start", "To Start"), { small: true, onClick: () => seek(0) }), tc, total, loopBtn, aloudBtn, musicBtn, which);
+    button(act("to_start", "To Start"), { small: true, onClick: () => seek(0) }), tc, total, loopBtn, aloudBtn, musicBtn, which,
+    host.sheet ? h("div", { class: "row tl-zoom" }, h("span", { class: "faint small" }, "Zoom"), h("div", { class: "tl-seg", attrs: { role: "group", "aria-label": "Zoom" } },
+      button(act("zoom_out", "Out"), { small: true, onClick: () => zoomTo(zoom() / ZOOM_STEP) }),
+      button(act("zoom_in", "In"), { small: true, onClick: () => zoomTo(zoom() * ZOOM_STEP) }),
+      button(act("zoom_fit", "Whole Film"), { small: true, onClick: () => zoomTo("fit") }))) : null);
   const stage = h("div", { class: "tl-stage" }, monitor, now);
   if (host.sheet) host.cards.hidden = true; // until the film is read
   const el = host.sheet ? h("div", { class: "bs" }, h("div", { class: "bs-top" }, stage, host.side), transport, host.cards, lanes)
@@ -101,7 +107,12 @@ export function rehearsal(host) {
       h("div", { class: "tl-low" }, h("div", { class: "row wrap tl-run" }, transport), lanes));
 
   const length = () => (R.D ? R.D.length_s : 0);
-  const zoom = () => Math.max(LEAST_PX[host.whole ? "film" : "scene"], (lanes.clientWidth || 900) - labelW - 16) / Math.max(length(), 1);
+  /** How much time the lanes show: a line said past the last shot is still seen there, and can be taken back. */
+  const span = () => Math.max(length(), ...arr(R.D && R.D.lines).map((ln) => ln.at_s + ln.len_s), 1);
+  const fit = () => ((lanes.clientWidth || 900) - labelW - 16) / span();
+  /** Pixels a second. A rehearsal shows the whole of its clock; the bar sheet a scale shots can be read at, or the one chosen (R.z: a number, or "fit"). */
+  const zoom = () => (!host.sheet || R.z === "fit" ? fit() : R.z || Math.max(LEAST_PX, fit()));
+  const zoomTo = (z) => { R.z = z === "fit" || z <= fit() ? "fit" : Math.min(MOST_PX, z); draw(); paint(); follow(); };
   const time = () => (R.playing ? R.t0 + (performance.now() - R.p0) / 1000 : R.t);
   const shotAt = (t) => arr(R.D && R.D.shots).find((s) => t >= s.start_s - 1e-6 && t < s.end_s - 1e-6) || arr(R.D && R.D.shots).at(-1) || null;
   const lasts = (ln) => { if (ln.timed) return ln.len_s; const s = ln.sound && R.sounds.get(ln.sound.url); return s && s.duration > 0 ? s.duration - ln.in_s : ln.len_s; };
@@ -327,7 +338,7 @@ export function rehearsal(host) {
     if (R.drag || !R.D) return;
     const D = R.D;
     const z = zoom();
-    const width = Math.max(D.length_s, 1) * z;
+    const width = span() * z;
     const box = (a, b) => ({ left: `${a * z}px`, width: `${Math.max(4, (b - a) * z)}px` });
     const row = (label, cls, kids) => h("div", { class: `tl-row ${cls}` }, h("div", { class: "tl-label" }, label), h("div", { class: "tl-track", style: { width: `${width}px` } }, kids));
     const every = [0.5, 1, 2, 5, 10, 30].find((x) => x * z >= 56) || 60;

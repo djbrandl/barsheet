@@ -34,7 +34,7 @@ export function openFilmAdd(ctx) {
   const title = h("input", { class: "input", type: "text" });
   smallForm({ title: act("add_film").words, body: field(fieldOf("film", "title").label, title), first: title, needs: "Give the film a title.", label: act("add_film"), send: async () => {
     const res = await api.set(ctx.project, { op: "film.add", title: title.value.trim() });
-    await filmMade(ctx, madeFilm(res), title.isConnected, "The film is made.", "idea");
+    await filmMade(ctx, madeFilm(res), title.isConnected, "The film is made."); // its bar sheet: the ways to start stand there
   } });
 }
 
