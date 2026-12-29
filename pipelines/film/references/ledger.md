@@ -80,7 +80,7 @@ same rule, shot by shot, by one function (`lay` in `core/cut.py`): Cut, the edit
 file holds its shots one after the other, so a shot starts in it after the lengths of those before it, as the version keeps
 them (`made_with.shots`: the clock's order and the lengths when it was made), else as the take's shots stand. A take newer
 than the carrier with no picked version is an **open replacement**: it stands with the live takes ("replaces sh020 once a version
-of it is approved") and takes nothing back by itself. Any other take whose shots all have another carrier is history: it
+of it is final") and takes nothing back by itself. Any other take whose shots all have another carrier is history: it
 stays in the ledger, its spend counts, its versions can still be picked, it never holds the scene up. A take that already has a prompt or versions
 cannot take a different clip: add a new take.
 

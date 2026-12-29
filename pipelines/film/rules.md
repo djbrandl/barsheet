@@ -26,7 +26,7 @@
    - **Shot boards:** may drift; framing references for the director only, never sent to Seedance.
    - **Painted frames** (`paint`): the Identity Edit paint-over, ruled out for plates
      on 2026-11-04; not a Seedance input. The kind stays in the ledger for history.
-6. **Spend.** No subagent, no batch render, no paid take without the director's go on that spend. Subagents never run on
+6. **Spend.** No subagent, no batch render, no paid job without the director's go on that spend. Subagents never run on
    Fable; creative calls (QC, prompt writing, arbitration) stay in the main session and are not delegated to Opus or
    cheaper models; sonnet = defined packets, haiku = lookups.
 7. **Reports** say what was done and what was NOT verified. Banned for anything not run or exercised: "done",

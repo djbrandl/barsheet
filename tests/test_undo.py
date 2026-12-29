@@ -384,6 +384,11 @@ def test_the_logged_words_are_said_without_marks_and_paths(capsys, world):
     ("take j1/2 approved; superseded take 1", "version 2 of j1 approved; superseded version 1"),
     ("film f02 removed with 1 scene, 2 takes, 1 flag: The door", "film f02 removed with 1 scene, 2 versions, 1 flag: The door"),
     ("film f02 removed with 1 take", "film f02 removed with 1 version"),
+    ("scene s01 removed with 2 jobs, 3 takes, 1 flag", "scene s01 removed with 2 takes, 3 versions, 1 flag"),
+    ("scene s01 removed with 1 job", "scene s01 removed with 1 take"),
+    ("scene s01 removed with 1 flag", "scene s01 removed with 1 flag"),
+    ("job j1 removed with 1 rehearsal, 1 take", "take j1 removed with 1 rehearsal, 1 version"),
+    ("reverted change 17: job j1 removed with 2 takes", "Undid change 17: take j1 removed with 2 versions"),
     ("line l01 set on s01: Ana: sent by job, she says; sent by jobs j1, j2; not sent by job j3", "line l01 set on s01: Ana: sent by job, she says; sent by takes j1, j2; not sent by take j3"),
     ("emptied after 30 days: take j1/2 removed (change 5); job j3 removed (change 6)", "emptied after 30 days: version 2 of j1 removed (change 5); take j3 removed (change 6)"),
     ("j1 prompt v2 registered: jobs/j1/prompt_v002.txt", "j1 prompt v2 registered: jobs/j1/prompt_v002.txt")])

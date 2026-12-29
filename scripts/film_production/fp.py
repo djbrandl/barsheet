@@ -8949,9 +8949,19 @@ def plain_event(event: str) -> str:
 SAID_JOB = re.compile(r"(^|; |\b(?:as|of|on) )job[ :](?=[\w-])")
 SAID_TAKE = re.compile(r"\btake[ :]([\w-]+)/(\d+)")
 SAID_OVER = re.compile(r"; superseded take (?=[\d, ]+(?:; symptoms [\w, -]+)?$)")
-SAID_WITH = re.compile(r"^(film [\w-]+ removed with (?:\d+ \w+, )*\d+ )take(?=s?(?:,|$))")
+SAID_WITH = re.compile(r"^((?:film|scene|job) [\w-]+ removed with )(.+)$")  # what went along, as things.remove and a film's removal count it
 SAID_TRY = re.compile(r"^(library [\w-]+ (?:is )?)take (?=\d)")  # a picture's tries are its versions
 SAID_SENT = re.compile(r"(; (?:not )?sent by )job(s?) (?=[\w., -]+(?:; not sent by jobs? [\w., -]+)?$)")
+
+
+def _went_along(m) -> str:
+    """The counts of a removal in the desk's words. A scene's are the log's while they count jobs; a film's and a job's count no jobs, and
+    say version once they are reworded, so nothing is reworded twice."""
+    said = m[2]
+    if m[1].startswith("scene ") and not re.search(r"\d+ jobs?\b", said) or re.search(r"\d+ versions?\b", said):
+        return m[0]
+    said = re.sub(r"(\d+ )take(s?)\b", r"\1version\2", said)
+    return m[1] + re.sub(r"(\d+ )job(s?)\b", r"\1take\2", said)
 
 
 def desk_event(event: str) -> str:
@@ -8965,7 +8975,7 @@ def desk_event(event: str) -> str:
     elif head.startswith("take "):
         head, rest = (head, SAID_OVER.sub("; superseded version ", rest)) if colon else (SAID_OVER.sub("; superseded version ", head), rest)
     head = re.sub(r"^note on ([\w-]+) take (\d+)", r"note on version \2 of \1", head)
-    head = SAID_TRY.sub(r"\1version ", SAID_WITH.sub(r"\1version", head))
+    head = SAID_TRY.sub(r"\1version ", SAID_WITH.sub(_went_along, head))
     said = f"{words(head)}{colon}{rest}"
     return undid + SAID_SENT.sub(r"\1take\2 ", said)
 

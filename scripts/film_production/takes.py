@@ -355,7 +355,7 @@ def cmd_log_find(a) -> int:
     words = [w.lower() for w in a.words]
     hits = 0
     for e in merged(read_log(project_dir(a.project))):
-        hay = " ".join([str(e.get(k) or "") for k in TEXT_FIELDS] +
+        hay = " ".join([str(e.get(k) or "") for k in TEXT_FIELDS] + [changed_words(e) or ""] +  # found by the words it is shown in, too
                        [" ".join(e.get(k) or []) for k in LIST_FIELDS]).lower()
         if all(w in hay for w in words):
             print(entry_line(e))
