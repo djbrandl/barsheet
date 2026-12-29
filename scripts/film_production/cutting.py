@@ -96,7 +96,7 @@ def arrange(fp, L, a) -> int:
     if moved := sum(1 for k, t in now_.items() if abs(t - at[k]) > 1e-6):
         said += f", {moved} {'sound' if moved == 1 else 'sounds'} moved along"
     L.save(f"cut of {sc['id']}: {said}")
-    print(f"cut of {sc['id']}: {said}")
+    print(fp.desk_event(f"cut of {sc['id']}: {said}"))
     return 0
 
 
@@ -109,7 +109,7 @@ def cmd_cut(fp, a) -> int:
     if a.op == "list":
         for c in film["cuts"]:
             n = len([p for p in c["pieces"] if p["take"]])
-            print(f"{c['id']} {cuts.called(c)}{'  [in use]' if c['id'] == film['cut'] else ''}: {len(c['pieces'])} pieces, {n} with a take, {len(c['sounds'])} sounds"
+            print(f"{c['id']} {cuts.called(c)}{'  [in use]' if c['id'] == film['cut'] else ''}: {len(c['pieces'])} pieces, {n} with a version, {len(c['sounds'])} sounds"
                   + (f" - {c['note']}" if c["note"] else ""))
         return 0
     if (a.name is not None or a.note is not None) and a.op not in ("new", "set"):

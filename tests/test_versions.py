@@ -197,7 +197,7 @@ def test_an_archived_take_is_asked_for_nothing_and_comes_back_as_it_was(p, capsy
     assert next(n for n in t.needs_of(sc) if n.rung == "prompt").words.endswith("has no take")
     capsys.readouterr()
     fp.main(["status", str(p)])
-    assert "[archived]" in next(x for x in capsys.readouterr().out.splitlines() if x.strip().startswith("job j1"))
+    assert "[archived]" in next(x for x in capsys.readouterr().out.splitlines() if x.strip().startswith("take j1"))
     may, why = fp.run_gate(p / "jobs/j1")
     assert not may and "This take is archived." in why
     run(p, "job", "s01", "unarchive", "j1")

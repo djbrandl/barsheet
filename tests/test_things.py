@@ -33,9 +33,9 @@ def full(p):
 
 
 @pytest.mark.parametrize("what, said", [
-    (("take", "j1", "1", "remove"), "take j1/1 removed with 1 flag"), (("take", "j1", "2", "remove"), "take j1/2 removed"),
-    (("job", "s01", "remove", "j1"), "job j1 removed with 2 takes, 1 flag"), (("shot", "s01", "remove", "s01_sh010"), "shot s01_sh010 removed"),
-    (("scene", "remove", "s01"), "scene s01 removed with 1 job, 2 takes, 1 flag"), (("scene", "remove", "s02"), "scene s02 removed")])
+    (("take", "j1", "1", "remove"), "version j1/1 removed with 1 flag"), (("take", "j1", "2", "remove"), "version j1/2 removed"),
+    (("job", "s01", "remove", "j1"), "take j1 removed with 2 versions, 1 flag"), (("shot", "s01", "remove", "s01_sh010"), "shot s01_sh010 removed"),
+    (("scene", "remove", "s01"), "scene s01 removed with 1 take, 2 versions, 1 flag"), (("scene", "remove", "s02"), "scene s02 removed")])
 def test_a_thing_goes_whole_its_cost_stays_and_undo_brings_it_back(full, capsys, what, said):
     p = full
     was, there, paid, spent = load(p), files(p), money(p), film_spend(p)
@@ -67,7 +67,7 @@ def test_a_number_and_an_id_are_not_given_again(full, capsys):
     assert [t["n"] for t in load(p)["scenes"][0]["jobs"][0]["takes"]] == [1, 3]
     run(p, "job", "s01", "remove", "j1")
     run(p, "job", "s02", "add", "j1", "--duration", "5", code=1)
-    assert "is of the removed job j1, which can be put back" in capsys.readouterr().err
+    assert "is of the removed take j1, which can be put back" in capsys.readouterr().err
 
 
 def test_the_shots_behind_a_removed_one_close_up_and_its_runs_let_it_go(full):

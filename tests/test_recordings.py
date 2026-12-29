@@ -324,3 +324,9 @@ def test_on_the_desk_a_recording_is_added_cut_and_shown_on_its_line(pdesk, monke
     assert not [a for sc in d.get("/api/projects/beta/model")[1]["scenes"] for a in sc.get("audio") or [] if (a.get("made_from") or {}).get("line") == lid]
     send(op="line.set", scene="s01", id=lid, clip="")
     assert not of()["recording"]
+
+
+def test_the_print_says_take_where_the_log_says_job():
+    said = "line l01 set on s01: Ana: sent by job, she says; sent by jobs j1, j2; not sent by job j3"
+    assert fp.recordings.shown(said) == "line l01 set on s01: Ana: sent by job, she says; sent by takes j1, j2; not sent by take j3"
+    assert fp.recordings.shown("line l01 removed from s01") == "line l01 removed from s01"

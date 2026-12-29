@@ -614,7 +614,7 @@ def test_a_request_the_director_found_is_fetched_into_its_own_take(desk, monkeyp
     assert (take["request_id"], take["usd"], take["made_with"]["duration_s"], Path(take["path"]).name) == ("found-one", 1.32, 5, "take_1.mp4")
     assert log_entries(desk.alpha)[0]["label"] == "test" and desk.mgr.status("alpha")["unanswered"] == []
     go(desk, monkeypatch, "noanswer")
-    assert refused(409, fetch, "found-one", 2).message == "request found-one is already take 1 of j_a"
+    assert refused(409, fetch, "found-one", 2).message == "request found-one is already version 1 of j_a"
 
 
 def test_the_id_in_the_runs_log_fills_the_field(desk, monkeypatch):
@@ -1297,7 +1297,7 @@ def test_local_start_renders_once_and_ends_done(lw):
     assert t["usd"] == 0 and t["request_id"].startswith("h3-local-")
     assert len(lw.calls()) == 1 and f"COMFY_URL={lw.comfy.url}" in lw.calls()[0]
     text = (lw.alpha / run["log"]).read_text(encoding="utf-8")
-    assert "take: " in text and run["log"].startswith("takes/runs/j1_local_")
+    assert "version: " in text and run["log"].startswith("takes/runs/j1_local_")
     assert not (lw.alpha / "takes/runs/going.json").exists() and lw.mgr.status("alpha")["local"]["busy"] is None
 
 
@@ -1345,7 +1345,7 @@ def test_each_end_of_a_local_render_is_one_sentence(lw, monkeypatch):
 def test_stop_ends_the_local_render_of_that_job_only(lw, monkeypatch):
     monkeypatch.setenv("STUB_SLEEP", "30")
     lw.comfy.stops = []
-    assert refused(409, lw.mgr.local_stop, "alpha", "j1").message == "no render of this job is going"
+    assert refused(409, lw.mgr.local_stop, "alpha", "j1").message == "no render of this take is going"
     q = lw.mgr.local_prepare("alpha", "j1")
     lw.mgr.local_start("alpha", q["quote"], "j1")
     refused(409, lw.mgr.local_stop, "alpha", "c1")
@@ -1501,7 +1501,7 @@ def test_a_whole_cut_is_quoted_as_one_file_with_its_parts_and_sent_once(rw):
     assert r["cut"]["length"] == "00:13.0" and r["total_size"] == f"at most {r['cut']['most']}"
     assert [(f["name"], f["says"]) for f in r["files"]][:2] == [("jobs/j_a/take_1.mp4", "take 1 of j_a, 00:00.0-00:08.0"),
                                                                 ("jobs/j_b/take_1.mp4", "take 1 of j_b, 00:09.0-00:11.0")]
-    assert r["not_sent"][0] == "00:08.0-00:09.0 (s02) is black: no approved take" and r["time"] == "no run yet"
+    assert r["not_sent"][0] == "00:08.0-00:09.0 (s02) is black: no final version" and r["time"] == "no run yet"
     rw.mgr.review_start("proj", r["quote"])
     run = tool_done(rw.mgr, "proj", "review")
     assert (run["state"], run["key"]) == ("done", "film:f01") and len(rw.sent()) == 1
@@ -2295,3 +2295,13 @@ def test_a_price_in_the_job_file_that_cannot_be_one_reads_as_no_price(desk, monk
     assert (f["usd"], f["usd_source"], f["budget"]["after"]) == (None, None, 0)
     r = desk.mgr.prepare("alpha", "j_a")
     assert (r["ok"], r["stage"]) == (False, "price")
+
+
+@pytest.mark.parametrize("line", ("no job j9", "no take j9", "job j1 has no take 4", "take j1 has no version 4", "bad take number 'x'", "bad version number 'x'"))
+def test_an_unknown_item_is_known_by_the_old_words_and_the_new(line):
+    assert runs.UNKNOWN_ITEM.match(line) and not runs.UNKNOWN_ITEM.match("take j1 has no prompt yet")
+
+
+def test_a_render_ends_the_same_by_the_old_words_and_the_new():
+    for video, line in (("take: x", "ledger: take j1/1 registered (pending) $0.00"), ("version: x", "ledger: version j1/1 registered (pending) $0.00")):
+        assert runs.tool_end_local([video, line, "log: y"]) == ("done", line) and runs.tool_end_local([video, "log: y"]) == ("unregistered", video)

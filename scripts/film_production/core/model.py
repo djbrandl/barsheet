@@ -536,7 +536,7 @@ class Job(Thing):
 
     @property
     def title(self) -> str:
-        return f"Job {self.id}"
+        return f"Take {self.id}"
 
     def save(self) -> str:
         return f"fp job {self.L.cli} {self.scene.id} set {self.id} --duration S"
@@ -605,7 +605,7 @@ class Job(Thing):
                Fact("shots", "Shots, in this order", ", ".join(s.short for s in shots))]
         out = [self.part(f"job:{self.id}", own), *self.scene.around(shots), self.pictures()]
         for s in shots:
-            at = [Fact("at", "Starts in this job at (s)", f"{times[s.short]:g}")] if s.short in times else []
+            at = [Fact("at", "Starts in this take at (s)", f"{times[s.short]:g}")] if s.short in times else []
             out.append(s.part(f"shot:{s.id}", [*at, *s.told()]))
         if locks := self.fp.locks_for_job(self.L, self.row):
             held = {k["id"]: k for k in self.L.data.get("locks") or []}
@@ -621,7 +621,7 @@ class Job(Thing):
         """What Claude or Gemini is given to write this job's prompt from: the brief, and what the prompt must hold."""
         contract = self.fp.load_targets().TARGETS.get(self.row.get("target"), {}).get("stage")
         return self.to_brief().text() + "\n".join([
-            "", "## What to write", "One prompt for this job, by its model's own contract"
+            "", "## What to write", "One prompt for this take, by its model's own contract"
             + (f" ({contract})" if contract else "") + ", from this brief alone. The performance, "
             "the light and the wording are yours; these must be in it:",
             "- every shot, in this order, each at its own time;", "- every picture by its label, and what it is for;",

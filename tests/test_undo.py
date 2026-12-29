@@ -382,7 +382,7 @@ def test_the_logged_words_are_said_without_marks_and_paths(capsys, world):
     ("library r001 take 2 made by Krea 2: a.png", "library r001 take 2 made by Krea 2: a.png"),
     ("j1 prompt v2 registered: jobs/j1/prompt_v002.txt", "j1 prompt v2 registered: jobs/j1/prompt_v002.txt")])
 def test_the_desk_says_take_and_version_where_the_log_says_job_and_take(logged, said):
-    assert fp.desk_event(logged) == said and (logged.startswith("reverted") or fp.plain_event(logged) == logged)
+    assert fp.desk_event(logged) == said == fp.desk_event(said) and (logged.startswith("reverted") or fp.plain_event(logged) == logged)
 
 
 def test_the_words_of_a_file_outside_the_world_are_not_shown(capsys, world, tmp_path):

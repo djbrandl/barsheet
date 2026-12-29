@@ -157,6 +157,11 @@ def give(fp, L, sc: dict, ln: dict, entry: dict) -> str:
     return "".join(f"; {word} by job{'s' if len(ids) > 1 else ''} {', '.join(ids)}" for word, ids in (("sent", told), ("not sent", held)) if ids)
 
 
+def shown(said: str) -> str:
+    """A change's line as it is printed: the log says by which jobs a recording is sent, a sentence by which takes."""
+    return re.sub(r"(; (?:not )?sent by )job(s?) (?=[\w., -]+(?:; not sent by jobs? [\w., -]+)?$)", r"\1take\2 ", said)
+
+
 def take_off(fp, L, sc: dict, ln: dict) -> None:
     """The line has no recording any more, and no run sends it."""
     was = ln.pop("clip", None)

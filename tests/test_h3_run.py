@@ -300,7 +300,7 @@ def test_go_renders_registers_and_logs(env, capsys):
     t = takes(env)
     assert len(t) == 1 and t[0]["usd"] == 0 and t[0]["verdict"] == "pending" and t[0]["path"] == "jobs/j1/take_1.mp4"
     assert t[0]["request_id"].startswith("h3-local-") and "runner h3-local" in t[0]["notes"][0]["text"]
-    assert "ledger: take j1/1 registered (pending) $0.00" in out
+    assert "ledger: version j1/1 registered (pending) $0.00" in out
     [log] = logs(env)
     text = log.read_text(encoding="utf-8")
     assert "start:" in text and "seed 7" in text and "registered (pending)" in text

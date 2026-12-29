@@ -112,7 +112,7 @@ def layout(L, film: dict, probe=None, also=None) -> dict:
                     out["left_out"].append(f"{sid}: version {t.get('n')} of {jb['id']}: {why}")
         cur, laid, first_gap = 0, [], len(out["gaps"])
 
-        def black(a: int, b: int, why: str = "no approved take") -> None:
+        def black(a: int, b: int, why: str = "no final version") -> None:
             last_ = out["gaps"][-1] if out["gaps"] else None
             if last_ and last_[2:] == [sid, why] and abs(last_[1] - off - a / fps) < 0.5 / fps:
                 last_[1] = off + b / fps
@@ -125,7 +125,7 @@ def layout(L, film: dict, probe=None, also=None) -> dict:
         apart = {i for y in split for i in y["of"]}
         for i, x in enumerate(pieces):
             t, jid = x["take"], x["job"]["id"]
-            name, a, b = f"take {t['n']} of {jid}", max(at(x["start_s"]), cur), min(at(x["end_s"]), last)
+            name, a, b = f"version {t['n']} of {jid}", max(at(x["start_s"]), cur), min(at(x["end_s"]), last)
             if b <= a:
                 continue
             if a - cur > 1:  # a single frame is rounding
@@ -164,7 +164,7 @@ def layout(L, film: dict, probe=None, also=None) -> dict:
             facts = (probe(f) if f else None) or {}
             b = min(y["end_s"], y["start_s"] + (facts.get("duration") or 0) - y["in_s"])
             if facts.get("sound") and b - y["start_s"] > 0.5 / fps:
-                name = f"take {y['take']['n']} of {y['job']['id']}"
+                name = f"version {y['take']['n']} of {y['job']['id']}"
                 voices.append((cut_.cuts.ref(y["job"], y["take"]), y["in_s"], y["in_s"] + b - y["start_s"]))
                 out["own"].append({"scene": sid, "label": f"{name}, its own sound", "path": y["take"]["path"],
                                    "sha1": y["take"].get("sha1"), "file": f, "src_s": y["in_s"], "at_s": off + y["start_s"], "end_s": off + b, "gain_db": 0.0})

@@ -199,7 +199,7 @@ def version(w, n, joins=("fade", "fade"), again=None, kept=None):
     (d / "parts.json").write_text(json.dumps({"width": 64, "height": 64, "frames": 209, "take_sha1": fp.file_sha1(take), "parts": rows, "joins": list(joins),
                                               "again": again, "kept": kept}), encoding="utf-8")
     line = fp.record_take(w.dir, take, usd=0, request_id=f"r{n}", route="h3-local")
-    assert f"take c1/{n} registered" in line, line
+    assert f"version c1/{n} registered" in line, line
 
 
 def rule(w, k, n=None):
@@ -274,7 +274,7 @@ def test_a_new_prompt_and_a_panel_painted_over_ask_for_the_whole_take(world):
 def test_the_files_and_the_numbers_that_cannot_be_right(world):
     assert "take c1 has no video yet: generate it first, whole" in why_not(world, 1)
     version(world, 1)
-    assert "no part 4 (take c1 has 3)" in why_not(world, 4) and "no part 0" in why_not(world, 0) and "has no take 9" in why_not(world, 1, 9)
+    assert "no part 4 (take c1 has 3)" in why_not(world, 4) and "no part 0" in why_not(world, 0) and "has no version 9" in why_not(world, 1, 9)
     d = world.dir / "take_1.parts"
     (d / "part_2.mp4").write_bytes(b"mine")
     assert "version 1: its part 2 is not the one it was made of: the file changed. Generate the take once more" in why_not(world, 1)

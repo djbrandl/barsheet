@@ -741,8 +741,8 @@ function behindOf(job) {
   if (span) return { words: `Its shots last ${span[1]} s now, and it makes ${seconds(job.duration_s)}.`, seconds: Number(span[1]) };
   const x = all.find((a) => a.kind === "older-than");
   const since = x && /current prompt was written: (.+)$/.exec(x.text || "");
-  if (since) { // each name of what changed; "Job j2" is the take itself: its length, its pictures or its shots
-    const names = since[1].split(", ").map((w) => (w.toLowerCase() === `job ${job.id}`.toLowerCase() ? "this take" : say(w, job.scene)));
+  if (since) { // each name of what changed; "Take j2", in an older answer "Job j2", is the take itself: its length, its pictures or its shots
+    const names = since[1].split(", ").map((w) => ([`take ${job.id}`, `job ${job.id}`].some((x) => x.toLowerCase() === w.toLowerCase()) ? "this take" : say(w, job.scene)));
     return { words: `${cap(names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0])} changed after the prompt was written.`, seconds: null };
   }
   return x ? { words: cap(say(x.text, job.scene)).replace(/([^.])$/, "$1."), seconds: null } : null;

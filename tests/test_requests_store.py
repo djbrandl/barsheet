@@ -242,7 +242,7 @@ def test_it_all_works_while_the_ledger_does_not_read(world, jd, lock):
     good = led.read_bytes()
     led.write_bytes(b"{")
     r = put(jd, lock, store.FETCHED)
-    assert fp.record_take(jd, r.video, usd=2.5, request_id="req-1", route="fal-seedance").endswith("take not registered")
+    assert fp.record_take(jd, r.video, usd=2.5, request_id="req-1", route="fal-seedance").endswith("version not registered")
     assert store.one(jd, 1).state == store.FETCHED
     led.write_bytes(good)
     assert "registered (pending) $2.50" in fp.record_take(jd, r.video, usd=2.5, request_id="req-1", route="fal-seedance")
@@ -254,7 +254,7 @@ def test_registering_says_what_is_wrong_and_never_raises(world, jd, lock):
     led = read_world(world)
     led["scenes"][0]["jobs"][0]["takes"] = [3]  # a shape no command writes
     touch(world / "production.json", json.dumps(led))
-    assert "take not registered" in fp.record_take(jd, r.video, usd=1, request_id="req-1", route="x")
+    assert "version not registered" in fp.record_take(jd, r.video, usd=1, request_id="req-1", route="x")
     assert store.one(jd, 1).state == store.FETCHED
 
 

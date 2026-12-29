@@ -66,7 +66,7 @@ function filmRows(L, f, again) {
   const voices = new Map();
   const short = new Set(arr(f.settle).filter((x) => x.kind === "length" && x.item.startsWith("job:")).map((x) => (named(x.item) || {}).scene)); // said by the run itself
   for (const x of arr(f.settle)) {
-    if (x.kind === "length" && x.item.startsWith("scene:") && short.has(x.item.slice(6)) && /\bjobs run\b/.test(x.text || "")) continue;
+    if (x.kind === "length" && x.item.startsWith("scene:") && short.has(x.item.slice(6)) && /\b(?:takes|jobs) run\b/.test(x.text || "")) continue;
     const voice = x.kind === "missing" && /^voice (.+)$/.exec(x.cause || "");
     if (voice) voices.set(voice[1], (voices.get(voice[1]) || 0) + 1);
     else if (x.kind === "length" && x.item.startsWith("job:")) {

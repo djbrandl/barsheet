@@ -42,9 +42,9 @@ def remove(fp, L, what: str, ident: str, sc: dict, at: list, jobs: list[dict], i
     n = [(len(jobs) if what == "scene" else 0, "job"), (len(jobs) - 1 if what == "job" else 0, "rehearsal"), (takes if what != "take" else 0, "take"), (len(held["flags"]), "flag"),
          (len(held["reports"]), "report")]
     with_ = [f"{k} {w}{'' if k == 1 else 's'}" for k, w in n if k]
-    said = f"{what} {ident} removed" + (f" with {', '.join(with_)}" if with_ else "")
-    L.save(said)
-    print(said)
+    L.save(f"{what} {ident} removed" + (f" with {', '.join(with_)}" if with_ else ""))
+    named = [f"{k} {fp.KIND_SAID.get(w, w)}{'' if k == 1 else 's'}" for k, w in n if k]
+    print(f"{fp.KIND_SAID.get(what, what)} {ident} removed" + (f" with {', '.join(named)}" if named else ""))
     return 0
 
 
@@ -109,7 +109,7 @@ def _saved(fp, L, texts, jobs: list[tuple[str, str]], put, said: str, marks: tup
             raise fp.refusal("The copy's files could not be written, so nothing was copied. The disk may be full, or a file may "
                              "be open in another program.")
         raise
-    print(said)
+    print(fp.desk_event(said))
     return 0
 
 

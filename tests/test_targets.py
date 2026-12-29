@@ -713,7 +713,7 @@ def test_fp_package_says_what_each_model_makes_of_a_job(tmp_path, capsys):
     capsys.readouterr()
     assert fp.main(["package", str(p), "sd", "--models"]) in (0, None)
     out = capsys.readouterr().out
-    assert "seedance: Seedance 2.5 (fal, paid), about $" in out and "(the job is aimed at it)" in out
+    assert "seedance: Seedance 2.5 (fal, paid), about $" in out and "(the take is aimed at it)" in out
     assert "  cannot: 22 s is too long for one H3 take, which is 15 s at most" in out and "h3: MiniMax H3 (local ComfyUI), no charge\n" in out
     assert not (p / "jobs/sd/package.json").exists()
 
