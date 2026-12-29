@@ -28,6 +28,7 @@ import { heldKeys } from "../kept.js";
 import { cutWatch } from "../cutwatch.js";
 import { trimmer } from "../trimmer.js";
 import { waveFor, drawWave } from "../wave.js";
+import { voicesHere, readLine, stopReading } from "../speech.js";
 
 const DEFAULT_FPS = 24;
 const SPEEDS = [0.5, 1];
@@ -185,6 +186,10 @@ function normalize(raw) {
       fromLine: a.made_from && typeof a.made_from === "object" ? str(a.made_from.line) : "",
       fromCurrent: a.made_from && typeof a.made_from === "object" ? a.made_from.current !== false : true,
     })).filter((a) => a.id),
+    lines: objs(d.lines).map((x) => ({
+      id: str(x.id), who: str(x.who), text: str(x.text), at: num(x.at_s), len: Math.max(0, num(x.len_s)), in: Math.max(0, num(x.in_s)), placed: x.placed === true,
+      file: playable(x.sound, "audio") ? x.sound : null, heardIn: str(x.heard_in), saidBy: Array.isArray(x.said_by) ? x.said_by.map(str) : [],
+    })).filter((x) => x.id),
     notes: objs(d.notes).map((n) => ({ t: num(n.t, NaN), text: str(n.text), by: str(n.by), date: n.date })).filter((n) => Number.isFinite(n.t)),
   };
 }
@@ -258,7 +263,7 @@ function buildSegments(D, mode, lens) {
       if (e - s <= 1e-3) continue;
       fill(c, s);
       const over = e - p.last > SHORT_S ? clamp(p.last, s, e) : e;
-      push({ start: s, end: over, kind: "video", url: p.take.file.url, mediaAt: p.in + (s - p.start), apart: mode === "cut" && p.apart, label: `${titleOf(`take:${p.job}/${p.take.n}`)}${p.waits ? ", not in the cut yet" : ""}` });
+      push({ start: s, end: over, kind: "video", url: p.take.file.url, mediaAt: p.in + (s - p.start), take: `${p.job}/${p.take.n}`, apart: mode === "cut" && p.apart, label: `${titleOf(`take:${p.job}/${p.take.n}`)}${p.waits ? ", not in the cut yet" : ""}` });
       if (over < e) push({ start: over, end: e, kind: "none", url: null, mediaAt: 0, label: `${titleOf(`take:${p.job}/${p.take.n}`)} is over: it is ${round(e - over, 1)} s shorter than its shots` });
       c = e;
     }
@@ -455,6 +460,50 @@ function sync(mine, force) {
     setRateOn(own.el, E.rate);
     drive(own.el, own.in + (on ? t - own.start : 0), playing && on, force);
   }
+  if (force || !playing) hushLines(E);
+  for (const { x, rec } of E.lines.values()) {
+    const on = E.readLines && t >= x.at && !lineHeard(mine, x);
+    if (rec.el && !rec.failed) {
+      setRateOn(rec.el, E.rate);
+      drive(rec.el, x.in + (on ? t - x.at : 0), playing && on, force);
+    } else if (playing && on && t < x.at + x.len && !E.read.has(x.id)) {
+      E.read.add(x.id);
+      readLine(x, D.lines.map((y) => y.who), t - x.at, E.rate);
+    }
+  }
+}
+
+/** What says a line already where the picture is taken from now: "take", "sound", or "" when the lane of lines says it. */
+function lineHeard(mine, x) {
+  if (x.heardIn === "sound") return "sound";
+  if (mine.source === "cut" && x.heardIn === "take") return "take";
+  const seg = segmentAt(mine.eng.segs, x.at, mine.D.length); // a version that waits, or the newest, can play there too
+  return seg && seg.take && x.saidBy.includes(seg.take) ? "take" : "";
+}
+
+/** No voice of this PC reads now, and every line that begins from here on is still to be read. */
+function hushLines(E) {
+  if (E.read.size) stopReading();
+  E.read.clear();
+}
+
+/** An element for each line that has a recording, on the same clock as the laid sounds. */
+function reconcileLines(mine) {
+  const E = mine.eng;
+  const want = new Map(mine.D.lines.map((x) => [x.id, x]));
+  for (const [id, { rec }] of E.lines) if (!want.has(id)) { destroyRec(rec); E.lines.delete(id); }
+  for (const [id, x] of want) {
+    const was = E.lines.get(id);
+    const same = was && was.rec.url === (x.file ? x.file.url : null);
+    if (was && !same) destroyRec(was.rec);
+    E.lines.set(id, { x, rec: same ? was.rec : makeRec(mine, { id, file: x.file && { ...x.file, bytes: null }, at: x.at, in: x.in, gainDb: 0, mute: false }) });
+  }
+}
+
+function dropLines(E) {
+  hushLines(E);
+  for (const { rec } of E.lines.values()) destroyRec(rec);
+  E.lines.clear();
 }
 
 /** One sound element for each stretch of a take's own sound that does not simply go with its picture. */
@@ -665,6 +714,8 @@ function reflect(mine) {
     els.source.options[i].disabled = (id === "guide" && !(D.guide && playable(D.guide.file, "video"))) || (id === "animatic" && !(D.animatic && playable(D.animatic.file, "video")));
   });
   els.soundBtn.setAttribute("aria-pressed", String(E.ownSound));
+  els.linesBtn.setAttribute("aria-pressed", String(E.readLines));
+  els.linesBtn.title = voicesHere().length ? "A recorded line is played; the others are read by a voice of this PC" : "This PC has no voice to read with: only recorded lines are heard";
   relabel(els.soundBtn, sign(E.ownSound ? "speaker" : "mute", E.ownSound ? "The versions' own sound is on" : "The versions' own sound is off"));
 }
 
@@ -688,7 +739,7 @@ function ensureAudio(mine) {
         E.actx = null;
       }
     }
-    if (E.actx) for (const rec of E.audio.values()) connect(mine, rec);
+    if (E.actx) for (const rec of [...E.audio.values(), ...[...E.lines.values()].map((x) => x.rec)]) connect(mine, rec);
   }
   if (E.actx && E.actx.state === "suspended") E.actx.resume().catch(() => {});
 }
@@ -835,7 +886,7 @@ function newState(el, ctx) {
     eng: {
       playing: false, t: 0, t0: 0, p0: 0, rate: 1, raf: 0, segs: [], mediaSig: "", cur: 0,
       vids: [mkVideo(), mkVideo()], imgUrl: null, imgFailed: false, ownSound: true, actx: null, audio: new Map(),
-      own: new Map(), look: null,
+      own: new Map(), look: null, lines: new Map(), read: new Set(), readLines: true,
       nowText: "", msg: "", msgRed: false,
     },
   };
@@ -873,6 +924,7 @@ function resetForScene(mine) {
   E.audio.clear();
   for (const own of E.own.values()) silence(own.el);
   E.own.clear();
+  dropLines(E);
   E.look = null;
   mine.trim.draw(null);
   mine.selected = null;
@@ -906,6 +958,7 @@ function apply(mine, D) {
   E.mediaSig = sig;
   reconcileAudio(mine);
   reconcileOwn(mine);
+  reconcileLines(mine);
   if (!chosen(mine)) mine.selected = null;
 
   renderHead(mine);
@@ -1009,9 +1062,18 @@ function build(mine) {
       reflect(mine);
     },
   });
+  els.linesBtn = button(act("unmute", "Read the Lines"), {
+    small: true,
+    onClick: () => {
+      E.readLines = !E.readLines;
+      if (!E.readLines) stopReading();
+      sync(mine, false);
+      reflect(mine);
+    },
+  });
   els.momentBtn = button(act("ask", `Tell ${ai()} About 00:00.00`), { kind: "tl-momentbtn", small: true, onClick: () => tellMoment(mine) });
   const opts = h("div", { class: "row wrap tl-opts" },
-    els.source, els.soundBtn, h("div", { class: "tl-seg", attrs: { role: "group", "aria-label": "Speed" } }, els.speedBtns), els.momentBtn);
+    els.source, els.soundBtn, els.linesBtn, h("div", { class: "tl-seg", attrs: { role: "group", "aria-label": "Speed" } }, els.speedBtns), els.momentBtn);
 
   els.playhead = h("div", { class: "tl-playhead", attrs: { "aria-hidden": "true" } });
   els.body = h("div", { class: "tl-body" });
@@ -1415,13 +1477,18 @@ function renderBar(mine) {
   const at = D ? D.scenes.findIndex((s) => s.id === D.scene.id) + 1 : 0;
   const state = done ? `The film is finished${f.finish.date ? `, ${fmt.date(f.finish.date)}` : ""}.` : !D ? no
     : `Scene ${at} of ${D.scenes.length}, ${round(D.length, 1)} s${picked ? "" : D.newest.some((p) => p.take) ? ". Its newest version plays; none is marked final yet" : ", no version yet"}.`;
+  const making = { film: "The film is being made.", preview: "The quick preview is being made." }[mine.making] || "";
+  const preview = press({ label: act("start", "Render Quick Preview"), ...off(making || no || waits, "One small video of the whole cut, 480 lines, made on this PC: a shot with no video shows its picture, and each recorded line is heard. The saved film stays as it is"), onClick: () => renderPreview(mine) });
+  if (mine.making === "preview") add(preview, spinner());
   setBar({
     ask: () => askCut(mine), what: "the cut",
-    state: [state, !done && next && next.act !== "finish" ? [" Next: ", h("a", { href: needHref(mine.project, mine.film, next) }, `${next.words}.`)] : null],
+    state: [making ? [spinner(), ` ${making} `, button(act("stop"), { small: true, disabled: mine.stopping, title: "Ends it and leaves nothing of it. One made before stays.", onClick: () => stopFilm(mine) }), " "] : null, state, !done && next && next.act !== "finish" ? [" Next: ", h("a", { href: needHref(mine.project, mine.film, next) }, `${next.words}.`)] : null],
     others: [...(x ? formPresses(x, "update_cut") : [press({ label: act("update_cut"), key: "update", ...off(no) }, true), { label: act("cancel"), key: "cancel", ...off(no) }]),
       { label: act("add_cut"), ...off(no, "A copy of this one. This one stays as it is."), onClick: () => addCut(mine, c) },
       { label: act("add_sound"), ...off(D ? "" : no, "A song, a voice line or a sound from a file of yours"), onClick: () => { if (mine.selected) select(mine, mine.selected); mine.els.pickSound.click(); } },
-      { label: act("save_film"), ...off(mine.making ? "The film is being made." : no || (picked ? "" : "No version is in the cut of this scene yet.") || waits, "Every scene with its sound as one video, made on this PC"), onClick: () => saveFilm(mine) },
+      { label: act("save_film"), ...off(making || no || (picked ? "" : "No version is in the cut of this scene yet.") || waits, "Every scene with its sound as one video, made on this PC"), onClick: () => saveFilm(mine) },
+      preview,
+      { label: act("watch", "Play Quick Preview"), ...off(mine.preview ? "" : "No quick preview is made yet.", "The one made last"), onClick: () => playPreview(mine) },
       { label: act(done ? "reopen" : "finish"), key: "finish", ...off(done ? "" : no || waits), onClick: finish },
       { label: act("delete_cut"), ...off(no || (D.cuts.length > 1 ? "" : "It is the film's only cut."), "Its versions stay."), onClick: () => cutOp(mine, { op: "cut.remove", id: c.id }, `${c.name} is deleted. Its versions stay.`) }],
     more: [[act("note_moment"), () => addNote(mine), D ? "" : no], [act("save_edit_list"), () => saveEditList(mine), D ? waits : no], mine.watch && D ? mine.watch.item : null,
@@ -1430,26 +1497,96 @@ function renderBar(mine) {
   });
 }
 
-/** The whole film as one video: made on this PC, then the browser saves it, and it can be watched here. */
-async function saveFilm(mine) {
-  const said = (...x) => { const out = mine.els.editList; add(clear(out), x); out.scrollIntoView({ block: "nearest" }); };
-  if (mine.selected) select(mine, mine.selected);
-  mine.making = true;
+/** What is said of a file that is made, under The whole film. */
+function sayMade(mine, ...x) {
+  const out = mine.els.editList;
+  add(clear(out), x);
+  out.scrollIntoView({ block: "nearest" });
+}
+
+/** Starts the film or its quick preview (or follows one that is being made: r, how it stands) to its end: how it then stands, or null when it
+    was stopped or failed, which is said. */
+async function madeFile(mine, preview, r = null) {
+  mine.making = preview ? "preview" : "film";
   renderBar(mine);
-  said(h("p", {}, spinner(), " Making the film. You can go on working; it is saved when it is done."));
-  let r = null;
   try {
-    r = await api.makeFilmFile(mine.project, mine.film);
+    r = r || await api.makeFilmFile(mine.project, mine.film, preview);
+    const before = r.state === "making" ? r.made : undefined; // the one made last, which a Stop leaves
     while (r.state === "making") {
       await new Promise((go) => { setTimeout(go, 1000); });
-      r = await api.filmFile(mine.project, mine.film);
+      r = await api.filmFile(mine.project, mine.film, preview);
     }
     if (r.state === "failed") throw new Told(r.said);
+    if (r.state !== "ready" || r.made === before) {
+      sayMade(mine, h("p", {}, "Stopped. Nothing of it is left."));
+      r = null;
+    }
   } catch (e) {
-    said(h("p", { class: "red", attrs: { role: "alert" } }, errorText(e)));
+    sayMade(mine, h("p", { class: "red", attrs: { role: "alert" } }, errorText(e)));
     r = null;
   }
-  mine.making = false;
+  mine.making = "";
+  if (T === mine) renderBar(mine);
+  return r;
+}
+
+async function stopFilm(mine) {
+  const preview = mine.making === "preview";
+  mine.stopping = true;
+  renderBar(mine);
+  await attempt(() => api.stopFilmFile(mine.project, mine.film, preview));
+  mine.stopping = false;
+  renderBar(mine);
+}
+
+/** How the quick preview stands when the page opens; what is being made of this film since before is followed. */
+async function findPreview(mine) {
+  const r = await api.filmFile(mine.project, mine.film, true).catch(() => null);
+  if (T !== mine || !r || mine.making) return;
+  mine.preview = Boolean(r.file);
+  if (!r.making) return void renderBar(mine);
+  const small = r.making === "preview";
+  const made = await madeFile(mine, small, small ? r : await api.filmFile(mine.project, mine.film).catch(() => null) || r);
+  if (made && T === mine) madeAlready(mine, small, made);
+}
+
+function madeAlready(mine, preview, r) {
+  if (preview) {
+    mine.preview = true;
+    renderBar(mine);
+    return void sayMade(mine, h("p", {}, h("b", {}, "The quick preview is ready. "), `${fmt.tc(r.length_s)}. `, button(act("watch", "Play Quick Preview"), { small: true, onClick: () => playPreview(mine) })), leftOut(r));
+  }
+  sayMade(mine, h("p", {}, h("b", {}, "The film is made. "), `${fmt.tc(r.length_s)}. It is in the world's folder. `, h("a", { class: "btn small", href: r.file.url, target: "_blank" }, face(act("watch", "Watch It")))), leftOut(r));
+}
+
+const leftOut = (r) => (texts(r.left_out).length ? h("ul", { class: "muted" }, texts(r.left_out).map((x) => h("li", {}, say(x)))) : null);
+
+/** The whole cut as one small video, to judge its timing by: made on this PC, and played over the page. */
+async function renderPreview(mine) {
+  if (mine.selected) select(mine, mine.selected);
+  sayMade(mine, h("p", {}, spinner(), " Making the quick preview. You can go on working."));
+  const r = await madeFile(mine, true);
+  if (!r) return;
+  if (T === mine) madeAlready(mine, true, r);
+  else note("The quick preview is ready. Play it on the Cut page.");
+}
+
+async function playPreview(mine) {
+  pause(mine);
+  const r = await attempt(() => api.filmFile(mine.project, mine.film, true));
+  if (T !== mine || !r) return;
+  if (!r.file) return void toast("The quick preview is not there any more. Render it again.", "error");
+  const film = h("video", { class: "tl-preview", controls: true, autoplay: true, src: `${r.file.url}?made=${enc(str(r.made))}` });
+  modal({ title: "Quick Preview", wide: true, onClose: () => silence(film), body: h("div", { class: "col" }, film,
+    h("p", { class: "muted" }, `Made ${fmt.datetime(r.made)}, ${fmt.tc(r.length_s)}.`), r.changed ? h("p", { class: "warn" }, "The cut changed since this was made.") : null, leftOut(r)) });
+}
+
+/** The whole film as one video: made on this PC, then the browser saves it, and it can be watched here. */
+async function saveFilm(mine) {
+  const said = (...x) => sayMade(mine, ...x);
+  if (mine.selected) select(mine, mine.selected);
+  said(h("p", {}, spinner(), " Making the film. You can go on working; it is saved when it is done."));
+  const r = await madeFile(mine, false);
   if (r) {
     const a = h("a", { href: r.file.url, download: r.name });
     document.body.appendChild(a);
@@ -1457,9 +1594,8 @@ async function saveFilm(mine) {
     a.remove();
     if (T !== mine) return void note(`${r.name} is saved.`);
     said(h("p", {}, h("b", {}, `${r.name} is saved. `), `${fmt.tc(r.length_s)}, with its sound. It is in your downloads, and in the world's folder. `, h("a", { class: "btn small", href: r.file.url, target: "_blank" }, face(act("watch", "Watch It")))),
-      r.left_out.length ? h("ul", { class: "muted" }, r.left_out.map((x) => h("li", {}, say(x)))) : null);
+      leftOut(r));
   }
-  if (T === mine) renderBar(mine);
 }
 
 /** The film's cut as an edit list: saved by the browser as a file, and what it holds and leaves out said beside the picture. */
@@ -1487,7 +1623,7 @@ async function saveEditList(mine) {
   out.scrollIntoView({ block: "nearest" });
 }
 
-const filmWords = () => `${act("save_film").words} makes one video of every scene in order, with its versions and its sound. To go on in an editing program, use ${act("save_edit_list").words} under More instead.`;
+const filmWords = () => `${act("save_film").words} makes one video of every scene in order, with its versions and its sound. Render Quick Preview makes a small one to judge the timing by, with pictures where no version is yet. To go on in an editing program, use ${act("save_edit_list").words} under More instead.`;
 const texts = (x) => (Array.isArray(x) ? x.map(String) : []);
 
 function renderHead(mine) {
@@ -1535,6 +1671,7 @@ function rowsSig(mine) {
     D.jobs.map((j) => [j.id, j.start, j.end, j.take && [j.take.n, j.take.verdict], j.newest && [j.newest.n, j.newest.verdict], j.counts]),
     D.audio.map((a) => [a.id, a.kind, a.label, a.file && a.file.name, soundUnsaved(mine, a)]),
     D.notes, gapsOf(D, mine.source, mine.lens),
+    D.lines.map((x) => [x, lineHeard(mine, x), lineSpan(mine, x)]),
   ]);
 }
 
@@ -1636,6 +1773,11 @@ function rowsView(mine) {
       }), gapsOf(D, mine.source, mine.lens).map((g) => h("div", { class: "tl-block tl-gap", style: place(g.start, g.end), title: `${titleOf(`take:${g.job}/${g.n}`)} ends here, ${round(g.end - g.start, 1)} s before its shots do` }, h("span", { class: "truncate" }, `${round(g.end - g.start, 1)} s short`))))
     : track(h("span", { class: "tl-lane-empty" }, "No takes yet")), "tl-takes"));
 
+  // what is said: read only here
+  rows.push(laneRow(h("span", { title: "A line is moved on the film's Bar Sheet page" }, "Lines"), D.lines.length
+    ? track(D.lines.map((x) => lineChip(mine, x, place)))
+    : track(h("span", { class: "tl-lane-empty" }, "Nobody speaks in what plays here")), "tl-lines"));
+
   // sound, song first, then voice, then sfx
   const entries = [...D.audio]
     .filter((a, i, all) => all.findIndex((b) => b.id === a.id) === i)
@@ -1697,6 +1839,22 @@ function rulerDown(mine, e, ruler) {
   ruler.addEventListener("pointerup", up);
   ruler.addEventListener("pointercancel", up);
   ruler.addEventListener("lostpointercapture", up);
+}
+
+/** How long a line lasts: its recording, once it is read, else about as long as its words take. */
+function lineSpan(mine, x) {
+  const at = mine.eng.lines.get(x.id);
+  return x.file && at && at.rec.dur > x.in ? at.rec.dur - x.in : x.len;
+}
+
+function lineChip(mine, x, place) {
+  const heard = lineHeard(mine, x);
+  const why = heard === "take" ? "Said in the take" : heard === "sound" ? "Laid as a sound below"
+    : !x.file ? "Not recorded yet: a voice of this PC reads it" : mine.eng.lines.get(x.id)?.rec.failed ? "Its recording could not be played" : "Its recording plays here";
+  const who = x.who || "Somebody";
+  return h("button", { type: "button", class: `tl-block tl-line${x.file ? "" : " bare"}${heard ? " heard" : ""}`, style: place(x.at, x.at + lineSpan(mine, x)), dataset: { key: `line:${x.id}` },
+    title: `${who}: ${x.text}\n${why}. ${x.placed ? `At ${fmt.tc(x.at)}` : "Its time is not set: this is a guess"}. A line is moved on the film's Bar Sheet page.`,
+    on: { click: () => seek(mine, x.at) } }, h("span", { class: "truncate" }, h("b", {}, who), ` ${x.text}`));
 }
 
 function audioRow(mine, a, rec, track, z) {
@@ -2075,6 +2233,7 @@ export default {
       return;
     }
     if (T === mine) loadInbox(mine);
+    if (T === mine && mine.film) findPreview(mine);
   },
 
   async update(ctx) {
@@ -2119,6 +2278,7 @@ export default {
     E.audio.clear();
     for (const own of E.own.values()) silence(own.el);
     E.own.clear();
+    dropLines(E);
     if (E.actx) {
       E.actx.close().catch(() => {});
       E.actx = null;

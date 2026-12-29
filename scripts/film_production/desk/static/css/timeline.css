@@ -75,6 +75,12 @@ button.tl-block:hover { background: var(--hover); border-color: var(--grey); }
 .tl-gap { justify-content: center; align-items: center; border-style: dashed; background: var(--bg); color: var(--you); pointer-events: none; }
 .tl-take.none { border-color: var(--grey-line); }
 
+.tl-lines .tl-track { height: 32px; }
+.tl-line b { font-weight: 600; }
+.tl-line.bare { border-style: dashed; background: var(--panel); }
+.tl-line.heard { opacity: .5; }
+.tl-preview { display: block; width: 100%; max-height: 70vh; background: #0c0d0e; }
+
 .tl-audio-row .tl-track { height: 50px; }
 .tl-audio-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; width: 100%; color: var(--text); }
 .tl-audio-sub { gap: 6px; }
