@@ -564,8 +564,12 @@ export const PAGES = {
  "script": "Script",
  "storyboard": "Storyboard",
  "assets": "Assets",
+ "blockout": "3D Blockout",
  "shoot": "Shoot",
  "cut": "Cut"
+};
+export const PAGE_STEP = {
+ "blockout": "assets"
 };
 export const MODES = [
  {
@@ -583,7 +587,8 @@ export const MODES = [
   "label": "Shoot",
   "pages": [
    "shoot",
-   "assets"
+   "assets",
+   "blockout"
   ]
  },
  {
@@ -1327,6 +1332,18 @@ export const ACTS = {
  "open_take": {
   "words": "Open Take",
   "icon": "read"
+ },
+ "open_3d": {
+  "words": "Open in 3D",
+  "icon": "blockout"
+ },
+ "export_blockout": {
+  "words": "Export Blockout",
+  "icon": "download"
+ },
+ "guide_take": {
+  "words": "Attach to a Take",
+  "icon": "add"
  },
  "open_version": {
   "words": "Open Version",

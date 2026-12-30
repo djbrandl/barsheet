@@ -1,10 +1,11 @@
-// barsheet: where the director stands in a film: a scene, and in it a shot or a job. Storyboard, Shoot and Cut are
-// three ways to look at that place, so going from one to another keeps it. The address says it (a scene, scene:<id>,
+// barsheet: where the director stands in a film: a scene, and in it a shot or a job. Storyboard, 3D Blockout, Shoot and Cut
+// are ways to look at that place, so going from one to another keeps it. The address says it (a scene, scene:<id>,
 // shot:<id>, or a job); what an address leaves out is what was chosen before, as long as it still fits.
 
 import { stepHref } from "./nav.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
+const BY_SCENE = ["storyboard", "blockout", "cut"]; // the pages whose address names a scene
 const NOWHERE = { scene: null, shot: null, job: null };
 let here = { key: "", ...NOWHERE };
 const keyOf = (project, film) => `${project}\n${film}`;
@@ -41,7 +42,7 @@ export const sceneOfShot = (scenes, shot) => arr(scenes).find((s) => arr(s.jobs)
 export function placeOf(step, params, scenes, was = NOWHERE) {
   const [item, second] = arr(params);
   if (!item) return null;
-  if (step === "storyboard" || step === "cut") {
+  if (BY_SCENE.includes(step)) {
     if (arr(scenes).length && !scenes.some((s) => s.id === item)) { // a shot named without its scene
       const of = sceneOfShot(scenes, item);
       return of ? { scene: of.id, shot: step === "storyboard" ? item : null, job: null } : null;
@@ -66,7 +67,7 @@ export function placeOf(step, params, scenes, was = NOWHERE) {
 
 /** A step's item for a place: what stands in the address when the director goes there from another step. */
 export function itemAt(step, at) {
-  if (step === "storyboard" || step === "cut") return at.scene;
+  if (BY_SCENE.includes(step)) return at.scene;
   if (step !== "shoot") return null;
   return at.job || (at.shot ? `shot:${at.shot}` : at.scene ? `scene:${at.scene}` : null);
 }

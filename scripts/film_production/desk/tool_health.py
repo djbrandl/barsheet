@@ -23,6 +23,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
+import blockout3d
 import comfy_canvas
 import runs
 
@@ -320,12 +321,18 @@ def blender(app) -> dict:
                    "a pre-vis or a blockout", None if ok else "Blender 5.2 was not found in its usual folder on this PC."))
 
 
+def node(app) -> dict:
+    why = blockout3d.why_no_node()
+    return row("node", "Node", "The 3D Blockout page", "none" if why else "live", here(not why), blocked=stops("blocking a scene in 3D", why))
+
+
 def checks(app) -> list[tuple[str, str, object]]:
     return [("claude", "Claude Code", lambda: claude_code(app)),
             *((r["id"], r["name"], lambda r=r: paid_route(app, r)) for r in PAID),
             ("comfyui", "ComfyUI", lambda: comfyui(app)), ("gemini", "Gemini reviewer", lambda: gemini(app)),
             ("elevenlabs", "ElevenLabs", lambda: elevenlabs(app)),
-            ("ffmpeg", "ffmpeg and ffprobe", lambda: ffmpeg(app)), ("blender", "Blender", lambda: blender(app))]
+            ("ffmpeg", "ffmpeg and ffprobe", lambda: ffmpeg(app)), ("blender", "Blender", lambda: blender(app)),
+            ("node", "Node", lambda: node(app))]
 
 
 def tools(app) -> dict:

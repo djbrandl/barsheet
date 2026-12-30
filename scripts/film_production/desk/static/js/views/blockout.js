@@ -1,0 +1,183 @@
+// barsheet: 3D Blockout. One scene as blocks and cameras, laid out by hand over its shots and its song. The canvas is a page of its own
+// (scripts/blockout), run beside the desk and shown in a frame. What the ledger holds stays the desk's: a shot's length that is dragged there
+// comes back here as a message and is saved as anywhere else, with Undo. Export makes the scene the next version of its blockout.
+
+import { h, clear, button, modal, spinner, toast, errorText, emptyState, openFile } from "../ui.js";
+import { act, face } from "../icons.js";
+import { api } from "../api.js";
+import { titleOf, nameOf } from "../names.js";
+import { setBar, afterSave, undo, carryNote } from "../bar.js";
+import { placeIn } from "../place.js";
+import { stepHref } from "../nav.js";
+import { versionMenu } from "../verdicts.js";
+import { openJobAdd } from "../forms.js";
+
+const arr = (x) => (Array.isArray(x) ? x : []);
+let live = null; // {el, ctx, scene, D, frame, at, asking, again, making, saving}
+
+const sceneOf = (ctx) => arr(ctx.params)[0] || placeIn(ctx.project, ctx.film).scene || (arr(ctx.data && ctx.data.scenes)[0] || {}).id || null;
+const originOf = (url) => new URL(url).origin;
+
+/** The scene read again, and its canvas in step with the shots. One read at a time; one more after it when something moved meanwhile. */
+async function look(L) {
+  if (L.asking) return void (L.again = true);
+  L.asking = true;
+  const scene = L.scene;
+  try {
+    const D = await api.blockout3d(L.ctx.project, scene);
+    if (live === L && L.scene === scene) { L.D = D; draw(L); }
+  } catch (e) {
+    if (live === L && L.scene === scene) { L.D = { ...(L.D || {}), url: null, why: errorText(e) }; draw(L); }
+  } finally {
+    L.asking = false;
+    if (live === L && L.again) { L.again = false; look(L); }
+  }
+}
+
+function draw(L) {
+  const { D } = L;
+  if (!D.url) {
+    L.frame = L.at = null;
+    clear(L.el).appendChild(h("div", { class: "bo" }, h("div", { class: "bo-why" }, h("p", {}, D.why),
+      h("div", { class: "row wrap" }, button(act("refresh", "Try Again"), { small: true, onClick: () => look(L) }),
+        D.shots ? h("a", { class: "btn small ghost", href: "#/health" }, "Tools and Keys") : h("a", { class: "btn small ghost", href: stepHref(L.ctx.project, L.ctx.film, "storyboard", L.scene) }, "Open Storyboard")))));
+  } else {
+    if (L.at !== D.url) { // a frame that shows it already stays as it is: nothing in it is loaded again
+      L.at = D.url;
+      L.frame = h("iframe", { src: `${D.url}?desk=${encodeURIComponent(location.origin)}`, attrs: { "aria-label": `${titleOf(`scene:${L.scene}`)} in 3D`, allow: "autoplay" } });
+      L.left = h("div", { class: "bo-left small" });
+      clear(L.el).appendChild(h("div", { class: "bo" }, L.left, L.frame));
+    }
+    L.left.hidden = !arr(D.left).length;
+    L.left.textContent = arr(D.left).length ? `Not here, because no length is set: ${D.left.map((id) => nameOf(`shot:${id}`)).join(", ")}.` : "";
+  }
+  bar(L);
+}
+
+function bar(L) {
+  const { D } = L;
+  const b = D.blockout;
+  const takes = arr(D.takes);
+  const state = L.making ? h("span", {}, spinner(), " Making the video. Stay on this page until it is done.")
+    : b ? h("span", {}, "Blockout ", versionMenu(L.ctx.project, { scope: L.scene, kind: "blockout", what: "the blockout" }, b, () => L.ctx.refreshAll())) : "No blockout yet.";
+  setBar({
+    state, what: "the blockout", of: L.scene,
+    main: D.url ? { label: act("export_blockout"), key: "export", disabled: Boolean(L.making), title: "The scene as it stands becomes the next version of its blockout", onClick: () => make(L) } : null,
+    others: b ? [
+      ...(D.watch && D.watch.exists ? [{ label: act("watch"), key: "watch", title: `Plays ${b.v}`, onClick: () => openFile(D.watch, L.ctx.project) }] : []),
+      { label: act("guide_take"), key: "attach", title: `A take gets the stretch of ${b.v} that its shots are, as its guide clip`, onClick: () => attach(L) },
+    ] : [],
+  });
+}
+
+async function make(L) {
+  if (L.making) return;
+  L.making = true;
+  bar(L);
+  const { ctx, scene } = L;
+  try {
+    const res = await api.blockout3dExport(ctx.project, scene);
+    if (live === L && L.scene === scene) Object.assign(L.D, { blockout: res.blockout, watch: res.watch, takes: res.takes });
+    afterSave(ctx, res, `Blockout ${res.blockout.v} is made.`);
+    ctx.refreshAll().catch(() => {});
+  } catch (e) {
+    toast(errorText(e), "error");
+  } finally {
+    L.making = false;
+    if (live === L) bar(L);
+  }
+}
+
+/** Which take gets its stretch of the blockout in use. */
+function attach(L) {
+  const { ctx, scene } = L;
+  const v = L.D.blockout.v;
+  const takes = arr(L.D.takes);
+  let chosen = (takes.find((t) => !t.why && t.has !== v) || {}).id || null;
+  const save = async (close) => {
+    if (!chosen) return;
+    try {
+      const res = await api.set(ctx.project, { op: "job.guide", scene, id: chosen });
+      close();
+      afterSave(ctx, res, `${titleOf(`job:${chosen}`)} has its clip of ${v}.`, { acts: [h("a", { class: "btn small", href: stepHref(ctx.project, ctx.film, "shoot", chosen) }, face(act("open_take")))] });
+      ctx.refreshAll().catch(() => {});
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+  const m = modal({
+    title: "Attach to a Take",
+    body: [h("p", { class: "small muted" }, takes.length ? `The take gets the stretch of ${v} that its shots are.` : "This scene has no take yet."),
+      h("div", { class: "bo-takes" }, takes.map((t) => h("label", { class: "bo-take" },
+        h("input", { type: "radio", name: "bo-take", value: t.id, checked: t.id === chosen, disabled: Boolean(t.why), on: { change: () => { chosen = t.id; m.buttons[0].disabled = false; } } }),
+        h("span", {}, titleOf(`job:${t.id}`)),
+        t.why || t.has ? h("span", { class: "small muted" }, [t.has ? `Has its clip of ${t.has}.` : "", t.why || ""].filter(Boolean).join(" ")) : null)))],
+    actions: [{ label: act("attach"), kind: "primary", onClick: save }, { label: act("add_take"), onClick: (close) => { close(); add(L); } }, { label: act("cancel"), kind: "ghost" }],
+  });
+  m.buttons[0].disabled = !chosen;
+}
+
+/** A new take of this scene that has its clip before anyone writes its prompt: a prompt is written for the clip it has. */
+function add(L) {
+  const { ctx, scene } = L;
+  openJobAdd(ctx, scene, (jid) => { carryNote(); ctx.navigate(stepHref(ctx.project, ctx.film, "shoot", jid)); }, undefined, async (jid) => {
+    try {
+      return await api.set(ctx.project, { op: "job.guide", scene, id: jid });
+    } catch (e) {
+      toast(`The take has no clip of the blockout, and its prompt is not written: ${errorText(e)}`, "error");
+      return null;
+    }
+  });
+}
+
+// ----------------------------------------------------------------------------- what the canvas asks for
+async function heard(e) {
+  const L = live;
+  if (!L || !L.at || !L.frame || e.source !== L.frame.contentWindow || e.origin !== originOf(L.at)) return;
+  const { type, shot, seconds, n } = e.data || {};
+  const say = (what) => { if (live === L && L.frame) L.frame.contentWindow.postMessage(what, originOf(L.at)); };
+  const { ctx, scene } = L;
+  if (type === "blockout3d:length" && typeof shot === "string" && Number.isFinite(seconds) && seconds > 0) {
+    try {
+      const res = await api.set(ctx.project, { op: "shot.set", scene, id: shot, length: Math.round(seconds * 1000) / 1000 });
+      if (live === L && L.scene === scene) await look(L); // the scene has followed before Undo is told of it
+      say({ type: "blockout3d:saved", n: res.change ? res.change.n : null });
+      afterSave(ctx, res, `${titleOf(`shot:${shot}`)} has its new length.`);
+      ctx.refreshAll().catch(() => {});
+    } catch (err) {
+      say({ type: "blockout3d:refused", why: errorText(err) });
+      if (live === L) look(L);
+    }
+  }
+  if (type === "blockout3d:undo" && Number.isInteger(n)) await undo(ctx, n);
+}
+
+function stand(L, ctx) {
+  L.ctx = ctx;
+  const scene = sceneOf(ctx);
+  if (!scene) return void (setBar(null), clear(L.el).appendChild(emptyState("No scenes yet.")));
+  if (scene !== L.scene) {
+    Object.assign(L, { scene, D: null, frame: null, at: null });
+    setBar(null);
+    clear(L.el).appendChild(h("div", { class: "bo" }, h("div", { class: "bo-why" }, h("p", {}, spinner(), " Opening the scene in 3D..."))));
+    ctx.setFocus({ view: "blockout", label: `${titleOf(`scene:${scene}`)} in 3D`, thread: `scene:${scene}` });
+  }
+  look(L);
+}
+
+export default {
+  mount(el, ctx) {
+    el.classList.add("framed");
+    live = { el, ctx, scene: null, D: null, frame: null, at: null };
+    addEventListener("message", heard);
+    stand(live, ctx);
+  },
+  update(ctx) {
+    if (live) stand(live, ctx);
+  },
+  unmount() {
+    removeEventListener("message", heard);
+    if (live) live.el.classList.remove("framed");
+    live = null;
+  },
+};

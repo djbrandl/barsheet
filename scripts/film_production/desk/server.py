@@ -316,6 +316,7 @@ import lookup  # noqa: E402  (what a turn looks up online: who does it, and what
 import model_lists  # noqa: E402  (the models of each of them, as they list them themselves)
 import edit_list  # noqa: E402  (pure)
 import film_file  # noqa: E402
+import blockout3d  # noqa: E402  (the 3D canvas beside the desk: its processes, and what they export)
 import compare  # noqa: E402  (pure)
 import assumed  # noqa: E402  (pure)
 import arrivals  # noqa: E402  (pure)
@@ -343,7 +344,7 @@ STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
                 ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".ico": "image/x-icon",
                 ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8", ".map": "application/json"}
 CSP = ("default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
-       "object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+       "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; frame-src http://127.0.0.1:*")  # the 3D canvas (blockout3d.py)
 CLAUDE = assistants.CLAUDE
 MAX_JSON = 1024 * 1024
 MAX_UPLOAD = 512 * 1024 * 1024
@@ -1967,6 +1968,7 @@ FIELD_OPS = {
                                                Arg("pictures", "rows", "--pictures", limit=20000))),  # those the form showed
     "job.set": _job_op("set", "{id}", args=(*JOB_FIELDS, *H3_FIELDS)),
     "job.rehearse": _job_op("rehearse", "{id}", item=lambda v, b, a: f"job:{next((jb['id'] for sc in (a or b).data['scenes'] for jb in sc['jobs'] if jb.get('rehearses') == v['id']), v['id'])}"),
+    "job.guide": Op((), (JOB_SCENE, JOB_ID), _job_key, run="guide_to_take"),  # its shots' stretch of the blockout in use, as its guide clip
     "job.copy": _job_op("copy", "{id}", item=_added("jobs", "job")),
     "job.remove": _job_op("remove", "{id}"),
     "job.archive": Op(("job", P, "{scene}", "{act}", "{id}"), (JOB_SCENE, JOB_ID, Arg("on", "bool", required=True)), _job_key,
@@ -2188,6 +2190,7 @@ class App:
                  run_options: dict | None = None, routines_dir: Path | None = None, workspace: Path | None = None):
         self.root = Path(projects_root).resolve()
         self.film_files = film_file.FilmFiles()
+        self.canvases = blockout3d.Canvases()
         # the workspace a turn's documentation folders are taken from (the real one; a probe's decoy copy in tests)
         self.workspace = Path(workspace or ROOT).resolve()
         # the film platform's folder (its capability list, its conversation) and inbox; the tools are pointed at the
@@ -2255,6 +2258,7 @@ class App:
             run.stopped = True
             kill_run(run)
         self.film_files.stop()
+        self.canvases.stop()
         self.runner.close()  # before the runs: it starts no other
         self.paid.shutdown()  # stops its reader threads; a paid runner is never killed
 
@@ -3764,6 +3768,78 @@ class App:
         out = self.film_files.view(L, film, also)
         title = re.sub(r"[^\w .-]+", "", str(film.get("title") or film["id"])).strip(" .") or film["id"]
         return {**out, "file": self.file_obj(name, base, out["path"]) if out["path"] else None, "name": f"{title}.mp4"}
+
+    def blockout3d_scene(self, name: str, body: dict):
+        """(ledger, its folder, the scene, what the 3D canvas follows, the shots it leaves out)."""
+        sid = need_id(body, "scene")
+        L, base = self.load(name)
+        sc = next((s for s in L.data["scenes"] if s["id"] == sid), None)
+        if sc is None:
+            raise HttpError(404, "no such scene")
+        return L, base, sc, *blockout3d.facts(L, sc, self.scene_shots(base, sc)[0])
+
+    def blockout3d_open(self, name: str, body: dict) -> dict:
+        """The scene's 3D canvas, started where it does not run and in step with the ledger; what its page shows beside it. No canvas: `why`."""
+        L, base, sc, now, left = self.blockout3d_scene(name, body)
+        out = {"scene": sc["id"], "url": None, "why": None, "left": left, "shots": len(now["shots"]) if now else 0,
+               "blockout": self.menu_view(name, base, fp.slot("scene", sc, "blockout")), "watch": self.guide_shown(L, name, base, sc), "takes": self.guide_takes(L, sc)}
+        if now is None:
+            return {**out, "why": "No shot of this scene has a time yet. Give the shots their lengths on Storyboard, and they stand here."}
+        try:
+            return {**out, "url": self.canvases.open(base, sc["id"], now, self.origins).url}
+        except blockout3d.No as exc:
+            return {**out, "why": str(exc)}
+
+    def guide_takes(self, L: fp.Ledger, sc: dict) -> list[dict]:
+        """The scene's takes, against the blockout in use: which of them has its clip from it, and why one cannot."""
+        cur = fp.current(fp.slot("scene", sc, "blockout"))
+        guide = fp.abs_path(L, cur["path"]) if cur else None
+        listed = blockout3d.listed(guide) if guide and guide.is_file() else []
+        return [{"id": jb["id"], "has": (jb.get("clip") or {}).get("blockout"), "why": blockout3d.why_not_on(jb, listed) if listed else "The blockout has no cut list beside it."}
+                for jb in cut.stands_on(L.data, sc)] if cur else []
+
+    def blockout3d_export(self, name: str, body: dict) -> dict:
+        """The scene as it stands in the 3D canvas becomes its next blockout version."""
+        L, base, sc, now, _ = self.blockout3d_scene(name, body)
+        if now is None:
+            raise bad("No shot of this scene has a time yet.")
+        guide = None
+        try:
+            it = self.canvases.open(base, sc["id"], now, self.origins)
+            guide = blockout3d.export(it, base / "blockout" / sc["id"], fp.next_vnum(fp.slot("scene", sc, "blockout")))
+            if self.blockout3d_scene(name, body)[3] != now:
+                raise blockout3d.No("The scene's shots were changed while its video was being made. Press again.")
+            with self.project_lock(name):
+                out, err = self.run_checked(name, "fp.py", ["art", str(base), sc["id"], "blockout", "add", str(guide), "--note", "Made in 3D"])
+        except BaseException as exc:
+            if guide:
+                blockout3d.drop(guide)
+            if isinstance(exc, blockout3d.No):
+                raise bad(str(exc))
+            raise
+        L, base = self.load(name)
+        sc = fp.find_scene(L.data, sc["id"])
+        return {"ok": True, "lines": self.tool_lines(name, out, err), "rev": self.rev(name), "blockout": self.menu_view(name, base, fp.slot("scene", sc, "blockout")),
+                "watch": self.guide_shown(L, name, base, sc), "takes": self.guide_takes(L, sc)}
+
+    def guide_shown(self, L: fp.Ledger, name: str, base: Path, sc: dict) -> dict | None:
+        """What is watched of the blockout in use: the copy with the song and the shots' names, else the guide itself."""
+        cur = fp.current(fp.slot("scene", sc, "blockout"))
+        guide = fp.abs_path(L, cur["path"]) if cur else None
+        return self.file_obj(name, base, str(blockout3d.beside(guide, "labeled") or guide)) if guide else None
+
+    def guide_to_take(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
+        """A take's guide clip: the stretch its shots are of the blockout in use."""
+        sc = fp.find_scene(L.data, v["scene"])
+        job = next((jb for jb in sc["jobs"] if jb["id"] == v["id"]), None)
+        cur = fp.current(fp.slot("scene", sc, "blockout"))
+        if job is None or cur is None:
+            raise bad("no such take in this scene" if job is None else "This scene has no blockout yet.")
+        try:
+            clip = blockout3d.clip(fp.abs_path(L, cur["path"]), job, base / "jobs" / job["id"])
+        except blockout3d.No as exc:
+            raise bad(str(exc))
+        return self.run_checked(name, "fp.py", ["job", str(base), sc["id"], "add", job["id"], "--clip", str(clip), "--blockout", cur["v"]])
 
     def cut_times(self, name: str, fid) -> dict:
         """Each shot's planned time against what Gemini's newest watch of the whole cut saw (the list kept beside its report)."""
@@ -7724,6 +7800,11 @@ def make_handler(app: App):
                 self._same_origin("a film is made from the desk's own page only")
                 b = self._body()
                 return self._json(200, app.film_file(name, need_id(b, "film"), "stop" if sub.endswith("stop") else "make", b.get("preview") is True))
+            if sub in ("blockout3d/open", "blockout3d/export"):
+                app.proj_dir(name)
+                self._same_origin("the 3D canvas is run from the desk's own page only")
+                app.refuse_while_archiving(name)
+                return self._json(200, (app.blockout3d_open if sub.endswith("open") else app.blockout3d_export)(name, self._body()))
             if sub == "thread/learning":
                 app.proj_dir(name)
                 self._same_origin("a learning is answered from the desk's own page only")

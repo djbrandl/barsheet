@@ -286,7 +286,7 @@ def test_the_old_address_of_the_whole_film_played_goes_to_its_home(page):  # noq
     got = page("""
       const { stepHref } = await import('./js/nav.js');
       const W = { films: [{ id: 'f01', scenes: ['s01'] }, { id: 'f02', scenes: [] }] };
-      const make = new Function('location', 'state', 'api', 'stepHref', 'pieceHref', 'STEPS', 'WAS_STEP', `${DATA}\\nreturn { parseHash, legacyTarget };`);
+      const make = new Function('location', 'state', 'api', 'stepHref', 'pieceHref', 'FILM_PAGES', 'WAS_STEP', `${DATA}\\nreturn { parseHash, legacyTarget };`);
       const at = async (hash) => {
         const { parseHash, legacyTarget } = make({ hash }, { project: 'beta', film: 'f01' }, { project: async () => W }, stepHref, null, ['idea', 'script', 'storyboard', 'assets', 'shoot', 'cut'], {});
         const x = parseHash();

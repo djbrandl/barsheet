@@ -1040,7 +1040,8 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
 
   for (const k of Object.keys(routes)) if (!own.only.has(k)) delete routes[k];
   Object.assign(routes, own.routes({
-    json, readJson,
+    json, readJson, rpc,
+    now: () => ({ doc, rev }),
     /** The scene and every state undo and redo go back to, each through fn: what barsheet holds is the same in all of them. */
     rebase(fn) {
       const now = fn(doc);

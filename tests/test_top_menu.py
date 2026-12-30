@@ -29,6 +29,6 @@ def test_the_menu_marks_the_mode_of_each_page_and_goes_back_to_the_page_last_ope
       });
     """, KEYS)
     write, shoot = ["Write & Board"], ["Shoot"]
-    assert got["marked"] == {"film": write, "idea": write, "script": write, "storyboard": write, "assets": shoot, "shoot": shoot, "cut": ["Cut & Ship"]}
+    assert got["marked"] == {"film": write, "idea": write, "script": write, "storyboard": write, "assets": shoot, "blockout": shoot, "shoot": shoot, "cut": ["Cut & Ship"]}
     assert got["first"] == ["film", "shoot", "cut"] and got["back"] == ["script", "assets", "cut"]
     assert got["labels"] == ["Bar Sheet", "Takes", "Shoot"]

@@ -116,3 +116,25 @@ def test_the_films_own_beats_are_counted_from_the_start_of_the_scene():
     # 60 bpm in three, a song that has played 1.5 s before the scene begins: the scene's first beat lies 1.5 s into the file
     got = say("gridOf(d, 10)", "const d = fit(tame(createDoc()), { ...AB, song: { file: 'a.mp3', name: 'A', offset: -1.5, volume: 1, muted: false }, grid: { bpm: 60, beats: 3 } });")
     assert got["times"][:3] == [0.5, 1.5, 2.5] and got["bar"] == 1 and got["beats"] == 3
+
+
+def test_the_people_of_the_ledger_get_their_height_and_a_colour_of_their_own():
+    got = run("const out = (v) => console.log(JSON.stringify(v));" + """
+      const cast = (...c) => fit(tame(createDoc()), facts([shot('a', 24)], { cast: c })).controls.barsheet.cast;
+      out({ heights: ["6'3\\"", '6 ft', '1,85 m', '185 cm', 'towering', null, '2 m'].map((height) => cast({ name: 'X', height })[0].height),
+            colours: cast({ name: 'A', colour: 'a dark red coat' }, { name: 'B' }, { name: 'C', colour: '#102030' }, { name: 'D' }).map((c) => c.colour) });
+    """)
+    assert got["heights"] == [1.91, 1.83, 1.85, 1.85, None, None, 2]
+    assert got["colours"] == ["#e73f3f", "#3f76ed", "#102030", "#3fcb61"]  # nobody has the colour of another
+
+
+def test_the_papers_of_an_export_count_every_frame_once_and_name_things_as_the_ledger_does():
+    got = run("const out = (v) => console.log(JSON.stringify(v));" + """
+      const { papers } = await import('%s/core/barsheet.js');
+      const doc = ops(begun(), { op: 'add', type: 'box', name: 'The Bar', note: 'a long oak bar' });
+      out(papers(doc, 'v003'));
+    """ % CANVAS.as_uri())
+    cut = got["cutlist"]
+    assert [(s["id"], s["frames"]) for s in cut["shots"]] == [("S01_A", [1, 48]), ("S01_B", [49, 120])]
+    assert cut["frames"] == [1, 120] and cut["guide"] == "guide_v003.mp4" and cut["shots"][0]["lens_mm"] == [35, 35]
+    assert "The Bar: a long oak bar" in got["sheet"] and "Hero" in got["sheet"] and "| S01_B | CAM_S01_B | 49-120 |" in got["sheet"]

@@ -1,11 +1,14 @@
 // The step navigation's words and addresses, shared by every page.
 // A film's address is #/p/<world>/f/<film>/<step>[/<item>]; #/p/<world> is the world page.
 
-import { PAGES, MODES, PAGE_IN_MODE } from "./schema.js";
+import { PAGES, PAGE_STEP, MODES, PAGE_IN_MODE } from "./schema.js";
 
 /** {step: its name}, the film's own page first: the model's (schema.js). */
 export const STEP_LABELS = PAGES;
-export const STEPS = Object.keys(PAGES).slice(1);
+export const FILM_PAGES = Object.keys(PAGES).slice(1);
+export const STEPS = FILM_PAGES.filter((k) => !PAGE_STEP[k]);
+/** The step a page is of: its own, but for a page that is none. */
+export const pageStep = (page) => PAGE_STEP[page] || page;
 /** {page: its name in the row under its mode}. */
 export const PAGE_LABELS = { ...PAGES, ...PAGE_IN_MODE };
 

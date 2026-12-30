@@ -15,7 +15,7 @@ import { h, add, clear, fmt, toast, errorText, button, modal, closeOverlays, ove
 import { flag, marksKey } from "./kinds.js";
 import { act, icon } from "./icons.js";
 import { setReviewStarter } from "./form.js";
-import { STEPS, STEP_LABELS, PAGE_LABELS, modesFor, stepHref, pieceHref, spendHref, runningHref, QUEUE_HREF } from "./nav.js";
+import { FILM_PAGES, STEP_LABELS, PAGE_LABELS, modesFor, stepHref, pieceHref, spendHref, runningHref, QUEUE_HREF } from "./nav.js";
 import { bindKeys } from "./keys.js";
 import { openJump } from "./jump.js";
 import { openUndo } from "./activity.js";
@@ -33,6 +33,7 @@ import idea from "./views/idea.js";
 import script from "./views/script.js";
 import storyboard from "./views/storyboard.js";
 import assets from "./views/assets.js";
+import blockout from "./views/blockout.js";
 import shoot from "./views/shoot.js";
 import cut from "./views/cut.js";
 import { mountPanel, PLATFORM_SPACE } from "./claude.js";
@@ -52,6 +53,7 @@ const PAGES = {
   script: { view: script, focus: "the script and its spoken lines" },
   storyboard: { view: storyboard, focus: "the storyboard" },
   assets: { view: assets, focus: "the assets" },
+  blockout: { view: blockout, focus: "the 3D blockout" },
   shoot: { view: shoot, focus: "the takes and their versions" },
   cut: { view: cut, focus: "the cut" },
 };
@@ -117,7 +119,7 @@ function parseHash() {
   if (step === "film") return { project, legacy: { tab: "film", params: parts.slice(5), film: parts[3] } }; // one piece of the film, as older links name it
   if (step === "storyboard" && parts[5] === "reel") return { project, legacy: { tab: "reel", params: [], film: parts[3] } }; // the whole film played: its home does that now
   if (WAS_STEP[step]) return { project, legacy: { tab: WAS_STEP[step], params: parts.slice(5), film: parts[3] } }; // a step by the name it had
-  if (step && !STEPS.includes(step)) return { project, legacy: { tab: "unknown", params: [], film: parts[3] } };
+  if (step && !FILM_PAGES.includes(step)) return { project, legacy: { tab: "unknown", params: [], film: parts[3] } };
   return { project, film: parts[3], tab: step, params: parts.slice(5) };
 }
 
@@ -833,7 +835,8 @@ function renderTop() {
 }
 
 // ----------------------------------------------------------------------------- the place in the film
-const IN_SCENE = ["storyboard", "shoot", "cut"]; // the steps that look at one scene
+const IN_SCENE = ["storyboard", "blockout", "shoot", "cut"]; // the pages that look at one scene
+const OWN_CLOCK = ["blockout", "cut"]; // of them, those that draw its rows themselves
 const sceneRows = () => (state.data && Array.isArray(state.data.scenes) ? state.data.scenes : []);
 const here = () => placeIn(state.project, state.film);
 
@@ -870,9 +873,9 @@ function buildScene(F) {
   // the runs a newer one took over from are out of sight, but not the one that is open, nor while the newer one has no take
   const keep = jobs.some((j) => (j.on_ladder ? !(j.takes || []).length : !j.rehearses && j.id === at.job));
   return sceneView({
-    scenes: board, scene: scene, jobs, at, take: state.take, step: tab, earlier: state.earlier || keep, keep,
+    scenes: board, scene: scene, jobs, at, take: state.take, rows: !OWN_CLOCK.includes(tab), earlier: state.earlier || keep, keep,
     // another scene opens on the same step; the one that is open opens as itself
-    onScene: (sid) => (tab === "cut" ? go("cut", sid) : sid === scene.id || tab === "storyboard" ? go("storyboard", sid) : go(tab, `scene:${sid}`)),
+    onScene: (sid) => (OWN_CLOCK.includes(tab) ? go(tab, sid) : sid === scene.id || tab === "storyboard" ? go("storyboard", sid) : go(tab, `scene:${sid}`)),
     onShot: (s) => {
       const jb = carrierOf(jobs, s.id);
       stand(name, fid, { scene: scene.id, shot: s.id, job: jb && jb.id });
@@ -900,8 +903,8 @@ function buildScene(F) {
 // ----------------------------------------------------------------------------- the scene's rows under the top bar
 let headSeq = 0;
 
-/** Storyboard and Shoot stand under the open scene's rows. Cut draws those itself, on its own clock, and has the
-    scenes to choose from when there are more than one. The steps that look at the whole film have nothing here. */
+/** Storyboard and Shoot stand under the open scene's rows. Cut and the 3D Blockout draw those
+    themselves, on their own clock, and have the scenes to choose from when there are more than one. The steps that look at the whole film have nothing here. */
 async function renderHead(fresh = false) {
   const name = state.project;
   const fid = state.film;
@@ -915,7 +918,7 @@ async function renderHead(fresh = false) {
     return;
   }
   if (mine !== headSeq || name !== state.project || fid !== state.film) return;
-  const el = state.tab === "cut" && sceneRows().length < 2 ? null : buildScene(F);
+  const el = OWN_CLOCK.includes(state.tab) && sceneRows().length < 2 ? null : buildScene(F);
   const old = els.head.querySelector(".sv");
   if (el && old && el.outerHTML === old.outerHTML) return; // nothing in it changed: its pictures stay as they are
   const was = old && old.querySelector(".sv-scroll");
@@ -935,9 +938,9 @@ function panelShown() {
   return !!state.space && (narrow.matches ? on.contains("sheet-open") : !on.contains("dock-closed"));
 }
 
-// Shoot and Cut are for looking: the picture has the room there, and the conversation is a press away. Each sort of page keeps
+// Shoot, Cut and the 3D Blockout are for looking: the picture has the room there, and the conversation is a press away. Each sort of page keeps
 // its own choice.
-const looking = () => ["shoot", "cut"].includes(state.tab);
+const looking = () => ["blockout", "shoot", "cut"].includes(state.tab);
 const dockKey = () => (looking() ? `${DOCK_KEY}.look` : DOCK_KEY);
 function foldDock() {
   if (els.dock.contains(document.activeElement)) return; // they are writing in it

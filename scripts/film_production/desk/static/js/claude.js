@@ -15,7 +15,7 @@ import { act, sign, icon, relabel, byAi } from "./icons.js";
 import { itemHref, itemLabel } from "./form.js";
 import { readyButton } from "./runs.js";
 import { openRoutines, routineMessage } from "./routines.js";
-import { stepHref, modelsHref, STEP_LABELS } from "./nav.js";
+import { stepHref, modelsHref, STEP_LABELS, pageStep } from "./nav.js";
 import { notice } from "./notices.js";
 import { tipsOf, setTips, dropTips } from "./tips.js";
 import { ai, setDoer, isWriter, CLAUDE, READS, assistantOf, whyNot, destination, nobody, assistants, isModel, otherThan, checks, costWords, stepOf, answering, goesTo, switched, whoOf, modelName, chosenNow, thisPc } from "./models.js";
@@ -632,7 +632,7 @@ export function mountPanel(el, shell) {
   /** The step whose default answers `t`; the general conversation takes the step on screen. */
   function stepFor(t) {
     const v = shell.viewCtx ? shell.viewCtx() : null;
-    return isPlat(t.project) ? null : stepOf(t.key, v && v.project === t.project && STEP_LABELS[v.step] && v.step !== "film" ? v.step : null);
+    return isPlat(t.project) ? null : stepOf(t.key, v && v.project === t.project && STEP_LABELS[v.step] && v.step !== "film" ? pageStep(v.step) : null);
   }
 
   function defaultsOf(p) {

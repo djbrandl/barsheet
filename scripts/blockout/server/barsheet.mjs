@@ -3,8 +3,9 @@
 //   node server/barsheet.mjs <scene.json>     env: BARSHEET_DESK (the desk's addresses, by commas), BARSHEET_KEY (what the desk
 //   shows to change what the ledger holds), CANVAS_EXPORTS (where a rendered file lands)
 import path from 'node:path';
-import { check, fit, gateOf, tame } from '../core/barsheet.js';
+import { check, fit, gateOf, papers, tame } from '../core/barsheet.js';
 import { setGate } from '../core/curves.js';
+import { shotList } from '../core/doc.js';
 import { startServer } from './index.mjs';
 
 const [scene] = process.argv.slice(2);
@@ -12,6 +13,8 @@ const desks = (process.env.BARSHEET_DESK || '').split(',').filter((x) => /^http:
 const key = process.env.BARSHEET_KEY;
 if (!scene || !key || !desks.length) { console.error('usage: BARSHEET_KEY=... BARSHEET_DESK=http://127.0.0.1:8770 node server/barsheet.mjs <scene.json>'); process.exit(2); }
 
+/** What a picture of the scene is drawn from: which shot is open and what was read of the song change nothing in it. */
+const seen = (doc) => JSON.stringify([doc.meta, doc.env, doc.objects, shotList(doc).map((s) => [s.id, s.timeline])]);
 let song = null; // {file, path}: the sound the ledger names, served from where it lies
 
 const own = {
@@ -21,7 +24,22 @@ const own = {
   only: new Set(['GET /api/doc', 'GET /api/status', 'GET /api/events', 'POST /api/op', 'POST /api/undo', 'POST /api/redo', 'POST /api/presence', 'POST /api/rpc', 'POST /api/rpc/result', 'POST /api/upload']),
   file: (pathname) => (song && pathname === `/audio/${song.file}` ? song.path : null),
   headers: { 'content-security-policy': `frame-ancestors ${desks.join(' ')}`, 'x-content-type-options': 'nosniff' },
-  routes: ({ json, readJson, rebase }) => ({
+  routes: ({ json, readJson, rebase, rpc, now }) => ({
+    // the scene as a video, with its cut list and its sheet: drawn by the page that has it open. `why`: a sentence for the director
+    'POST /api/barsheet/export': async (req, res) => {
+      if (req.headers['x-barsheet-key'] !== key) return json(res, 403, { ok: false });
+      const { version } = await readJson(req), was = now().doc;
+      const bare = shotList(was).filter((s) => !s.timeline.keys.length).map((s) => s.name || s.id);
+      if (bare.length) return json(res, 409, { ok: false, why: `No camera is set in ${bare.join(', ')}. Press Key there, then export again.` });
+      try {
+        const made = await rpc('export', { name: 'guide', grid: false }, 15 * 60 * 1000);
+        if (seen(now().doc) !== seen(was)) return json(res, 409, { ok: false, why: 'The scene was changed while its video was being made. Press again.' });
+        json(res, 200, { ok: true, path: made.path, frames: made.frames, fps: made.fps, ...papers(was, version) });
+      } catch (e) {
+        console.error(e.message);
+        json(res, 409, { ok: false, why: e.status === 409 ? 'The 3D page of this scene is not open, and the video is made there. Open it, then press again.' : null });
+      }
+    },
     'POST /api/barsheet': async (req, res) => {
       if (req.headers['x-barsheet-key'] !== key) return json(res, 403, { ok: false, error: 'refused' });
       const facts = await readJson(req);

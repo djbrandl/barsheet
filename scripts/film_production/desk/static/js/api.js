@@ -200,6 +200,10 @@ export const api = {
   /** {affected: [{item, kind, text, cause}], flags, by_item: {key: {affected, flags}}} */
   affected: (p) => request("GET", pUrl(p, "/affected")),
   /** {films: [{id, title, steps, held, settle, press: {message, n, of, limit_s}|null}], world}: what is out of date and what follows. */
+  /** The scene's 3D canvas, started where it does not run and in step with its shots: {scene, url, why, left, shots, blockout, watch, takes}. */
+  blockout3d: (p, scene) => request("POST", pUrl(p, "/blockout3d/open"), { scene }),
+  /** The scene as it stands there becomes its next blockout version: {ok, lines, rev, blockout, watch, takes}. */
+  blockout3dExport: (p, scene) => request("POST", pUrl(p, "/blockout3d/export"), { scene }),
   /** What the film still lacks up to its first prompts: {next: {message, what, step} | null, left, more, cannot}. */
   genesis: (p, film, to) => request("GET", pUrl(p, "/genesis") + filmQuery(film) + (to ? `&to=${to}` : "")),
   outOfDate: (p, film) => request("GET", pUrl(p, "/out-of-date") + filmQuery(film)),

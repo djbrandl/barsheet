@@ -474,7 +474,7 @@ function locksSection(d) {
 function rungCell(g, rung) {
   const r = g.rungs && g.rungs[rung];
   const name = rung === "previs" ? "pre-vis" : rung;
-  if (!r || !r.needed) return h("div", { class: "small faint" }, `No ${name}: this scene goes straight to its takes`);
+  if (!r || (!r.needed && !r.current)) return h("div", { class: "small faint" }, `No ${name}: this scene goes straight to its takes`);
   const c = r.current;
   const file = c && c.file;
   return h("div", { class: "as-rung", dataset: { item: `rung:${g.scene}/${rung}` } },
@@ -492,7 +492,8 @@ function guidesSection(d) {
     h("p", { class: "muted as-lede" }, "Moving blocks and a moving camera that show a take where things are. A take can go without one."),
     guides.length
       ? h("div", { class: "as-list" }, guides.map((g) => h("div", { class: "as-item as-guide" },
-          h("div", {}, h("div", { class: "card-title" }, titleOf(`scene:${g.scene}`))),
+          h("div", {}, h("div", { class: "card-title" }, titleOf(`scene:${g.scene}`)),
+            h("a", { class: "btn small", href: stepHref(live.project, live.film, "blockout", g.scene), title: "Block this scene by hand, over its shots and its song" }, face(act("open_3d")))),
           rungCell(g, "previs"),
           rungCell(g, "blockout"))))
       : emptyState("No scenes yet."));

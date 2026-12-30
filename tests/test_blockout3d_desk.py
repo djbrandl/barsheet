@@ -1,0 +1,174 @@
+"""The 3D Blockout on the desk (desk/blockout3d.py): the canvas it runs for a scene, what the ledger gives it, an export as a blockout version,
+and a take's clip of it. The canvas is the real one, on Node; the video a page would draw is made by ffmpeg."""
+from __future__ import annotations
+
+import http.client
+import json
+import shutil
+import subprocess
+
+import pytest
+from test_film_desk import Desk, fp, touch
+import blockout3d
+
+pytestmark = pytest.mark.skipif(not all(map(shutil.which, ("node", "ffmpeg", "ffprobe"))), reason="node or ffmpeg is not on this PC")
+OPEN, EXPORT = "/api/projects/alpha/blockout3d/open", "/api/projects/alpha/blockout3d/export"
+
+
+@pytest.fixture
+def desk(tmp_path):
+    d = Desk(tmp_path)
+    p = str(d.alpha)
+    for sid, a, b, who in (("sh005", "0", "2", "Zed"), ("sh010", "2", "5", "Bronson")):
+        assert fp.main(["shot", p, "s01", "add", sid, "--range", a, b, "--cast", who, "--location", "Hall"]) in (0, None)
+    yield d
+    d.close()
+
+
+def press(d, path: str, body: dict):
+    """A press on the desk's own page."""
+    return d.post(path, body, headers={"Sec-Fetch-Site": "same-origin"})
+
+
+def scene(d) -> dict:
+    return json.loads((d.alpha / "blockout3d/s01/scene.json").read_text(encoding="utf-8"))
+
+
+def lengths(now: dict) -> list:
+    """Of its shots, in order: the open one's timeline stands at the top of the scene."""
+    return [(s.get("timeline") or now["timeline"])["duration"] for s in now["shots"]]
+
+
+def opened(d) -> dict:
+    status, body, _ = press(d, OPEN, {"scene": "s01"})
+    assert status == 200 and body["url"], body
+    return body
+
+
+def draws(monkeypatch, frames: int | None = None, meanwhile=lambda: None) -> None:
+    """Stands in for the page: the video it would draw, of `frames` frames, with the sheet's facts as the canvas gives them."""
+    real = blockout3d.Canvas.ask
+
+    def ask(self, path, body, wait):
+        if path != "/api/barsheet/export":
+            return real(self, path, body, wait)
+        now, at = self.told, 0
+        shots = []
+        for s in now["shots"]:
+            a, at = at, at + s["frames"]
+            shots.append({"id": s["id"], "camera": f"CAM_{s['id']}", "frames": [a + 1, at], "start_s": a / now["fps"], "end_s": at / now["fps"],
+                          "duration_s": s["frames"] / now["fps"], "lens_mm": [35, 35]})
+        out = self.out / "guide.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=size={now['width']}x{now['height']}:rate={now['fps']}", "-f", "lavfi", "-i", "sine",
+                        "-frames:v", str(frames or at), "-shortest", "-pix_fmt", "yuv420p", str(out)], check=True, timeout=60)
+        meanwhile()
+        cut = {"fps": now["fps"], "resolution": [now["width"], now["height"]], "frames": [1, at], "guide": f"guide_{body['version']}.mp4", "shots": shots}
+        return {"ok": True, "path": str(out), "cutlist": cut, "sheet": "# Blockout hand-off\n"}
+
+    monkeypatch.setattr(blockout3d.Canvas, "ask", ask)
+
+
+def test_a_scene_opens_with_the_ledgers_shots_and_follows_a_new_length(desk):
+    body = opened(desk)
+    now = scene(desk)
+    assert lengths(now) == [2, 3] and now["controls"]["barsheet"]["ids"] == {"sh005": "sh005", "sh010": "sh010"}
+    assert now["controls"]["barsheet"]["cast"] == [{"name": "Zed", "height": None, "colour": "#3f76ed"}, {"name": "Bronson", "height": 2.03, "colour": "#e73f3f"}]
+    assert (now["meta"]["width"], now["meta"]["height"]) == (1280, 720)
+    assert desk.post("/api/projects/alpha/set", {"op": "shot.set", "scene": "s01", "id": "sh005", "length": 4})[0] == 200
+    assert opened(desk)["url"] == body["url"] and lengths(scene(desk)) == [4, 3]
+
+
+def test_the_canvas_takes_facts_and_exports_from_the_desk_alone(desk):
+    port = int(opened(desk)["url"].rstrip("/").rsplit(":", 1)[1])
+    for path in ("/api/barsheet", "/api/barsheet/export"):
+        for headers in ({}, {"X-Barsheet-Key": "0" * 48}):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            c.request("POST", path, "{}", {"Content-Type": "application/json", **headers})
+            assert c.getresponse().status == 403
+            c.close()
+    assert desk.post(OPEN, {"scene": "s01"}, headers={"Sec-Fetch-Site": "cross-site"})[0] == 403 == desk.post(EXPORT, {"scene": "s01"})[0]
+    assert press(desk, OPEN, {"scene": "nope"})[0] == 404
+
+
+def test_a_canvas_that_ended_is_started_again_and_all_of_them_end_with_the_desk(desk):
+    first = opened(desk)["url"]
+    (it,) = desk.app.canvases._open.values()
+    it.proc.kill()
+    it.proc.wait(10)
+    assert opened(desk)["url"] != first and not it.out.exists()
+    (it,) = desk.app.canvases._open.values()
+    desk.app.canvases.stop()
+    assert it.proc.poll() is not None and not it.out.exists()
+
+
+def test_the_one_looked_at_longest_ago_makes_room_unless_its_video_is_being_made(tmp_path, monkeypatch):
+    monkeypatch.setattr(blockout3d, "MOST", 2)
+    now = {"width": 1280, "height": 720, "fps": 24, "shots": [{"id": "a", "name": "a", "frames": 24, "lens": 35}], "song": None, "grid": None, "cast": []}
+    C = blockout3d.Canvases()
+    try:
+        a = C.open(tmp_path, "a", now, {"http://127.0.0.1:8770"})
+        b = C.open(tmp_path, "b", now, {"http://127.0.0.1:8770"})
+        with a.making:
+            C.open(tmp_path, "c", now, {"http://127.0.0.1:8770"})
+        assert a.runs() and not b.runs()
+    finally:
+        C.stop()
+
+
+def test_without_node_the_page_says_so_and_a_scene_with_no_times_says_what_it_needs(desk, monkeypatch):
+    monkeypatch.setattr(blockout3d, "node", lambda: None)
+    body = press(desk, OPEN, {"scene": "s01"})[1]
+    assert body["url"] is None and "Node is not on this PC" in body["why"]
+    assert fp.main(["scene", str(desk.alpha), "add", "s02", "--name", "Two"]) in (0, None)
+    body = press(desk, OPEN, {"scene": "s02"})[1]
+    assert body["url"] is None and body["shots"] == 0 and "lengths" in body["why"]
+
+
+def test_an_export_with_no_page_open_says_so_and_leaves_nothing(desk):
+    opened(desk)
+    status, body, _ = press(desk, EXPORT, {"scene": "s01"})
+    assert status == 400 and "is not open" in body["error"]
+    assert [f.name for f in (desk.alpha / "blockout/s01").iterdir()] == ["guide_v001.mp4"]
+
+
+def test_an_export_is_the_next_blockout_and_a_new_take_gets_its_stretch(desk, monkeypatch):
+    draws(monkeypatch)
+    touch(desk.alpha / "blockout/s01/guide_v004.mp4", b"left by hand")  # a file of a version the ledger does not know is not written over
+    status, body, _ = press(desk, EXPORT, {"scene": "s01"})
+    assert status == 200, body
+    folder = desk.alpha / "blockout/s01"
+    assert {f.name for f in folder.iterdir()} == {"guide_v001.mp4", "guide_v004.mp4", "guide_v005.mp4", "guide_labeled_v005.mp4", "cutlist_v005.json", "handoff_v005.md"}
+    assert body["watch"]["name"] == "guide_labeled_v005.mp4" and body["blockout"]["file"]["name"] == "guide_v005.mp4"
+    is_ = blockout3d.slicer().ffprobe(folder / "guide_v005.mp4")
+    assert (is_["nb_read_frames"], is_["audio_streams"]) == (120, 0)
+    assert {t["id"]: t["why"] for t in body["takes"]}["j_a"].startswith("It has a prompt")
+    # a take of the second shot: 72 frames of its own
+    assert desk.post("/api/projects/alpha/set", {"op": "job.add", "scene": "s01", "id": "j9", "target": "h3", "shots": ["sh010"], "duration": 3})[0] == 200
+    status, res, _ = desk.post("/api/projects/alpha/set", {"op": "job.guide", "scene": "s01", "id": "j9"})
+    assert status == 200 and res["change"]["item"] == "job:j9", res
+    (job,) = [j for j in desk.ledger()["scenes"][0]["jobs"] if j["id"] == "j9"]
+    assert job["clip"]["blockout"] == body["blockout"]["v"]
+    assert blockout3d.slicer().ffprobe(desk.alpha / job["clip"]["path"])["nb_read_frames"] == 72
+    # taken back: the take has no clip; given again: the file that stands there is used, not made twice
+    assert fp.main(["revert", str(desk.alpha), str(res["change"]["n"])]) in (0, None)
+    assert not next(j for j in desk.ledger()["scenes"][0]["jobs"] if j["id"] == "j9").get("clip")
+    assert desk.post("/api/projects/alpha/set", {"op": "job.guide", "scene": "s01", "id": "j9"})[0] == 200
+    assert next(j for j in desk.ledger()["scenes"][0]["jobs"] if j["id"] == "j9")["clip"]["path"] == job["clip"]["path"]
+
+
+@pytest.mark.parametrize("frames, moves, says", [(100, False, "does not have the frames"), (None, True, "were changed while")])
+def test_a_video_that_is_not_the_scenes_is_not_kept(desk, monkeypatch, frames, moves, says):
+    longer = lambda: fp.main(["shot", str(desk.alpha), "s01", "set", "sh010", "--length", "4"]) if moves else None  # noqa: E731
+    draws(monkeypatch, frames, longer)
+    status, body, _ = press(desk, EXPORT, {"scene": "s01"})
+    assert status == 400 and says in body["error"], body
+    assert [f.name for f in (desk.alpha / "blockout/s01").iterdir()] == ["guide_v001.mp4"]
+    assert len(desk.ledger()["scenes"][0]["artifacts"]["blockout"]["versions"]) == 1
+
+
+def test_why_a_take_cannot_have_its_stretch():
+    why = blockout3d.why_not_on
+    abc = ["a", "b", "c"]
+    assert why({"shots": ["b", "c"]}, abc) is None and why({"shots": ["c", "b"]}, abc) is None
+    assert "names no shots" in why({"shots": []}, abc) and "does not have all" in why({"shots": ["z"]}, abc)
+    assert "follow one another" in why({"shots": ["a", "c"]}, abc) and "already" in why({"shots": ["a"], "takes": [{"n": 1}]}, abc)

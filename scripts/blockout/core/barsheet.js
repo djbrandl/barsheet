@@ -2,8 +2,9 @@
 // The ledger holds the shots (which there are, their order, their lengths), the picture's size and speed, the song and the
 // tempo; the canvas holds the set, the figures and the cameras. fit() lays the first over the second, check() keeps them apart.
 
-import { sampleObject, sampleCamera, lensToFov, setGate } from './curves.js';
+import { sampleObject, sampleCamera, lensToFov, fovToLens, setGate } from './curves.js';
 import { shotList } from './doc.js';
+import { shotBrief, briefText } from './brief.js';
 
 const round = (n) => Math.round(n * 1000) / 1000;
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -52,6 +53,35 @@ export function tame(doc) {
   for (const o of out.objects) if (o.type === 'person') Object.assign(o.params, { pose: 'stand', joints: null, detail: null });
   return out;
 }
+
+// ----------------------------------------------------------------------------- the people of the scene
+/** Block colours by name, as a Blender blockout shows them (blender/blockout_lib.py _NAMED). */
+const COLOURS = { 'light grey': '#bcbcbc', 'dark grey': '#454545', red: '#e73f3f', maroon: '#7e1d2c', orange: '#f39527', yellow: '#f3dd38', green: '#3fcb61', cyan: '#38e1e7',
+  blue: '#3f76ed', navy: '#19277c', purple: '#bc4be5', violet: '#bc4be5', pink: '#f395b3', brown: '#89613f', beige: '#d3c4a6', cream: '#ede1bf', bone: '#ede1bf', white: '#f3f3f3', grey: '#898989', gray: '#898989', black: '#161616' };
+const SPARE = ['red', 'blue', 'green', 'yellow', 'purple', 'orange', 'cyan', 'pink']; // for someone with no guide colour, the first that nobody has
+const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const hexOf = (words) => {
+  const w = String(words || '').toLowerCase(), hex = /#[0-9a-f]{6}\b/.exec(w);
+  return hex ? hex[0] : COLOURS[Object.keys(COLOURS).find((k) => new RegExp(`\\b${k}\\b`).test(w))] || null;
+};
+/** The nearest of the names, for the sheet a prompt is written from. */
+export const colourName = (hex) => Object.keys(COLOURS).reduce((best, k) => {
+  const far = (n) => rgb(COLOURS[n]).reduce((sum, v, i) => sum + (v - rgb(hex)[i]) ** 2, 0);
+  return far(k) < far(best) ? k : best;
+}, 'red');
+
+/** Metres, from a height as it is written: 6'3", 6 ft 3, 1.85 m, 185 cm. null where it says none. */
+export function metresOf(words) {
+  const w = String(words || '').toLowerCase().replace(/[\u2032\u2019]/g, "'").replace(/,(?=\d)/g, '.');
+  const feet = /(\d+)\s*(?:'|ft|feet|foot)\s*(\d+)?/.exec(w), cm = /(\d{2,3})\s*cm/.exec(w), m = /(\d+(?:\.\d+)?)\s*m(?![a-z])|(\d+(?:\.\d+)?)\s*met(?:re|er)/.exec(w);
+  const h = feet ? feet[1] * 0.3048 + (feet[2] || 0) * 0.0254 : cm ? cm[1] / 100 : m ? +(m[1] || m[2]) : null;
+  return h && h >= 0.1 && h <= 50 ? Math.round(h * 100) / 100 : null;
+}
+
+const castOf = (cast) => {
+  const said = cast.map((c) => hexOf(c.colour)), left = SPARE.map((k) => COLOURS[k]).filter((x) => !said.includes(x));
+  return cast.map((c, i) => ({ name: c.name, height: metresOf(c.height), colour: said[i] || left.shift() || COLOURS.beige }));
+};
 
 // ----------------------------------------------------------------------------- following the ledger
 const POSE = ['position', 'rotation', 'scale'];
@@ -105,7 +135,7 @@ const settle = (o, keys) => {
  * The scene as the ledger has its shots now. A longer or shorter shot takes its camera and what moves in it along, in
  * proportion; a shot that moved takes them to its new place; one that is gone leaves them in controls.barsheet.parked, so
  * that it has them again when it comes back. facts: {width, height, fps, shots: [{id, name, frames, lens}], song: {file,
- * name, offset, volume, muted} or null, grid: {bpm, beats} or null, cast: [{name, height, colour}]}.
+ * name, offset, volume, muted} or null, grid: {bpm, beats} or null, cast: [{name, height, colour}] in the ledger's words}.
  */
 export function fit(doc, facts) {
   const next = clone(doc);
@@ -184,7 +214,7 @@ export function fit(doc, facts) {
     delete a.in; delete a.out;
     next.audio = { ...a, name: facts.song.name, offset: round(facts.song.offset) };
   } else delete next.audio;
-  next.controls.barsheet = { ids, grid: facts.grid || null, cast: facts.cast || [], parked };
+  next.controls.barsheet = { ids, grid: facts.grid || null, cast: castOf(facts.cast || []), parked };
   return next;
 }
 
@@ -195,4 +225,38 @@ export function gridOf(doc, seconds) {
   const beat = 60 / g.bpm, from = Math.ceil(doc.audio.offset / beat - 1e-6), times = []; // counted from the start of the scene, as barsheet counts its bars
   for (let k = from; k * beat - doc.audio.offset <= seconds; k++) times.push(k * beat - doc.audio.offset);
   return { tempo: g.bpm, beat, times, bar: ((-from % g.beats) + g.beats) % g.beats, beats: g.beats };
+}
+
+// ----------------------------------------------------------------------------- what goes with the video
+/**
+ * The cut list and the hand-off sheet of the scene as a video, in the form a Blender blockout has them (blockout_lib.deliver, handoff_sheet), so
+ * that what cuts a take's clip from it and what writes its prompt read one as the other. Frames are counted from 1.
+ */
+export function papers(doc, version) {
+  const ids = doc.controls.barsheet.ids, fps = doc.timeline.fps, called = new Map(doc.objects.map((o) => [o.id, o.name]));
+  const read = { ...doc, objects: doc.objects.map((o) => ({ ...o, id: called.get(o.id) })) }; // its words name things by their names
+  let frame = 0;
+  const shots = shotList(doc).map((s) => {
+    const n = Math.round(s.timeline.duration * fps), a = frame + 1, lens = s.timeline.keys.map((k) => Math.round(fovToLens(k.fov) * 10) / 10);
+    frame += n;
+    return { id: ids[s.id], camera: `CAM_${ids[s.id]}`, frames: [a, frame], start_s: round((a - 1) / fps), end_s: round(frame / fps), duration_s: round(n / fps),
+      lens_mm: [Math.min(...lens), Math.max(...lens)], brief: shotBrief(read, s.id) };
+  });
+  const guide = `guide_${version}.mp4`, { width, height } = doc.meta;
+  const cutlist = { fps, resolution: [width, height], frames: [1, frame], guide, shots: shots.map(({ brief, ...s }) => s) };
+  const people = doc.objects.filter((o) => o.type === 'person'), things = doc.objects.filter((o) => o.type !== 'person');
+  const row = (...cells) => `| ${cells.map((c) => String(c).replaceAll('|', '/')).join(' | ')} |`;
+  const legend = (list) => [row('Colour', 'Shown as', 'Who or what', 'Size'), row('---', '---', '---', '---'),
+    ...list.map((o) => row(colourName(o.color), o.color, o.note && !o.note.startsWith('cast:') ? `${o.name}: ${o.note}` : o.name, o.type === 'person' ? `${o.params.h ?? 'usual'}${o.params.h ? ' m tall' : ' height'}` : o.type))];
+  const sheet = [
+    `# Blockout hand-off, ${version}`, '',
+    `Format: ${fps} fps, ${width}x${height}, ${frame} frames, ${(frame / fps).toFixed(3)} s. Guide clip: ${guide}, no sound. Made in the 3D Blockout.`, '',
+    '## Colour legend', '', ...(people.length ? legend(people) : ['Nobody stands in this scene.']), ...(things.length ? ['', 'The set:', '', ...legend(things)] : []), '',
+    '## Cut list', '', row('Shot', 'Camera', 'Frames', 'Start', 'End', 'Duration', 'Lens'), row('---', '---', '---', '---', '---', '---', '---'),
+    ...shots.map((s) => row(s.id, s.camera, s.frames.join('-'), s.start_s.toFixed(3), s.end_s.toFixed(3), s.duration_s.toFixed(3), [...new Set(s.lens_mm)].map((x) => `${x} mm`).join(' to '))), '',
+    '## Camera and moves', '', 'Times are seconds of the guide clip.', '',
+    ...shots.flatMap((s) => [`### ${s.id}`, '', ...briefText({ ...s.brief, audio: null }, null, s.start_s).split('\n').slice(1).map((l) => `- ${l.trim()}`), '']),
+    '## Performance', '', 'The blocks stand and move as a whole. What a body does is not in the clip: it is written in the prompt.', '',
+  ].join('\n');
+  return { cutlist, sheet };
 }

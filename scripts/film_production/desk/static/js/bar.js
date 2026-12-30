@@ -95,7 +95,7 @@ export const rehearseMessage = (id, of, bare = false) => `${briefMessage(id, "h3
 
 /** Take back what one press changed: a change by its number, or every one of them, newest first. Nothing goes back unless each of them can;
     one that is stopped halfway all the same says so, with the Undo of what is left. -> whether all went back. */
-async function undo(ctx, changes) {
+export async function undo(ctx, changes) {
   const left = [changes].flat().sort((a, b) => b - a);
   const all = left.length;
   const stopped = (why) => {

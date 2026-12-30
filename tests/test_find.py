@@ -334,9 +334,9 @@ def test_every_icon_named_is_drawn_and_a_step_has_one(tmp_path):
     out = page_code(tmp_path, """
       const src = readFileSync('js/icons.js', 'utf8');
       const drawn = [...src.split('const PATHS = {')[1].split('\\n};')[0].matchAll(/^  (\\w+): "M/gm)].map((m) => m[1]);
-      const { STEPS } = await import('./js/nav.js');
+      const { FILM_PAGES } = await import('./js/nav.js');
       const { KINDS, ACTS } = await import('./js/schema.js');
       const named = [...Object.values(KINDS), ...Object.values(ACTS)].map((x) => x.icon);
-      out({ named: named.length, missing: [...named, 'film', ...STEPS, 'claude'].filter((x) => !drawn.includes(x)) });
+      out({ named: named.length, missing: [...named, 'film', ...FILM_PAGES, 'claude'].filter((x) => !drawn.includes(x)) });
     """)
     assert out["named"] > 50 and out["missing"] == []

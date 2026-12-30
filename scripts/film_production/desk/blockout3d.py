@@ -1,0 +1,373 @@
+"""The 3D Blockout page's canvas (scripts/blockout), run beside the desk: one Node process for each scene that is open, on a port of its own.
+
+The canvas holds the set, the blocks and the cameras, in <world>/blockout3d/<scene>/scene.json. Which shots there are, their lengths, the frame and
+the song are the ledger's: facts() reads them, and open() hands them over each time the page looks. A scene becomes a video on the director's
+press only: the page that has it open draws it, export() writes it beside the blockouts Blender makes, in the same files, and clip() cuts
+from it, or from one of Blender's, what a take is about.
+"""
+from __future__ import annotations
+
+import http.client
+import importlib.util
+import json
+import logging
+import os
+import queue
+import re
+import secrets
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+from functools import lru_cache
+from pathlib import Path
+
+from film_production import cut_reel, fp, review_run
+from film_production.core import files as files_, film_format
+
+log = logging.getLogger("film-desk")
+ROOT = Path(__file__).resolve().parents[3]
+LAUNCHER = ROOT / "scripts/blockout/server/barsheet.mjs"
+FOLDER = "blockout3d"
+MOST = 4  # canvases that run at once: the one looked at longest ago makes room
+START_S = 20.0
+EXPORT_S = 16 * 60.0  # a little more than the canvas gives its page (server/barsheet.mjs)
+NODE_AT_LEAST = 20
+SOUNDS = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".webm")  # what the canvas plays (core/doc.js AUDIO_FILE)
+PASSED_ON = ("PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "HOME", "USERPROFILE")  # and no key of any service
+FONTS, FONT = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "Fonts", "arial.ttf"  # ffmpeg runs there: no drive colon to escape
+NOT_STARTED = "The 3D canvas did not start. The server log has the reason."
+NOT_MADE = "The video could not be made. The server log has the reason."
+
+
+class No(ValueError):
+    """Why not, in a sentence for the director."""
+
+
+# ----------------------------------------------------------------------------- Node
+def node() -> str | None:
+    return os.environ.get("FILM_NODE") or shutil.which("node")
+
+
+@lru_cache(maxsize=4)
+def _version(path: str) -> int | None:
+    try:
+        said = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=20, creationflags=review_run.NO_WINDOW).stdout
+    except (OSError, subprocess.SubprocessError):
+        log.warning("Node did not say its version", exc_info=True)
+        return None
+    m = re.match(r"v(\d+)\.", said)
+    return int(m[1]) if m else None
+
+
+def why_no_node() -> str | None:
+    path = node()
+    if not path:
+        return "Node is not on this PC. Install it from nodejs.org, then start barsheet again."
+    v = _version(path)
+    if v is None:
+        return "Node is on this PC but does not answer. Install it again from nodejs.org."
+    return None if v >= NODE_AT_LEAST else f"Node {v} is on this PC, and the 3D canvas needs {NODE_AT_LEAST} or newer."
+
+
+# ----------------------------------------------------------------------------- what the ledger holds of a scene
+def _song(L, sc: dict, starts: float) -> dict | None:
+    for x in fp.scene_sounds(L, sc):
+        if x.get("kind") != "song" or not x.get("path"):
+            continue
+        try:
+            at = files_.named(L.dir.resolve(), x["path"]).file
+        except (OSError, ValueError, files_.NotAPath):
+            continue
+        ext = at.suffix.lower()
+        if ext not in SOUNDS or not at.is_file():
+            continue
+        key = re.sub(r"[^a-z0-9]", "", str(x.get("sha1") or x.get("id") or "").lower())[:12]
+        return {"file": f"song-{key or 'file'}{ext}", "name": x.get("label") or at.name, "path": str(at), "muted": bool(x.get("mute")),
+                "offset": round((x.get("at_s") or 0) - (x.get("in_s") or 0) - starts, 3), "volume": round(min(2.0, 10 ** ((x.get("gain_db") or 0) / 20)), 3)}
+    return None
+
+
+def facts(L, sc: dict, shots: list[dict]) -> tuple[dict | None, list[str]]:
+    """(what the canvas lays its scene over: core/barsheet.js fit, the shots left out because they have no time). shots: the scene's, as the desk lists
+    them. None: no shot has a time. Frames are counted on the scene's clock, so that every cut falls where the film has it."""
+    data = L.data
+    film = next((f for f in data.get("films") or [] if f["id"] == sc.get("film")), None)
+    fps = cut_reel.fps_of(data, film)
+    fps = int(fps) if fps == int(fps) else fps
+    frame = lambda s: int(s * fps + 0.5)  # noqa: E731
+    laid, left = [], []
+    for s in shots:
+        n = frame(s["range_s"][1]) - frame(s["range_s"][0]) if s["range_s"] else 0
+        if n < 1:
+            left.append(s["id"])
+        else:
+            laid.append({"id": s["id"], "name": s["short"], "frames": n, "lens": s["lens"] if isinstance(s["lens"], (int, float)) and 4 <= s["lens"] <= 400 else None})
+    if not laid:
+        return None, left
+    form = film_format.of_scene(data, sc)
+    width, height = cut_reel.frame_size(form.get("aspect"), cut_reel.MOST_BPS)
+    grid = {"bpm": form["bpm"], "beats": int(film_format.METRE.fullmatch(str(form["meter"]))[1])} if film_format.bar_seconds(form.get("bpm"), form.get("meter")) else None
+    book = (data.get("bible") or {}).get("cast") or {}
+    named = list(dict.fromkeys(n for s in shots for n in s["cast"]))
+    cast = [{"name": n, "height": (book.get(n) or {}).get("height"), "colour": (book.get(n) or {}).get("colour")} for n in named or book]
+    starts = next(s["range_s"][0] for s in shots if s["id"] == laid[0]["id"])
+    return {"width": width, "height": height, "fps": fps, "shots": laid, "song": _song(L, sc, starts), "grid": grid, "cast": cast}, left
+
+
+# ----------------------------------------------------------------------------- the canvases
+class Canvas:
+    """One scene's canvas, running."""
+
+    def __init__(self, scene: Path, desks: set[str]) -> None:
+        self.key, self.used, self.told = secrets.token_hex(24), time.monotonic(), None
+        self.guard, self.making = threading.Lock(), threading.Lock()  # what it is told goes one at a time; so does its video
+        self.out = Path(tempfile.mkdtemp(prefix="barsheet-3d-")).resolve()
+        env = {k: v for k, v in os.environ.items() if k.upper() in PASSED_ON}
+        env.update(BARSHEET_KEY=self.key, BARSHEET_DESK=",".join(sorted(desks)), CANVAS_EXPORTS=str(self.out))
+        scene.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self.proc = subprocess.Popen([node(), str(LAUNCHER), str(scene)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                                         text=True, encoding="utf-8", errors="replace", creationflags=review_run.NO_WINDOW)
+        except OSError:
+            log.error("the 3D canvas could not be started", exc_info=True)
+            shutil.rmtree(self.out, ignore_errors=True)
+            raise No(NOT_STARTED)
+        first: queue.Queue = queue.Queue()
+        threading.Thread(target=self._read, args=(first,), daemon=True).start()
+        threading.Thread(target=self._warn, daemon=True).start()
+        try:
+            self.port = int(json.loads(first.get(timeout=START_S))["port"])
+        except (queue.Empty, ValueError, KeyError, TypeError):
+            log.error("the 3D canvas did not say its port")
+            self.stop()
+            raise No(NOT_STARTED)
+
+    def _read(self, first: queue.Queue) -> None:
+        first.put(self.proc.stdout.readline())
+        for _ in self.proc.stdout:
+            pass
+
+    def _warn(self) -> None:
+        for line in self.proc.stderr:
+            log.warning("3D canvas: %s", line.rstrip()[:500])
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/"
+
+    def runs(self) -> bool:
+        return self.proc.poll() is None
+
+    def ask(self, path: str, body: dict, wait: float) -> dict:
+        """What the canvas answers the desk: a dict with `ok`. No: it did not answer."""
+        link = http.client.HTTPConnection("127.0.0.1", self.port, timeout=wait)  # never through a proxy
+        try:
+            link.request("POST", path, json.dumps(body), {"Content-Type": "application/json", "X-Barsheet-Key": self.key})
+            got = json.loads(link.getresponse().read())
+            return got if isinstance(got, dict) else {}
+        except (OSError, ValueError, http.client.HTTPException):
+            log.error("the 3D canvas did not answer %s", path, exc_info=True)
+            raise No("The 3D canvas did not answer. The server log has the reason.")
+        finally:
+            link.close()
+
+    def tell(self, now: dict) -> None:
+        """The ledger's shots, song and cast, where they are not what it was told last."""
+        with self.guard:
+            if now != self.told:
+                if not self.ask("/api/barsheet", now, 30).get("ok"):
+                    raise No("The 3D scene could not follow the shots. The server log has the reason.")
+                self.told = now
+
+    def stop(self) -> None:
+        try:
+            self.proc.stdin.close()  # it ends by itself when nobody holds it
+            self.proc.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            self.proc.kill()
+        shutil.rmtree(self.out, ignore_errors=True)
+
+
+class Canvases:
+    def __init__(self) -> None:
+        self._open: dict[tuple[str, str], Canvas] = {}
+        self._guard = threading.Lock()
+        self._closed = False
+
+    def open(self, base: Path, sid: str, now: dict, desks: set[str]) -> Canvas:
+        """The scene's canvas, started where it does not run, with the ledger's shots as they are."""
+        if why := why_no_node():
+            raise No(why)
+        key = (os.path.normcase(str(base)), sid)
+        gone = []
+        with self._guard:
+            if self._closed:
+                raise No(NOT_STARTED)
+            it = self._open.get(key)
+            if it and not it.runs():
+                gone.append(self._open.pop(key))
+                it = None
+            if it is None:
+                spare = sorted((k for k, x in self._open.items() if not x.making.locked()), key=lambda k: self._open[k].used)
+                while len(self._open) >= MOST and spare:
+                    gone.append(self._open.pop(spare.pop(0)))
+                it = self._open[key] = Canvas(base / FOLDER / sid / "scene.json", desks)
+            it.used = time.monotonic()
+        for x in gone:
+            x.stop()
+        it.tell(now)
+        return it
+
+    def stop(self) -> None:
+        with self._guard:
+            self._closed, rows = True, list(self._open.values())
+            self._open.clear()
+        for x in rows:
+            x.stop()
+
+
+# ----------------------------------------------------------------------------- a scene as a blockout version
+@lru_cache(maxsize=1)
+def slicer():
+    """scripts/blender/slice_jobs.py: plain Python, no Blender."""
+    spec = importlib.util.spec_from_file_location("slice_jobs", ROOT / "scripts/blender/slice_jobs.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _ffmpeg(args: list, cwd: Path | None = None) -> None:
+    tool = shutil.which("ffmpeg")
+    if not tool:
+        raise No("ffmpeg is not on this PC, so no video can be made. Install it, then press again.")
+    done = subprocess.run([tool, "-v", "error", "-y", *map(str, args)], cwd=cwd, capture_output=True, text=True, errors="replace", timeout=900, stdin=subprocess.DEVNULL,
+                          creationflags=review_run.NO_WINDOW)
+    if done.returncode:
+        log.error("ffmpeg: %s", done.stderr.strip()[-800:])
+        raise No(NOT_MADE)
+
+
+def _measured(path: Path) -> dict:
+    try:
+        return slicer().ffprobe(path)
+    except (OSError, ValueError, StopIteration, subprocess.SubprocessError):
+        log.error("ffprobe could not read %s", path.name, exc_info=True)
+        raise No(NOT_MADE)
+
+
+def _labels(cut: dict) -> str:
+    """The drawtext of the copy to look at: the shot and its span at the left, the time and the frame at the right."""
+    look = "fontsize=26:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=8"
+    plain = lambda s: re.sub(r"[^\w .-]", " ", s)  # noqa: E731
+    out = [f"drawtext=fontfile={FONT}:text='{plain(s['id'])}  {s['start_s']:.3f}-{s['end_s']:.3f}s':{look}:x=20:y=16:"
+           f"enable='gte(n,{s['frames'][0] - 1})*lt(n,{s['frames'][1]})'" for s in cut["shots"]]
+    return ",".join([*out, f"drawtext=fontfile={FONT}:text='%{{pts\\:hms}}  f%{{eif\\:n+1\\:d}}':{look}:x=w-tw-20:y=16"])
+
+
+def next_number(folder: Path, least: int) -> int:
+    """The number of the next version: past every one the ledger gave (least) and every file that stands there."""
+    there = [int(m[1]) for f in (folder.iterdir() if folder.is_dir() else ()) if (m := re.search(r"_v(\d+)(?:\.|$)", f.name))]
+    return max([least, *(n + 1 for n in there)])
+
+
+def export(it: Canvas, folder: Path, least: int) -> Path:
+    """The scene as a video in `folder` (<world>/blockout/<scene>), with its cut list, its hand-off sheet and a copy with the song and the shots' names
+    to look at. Returns the guide: the picture alone, which is what a take is sent."""
+    if not it.making.acquire(blocking=False):
+        raise No("Its video is being made already.")
+    try:
+        ver = f"v{next_number(folder, least):03d}"
+        got = it.ask("/api/barsheet/export", {"version": ver}, EXPORT_S)
+        if not got.get("ok"):
+            raise No(got.get("why") or NOT_MADE)
+        made, cut = Path(got["path"]).resolve(), got["cutlist"]
+        if not files_.inside(it.out, made) or not made.is_file():
+            log.error("the 3D canvas named a file that is not its own")
+            raise No(NOT_MADE)
+        with tempfile.TemporaryDirectory(prefix="barsheet-3d-") as tmp:
+            here = Path(tmp).resolve()
+            guide, shown = here / f"guide_{ver}.mp4", here / f"guide_labeled_{ver}.mp4"
+            _ffmpeg(["-i", made, "-map", "0:v:0", "-an", "-c", "copy", "-movflags", "+faststart", guide])
+            is_, wants = _measured(guide), cut["frames"][1]
+            if is_["nb_read_frames"] != wants or abs(is_["fps"] - cut["fps"]) > 1e-3 or [is_["width"], is_["height"]] != cut["resolution"]:
+                log.error("the 3D canvas made %s, its cut list says %s frames at %s fps, %s", is_, wants, cut["fps"], cut["resolution"])
+                raise No("The video does not have the frames of its shots, so it was not kept. Press again.")
+            lettered = (FONTS / FONT).is_file()
+            _ffmpeg(["-i", made, *(["-vf", _labels(cut)] if lettered else []), "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16",
+                     "-movflags", "+faststart", "-c:a", "copy", shown], cwd=FONTS if lettered else None)
+            (here / f"cutlist_{ver}.json").write_text(json.dumps(cut, indent=1), encoding="utf-8")
+            (here / f"handoff_{ver}.md").write_text(got["sheet"], encoding="utf-8")
+            folder.mkdir(parents=True, exist_ok=True)
+            for f in sorted(here.iterdir(), key=lambda f: f == guide):  # the guide last: where it stands, the rest does
+                shutil.move(f, folder / f.name)
+        made.unlink(missing_ok=True)
+        return folder / guide.name
+    finally:
+        it.making.release()
+
+
+def drop(guide: Path) -> None:
+    """The files of an export the ledger did not take."""
+    ver = guide.stem.removeprefix("guide_")
+    for name in (guide.name, f"guide_labeled_{ver}.mp4", f"cutlist_{ver}.json", f"handoff_{ver}.md"):
+        (guide.parent / name).unlink(missing_ok=True)
+
+
+def beside(guide: Path, kind: str) -> Path | None:
+    """A guide's cut list, its hand-off sheet or its copy with the song, by the names both ways of making one give them."""
+    ver = guide.stem.removeprefix("guide_")
+    f = guide.with_name({"cutlist": f"cutlist_{ver}.json", "handoff": f"handoff_{ver}.md", "labeled": f"guide_labeled_{ver}.mp4"}[kind])
+    return f if guide.stem.startswith("guide_") and f.is_file() else None
+
+
+# ----------------------------------------------------------------------------- a take's stretch of it
+def why_not_on(job: dict, listed: list[str]) -> str | None:
+    """Why a take cannot have its stretch of the guide; listed: the shots of the guide's cut list, in order."""
+    shots = job.get("shots") or []
+    if not shots:
+        return "It names no shots."
+    if [x for x in shots if x not in listed]:
+        return "The blockout does not have all of its shots."
+    at = sorted(listed.index(x) for x in shots)
+    if at != list(range(at[0], at[0] + len(at))):
+        return "Its shots do not follow one another."
+    if job.get("takes") or (job.get("prompt") or {}).get("versions"):
+        return "It has a prompt or versions already, and a new guide is a new take."
+    return None
+
+
+def listed(guide: Path) -> list[str]:
+    """The shots of a guide's cut list, in order; none where it has no cut list that can be read."""
+    f = beside(guide, "cutlist")
+    try:
+        return [s["id"] for s in slicer().read_cutlist(f)[1]] if f else []
+    except (OSError, ValueError, KeyError, TypeError):
+        log.warning("the cut list of %s cannot be read", guide.name)
+        return []
+
+
+def clip(guide: Path, job: dict, home: Path) -> Path:
+    """The stretch of the guide that a take's shots are, in the take's own folder. One that stands there already is used again."""
+    cut = beside(guide, "cutlist")
+    if cut is None:
+        raise No("The blockout has no cut list beside it, so the shots cannot be found in it.")
+    if why := why_not_on(job, listed(guide)):
+        raise No(why)
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        raise No("ffmpeg is not on this PC, so the clip cannot be cut. Install it, then press again.")
+    with tempfile.TemporaryDirectory(prefix="barsheet-3d-") as tmp:
+        try:
+            got = slicer().slice_guide(guide, cut, 24 * 3600, Path(tmp) / "clip", min_seconds=0, select=list(job["shots"]))
+        except (slicer().Refused, OSError, ValueError, KeyError, subprocess.SubprocessError):
+            log.error("the clip of %s could not be cut", job["id"], exc_info=True)
+            raise No("The clip could not be cut from the blockout. The server log has the reason.")
+        name, n = got["clips"][0]["clip"], 1
+        while (there := home / (guide.stem + (f"_{n}" if n > 1 else ""))).exists():
+            if (there / name).is_file() and (there / name).read_bytes() == (Path(tmp) / "clip" / name).read_bytes():
+                return there / name
+            n += 1
+        home.mkdir(parents=True, exist_ok=True)
+        shutil.move(Path(tmp) / "clip", there)
+    return there / name

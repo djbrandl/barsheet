@@ -764,10 +764,11 @@ function picturesOf(data, sc, shots) {
 
 /**
  * Add a job to a scene (job.add); `onAdded(jid)` after the save. The shots no job makes yet are ticked, and with each shot the
- * pictures of its cast and places: what is ticked is what the job sends, no more than its model takes.
+ * pictures of its cast and places: what is ticked is what the job sends, no more than its model takes. `first(jid)`: what is saved
+ * on it before its prompt is written, as the desk answers it; null when that failed, and then no prompt is written.
  */
 /** only: the shots it begins with; without it, every shot of the scene no job makes yet, or every shot if all have one. */
-export function openJobAdd(ctx, scene, onAdded, only) {
+export function openJobAdd(ctx, scene, onAdded, only, first) {
   return formDialog(ctx, act("add_take").words, {
     build: (data, again, close, added) => {
       const at = { scene: scene || (arr(data.model.scenes)[0] || {}).sid || "", target: "", shots: [], out: new Set() };
@@ -827,9 +828,10 @@ export function openJobAdd(ctx, scene, onAdded, only) {
         project: ctx.project, op: "job.add", fixed: { id: data.model.next.job }, fields, values: values(), saveLabel: act("add_take"), review: false, model: data.model,
         onSaved: async (res) => {
           const jid = res.change && typeof res.change.item === "string" ? res.change.item.replace(/^job:/, "") : null;
-          added(res, { said: "The take is added.", ...(jid && onAdded ? { go: () => onAdded(jid) } : {}) });
+          const then = jid && first ? await first(jid) : null;
+          added(then ? { ...res, undo: [res.change.n, then.change.n] } : res, { said: "The take is added.", ...(jid && onAdded ? { go: () => onAdded(jid) } : {}) });
           await refreshAll(ctx).catch(() => {});
-          if (jid && fill.checked && at.target !== "own") {
+          if (jid && (then || !first) && fill.checked && at.target !== "own") {
             pressed(by.value(), () => ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: fillMessage(jid, at.target) }));
           }
         },

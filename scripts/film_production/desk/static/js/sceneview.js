@@ -1,5 +1,5 @@
 // barsheet: one scene, on one clock: its beats, the shots that show them, and the takes that film the shots. It stands on
-// top of Storyboard and Shoot, the same on each; the page under it is what is worked on. Cut has its scenes alone.
+// top of Storyboard and Shoot, the same on each; the page under it is what is worked on. Cut and 3D Blockout have its scenes alone.
 // What is chosen (a shot, or a take with its shots) is lit through every row. What is missing is a hole in its row, and
 // pressing the hole is the way to fill it. A take's versions are on its own page. Archived takes are out of sight until the
 // press under the takes shows them, for as long as the browser is open.
@@ -235,8 +235,8 @@ export function sceneView(o) {
     h("div", { class: "sv-bar" },
       h("nav", { class: "sv-tabs", attrs: { "aria-label": "Scenes" } }, o.scenes.map(tab),
         h("button", { type: "button", class: "sv-tab add", dataset: { key: "sv:add" }, on: { click: () => o.onAddScene() } }, icon("add"), "Scene")),
-      o.step !== "cut" && V.earlier && !o.keep ? note(o.earlier ? "Hide earlier takes" : `${V.earlier} earlier ${V.earlier === 1 ? "take" : "takes"}`, () => o.onEarlier(), "sv:earlier") : null,
+      o.rows && V.earlier && !o.keep ? note(o.earlier ? "Hide earlier takes" : `${V.earlier} earlier ${V.earlier === 1 ? "take" : "takes"}`, () => o.onEarlier(), "sv:earlier") : null,
       h("span", { class: "spacer" }), o.end || null));
-  if (o.step === "cut") return el; // Cut has these rows on its own clock
+  if (!o.rows) return el; // a page with a clock of its own has these rows on it
   return add(el, h("div", { class: "sv-scroll" }, h("div", { class: "sv-rows", style: { minWidth: `${200 + Math.max(V.shots.length, 1) * 64}px` } }, rows)));
 }

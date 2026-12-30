@@ -79,7 +79,7 @@ def answers(monkeypatch, yes=True) -> list:
 def table(d) -> dict:
     status, body, _ = d.get("/api/health/tools")
     assert status == 200
-    assert [t["id"] for t in body["tools"]] == ["claude", "fal", "replicate", "comfyui", "gemini", "elevenlabs", "ffmpeg", "blender"]
+    assert [t["id"] for t in body["tools"]] == ["claude", "fal", "replicate", "comfyui", "gemini", "elevenlabs", "ffmpeg", "blender", "node"]
     return {t["id"]: t for t in body["tools"]}
 
 
