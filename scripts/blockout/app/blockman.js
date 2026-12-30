@@ -6,11 +6,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-/** Proportions in body heights: body w × d, head side, and the gap between body and head. */
+/** Proportions in body heights: body w × d, head side. The head is as high as a real one, chin to crown, so a close-up of the block frames as one of the person does. */
 const BODIES = {
-  male: { w: 0.42, d: 0.26, head: 0.27 },
-  female: { w: 0.36, d: 0.23, head: 0.26 },
-  child: { w: 0.44, d: 0.3, head: 0.33 },
+  male: { w: 0.42, d: 0.26, head: 0.13 },
+  female: { w: 0.36, d: 0.23, head: 0.13 },
+  child: { w: 0.44, d: 0.3, head: 0.17 },
 };
 
 function part(w, h, d, x, y, z, shade) {
