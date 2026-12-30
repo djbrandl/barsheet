@@ -570,6 +570,7 @@ export const OPS = {
     const copy = clone(src);
     copy.id = op.newId ? uniqueId(doc, slug(op.newId), { named: true }) : uniqueId(doc, src.id.replace(/-\d+$/, ''), { named: !/-\d+$/.test(src.id) });
     copy.name = op.name || copy.id;
+    if (copy.note?.startsWith('From clip ')) delete copy.note; // it is the director's own: laying the clip out again leaves it
     const off = op.offset != null ? vec3(op.offset, 'offset') : [1, 0, 0];
     copy.position = copy.position.map((v, i) => round(v + off[i]));
     for (const k of copy.anim || []) k.position = k.position.map((v, i) => round(v + off[i])); // its path goes along

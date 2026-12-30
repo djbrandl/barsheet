@@ -9943,7 +9943,7 @@ def build_parser() -> Parser:
     s.add_argument("--file", help="add: the report file")
     s.add_argument("--of", help="add: the reviewed file")
     s.add_argument("--model")
-    s.add_argument("--brief", choices=("arc", "describe", "style"), help="add: what Gemini was asked for, when it was not facts")
+    s.add_argument("--brief", choices=("arc", "describe", "style", "layout"), help="add: what Gemini was asked for, when it was not facts")
     s.add_argument("--flags", help="add: the facts the review lists (review_run.py's flags file), filed as flags")
     s.add_argument("--json", action="store_true")
 

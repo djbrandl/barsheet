@@ -134,8 +134,8 @@ function meant(doc, given) {
 }
 
 /** The scene with a reply's changes in it, all of them or none. Throws the sentence the reply reads. */
-export function carryOut(doc, ops) {
-  if (!Array.isArray(ops) || !ops.length || ops.length > MOST_OPS) throw new Error(`ops is a list of 1 to ${MOST_OPS} changes`);
+export function carryOut(doc, ops, most = MOST_OPS) {
+  if (!Array.isArray(ops) || !ops.length || ops.length > most) throw new Error(`ops is a list of 1 to ${most} changes`);
   let now = doc;
   const results = ops.map((op, i) => {
     try {

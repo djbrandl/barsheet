@@ -9,12 +9,12 @@ import { act, sign, byAi } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, button, errorText, modal, reader, spinner, toast } from "./ui.js";
 import { stepHref } from "./nav.js";
+import { clipPick } from "./clippick.js";
 import { reviewPanel } from "./reviewpanel.js";
 import { ai, pressed, chosenNow, whoOf } from "./models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const LOOK_MS = 3000;
-const VIDEO = ".mp4,.mov,.webm,.mkv";
 
 /** Gemini's newest read of a clip as a story that can be drafted from, or null. */
 export function storyRead(reports) {
@@ -150,11 +150,10 @@ export function clipLine(ctx, versions) {
 export async function openClipIdea(ctx, id = null) {
   const { project, film } = ctx;
   const title = titleOf(ctx);
-  const pick = h("select", { class: "select", attrs: { "aria-label": "The clip" } });
-  const sent = h("div", { class: "fm-out" });
   const step = h("div", {});
   const why = h("div", { class: "small warn", attrs: { role: "status" } });
-  const S = { id, videos: [], shown: "", panel: null, busy: false, read: null, unread: null };
+  const S = { id, shown: "", panel: null, read: null, unread: null };
+  const pick = clipPick(ctx, { id, onPick: (x) => { S.id = x; boxAsKept(); return look(); } });
 
   const start = () => { if (S.panel) S.panel.stop(); S.panel = null; ask(ctx, title, film, S.id); }; // it closes this dialog
   const write = button(byAi(act("write", "Write the Idea")), { kind: "primary", disabled: true, title: "Choose the clip first.", onClick: () => { if (S.read) start(); } });
@@ -165,16 +164,6 @@ export async function openClipIdea(ctx, id = null) {
   const chosen = () => (by.value() !== null ? by.value() : chosenNow());
   const boxAsKept = () => { const w = pending(project, film, S.id); if (w) { go.checked = !!w.auto; by.set(w.who); } };
   const onward = h("div", { class: "row wrap" }, h("label", { class: "row" }, go, h("span", {}, "Have")), by.el, h("span", {}, "write the idea as soon as Gemini has read the clip"));
-
-  async function videos() {
-    const m = await api.model(project);
-    S.videos = arr(m && m.library).filter((e) => e.kind === "video" && !e.to_make);
-    if (S.id && !S.videos.some((e) => e.id === S.id)) S.id = null;
-    clear(pick);
-    add(pick, h("option", { value: "" }, S.videos.length ? "Choose a video of the library" : "No video in the library yet"),
-      S.videos.map((e) => h("option", { value: e.id }, [e.id, e.about || String(e.path || "").split("/").pop()].join(": "))));
-    pick.value = S.id || "";
-  }
 
   /** The second step: what Gemini read of the chosen clip, else the panel that has it read. */
   async function look() {
@@ -217,42 +206,8 @@ export async function openClipIdea(ctx, id = null) {
     add(step, S.panel.el);
   }
 
-  async function take(file) {
-    if (!file || S.busy) return;
-    if (!VIDEO.split(",").some((x) => file.name.toLowerCase().endsWith(x))) return void add(clear(sent), h("div", { class: "hint red" }, `Only a video (${VIDEO.replaceAll(",", ", ")}).`));
-    S.busy = true;
-    const said = h("span", {}, `Adding ${file.name} to the library...`);
-    add(clear(sent), h("div", { class: "small muted" }, spinner(), " ", said));
-    try {
-      const up = await api.upload(project, file, (x) => { said.textContent = `Adding ${file.name} to the library: ${Math.round(x * 100)}%`; });
-      await api.set(project, { op: "ref.add", file: up.file.path, tags: ["reference"], about: `Reference clip: ${file.name}` });
-      const had = new Set(S.videos.map((e) => e.id));
-      await videos();
-      S.id = (S.videos.find((e) => !had.has(e.id)) || {}).id || S.id;
-      pick.value = S.id || "";
-      add(clear(sent), h("div", { class: "small muted" }, `${file.name} is in the library now${S.id ? `, as ${S.id}` : ""}.`));
-      ctx.refreshAll().catch(() => {});
-    } catch (e) {
-      add(clear(sent), h("div", { class: "hint red", attrs: { role: "alert" } }, errorText(e)));
-    }
-    S.busy = false;
-    await look();
-  }
-
-  const input = h("input", { type: "file", accept: VIDEO, class: "lib-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" }, on: { change: () => { const f = input.files[0]; input.value = ""; take(f); } } });
-  const drop = h("div", { class: "lib-drop as-drop", on: {
-    dragenter: (ev) => { ev.preventDefault(); drop.classList.add("over"); },
-    dragover: (ev) => { ev.preventDefault(); drop.classList.add("over"); },
-    dragleave: () => drop.classList.remove("over"),
-    drop: (ev) => { ev.preventDefault(); ev.stopPropagation(); drop.classList.remove("over"); take(ev.dataTransfer.files[0]); },
-  } }, h("span", { class: "muted small" }, "or drop a video here"), button(act("upload", "Choose the File"), { small: true, onClick: () => input.click() }), input);
-  pick.addEventListener("change", () => { S.id = pick.value || null; boxAsKept(); look(); });
-
-  try {
-    await videos();
-  } catch (e) {
-    add(sent, h("div", { class: "hint red" }, errorText(e)));
-  }
+  await pick.load();
+  S.id = pick.id();
   boxAsKept();
   const m = modal({
     title: `An idea for ${title} from a clip`, wide: true,
@@ -261,7 +216,7 @@ export async function openClipIdea(ctx, id = null) {
       if (S.panel) S.panel.stop();
     },
     body: [
-      h("div", { class: "fm-sub" }, "1. The clip"), pick, drop, sent,
+      h("div", { class: "fm-sub" }, "1. The clip"), pick.els,
       h("div", { class: "fm-sub" }, "2. Gemini reads it as a story"), why, step, onward,
       h("div", { class: "fm-sub" }, "3. The idea"),
       h("p", { class: "small muted" }, `${ai()} writes a new version of the idea of ${title}. It keeps what happens in the clip and when the story turns; the people, the place and the details come from your film. Each line says whether it is from the clip or added. Earlier versions stay.`),
@@ -270,7 +225,7 @@ export async function openClipIdea(ctx, id = null) {
   });
   const tick = async () => {
     if (!m.el.isConnected) return;
-    if (!document.hidden && !S.busy) await look();
+    if (!document.hidden && !pick.busy()) await look();
     setTimeout(tick, LOOK_MS);
   };
   await look();

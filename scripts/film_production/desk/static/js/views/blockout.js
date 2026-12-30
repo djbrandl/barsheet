@@ -11,6 +11,7 @@ import { placeIn } from "../place.js";
 import { stepHref } from "../nav.js";
 import { versionMenu } from "../verdicts.js";
 import { openJobAdd } from "../forms.js";
+import { openClipLayout } from "../cliplayout.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, ctx, scene, D, frame, at, asking, again}
@@ -65,10 +66,13 @@ function bar(L) {
   setBar({
     state, what: "the blockout", of: L.scene,
     main: D.url ? { label: act("export_blockout"), key: "export", disabled: busy, title: "The scene as it stands becomes the next version of its blockout", onClick: () => make(L) } : null,
-    others: b ? [
+    others: [
+      ...(D.url ? [{ label: act("from_clip"), key: "clip", disabled: busy, title: "The set, the people and the cameras of a video, put into this scene as blocks", onClick: () => fromClip(L) }] : []),
+      ...(b ? [
       ...(D.watch && D.watch.exists ? [{ label: act("watch"), key: "watch", title: `Plays ${b.v}`, onClick: () => openFile(D.watch, L.ctx.project) }] : []),
       { label: act("guide_take"), key: "attach", title: `A take gets the stretch of ${b.v} that its shots are, as its guide clip`, onClick: () => attach(L) },
-    ] : [],
+      ] : []),
+    ],
   });
 }
 
@@ -89,6 +93,12 @@ async function make(L) {
     if (live && live.D && keyOf(live) === key) bar(live);
   }
 }
+
+const fromClip = (L) => openClipLayout(L.ctx, { scene: L.scene, laid: L.D.laid, onDone: async (res) => {
+  if (live !== L) return;
+  await look(L);
+  if (res && live === L && L.frame) L.frame.contentWindow.postMessage({ type: "blockout3d:show", shot: res.cameras[0].shot }, originOf(L.at));
+} }).catch((e) => toast(errorText(e), "error"));
 
 /** Which take gets its stretch of the blockout in use. */
 function attach(L) {

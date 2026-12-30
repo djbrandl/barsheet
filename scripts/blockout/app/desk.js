@@ -38,8 +38,18 @@ export function tellLooking(pose) {
     if (now !== told) { told = now; tell('looking', { looking }); }
   }, 300);
 }
+
+/** Opens a shot, by the ledger's id, and looks through its camera: after a clip was laid out, its set may stand far from what was in view. */
+async function show(shot) {
+  const id = Object.entries(store.doc?.controls.barsheet?.ids || {}).find(([, its]) => its === shot)?.[0];
+  if (!id) return;
+  if (id !== store.doc.shot) await store.op({ op: 'shot.use', id }, 'switch shot', { amend: true }).catch(() => null);
+  store.set({ playing: false, time: 0, view: 'shot' });
+}
+
 addEventListener('message', (e) => {
   if (!desk || e.origin !== desk || e.source !== parent) return;
   if (e.data?.type === 'blockout3d:saved') last = e.data.n || null;
+  if (e.data?.type === 'blockout3d:show') show(String(e.data.shot));
   if (e.data?.type === 'blockout3d:refused') toast(String(e.data.why), { kind: 'error', ms: 6000 });
 });

@@ -263,3 +263,49 @@ def test_a_fact_of_sound_says_that_gemini_hears_roughly(tmp_path):
   const { factRows } = await import('./js/facts.js');
   out(['sound', 'cast'].map((kind) => factRows([{ id: 'F1', kind, t: 1, item: 'shot:s1', state: 'open', text: 'A voice says hello.' }]).textContent));""")
     assert "Gemini hears roughly: the time can be off, and words may not be what was said." in sound and "roughly" not in cast
+LAYOUT = """
+  const still = (n, w) => ({ name: `${n}_${w}.jpg`, url: `/${n}_${w}.jpg` });
+  const shot = (n, sure, said) => ({ n, from: n - 1, to: n, words: 'slow push in', sure, said });
+  const got = (read) => ({ clip: 'r002', length: 5, bounds: [0, 1, 2], found: [1], most: 8, stills: [1, 2].map((n) => [still(n, 'first'), still(n, 'last')]),
+    shots: [{ id: 'sh005', length: 2 }, { id: 'sh010', length: 3 }], cast: ['Ana'], why: '', read });
+  const read = { id: 'R1', date: null, same: true, things: 3, places: 1, left: [], figures: [{ id: 'a', name: 'Woman in red' }, { id: 'b', name: 'Ana' }], shots: [shot(1, 'sure', 'Measured: within about 0.3 m.'), shot(2, 'guess', 'Hardly more than a guess: within about 2.0 m.')] };
+  const { openClipLayout, timesIn } = await import('./js/cliplayout.js');
+  const done = []; const say = (words) => page().includes(words);
+  desk = { '/model': model, '/run': idle, '/review/prepare': { ...quote(1), brief_kind: 'layout' },
+    '/blockout3d/clip': (b) => (b.cuts && b.cuts[0] > 1 ? { status: 400, error: 'The times go up.' } : got(READ ? read : null)),
+    '/blockout3d/layout': { ok: true, laid: { clip: 'r002', date: null, scene3d: { scene: 's01', reply: 'c1', rows: [], undone: false } }, cameras: [{ n: 1, shot: 'sh010', sure: 'guess', said: '' }] } };
+  const openIt = openClipLayout; await openIt(ctx, { scene: 's01', laid: LAID, onDone: (r) => done.push(!!r) });
+  await wait(120);
+"""
+
+
+@NODE
+def test_a_clip_is_read_by_a_press_and_wrong_times_stay_to_be_mended(tmp_path):
+    sent, words, kept, asked, times = played(tmp_path, LAYOUT.replace("READ", "false").replace("LAID", "{ clip: 'r002', date: null, scene3d: null }") + """
+  const box = overlays.all().find((x) => x.tag === 'input' && x.type === 'text');
+  const before = calls.map((c) => c[0]); const off = find('button', 'Lay Out').disabled; const words = page();
+  box.value = '3, 1'; await press('Use These Times');
+  const left = [overlays.all().find((x) => x.tag === 'input' && x.type === 'text').value, say('The times go up.'), off];
+  await press('Have Claude Read the Stills');
+  out([before, words, left, asked, [timesIn('0, 2.4 5'), timesIn('0, x'), timesIn('')]]);""")
+    assert set(sent) == {"/blockout3d/clip", "/review/prepare"}  # nothing starts or goes to Google by itself
+    assert "Gemini reads the clip as a rough 3D set" in words and "Shot 2: 1 to 2 s" in words and "What goes where" in words
+    assert kept == ["3, 1", True, True]
+    assert asked == ["Lay this 3D scene out from the clip r002: read its stills with the scene3d tool, clip r002."] and times == [[0, 2.4, 5], None, None]
+
+
+@NODE
+def test_what_was_read_goes_where_the_director_says_with_an_undo(tmp_path):
+    words, sent, done, told, note = played(tmp_path, LAYOUT.replace("READ", "true").replace("LAID", "{ clip: 'r002', date: null, scene3d: null }") + """
+  const noted = []; const note = new Node('div'); body.appendChild(note); const by = document.getElementById; document.getElementById = (id) => (id === 'note' ? note : by(id));
+  const pick = (label, value) => { const el = overlays.all().find((x) => x.tag === 'select' && x.attrs['aria-label'] === label); el.value = value; for (const f of el.on.change) f({}); };
+  const words = page();
+  pick('Where shot 1 of the clip goes', 'sh010'); pick('Who Ana is', 'Ana'); pick('Who Woman in red is', 'Ana');
+  await press('Lay Out');
+  const said = note.textContent;
+  for (const f of note.all().find((x) => x.tag === 'button' && x.textContent === 'Undo').on.click) f({}); await wait(60);
+  out([words, calls.filter((c) => /layout|undo/.test(c[0])), done, told, said]);""")
+    assert "Its camera: hardly more than a guess, within about 2.0 m." in words and "Send to Google" not in words
+    assert sent == [["/blockout3d/layout", {"scene": "s01", "clip": "r002", "report": "R1", "onto": {"1": "sh010", "2": ""}, "who": {"a": "Ana", "b": ""}}],
+                    ["/blockout3d/undo", {"scene": "s01", "reply": "c1"}]]
+    assert done == [True, False] and "Laid out from r002." in note and "sh010" in note and "not sure" in note and told == ["Undone"]

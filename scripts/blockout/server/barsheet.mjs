@@ -46,13 +46,14 @@ const own = {
   file: (pathname) => (song && pathname === `/audio/${song.file}` ? song.path : null),
   headers: { 'content-security-policy': `frame-ancestors ${desks.join(' ')}`, 'x-content-type-options': 'nosniff' },
   routes: ({ json, readJson, rebase, rpc, now, commit, told }) => ({
-    // the scene in a conversation. The desk asks for the reply that is being written: {looking, shots} reads it, {id, ops, looking} changes it
+    // the scene in a conversation. The desk asks for the reply that is being written: {looking, shots} reads it, {id, ops, looking} changes it.
+    // clip: the changes are a clip's whole layout, which the desk worked out (clip_layout.py), and are many
     'POST /api/barsheet/reply': async (req, res) => {
       if (req.headers['x-barsheet-key'] !== key) return json(res, 403, { ok: false });
       try {
-        const { id, ops, looking, shots } = await readJson(req), was = now().doc;
+        const { id, ops, looking, shots, clip } = await readJson(req), was = now().doc;
         if (!ops) return json(res, 200, { ok: true, how: HOW, text: readText(was, looking, shots) });
-        const { doc, results } = carryOut(was, ops), old = recordOf(id);
+        const { doc, results } = carryOut(was, ops, clip ? 5000 : undefined), old = recordOf(id);
         keep(id, recorded(old, was, doc, facts)); // before the change stands: what stands can be taken back
         try { commit(doc, 'reply', 'a reply', { one: id }); } catch (e) { keep(id, old); throw e; }
         const named = [...new Set(ops.map((o) => o.shot).filter(Boolean).map((s) => shotOf(doc, s)))];

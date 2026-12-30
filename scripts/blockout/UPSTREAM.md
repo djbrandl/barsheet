@@ -15,7 +15,9 @@ commit of this folder holds it as it came, without its examples, tests and comma
   when its page is left; what the machine says of an error goes to the log, never to the page.
 - A lens is measured on a frame 36 mm wide, as in barsheet's Blender scenes, so one lens frames alike in both.
 - A conversation on the desk reads and changes the scene through `/api/barsheet/reply` (`core/reply.js`): all changes of a call or none, one undo
-  step for a reply, and a record in the scene's `replies/` that the desk's Undo goes by.
+  step for a reply, and a record in the scene's `replies/` that the desk's Undo goes by. A clip that is laid out goes the same way; the
+  reading and the cameras are worked out by the desk (`scripts/film_production/clip_layout.py`, `core/camera_solve.py`), whose stills with a
+  grid and whose split between a reader and a solver follow `cpppppp7/video2threejs` (MIT); none of its code is here.
 - A copy takes its path along; a full circle, and a walk there and back, are moves in the words of a shot; a jump at a cut is none.
 - Its chat, image mode, saved scenes, comparison views and Comfy renders are out, and their addresses on the server do not answer.
 

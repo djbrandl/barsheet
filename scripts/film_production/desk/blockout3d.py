@@ -20,23 +20,25 @@ import subprocess
 import tempfile
 import threading
 import time
+import uuid
 from functools import lru_cache
 from pathlib import Path
 
-from film_production import cut_reel, fp, review_run
+from film_production import clip_layout, cut_reel, fp, review_run
+from film_production.clip_layout import FONT, FONTS
 from film_production.core import files as files_, film_format
 
 log = logging.getLogger("film-desk")
 ROOT = Path(__file__).resolve().parents[3]
 LAUNCHER = ROOT / "scripts/blockout/server/barsheet.mjs"
 FOLDER = "blockout3d"
+LAID = "clip.json"  # beside scene.json: which clip was laid out there last
 MOST = 4  # canvases that run at once: the one looked at longest ago makes room
 START_S = 20.0
 EXPORT_S = 16 * 60.0  # a little more than the canvas gives its page (server/barsheet.mjs)
 NODE_AT_LEAST = 20
 SOUNDS = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".webm")  # what the canvas plays (core/doc.js AUDIO_FILE)
 PASSED_ON = ("PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "HOME", "USERPROFILE")  # and no key of any service
-FONTS, FONT = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "Fonts", "arial.ttf"  # ffmpeg runs there: no drive colon to escape
 NOT_STARTED = "The 3D canvas did not start. The server log has the reason."
 NOT_MADE = "The video could not be made. The server log has the reason."
 
@@ -277,6 +279,56 @@ def replied(base: Path, sid: str, reply: str) -> dict | None:
     except (OSError, ValueError, KeyError, TypeError):  # it is being written, or it is no scene: Undo says the rest
         undone = False
     return {"scene": sid, "reply": reply, "rows": it["rows"], "undone": undone}
+
+
+def lay(it: Canvas, base: Path, sid: str, clip: str, read: dict, aspect: float, onto: dict[int, str], who: dict[str, str], reply: str | None = None) -> dict:
+    """What a clip was read as (clip_layout.reading) put into the scene, kept as one change (replied): {reply, same: nothing had to change, beside, cameras, text}. reply: the reply of a conversation
+    that does it; None: the director's own press."""
+    try:
+        with it.guard:
+            now = it.told
+        doc = json.loads((base / FOLDER / sid / "scene.json").read_text(encoding="utf-8"))
+        added = _added(base, sid)
+        got = clip_layout.laid(doc, now, clip, read, aspect, onto, who, added.get(clip, []))
+    except clip_layout.No as exc:
+        raise No(str(exc)) from None
+    except (OSError, ValueError, KeyError):
+        log.error("the 3D scene %s could not be read", sid, exc_info=True)
+        raise No("The 3D scene could not be read. The server log has the reason.") from None
+    reply = reply or uuid.uuid4().hex
+    said = it.ask("/api/barsheet/reply", {"id": reply, "ops": got["ops"], "clip": clip}, 120)
+    if not said.get("ok"):
+        log.error("the layout of clip %s was refused by the scene %s: %s", clip, sid, said.get("why"))
+        raise No("The scene could not take this layout, and nothing was changed. The server log has the reason.")
+    same = replied(base, sid, reply) is None
+    if not same:
+        files_.swap_in(base / FOLDER / sid / LAID, files_.as_json({"clip": clip, "reply": reply, "date": fp.now(), "added": {**added, clip: got["added"]}, "before": added}))
+    return {"reply": reply, "same": same, "beside": got["beside"], "cameras": got["cameras"], "text": said["text"]}
+
+
+def _added(base: Path, sid: str) -> dict[str, list[str]]:
+    """The cast members that laying a clip out put into the scene, by the clip: such a block says whose it is, not where it came from."""
+    try:
+        was = json.loads((base / FOLDER / sid / LAID).read_text(encoding="utf-8"))
+        back = (replied(base, sid, was["reply"]) or {}).get("undone")
+        return {k: [x for x in v if isinstance(x, str)] for k, v in was["before" if back else "added"].items()}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        log.warning("which clip was laid out in the 3D scene %s could not be read", sid, exc_info=True)
+        return {}
+
+
+def laid(base: Path, sid: str) -> dict | None:
+    """The clip that was laid out here last: {clip, date, scene3d: replied()}. None: none was, or nothing of it is known."""
+    try:
+        was = json.loads((base / FOLDER / sid / LAID).read_text(encoding="utf-8"))
+        return {"clip": was["clip"], "date": was["date"], "scene3d": replied(base, sid, was["reply"])}
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        log.warning("which clip was laid out in the 3D scene %s could not be read", sid, exc_info=True)
+        return None
 
 
 def _thing(doc: dict, key: str):

@@ -105,7 +105,7 @@ NOT_SENT = "  not sent: "  # ... and what it leaves out, under them
 SENT_TOO = "  sent too: "  # ... and the Gemini tool's own rules and skills, which go with every request
 REVIEW_BUSY = "Gemini is at another item of this world now. One goes at a time."
 LINT_PRESS = "the director pressed Generate Video with the prompt check's findings on the page"  # the runner's typed reason
-BRIEF_KINDS = ("review", "arc", "describe", "style")  # review_run.py --brief
+BRIEF_KINDS = ("review", "arc", "describe", "style", "layout")  # review_run.py --brief
 NO_ITEM = "there is no such item in this project: "
 # review_run.py's bad-input lines for an item the ledger does not hold (its resolve() and fp's find_* sentences)
 UNKNOWN_ITEM = re.compile(r"(no (job|take|shot|cast|location|prop|library entry) |There is no film |unknown scene |(?:job|take) \S+ has no (?:take|version) |"
@@ -3018,7 +3018,7 @@ class RunManager:
         total = size_text(sum(f["bytes"] for f in files) or None) or (files[0]["size"] if files else None)
         if cut:
             total = f"at most {cut.group(2)}"
-        size = f"a whole cut of {cut.group(1)}" if cut else {"arc": "read as a story, ", "describe": "put into words, ", "style": "its art style put into words, "}.get(brief, "") + (total if files else "no file sent")
+        size = f"a whole cut of {cut.group(1)}" if cut else {"arc": "read as a story, ", "describe": "put into words, ", "style": "its art style put into words, ", "layout": "read as a 3D set, "}.get(brief, "") + (total if files else "no file sent")
         q = {"id": secrets.token_urlsafe(24), "key": key, "brief": brief, "args": [*args, f"--expect={expect}"], "size": size,
              "expires": time.monotonic() + REVIEW_QUOTE_S}
         with self._guard:

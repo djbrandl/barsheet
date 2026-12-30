@@ -317,6 +317,7 @@ import lookup  # noqa: E402  (what a turn looks up online: who does it, and what
 import model_lists  # noqa: E402  (the models of each of them, as they list them themselves)
 import edit_list  # noqa: E402  (pure)
 import film_file  # noqa: E402
+from film_production import clip_layout  # noqa: E402  (a clip of the library read as a 3D scene)
 import blockout3d  # noqa: E402  (the 3D canvas beside the desk: its processes, and what they export)
 import compare  # noqa: E402  (pure)
 import assumed  # noqa: E402  (pure)
@@ -3804,13 +3805,96 @@ class App:
         """The scene's 3D canvas, started where it does not run and in step with the ledger; what its page shows beside it. No canvas: `why`."""
         L, base, sc, now, left = self.blockout3d_scene(name, body)
         out = {"scene": sc["id"], "url": None, "why": None, "left": left, "shots": len(now["shots"]) if now else 0,
-               "blockout": self.menu_view(name, base, fp.slot("scene", sc, "blockout")), "watch": self.guide_shown(L, name, base, sc), "takes": self.guide_takes(L, sc)}
+               "blockout": self.menu_view(name, base, fp.slot("scene", sc, "blockout")), "watch": self.guide_shown(L, name, base, sc), "takes": self.guide_takes(L, sc),
+               "laid": blockout3d.laid(base, sc["id"])}
         if now is None:
             return {**out, "why": "No shot of this scene has a time yet. Give the shots their lengths on Storyboard, and they stand here."}
         try:
             return {**out, "url": self.canvases.open(base, sc["id"], now, self.origins).url}
         except blockout3d.No as exc:
             return {**out, "why": str(exc)}
+
+    # ---- a clip as a 3D scene (clip_layout.py)
+    def clip_read(self, name: str, rid: str, report: str | None = None) -> tuple[dict | None, str]:
+        """(Gemini's newest reading of a clip as a 3D set that can be used, or the one named: {id, date, read}, why there is none, or none newer)."""
+        rows = [r for r in self.reviews(name, f"library:{rid}")["reports"] if r["brief"] == "layout" and r["by"] == "gemini" and (report is None or r["id"] == report)]
+        why = ""
+        for r in reversed(rows):
+            if r["stale"]:
+                why = why or "The clip's file changed since Gemini read it. Have it read again."
+            elif not r["verified"]:
+                why = why or "Gemini answered, but nothing in its answer shows that it opened the clip. Have it read again."
+            else:
+                try:
+                    text, _ = self.read_project_text(self.proj_dir(name), r["path"])
+                    return {"id": r["id"], "date": r["date"], "read": clip_layout.read_report(text or "")}, why
+                except clip_layout.No as exc:
+                    why = why or str(exc)
+        return None, why
+
+    def blockout3d_clip(self, name: str, body: dict) -> dict:
+        """A video of the library made ready to be laid out in a scene: its shots (`cuts`: the director's own times for them), the stills a reader gets, and what Gemini read of it."""
+        L, base, sc, now, _ = self.blockout3d_scene(name, body)
+        rid = need_id(body, "clip")
+        try:
+            it = clip_layout.prepared(base, rid, *clip_layout.clip_of(L, rid), body.get("cuts"))
+        except clip_layout.No as exc:
+            raise bad(str(exc))
+        got, why = self.clip_read(name, rid)
+        read = got and got["read"]
+        cams = {c["n"]: c for c in clip_layout.cameras(read, it["aspect"])} if read else {}
+        at = f"{clip_layout.FOLDER}/{rid}"
+        return {"clip": rid, "length": it["length"], "bounds": it["bounds"], "found": it["found"], "most": clip_layout.MOST_SHOTS, "stills": [[self.file_obj(name, base, f"{at}/{x}") for x in pair] for pair in it["stills"]],
+                "shots": [{"id": s["id"], "length": round(s["frames"] / now["fps"], 3)} for s in now["shots"]] if now else [], "cast": [c["name"] for c in now["cast"]] if now else [],
+                "why": why, "read": read and {"id": got["id"], "date": got["date"], "same": read["bounds"] == [round(x, 2) for x in it["bounds"]], "things": sum(map(len, read["places"].values())),
+                                              "places": len(read["places"]), "left": read["left"], "figures": [{"id": k, "name": f["name"]} for k, f in read["figures"].items()],
+                                              "shots": [{"n": s["n"], "from": read["bounds"][s["n"] - 1], "to": read["bounds"][s["n"]], "words": s["words"], "sure": cams[s["n"]]["sure"],
+                                                         "said": clip_layout.said(cams[s["n"]])} for s in read["shots"]]}}
+
+    def blockout3d_layout(self, name: str, body: dict) -> dict:
+        """What Gemini read of a clip put into the 3D scene. onto: {a shot of the clip, by its number: the scene's shot that gets it}; who: {a figure: the cast member it stands for, or ""}."""
+        sid, rid, report, onto, who = need_id(body, "scene"), need_id(body, "clip"), body.get("report"), body.get("onto"), body.get("who") or {}
+        if not isinstance(report, str) or not isinstance(onto, dict) or not isinstance(who, dict) or not all(re.fullmatch(r"\d{1,2}", k) and isinstance(v, str) for k, v in onto.items()) \
+                or not all(isinstance(v, str) for v in who.values()):
+            raise bad("report, onto and who say what goes where")
+        got, why = self.clip_read(name, rid, report)
+        if got is None:
+            raise bad(why or "This reading of the clip is not there any more. Have it read again.")
+        try:
+            canvas = self.scene_canvas(name, sid)
+            if canvas.making.locked():
+                raise HttpError(409, "The video of this scene is being made. Lay the clip out when that is done.")
+            base = self.proj_dir(name)
+            it = clip_layout.kept(base, rid)
+            if it is None:
+                raise bad("The clip's stills are gone. Choose the clip again.")
+            made = blockout3d.lay(canvas, base, sid, rid, got["read"], it["aspect"], {int(k): v for k, v in onto.items() if v}, who)
+        except blockout3d.No as exc:
+            raise bad(str(exc))
+        return {"ok": True, "laid": blockout3d.laid(base, sid), "same": made["same"], "beside": made["beside"], "cameras": [{k: c[k] for k in ("n", "shot", "sure", "said")} for c in made["cameras"]]}
+
+    def scene3d_clip(self, it: SimpleNamespace, body: dict) -> str:
+        """The scene tool on a clip: what there is to read of it, or, with a reading, the scene as that lays it out."""
+        rid, answer, into = str(body["clip"]), body.get("reading"), body.get("into")
+        canvas = self.scene_canvas(it.name, it.scene)
+        if canvas.making.locked():
+            raise blockout3d.No(SCENE_IN_EXPORT)
+        L, base = self.load(it.name)
+        f, sha1 = clip_layout.clip_of(L, rid)
+        ready = clip_layout.prepared(base, rid, f, sha1)
+        if answer is None:
+            it.asked[rid] = (ready["bounds"], sha1)
+            at = {x: f"{clip_layout.FOLDER}/{rid}/{x}" for pair in ready["stills"] for x in pair}  # a turn works in the world's folder
+            return "\n".join([*clip_layout.asks(ready, at, [c["name"] for c in canvas.told["cast"]]), "", f"Open every one of those pictures first. Then call this tool with clip {json.dumps(rid)} and that object as reading. "
+                              f"The shots of the scene are {', '.join(s['id'] for s in canvas.told['shots'])}; shot 1 of the clip goes to the first of them and so on, unless you give into, such as {{\"1\": \"{canvas.told['shots'][-1]['id']}\"}}."])
+        bounds, of = it.asked.get(rid) or (None, None)
+        if of != sha1:
+            raise blockout3d.No("Call this tool with clip alone first, and read the stills it names: they are cut anew when the director gives other times.")
+        read = clip_layout.reading(answer, bounds)
+        given = {int(k): v for k, v in into.items() if re.fullmatch(r"\d{1,2}", str(k)) and isinstance(v, str)} if isinstance(into, dict) and into else clip_layout.by_order(read, canvas.told)
+        made = blockout3d.lay(canvas, base, it.scene, rid, read, ready["aspect"], given, {}, it.reply)
+        sure = [f"Shot {c['n']} of the clip, in {c['shot']}: {c['said']}" for c in made["cameras"]]
+        return "\n".join([*sure, *(f"Left out: {x}." for x in read["left"][:12]), "Tell the director how sure each camera is, in these words.", "", made["text"]])
 
     # ---- the 3D scene in a conversation
     def scene_given(self, name: str, item: Item, mode: str, focus: dict, turn: Turn) -> SimpleNamespace | None:
@@ -3835,7 +3919,7 @@ class App:
         looking = {"shot": words("shot"), "time": given["time"] if number(given.get("time")) else 0, "view": words("view"), "selected": words("selected"),
                    "dirty": given.get("dirty") is True, "camera": seen} if given else None
         key = secrets.token_hex(24)
-        it = SimpleNamespace(name=name, scene=sid, reply=uuid.uuid4().hex, writes=mode in SCENE_WRITES, looking=looking,
+        it = SimpleNamespace(name=name, scene=sid, reply=uuid.uuid4().hex, writes=mode in SCENE_WRITES, looking=looking, asked={},
                              tool={"url": f"http://127.0.0.1:{self.port}/api/turn/scene3d", "key": key},
                              line=safe_words(SCENE_LINE.format(scene=q(sid), shot=q(words("shot_name") or "the first"), time=round(looking["time"], 2) if looking else 0,
                                                                selected=f"{q(words('selected_name'))} selected" if words("selected_name") else "nothing selected",
@@ -3849,14 +3933,16 @@ class App:
         if it is None:
             raise HttpError(403, "no turn has that key")
         ops = body.get("ops")
-        if ops is not None and not it.writes:
+        if (ops is not None or body.get("clip") is not None) and not it.writes:
             return {"text": SCENE_READ_ONLY, "failed": True}
         try:
+            if body.get("clip") is not None:
+                return {"text": self.scrub(self.scene3d_clip(it, body), it.name), "failed": False}
             canvas = self.scene_canvas(it.name, it.scene)
             if ops is not None and canvas.making.locked():
                 return {"text": SCENE_IN_EXPORT, "failed": True}
             got = canvas.ask("/api/barsheet/reply", {"id": it.reply, "ops": ops, "looking": it.looking, "shots": body.get("shots")}, 60)
-        except blockout3d.No as exc:
+        except (blockout3d.No, clip_layout.No) as exc:
             return {"text": str(exc), "failed": True}
         if got.get("ok"):
             how = "" if bare or not got.get("how") else got["how"] + "\n\n"
@@ -7917,11 +8003,11 @@ def make_handler(app: App):
                 self._same_origin("a film is made from the desk's own page only")
                 b = self._body()
                 return self._json(200, app.film_file(name, need_id(b, "film"), "stop" if sub.endswith("stop") else "make", b.get("preview") is True))
-            if sub in ("blockout3d/open", "blockout3d/export", "blockout3d/undo"):
+            if sub in ("blockout3d/open", "blockout3d/export", "blockout3d/undo", "blockout3d/clip", "blockout3d/layout"):
                 app.proj_dir(name)
                 self._same_origin("the 3D canvas is run from the desk's own page only")
                 app.refuse_while_archiving(name)
-                does = {"open": app.blockout3d_open, "export": app.blockout3d_export, "undo": app.blockout3d_undo}[sub.partition("/")[2]]
+                does = {"open": app.blockout3d_open, "export": app.blockout3d_export, "undo": app.blockout3d_undo, "clip": app.blockout3d_clip, "layout": app.blockout3d_layout}[sub.partition("/")[2]]
                 return self._json(200, does(name, self._body()))
             if sub == "thread/learning":
                 app.proj_dir(name)

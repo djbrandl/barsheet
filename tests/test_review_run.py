@@ -975,3 +975,41 @@ def test_a_file_that_was_refused_does_not_hide_a_notice_of_paid_credits(env, cap
     monkeypatch.setenv("STUB_DENIED", "notice: read_file take_1.mp4 was denied\nFalling back to AI credits\n")
     code, out = run(env, "take:j_a/1", "--go", capsys=capsys)
     assert code == 8 and "used AI credits" in out and "not allowed to open the file" in out and reports(env) == []
+
+
+# --------------------------------------------------------------------------- --brief layout
+def laid_ready(env, sha1=None):
+    """What the 3D Blockout page leaves of a clip that was chosen there (clip_layout.prepared)."""
+    folder = env.p / "blockout3d/_clips/r003"
+    folder.mkdir(parents=True)
+    stills = [[f"r003_x_shot{n}_{which}.jpg" for which in ("first", "last")] for n in range(1, 9)]
+    for name in sum(stills, []):
+        (folder / name).write_bytes(name.encode())
+    it = {"sha1": sha1 or review_run.fp.facts(env.p / "refs/clip.mp4")[0], "frames": [0.0], "length": 8.0, "aspect": 1.7778, "found": [], "bounds": list(range(9)), "stills": stills}
+    (folder / "clip.json").write_text(json.dumps(it), encoding="utf-8")
+
+
+def test_layout_sends_the_clip_with_every_still_of_its_shots(env, capsys, monkeypatch):
+    laid_ready(env)
+    code, out = run(env, "library:r003", "--brief", "layout", capsys=capsys)
+    assert code == 0 and "blocked:" not in out and "not sent:" not in out and env.calls() == [], out
+    brief = out.split("brief (layout):")[1].split("would send:")[0]
+    assert "- shot 8: 7.00 to 8.00 s of the video. Its first picture is r003_x_shot8_first.jpg" in brief and "review" not in brief.split("The files to review")[0] and not QUALITY.search(brief)
+    assert out.count("picture of shot") == 16 and "the last picture of shot 8" in out
+    monkeypatch.setenv("STUB_CHECK", "FILE CHECK: clip.mp4: duration 8.0 s, sound yes\n")
+    code, out = run(env, "library:r003", "--brief", "layout", "--go", capsys=capsys)
+    assert code == 0, out
+    assert len(env.calls()[0]["files"]) == 17
+    head = reports(env)[0].read_text(encoding="utf-8").split("## Brief")[0]
+    assert "- brief: layout" in head and "- reviewed: refs/clip.mp4" in head and "matches ffprobe" in head
+    assert env.fp_calls()[0][-2:] == ["--brief", "layout"]
+
+
+def test_layout_is_refused_before_its_shots_are_laid_out_and_for_anything_but_a_library_video(env, capsys):
+    for sha1 in (None, "0" * 40):
+        if sha1:
+            laid_ready(env, sha1)  # of the file that was there before
+        code, out = run(env, "library:r003", "--brief", "layout", "--go", capsys=capsys)
+        assert code == 1 and "choose it on the 3D Blockout page first" in out and env.calls() == []
+    code, out = run(env, "take:j_a/1", "--brief", "layout", "--go", capsys=capsys)
+    assert code == 1 and "--brief layout reads one video from the library" in out

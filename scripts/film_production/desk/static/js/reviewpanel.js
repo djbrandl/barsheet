@@ -19,6 +19,7 @@ export const OLD = "The list had stood for a while, so it was made again. Nothin
 export function asks(q, label) {
   if (q.cut) return "Gemini watches the whole cut with its sound and says when each shot is on screen";
   if (q.brief_kind === "arc") return "Gemini reads the clip as a story: what happens in order, the turn, the shots, the ending";
+  if (q.brief_kind === "layout") return "Gemini reads the clip as a rough 3D set: where things stand, where people go, where the camera is";
   if (q.brief_kind === "describe") return `Gemini puts ${label} into words`;
   if (q.brief_kind === "style") return `Gemini puts the art style of ${label} into words, and leaves out what it shows`;
   return `Gemini looks at ${label} and lists facts, no judgment`;
@@ -29,6 +30,7 @@ export function comesBack(q) {
   if (q.cut) return "A report on the Cut page, with each shot's time as Gemini saw it";
   if (["describe", "style"].includes(q.brief_kind)) return "Words to read here first; nothing is saved until you use them";
   if (q.brief_kind === "arc") return "A report on the clip, which the idea is written from";
+  if (q.brief_kind === "layout") return "A set and its cameras, to look over here first; the scene stays as it is until you lay it out";
   return /^(?:take|rung|shot):/.test(String(q.key)) ? "A report with the item, and each fact it lists on its shot" : "A report with the item";
 }
 
@@ -38,7 +40,7 @@ export function sendRows(q, label) {
   const what = q.cut
     ? [h("div", {}, `The cut, ${q.cut.length} long, as one file (${q.total_size}). It is made on this PC from these and deleted after:`),
       listOr(files.map((f) => `${f.says}: ${f.name}`), "")]
-    : [listOr(files.map((f) => `${f.shows ? `${f.shows}, to compare with: ` : ""}${f.name}, ${f.size}${f.proxy ? ", as a smaller copy" : ""}`), "No file"),
+    : [listOr(files.map((f) => `${f.shows ? `${f.shows}${q.brief_kind === "layout" ? "" : ", to compare with"}: ` : ""}${f.name}, ${f.size}${f.proxy ? ", as a smaller copy" : ""}`), "No file"),
       files.length > 1 ? h("div", { class: "small muted" }, `${files.length} files, ${q.total_size} in all`) : null];
   const own = arr(q.sent_too).length ? listOr(q.sent_too, "") : null;
   const words = q.cut ? "The shot list" : String(q.key).startsWith("take:") ? "The shot list and the prompt" : "";

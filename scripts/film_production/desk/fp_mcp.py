@@ -115,7 +115,9 @@ TOOL_DOCS = {
                "with the scene in words, in numbers and as each camera frames it, with what the director looks at, and with every change there is. "
                "Call it so first, and again when the director may have changed something by hand since. ops: a list of changes, carried out in order, "
                "all of them or none, e.g. [{\"op\": \"add\", \"type\": \"box\", \"name\": \"Table\", \"w\": 2, \"h\": 0.8, \"d\": 1, \"position\": [0, 0, -2]}]. "
-               "Give the changes of one ask together. What comes back is how the changed things stand and what the camera sees now. shots: only for reading, ids of the shots to read in full."),
+               "Give the changes of one ask together. What comes back is how the changed things stand and what the camera sees now. shots: only for reading, ids of the shots to read in full. "
+               "clip: the id of a video of the library, such as r012, when the director asks to lay the scene out from it. With clip alone it answers with stills of the clip's shots and what to read off them; "
+               "with clip and reading it puts that set, its people and its cameras into the scene. into: which shot of the scene each shot of the clip goes to, by its number."),
     LOOK_UP: ("Looks things up online, once in this turn. questions: one to three, all of them now, each a full question of at "
               "most 300 characters. Whoever searches sees the question alone and knows nothing of this conversation or this "
               "world, so name the book, film, show or place, the part of it and the people you mean. They go out on the internet: "
@@ -604,10 +606,19 @@ def scene3d(cfg: Config, arguments) -> tuple[str, bool]:
         raise Refused("ops is a list of changes, each an object with \"op\".")
     shots = arguments.get("shots") if isinstance(arguments, dict) else None
     shots = [shots] if isinstance(shots, str) else [s for s in shots if isinstance(s, str)][:100] if isinstance(shots, list) else []
+    more = {k: arguments[k] for k in ("clip", "reading", "into") if isinstance(arguments, dict) and arguments.get(k) is not None}
+    for k in ("reading", "into"):
+        if isinstance(more.get(k), str):
+            try:
+                more[k] = json.loads(more[k])
+            except ValueError:
+                raise Refused(f"{k} does not read as an object. Give a JSON object.") from None
+    if more and (ops is not None or "clip" not in more):
+        raise Refused("reading and into go with clip, the id of a library video, and ops go in a call of their own.")
     at = urlsplit(cfg.scene["url"])
     link = http.client.HTTPConnection(at.hostname, at.port, timeout=SCENE_S)  # never through a proxy
     try:
-        link.request("POST", at.path, json.dumps({"ops": ops or None, "shots": shots}), {"Content-Type": "application/json", "Origin": f"{at.scheme}://{at.netloc}", "X-Barsheet-Turn": cfg.scene["key"]})
+        link.request("POST", at.path, json.dumps({"ops": ops or None, "shots": shots, **more}), {"Content-Type": "application/json", "Origin": f"{at.scheme}://{at.netloc}", "X-Barsheet-Turn": cfg.scene["key"]})
         got = json.loads(link.getresponse().read())
     finally:
         link.close()
@@ -663,7 +674,10 @@ def tools_list(online: bool = False, scene: bool = False) -> list[dict]:
     ops = {"type": "object", "additionalProperties": False, "required": [], "properties": {"ops": {
         "type": "array", "description": "the changes, in order; leave it out to read the scene",
         "items": {"type": "object", "required": ["op"], "properties": {"op": {"type": "string"}}, "additionalProperties": True}},
-        "shots": {"type": "array", "description": "without ops: ids of the shots to read in full", "items": {"type": "string"}}}}
+        "shots": {"type": "array", "description": "without ops: ids of the shots to read in full", "items": {"type": "string"}},
+        "clip": {"type": "string", "description": "the id of a library video to lay the scene out from"},
+        "reading": {"type": "object", "description": "with clip: what you read off its stills, in the form this tool gave", "additionalProperties": True},
+        "into": {"type": "object", "description": "with reading: {the clip's shot number: a shot id of the scene}", "additionalProperties": {"type": "string"}}}}
     own = {LOOK_UP: asks, SCENE_3D: ops, "learnings": schema}
     given = {LOOK_UP: online, SCENE_3D: scene}
     return [{"name": name, "description": doc, "inputSchema": own.get(name) or {**schema, "properties": {**schema["properties"], "text": text}}}

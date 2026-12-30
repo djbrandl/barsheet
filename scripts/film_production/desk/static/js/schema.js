@@ -1345,6 +1345,22 @@ export const ACTS = {
   "words": "Attach to a Take",
   "icon": "add"
  },
+ "from_clip": {
+  "words": "Lay Out from a Clip",
+  "icon": "upload"
+ },
+ "lay_out": {
+  "words": "Lay Out",
+  "icon": "blockout"
+ },
+ "use_times": {
+  "words": "Use These Times",
+  "icon": "check"
+ },
+ "read_stills": {
+  "words": "Read the Stills",
+  "icon": "claude"
+ },
  "open_version": {
   "words": "Open Version",
   "icon": "read"
