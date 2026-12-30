@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/ui/tokens.css" />
   <link rel="stylesheet" href="/ui/kit.css" />
   <link rel="stylesheet" href="/app.css" />
+  <link rel="stylesheet" href="/barsheet.css" />
   <script type="importmap">
     { "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }
   </script>
@@ -18,10 +19,9 @@
   <div id="stage"></div>
   <div id="hud"></div>
   <div id="corner"></div>
-  <div id="prompt"></div>
   <aside id="dock"></aside>
   <div id="timeline" class="cc-panel"></div>
-  <div id="offline" class="cc-panel" hidden>Canvas server disconnected. Start it with <code>node bin/canvas.mjs up</code></div>
+  <div id="offline" class="cc-panel" hidden>The 3D scene has stopped. Open this page again to start it.</div>
   <script type="module" src="/main.js"></script>
 </body>
 </html>

@@ -19,6 +19,7 @@ const ACCENT = new THREE.Color('#ff5a1f');
 const LENS = { min: 8, max: 300 }; // mm, the same range as the timeline's lens field
 // Depth of field by Shift + scroll and the timeline's f-stop field: f/1.2 to f/22, past f/22 is off
 export const DOF = { min: 1.2, max: 22 };
+const GREY = 0xb9b6af; // what every object is while its own colour is off
 const SAFE = { top: 52, bottom: 124, side: 16, chat: 364, gap: 24 }; // keep the shot frame clear of the floating UI
 
 export class Viewport {
@@ -64,6 +65,7 @@ export class Viewport {
       if (c.view) this._applyView();
       if (c.selection) this._applySelection();
       if (c.gizmo) this.gizmo.setMode(store.state.gizmo);
+      if (c.colours) this.paint(store.state.colours);
       if (c.key) this._rebuildPath();
       if (c.chat || c.beside) this.layout();
       if (c.mode) { this._showHelpers(); this.layout(); }
@@ -449,7 +451,7 @@ export class Viewport {
     if (shot) {
       const A = frameCam.aspect;
       const chatW = document.getElementById('prompt')?.offsetWidth || 0; // the chat panel can be dragged wider or narrower
-      const right = store.state.chat ? (chatW && chatW < W / 2 ? chatW + 24 : SAFE.chat) : SAFE.side;
+      const right = store.state.chat ? (chatW && chatW < W / 2 ? chatW + 24 : SAFE.chat) : (document.getElementById('dock').offsetWidth + 24);
       const tl = document.getElementById('timeline'); // the timeline grows with the audio lane
       const dock = image && document.getElementById('imagedock');
       const bottom = dock ? dock.offsetHeight + 12 + SAFE.gap : tl ? Math.max(SAFE.bottom, innerHeight - tl.getBoundingClientRect().top + 12) : SAFE.bottom;
@@ -617,7 +619,7 @@ export class Viewport {
         edges.geometry = m.tint ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(mesh.geometry, 28);
         m.geoKey = geoKey;
       }
-      mesh.material.color.set(o.color);
+      mesh.material.color.set(store.state.colours ? o.color : GREY);
       if (!(this.dragging && this.gizmo.object === mesh)) {
         mesh.position.fromArray(o.position);
         mesh.rotation.set(o.rotation[0] * DEG, o.rotation[1] * DEG, o.rotation[2] * DEG, 'XYZ');
@@ -987,6 +989,9 @@ export class Viewport {
    * Helpers and gizmos are hidden; the grid follows opts.grid (default: the scene setting).
    * opts.timeline renders another shot's camera and action instead of the active one.
    */
+  /** Every object in its own colour, or all in one grey: grey while the shapes are being placed, colours in what is exported. */
+  paint(colours) { for (const o of store.doc?.objects || []) this.meshes.get(o.id)?.mesh.material.color.set(colours ? o.color : GREY); }
+
   renderShot(t, width, height, { grid, view = 'shot', from, target, fov, up, only, extra, dof = true, timeline = store.doc.timeline } = {}) {
     // One offscreen renderer for the life of the tab, resized to each request. Making a new one per size
     // (snapshot, storyboard, inspect sheets and save thumbnails all differ) leaked a WebGL context each
@@ -1025,11 +1030,13 @@ export class Viewport {
     if (only) for (const [id, m] of this.meshes) if (!only.has(id)) { restore.push([m.mesh, m.mesh.visible]); m.mesh.visible = false; }
     if (extra?.length) this.scene.add(...extra);
     this.poseObjects(t, timeline);
+    this.paint(true);
     if (lens && dof) {
       if (!this.off.dof) this.off.dof = new Dof(160); // more samples than the live view: exports want smooth bokeh
       this.off.dof.render(renderer, this.scene, cam, lens);
     } else renderer.render(this.scene, cam);
     this.poseObjects(store.state.time);
+    this.paint(store.state.colours);
     if (extra?.length) this.scene.remove(...extra);
     for (const [o, v] of restore) o.visible = v;
     if (sel) this._applySelection();

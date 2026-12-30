@@ -4,9 +4,8 @@
 // One instance per renderer, since a render target belongs to the renderer that draws into it.
 
 import * as THREE from 'three';
-import { fovToLens } from '/core/curves.js';
+import { fovToLens, gateHeight } from '/core/curves.js';
 
-const SENSOR = 24; // mm, full-frame height: the same sensor fovToLens assumes
 
 const VERT = /* glsl */`
 varying vec2 vUv;
@@ -94,7 +93,7 @@ export class Dof {
     const S = Math.max(focus * 1000, f * 1.01); // mm, beyond the focal length
     // CoC on the sensor (mm) = f² / (N (S - f)) · |z - S| / z, the same with z and S in metres
     const u = this.material.uniforms;
-    u.cocK.value = ((f * f) / (fstop * (S - f))) * (frameH / SENSOR);
+    u.cocK.value = ((f * f) / (fstop * (S - f))) * (frameH / gateHeight());
     u.maxR.value = Math.min(u.cocK.value, frameH * 0.03);
     u.ring.value = Math.max(0.5, u.maxR.value * Math.sqrt(Math.PI / this.samples) * 0.6);
     u.focus.value = S / 1000;

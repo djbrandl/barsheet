@@ -342,8 +342,12 @@ export function lerpFstop(a, b, s) {
 }
 
 /** Convert a vertical FOV (deg) to a full-frame-equivalent focal length (mm), and back. */
-export const fovToLens = (fov) => 12 / Math.tan((fov * Math.PI) / 360);
-export const lensToFov = (mm) => (360 / Math.PI) * Math.atan(12 / mm);
+// barsheet: the height is that of the film's frame on a sensor 36 mm wide (core/barsheet.js gateOf), not always 24 mm.
+let gate = 24;
+export const setGate = (mm) => { gate = mm; };
+export const gateHeight = () => gate;
+export const fovToLens = (fov) => gate / 2 / Math.tan((fov * Math.PI) / 360);
+export const lensToFov = (mm) => (360 / Math.PI) * Math.atan(gate / 2 / mm);
 
 /**
  * Transform of an object at shot time t. Objects without animation keys stay where they are.

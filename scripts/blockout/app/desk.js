@@ -1,0 +1,31 @@
+// The desk page this canvas stands in. What the ledger holds is changed there: the canvas asks, the desk saves it with its own Undo,
+// and the scene follows (core/barsheet.js fit).
+
+import { store } from './store.js';
+import { toast } from './ui/kit.js';
+
+const from = new URLSearchParams(location.search).get('desk') || '';
+const desk = /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(from) && parent !== window ? from : null;
+const tell = (type, more = {}) => parent.postMessage({ type: `blockout3d:${type}`, ...more }, desk);
+let last = null; // the length saved last, while nothing else was changed after it: what Undo takes back next
+
+/** A shot's new length, in seconds: the desk saves it. */
+export function setLength(shot, seconds) {
+  if (!desk) return void toast('Open this scene from barsheet to change a shot\'s length.', { kind: 'error' });
+  tell('length', { shot: store.doc.controls.barsheet.ids[shot], seconds });
+}
+
+/** Undo where the last change was a length: the desk takes it back. false: the change to undo is the canvas's own. */
+export function takeBack() {
+  if (!last) return false;
+  tell('undo', { n: last });
+  last = null;
+  return true;
+}
+
+store.on('changed', () => { last = null; });
+addEventListener('message', (e) => {
+  if (!desk || e.origin !== desk || e.source !== parent) return;
+  if (e.data?.type === 'blockout3d:saved') last = e.data.n || null;
+  if (e.data?.type === 'blockout3d:refused') toast(String(e.data.why), { kind: 'error', ms: 6000 });
+});

@@ -5,6 +5,7 @@
 // The file is served from the scene folder's audio/.
 
 import { store } from './store.js';
+import { gridOf } from '/core/barsheet.js';
 import { shotList } from '/core/doc.js';
 
 const RATE = 48000;      // decode and mix at this sample rate
@@ -209,6 +210,8 @@ export const audio = {
    */
   grid() {
     if (!cur.buffer) return null;
+    const own = gridOf(store.doc, cur.buffer.duration); // the film has a tempo of its own: nothing is guessed
+    if (own) return own;
     if (cur.grid === null && !cur.gridPending) {
       const file = cur.file;
       cur.gridPending = setTimeout(() => {

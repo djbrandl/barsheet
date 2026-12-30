@@ -1,0 +1,16 @@
+/* barsheet's colours over the canvas's (ui/tokens.css): the ground beside a picture is neutral, gold is what is chosen. */
+:root[data-theme="dark"] {
+  --cc-surface: rgba(28, 28, 28, 0.94);
+  --cc-surface-solid: #1c1c1c;
+  --cc-text: #f2f2f2;
+  --cc-text-dim: #b8b8b8;
+  --cc-text-faint: #8f8f8f;
+  --cc-accent: #dfbc49;
+  --cc-accent-soft: rgba(223, 188, 73, 0.16);
+  --cc-size: 12px;
+  --cc-size-sm: 11px;
+}
+.bs-people { display: flex; flex-wrap: wrap; gap: 4px; }
+.bs-people[hidden] { display: none; }
+.bs-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.bs-note { margin: 4px 0; color: var(--cc-text-dim); line-height: 1.4; }

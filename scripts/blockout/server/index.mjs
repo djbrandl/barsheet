@@ -140,7 +140,9 @@ function skinMatrix(j, skinIdx, world, acc, bin) {
   return best?.m || null;
 }
 
-export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = false } = {}) {
+// own: barsheet's part (server/barsheet.mjs): open(doc) as a scene is read, check(prev, next, source) before a change stands,
+// routes(api) and only (the routes that answer), file(pathname) for a file that lies elsewhere, headers for every page.
+export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = false, own } = {}) {
   const scenePath = path.resolve(scene || process.env.CANVAS_SCENE || path.join(dataDir(), 'scenes', 'scene.json'));
   const workDir = path.join(path.dirname(scenePath), '.canvas');
   const exportsDir = path.resolve(process.env.CANVAS_EXPORTS || path.join(path.dirname(scenePath), 'exports'));
@@ -162,6 +164,7 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
     if (fs.existsSync(scenePath)) log(`could not read ${scenePath} (${e.message}); starting a new scene`);
     doc = createDoc();
   }
+  doc = own.open(doc);
   let rev = 0;
   let sceneRev = 0; // counts only real scene changes (not bookkeeping amends): what a high detail review compares against
   const undo = [], redo = [];
@@ -193,6 +196,7 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
 
   // amend: a bookkeeping change (e.g. the browser recording an audio file's length) that is not an undo step
   function commit(next, source, label, { amend = false } = {}) {
+    own.check(doc, next); // throws: nothing has changed yet
     if (!amend) {
       undo.push(doc); if (undo.length > 200) undo.shift();
       redo.length = 0;
@@ -209,7 +213,7 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
     try { text = fs.readFileSync(scenePath, 'utf8'); } catch { return; }
     if (text === lastWritten) return;
     try {
-      const next = migrate(JSON.parse(text));
+      const next = own.open(migrate(JSON.parse(text)));
       log('scene.json changed on disk, reloading');
       commit(next, 'file', 'edit scene.json');
     } catch (e) {
@@ -553,7 +557,7 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
   const realFile = (f) => (typeof f === 'string' && path.isAbsolute(f) && fs.existsSync(f) && fs.statSync(f).isFile() ? f : undefined);
 
   const STATIC = [
-    ['/vendor/three/', path.join(ROOT, 'node_modules', 'three')],
+    ['/vendor/three/', path.join(ROOT, 'vendor', 'three')],
     ['/core/', path.join(ROOT, 'core')],
     ['/exports/', exportsDir],
     ['/saved/', savesDir],
@@ -1034,6 +1038,20 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
     },
   };
 
+  for (const k of Object.keys(routes)) if (!own.only.has(k)) delete routes[k];
+  Object.assign(routes, own.routes({
+    json, readJson,
+    /** The scene and every state undo and redo go back to, each through fn: what barsheet holds is the same in all of them. */
+    rebase(fn) {
+      const now = fn(doc);
+      for (const list of [undo, redo]) list.splice(0, list.length, ...list.map(fn));
+      if (JSON.stringify(now) === JSON.stringify(doc)) return rev;
+      doc = now; rev++; persist(); sceneRev++;
+      broadcast('doc', { doc, rev, source: 'barsheet' });
+      return rev;
+    },
+  }));
+
   // Only this machine's own tab and CLI may drive the server. A web page open in the same browser can send
   // requests to 127.0.0.1 too (a prompt the agent would act on, scene edits, keys), and DNS rebinding can make
   // a site look same-origin; so: the Host must be this server, and a browser request must come from its own page.
@@ -1058,10 +1076,13 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
     const why = refused(req, url);
     if (why) return json(res, 403, { ok: false, error: `refused: ${why}. Blockout only answers its own tab and the canvas CLI.` });
     const route = routes[`${req.method} ${url.pathname}`];
+    for (const [k, v] of Object.entries(own.headers)) res.setHeader(k, v);
     try {
       if (route) return await route(req, res, url);
       if (req.method !== 'GET') return json(res, 404, { ok: false, error: `no route ${req.method} ${url.pathname}` });
-      if (url.pathname === '/vendor/mediabunny.mjs') return serveFile(res, path.join(ROOT, 'node_modules', 'mediabunny', 'dist', 'bundles', 'mediabunny.min.mjs'));
+      if (url.pathname === '/vendor/mediabunny.mjs') return serveFile(res, path.join(ROOT, 'vendor', 'mediabunny', 'mediabunny.min.mjs'));
+      const elsewhere = own.file(url.pathname);
+      if (elsewhere) return serveFile(res, elsewhere, req);
       for (const [prefix, dir] of STATIC) {
         if (!url.pathname.startsWith(prefix)) continue;
         let rel = decodeURIComponent(url.pathname.slice(prefix.length));
@@ -1081,7 +1102,7 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
       log(`ready  http://${host}:${port}`);
       log(`scene  ${scenePath}`);
       log(`export ${exportsDir}`);
-      resolve({ server, port, scenePath, exportsDir, close: () => { fs.unwatchFile(scenePath); server.close(); for (const c of clients.values()) c.res.end(); } });
+      resolve({ server, port: server.address().port, scenePath, exportsDir, close: () => { fs.unwatchFile(scenePath); server.close(); for (const c of clients.values()) c.res.end(); } });
     });
   });
 }
@@ -1111,9 +1132,4 @@ function transcodeAac(file) {
   if (r.status !== 0) return null;
   fs.renameSync(out, file);
   return file;
-}
-
-// Allow `node server/index.mjs` directly.
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  startServer({ port: Number(process.env.PORT) || 5317 }).catch((e) => { console.error(e.message); process.exit(1); });
 }

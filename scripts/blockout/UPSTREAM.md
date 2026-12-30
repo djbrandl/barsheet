@@ -1,0 +1,22 @@
+# Where this comes from
+
+The 3D blockout canvas is `shrimbly/blockout` (MIT, `LICENSE`) at commit `b46d06f5a0568f1776321aaeb0af67aae8f5cd94`. The first
+commit of this folder holds it as it came, without its examples, tests and command line; every change since is barsheet's.
+
+## What barsheet changed
+
+- `core/barsheet.js`, `server/barsheet.mjs`, `app/desk.js`, `app/barsheet.css` and `app/controls/` are barsheet's own.
+- Which shots there are, their order and lengths, the frame, its rate and the song come from barsheet's ledger. The canvas refuses
+  to change them; a length dragged there is saved by the desk.
+- Figures are blocks: no poses, joints or animated models.
+- A lens is measured on a frame 36 mm wide, as in barsheet's Blender scenes, so one lens frames alike in both.
+- Its chat, image mode, saved scenes, comparison views and Comfy renders are out, and their addresses on the server do not answer.
+
+## Vendored with it (`vendor/`)
+
+| What | Version | Licence | Source |
+|---|---|---|---|
+| three.js, the parts it uses | 0.187.0 | MIT | https://github.com/mrdoob/three.js |
+| mediabunny, unchanged | 1.65.2 | MPL-2.0 | https://github.com/Vanilagy/mediabunny |
+
+The fonts in `app/ui/fonts` are under the SIL Open Font License, each with its text beside it.

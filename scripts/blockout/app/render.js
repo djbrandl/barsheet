@@ -240,7 +240,6 @@ export function createRenderer(viewport) {
       else result.shot = shots[0].id;
       if (aCodec) result.audio = aCodec === 'aac' ? 'aac' : `${aCodec} (transcoded to aac if ffmpeg was available)`;
       progress.remove();
-      toast(h('span', {}, 'Exported ', h('a', { href: r.url, target: '_blank' }, r.path.split('/').pop())), { ms: 8000 });
       return result;
     } finally {
       progress.remove();

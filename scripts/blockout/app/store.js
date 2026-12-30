@@ -24,7 +24,8 @@ export const store = {
     listenStale: false,
     launch: null,
     exporting: false,
-    chat: true,            // chat sidebar open
+    chat: false,           // chat sidebar open: there is none here, barsheet has the conversation
+    colours: false,        // objects in their own colours; off: all grey. What is exported is always in colour
     mode: 'video',         // 'video' (the timeline) or 'image' (frame a still and generate images: imagemode.js)
     beside: null,          // a chat video shown beside the shot frame: { url, name, aspect } (beside.js)
   },
@@ -49,6 +50,7 @@ export const store = {
     const res = await fetch('/api/op', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops, label, source: 'ui', amend: amend || undefined }) });
     const data = await res.json();
     if (!data.ok) { this.emit('error', data.error); throw new Error(data.error); }
+    if (!amend) this.emit('changed');
     return data.results;
   },
 
@@ -62,7 +64,7 @@ export const store = {
 };
 
 // Keep runtime state across the auto-reload that happens when the agent edits app code.
-const SAVE = ['time', 'view', 'selection', 'key', 'gizmo', 'loop', 'playAll', 'mode'];
+const SAVE = ['time', 'view', 'selection', 'key', 'gizmo', 'loop', 'playAll', 'colours'];
 try {
   const saved = JSON.parse(sessionStorage.getItem('cc-state') || '{}');
   for (const k of SAVE) if (k in saved) store.state[k] = saved[k];

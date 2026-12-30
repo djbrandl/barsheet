@@ -7,14 +7,12 @@ import { mountAudioTrack } from './audiotrack.js';
 import { mountShots } from './shots.js';
 import { mountMoves } from './moves.js';
 import { shotList } from '/core/doc.js';
-import { RENDER_REQUEST } from './prompt.js';
+import { setLength } from './desk.js';
 import { panelSize, setPanelSize, resizeHandle } from './panels.js';
 
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
 const PAD = 14;
-const SIZES = [[1280, 720], [1920, 1080], [3840, 2160], [1080, 1920], [1080, 1080], [1440, 1080]];
-const RETIME_KEY = 'cc-retime';
 const PATH_OPTIONS = [{ value: 'smooth', label: 'Smooth' }, { value: 'straight', label: 'Straight' }, { value: 'orbit', label: 'Orbit' }, { value: 'turn', label: 'Turn' }, { value: 'dollyZoom', label: 'Dolly zoom' }];
 /** Short label for a key's path on the track: "orbit 90°", "dolly zoom". */
 export function pathLabel(p) {
@@ -39,7 +37,7 @@ export function easeSvg(ease, size = 14) {
 }
 const fmtFps = (v) => String(+(+v).toFixed(3));
 
-export function mountTimeline(root, { viewport, exporter }) {
+export function mountTimeline(root, { viewport }) {
   // ---------- bar: play | camera | output ----------
   const playBtn = button({ icon: 'play', title: 'Play / pause (Space)', onClick: () => store.set({ playing: !store.state.playing }) });
   playBtn.classList.add('tl-play');
@@ -105,48 +103,8 @@ export function mountTimeline(root, { viewport, exporter }) {
 
   // output: shot settings chip + export
   const shotDur = h('span'), shotFps = h('span');
-  const shotBtn = h('button.cc-btn.tl-shot', { type: 'button', title: 'Shot length, frame rate and size', onClick: () => shot.toggle() },
+  const shotBtn = h('button.cc-btn.tl-shot', { type: 'button', title: 'Shot length and playback speed', onClick: () => shot.toggle() },
     icon('frame'), h('span.tl-shot-name', {}, 'Shot'), h('span.cc-mono', {}, shotDur, h('span.cc-affix__unit', {}, ' s')), h('span.tl-faint.tl-shot-fps', {}, '·'), h('span.cc-mono.tl-shot-fps', {}, shotFps, h('span.cc-affix__unit', {}, ' fps')), icon('chevronDown'));
-  // Export opens a menu (in the primary color, just below the button): the whole timeline (every shot in
-  // order, one mp4), just the active shot, and "Render with Comfy", the optional step after the export done by
-  // the agent (the blockout-render skill): it only opens the chat with a request started, so the user can add
-  // reference images and send it.
-  const exportBtn = button({ icon: 'film', label: 'Export', kind: 'primary', title: 'Export the blockout video, or render it with Comfy', onClick: () => toggleExportMenu() });
-  exportBtn.classList.add('tl-exportbtn');
-  exportBtn.append(icon('chevronDown'));
-  exportBtn.setAttribute('aria-haspopup', 'menu');
-  exportBtn.setAttribute('aria-expanded', 'false');
-  const runExport = (opts) => exporter.exportVideo(opts).catch((err) => toast(err.message, { kind: 'error' }));
-  const menuItem = (cls, ic, label, title, onClick) => {
-    const b = button({ icon: ic, label, kind: 'ghost', title, onClick });
-    b.classList.add(cls);
-    b.setAttribute('role', 'menuitem');
-    return b;
-  };
-  const exportFullBtn = menuItem('tl-export-full', 'film', 'Export full video', 'Every shot in order, cut together into one video (mp4)', () => runExport({ sequence: true }));
-  const exportShotBtn = menuItem('tl-export-shot', 'frame', 'Export shot', 'Just the current shot (mp4)', () => runExport({ sequence: false }));
-  const renderBtn = menuItem('tl-render', 'sparkle', 'Render with Comfy', 'Render the whole timeline into a finished video with your agent and ComfyUI. Opens the chat with the request started: send it and your agent asks for what it needs',
-    () => store.emit('compose', {
-      text: RENDER_REQUEST,
-      hint: 'Send to start. Nothing costs credits until you confirm.',
-    }));
-  const exportPop = h('div.tl-export-pop', { hidden: true, role: 'menu' }, exportFullBtn, exportShotBtn, h('span.tl-export-sep'), renderBtn);
-  document.body.append(exportPop);
-  function toggleExportMenu(on = exportPop.hidden) {
-    if (on) {
-      const r = exportBtn.getBoundingClientRect();
-      exportPop.hidden = false;
-      exportPop.style.right = `${Math.max(12, innerWidth - r.right)}px`;
-      exportPop.style.top = `${Math.min(r.bottom + 4, innerHeight - exportPop.offsetHeight - 8)}px`;
-    } else exportPop.hidden = true;
-    exportBtn.classList.toggle('is-open', on);
-    exportBtn.setAttribute('aria-expanded', on);
-  }
-  exportPop.addEventListener('click', (e) => { if (e.target.closest('button')) toggleExportMenu(false); });
-  addEventListener('pointerdown', (e) => { if (!exportPop.hidden && !exportPop.contains(e.target) && !exportBtn.contains(e.target)) toggleExportMenu(false); }, true);
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !exportPop.hidden) { e.stopPropagation(); toggleExportMenu(false); exportBtn.focus(); } }, true);
-  addEventListener('resize', () => { if (!exportPop.hidden) toggleExportMenu(false); });
-
   // audio: a waveform lane under the track, an Audio button in the bar (functions below are hoisted)
   // (one track for the whole sequence, on the shots' shared action-time axis)
   const audioTrack = mountAudioTrack(root, {
@@ -159,7 +117,7 @@ export function mountTimeline(root, { viewport, exporter }) {
 
   const shots = mountShots();
   const bar = h('div.tl-bar', {}, playBtn, timeEl, h('span.cc-divider'), viewSeg, keyBtn, keyCaret, lensField, fstopField, rollField,
-    h('span.cc-spacer'), audioTrack.btn, shotBtn, exportBtn);
+    h('span.cc-spacer'), audioTrack.btn, shotBtn);
 
   // The bar keeps play, the camera and output. The selected key's settings open in a card above that key
   // (placeKeyCard), Loop and Play all are switches in the shot popover, and the object's Key button sits in
@@ -205,7 +163,7 @@ export function mountTimeline(root, { viewport, exporter }) {
   // and when the bar's contents change (a key selected, an object keyed, audio loaded), at most once a frame.
   const moreBtn = button({ icon: 'more', kind: 'ghost', title: 'More: audio, shot settings', onClick: () => toggleMore() });
   moreBtn.classList.add('tl-more');
-  exportBtn.before(moreBtn);
+  bar.append(moreBtn);
   const morePop = h('div.cc-panel.tl-more-pop', { hidden: true });
   document.body.append(morePop); // outside #timeline, like the other popovers
   // A control opts into the menu with data-overflow. Each keeps a marker where it sits in the bar, so it goes
@@ -272,10 +230,6 @@ export function mountTimeline(root, { viewport, exporter }) {
   // a smaller window: keep a dragged timeline from crowding out the shot view
   addEventListener('resize', () => { if (userH != null && store.doc) refresh(); });
   const ctx = track.getContext('2d');
-  // Shots picked by clicking their bars: Shift or Cmd/Ctrl-click adds or removes one, Shift or Cmd/Ctrl-drag
-  // on an empty part of the lanes draws a box around several. Dragging any picked bar sideways moves them all,
-  // and Delete removes them.
-  let picked = new Set();
   let drag = null; // { kind: 'key'|'okey'|'scrub', id, t, moved }; a key drag moves every selected key
   // Selected camera keys. store.state.key is the primary one (its ease, path and time show in the key card);
   // shift-click adds the range from it, ctrl/cmd-click toggles one, and dragging any of them moves them all.
@@ -298,9 +252,8 @@ export function mountTimeline(root, { viewport, exporter }) {
   // new-shot row and a lane for the selected object's keys at the bottom.
   // The track grows with the shots up to MAX_ROWS of them (and the new-shot row); past that the lanes scroll
   // under the ruler (wheel or trackpad), so the ruler, the object lane and the audio lane below stay put.
-  const RULER = 18, ACTIVE_H = 40, ROW_H = 24, NEW_H = 22, GAP = 0, LANE = 16, GUT = 96, INSET = 3, BASE_H = 56, MAX_ROWS = 6;
-  let L = null; // { T, end, start, rows: [{ s, top, h }], active, add: { top, h }, list: { top, bottom, max }, height }
-  let hoverNew = false; // the pointer is over the new-shot row: preview the shot a click would add
+  const RULER = 18, ACTIVE_H = 40, ROW_H = 24, GAP = 0, LANE = 16, GUT = 96, INSET = 3, BASE_H = 56, MAX_ROWS = 6;
+  let L = null; // { T, end, start, rows: [{ s, top, h }], active, list: { top, bottom, max }, height }
   let scroll = 0, scrolledTo = null; // how far the lanes are scrolled (px); the active shot it last brought into view
   // The track's height once the user has dragged the timeline's top edge (null: it fits the shots, as above).
   // Kept between MIN_VIEW of lanes and enough room above for the shot view.
@@ -317,33 +270,29 @@ export function mountTimeline(root, { viewport, exporter }) {
     for (const o of doc.objects) if (o.anim?.length) end = Math.max(end, o.anim[o.anim.length - 1].t);
     const T = Math.max(1, end + Math.max(1, end * 0.25)); // headroom for the next shot
     const hs = shots.map((x) => (x.active ? ACTIVE_H : ROW_H) + GAP);
-    const content = hs.reduce((a, b) => a + b, 0) + NEW_H;
-    const view = userH != null ? clampTrackH(userH) - RULER - LANE : Math.min(content, ACTIVE_H + (MAX_ROWS - 1) * ROW_H + MAX_ROWS * GAP + NEW_H);
+    const content = hs.reduce((a, b) => a + b, 0);
+    const view = userH != null ? clampTrackH(userH) - RULER - LANE : Math.min(content, ACTIVE_H + (MAX_ROWS - 1) * ROW_H + MAX_ROWS * GAP);
     const max = Math.max(0, content - view);
     const ai = shots.findIndex((x) => x.active);
     if (doc.shot !== scrolledTo && ai >= 0) { // another shot became active: bring it into view
       scrolledTo = doc.shot;
       const off = hs.slice(0, ai).reduce((a, b) => a + b, 0);
-      const need = hs[ai] + (ai === shots.length - 1 ? NEW_H : 0); // the last shot brings the new-shot row with it
+      const need = hs[ai];
       if (off < scroll) scroll = off; else if (off + need > scroll + view) scroll = off + need - view;
     }
     scroll = Math.max(0, Math.min(max, scroll));
     let y = RULER - scroll;
     const rows = shots.map((x, i) => { const r = { s: x, top: y, h: hs[i] - GAP }; y += hs[i]; return r; });
-    const add = { top: y, h: NEW_H };
-    L = { T, end, start: doc.timeline.start || 0, rows, active: rows.find((r) => r.s.active), add, list: { top: RULER, bottom: RULER + view, max }, height: RULER + view + LANE };
+    L = { T, end, start: doc.timeline.start || 0, rows, active: rows.find((r) => r.s.active), list: { top: RULER, bottom: RULER + view, max }, height: RULER + view + LANE };
   }
   const inList = (y) => !L || (y >= L.list.top && y < L.list.bottom); // the scrolling lanes, not the ruler or the object lane
-  const inNewRow = (y) => !!L && inList(y) && y >= L.add.top && y < L.add.top + L.add.h;
-  /** New shot: snap action time `a` to 0, the playhead, or a shot's start or end within a few px; else a frame. */
+  /** Snap action time `a` to 0, the playhead, or a shot's start or end within a few px; else a frame. */
   function snapAction(a, e) {
     const marks = [0, L.start + store.state.time];
     for (const r of L.rows) { const st = r.s.timeline.start || 0; marks.push(st, st + r.s.timeline.duration); }
     if (!e?.shiftKey) for (const m of marks) if (Math.abs(xAction(m) - xAction(a)) < 7) return +m.toFixed(3);
     const F = fps(); return +(Math.round(a * F) / F).toFixed(3);
   }
-  /** The shot a click on the new-shot row adds: the next one, from where the active shot ends, as long. */
-  const nextSpan = () => { const tl = store.doc.timeline; return { a0: (tl.start || 0) + tl.duration, a1: (tl.start || 0) + 2 * tl.duration }; };
   const axisT = () => (L ? L.T : dur());
   const axis0 = () => (L ? L.start : 0);
   const left = () => (L ? GUT : 0) + PAD, span = () => width() - left() - PAD; // the time axis, in px
@@ -357,7 +306,7 @@ export function mountTimeline(root, { viewport, exporter }) {
   // (its top strip keeps the rest free for keys), or its name in the header column
   const onHandle = (r, x, y) => !!r && y < r.top + r.h && (inGutter(x) || (covers(r.s, aOf(x)) && (!r.s.active || y < r.top + 12)));
   const rowAt = (y) => (L && inList(y) ? L.rows.find((r) => y >= r.top && y < r.top + r.h + GAP) : null);
-  /** A shot bar's left or right end, to drag for retiming. Another shot's bar: either side of its end. The
+  /** A shot bar's right end, to drag for its length, which barsheet holds. Another shot's bar: either side of its end. The
    *  active one: just outside its ends (the first and last keys sit right on them), or anywhere along the
    *  end above or below the keys. */
   function edgeAt(x, y) {
@@ -365,16 +314,16 @@ export function mountTimeline(root, { viewport, exporter }) {
     if (!r || y >= r.top + r.h || inGutter(x)) return null;
     const st = r.s.timeline.start || 0, xs = [xAction(st), xAction(st + r.s.timeline.duration)];
     const mid = r.top + r.h / 2 + 2, offKeys = Math.abs(y - mid) > 7;
-    for (const [i, side] of [[1, 'right'], [0, 'left']]) {
+    for (const [i, side] of [[1, 'right']]) {
       const d = (x - xs[i]) * (side === 'right' ? 1 : -1); // + is outside the bar
-      if (r.s.active ? (d >= 1 && d <= 8) || (offKeys && Math.abs(d) <= 4) : d >= -4 && d <= 6) return { r, side };
+      if (r.s.active ? (d >= 1 && d <= 8) || (Math.abs(d) <= 4 && (offKeys || !keyAt(x, y))) : d >= -4 && d <= 6) return { r, side };
     }
     return null;
   }
   /** Where shot `tl`'s camera key at shot time `t` sits in action time while its edge is dragged (else null). */
   const edgeKeyA = (s, t) => {
     if (drag?.kind !== 'edge' || !drag.moved || drag.s.id !== s.id) return null;
-    return drag.trim ? drag.st0 + t : drag.st + t * (drag.dur / drag.dur0);
+    return drag.st + t * (drag.dur / drag.dur0);
   };
   const inActive = (y) => !L || (inList(y) && y >= L.active.top && y < L.active.top + L.active.h);
   const snap = (t, e) => (e?.shiftKey ? t : Math.round(t * fps()) / fps());
@@ -424,19 +373,11 @@ export function mountTimeline(root, { viewport, exporter }) {
 
   track.addEventListener('pointerdown', (e) => {
     const x = e.offsetX;
-    if (inNewRow(e.offsetY) && e.button === 0) { // new shot: click adds the next one, drag draws its span
-      track.setPointerCapture(e.pointerId);
-      const a = inGutter(x) ? null : snapAction(aOf(x), e);
-      drag = { kind: 'new', x0: x, a0: a, a1: a, moved: false };
-      store.set({ playing: false });
-      return draw();
-    }
     const ed = e.button === 0 && edgeAt(x, e.offsetY);
-    if (ed) { // a shot's end: drag to retime the shot (Alt/Option: trim it, keys stay where they are)
+    if (ed) { // a shot's end: drag for its length
       track.setPointerCapture(e.pointerId);
-      const tl = ed.r.s.timeline, ts = tl.keys.map((k) => k.t);
-      drag = { kind: 'edge', side: ed.side, s: ed.r.s, x0: x, st0: tl.start || 0, dur0: tl.duration, st: tl.start || 0, dur: tl.duration,
-        first: ts.length ? Math.min(...ts) : 0, last: ts.length ? Math.max(...ts) : 0, trim: e.altKey, moved: false };
+      const tl = ed.r.s.timeline;
+      drag = { kind: 'edge', side: ed.side, s: ed.r.s, x0: x, st0: tl.start || 0, dur0: tl.duration, st: tl.start || 0, dur: tl.duration, moved: false };
       store.set({ playing: false });
       return;
     }
@@ -444,21 +385,12 @@ export function mountTimeline(root, { viewport, exporter }) {
     const k = ok ? null : keyAt(x, e.offsetY);
     track.setPointerCapture(e.pointerId);
     const row = !ok && !k && rowAt(e.offsetY);
-    // a shot's bar: click to pick it (and put the playhead there), drag sideways to change where it picks
-    // up the action, drag up or down to reorder the sequence
+    // a shot's bar: click to go to it. Its place and its order are barsheet's
     if (row && e.button === 0 && onHandle(row, x, e.offsetY)) {
-      drag = { kind: 'shot', gut: inGutter(x), s: row.s, x0: x, y0: e.offsetY, from: L.rows.indexOf(row), to: L.rows.indexOf(row), start0: row.s.timeline.start || 0, moved: false, axis: null,
-        add: e.shiftKey || e.metaKey || e.ctrlKey };
+      drag = { kind: 'shot', gut: inGutter(x), s: row.s, moved: false };
       store.set({ playing: false });
       return;
     }
-    // Shift or Cmd/Ctrl-drag on an empty part of the lanes: box-select shots
-    if (!ok && !k && L && e.button === 0 && (e.shiftKey || e.metaKey || e.ctrlKey) && inList(e.offsetY) && e.offsetY < L.add.top && !inGutter(x)) {
-      drag = { kind: 'box', x0: x, y0: e.offsetY, x1: x, y1: e.offsetY, base: new Set(picked), moved: false };
-      store.set({ playing: false });
-      return;
-    }
-    if (!ok && !k) picked = new Set();
     if (!ok && !k && inGutter(x)) return; // the header column is not time
     if (ok && e.button === 0) {
       drag = { kind: 'okey', id: selObj().id, t: ok.t, t0: ok.t, moved: false };
@@ -486,7 +418,6 @@ export function mountTimeline(root, { viewport, exporter }) {
       const ts = [...moving.values()];
       drag = { kind: 'key', id: k.id, t: k.t, t0: k.t, dt: 0, moved: false, moving, collapse, shift0: e.shiftKey, lo: -Math.min(...ts), hi: dur() - Math.max(...ts) };
       store.set({ key: k.id });
-      picked = new Set();
       if (!e.shiftKey && !e.ctrlKey && !e.metaKey) seek(k.t);
     } else if (e.button === 0) {
       drag = { kind: 'scrub', moved: false };
@@ -504,71 +435,19 @@ export function mountTimeline(root, { viewport, exporter }) {
   }, { passive: false });
   track.addEventListener('pointermove', (e) => {
     if (!drag) {
-      const r = rowAt(e.offsetY), hn = inNewRow(e.offsetY);
-      track.style.cursor = hn ? 'pointer' : edgeAt(e.offsetX, e.offsetY) ? 'ew-resize' : okeyAt(e.offsetX, e.offsetY) || keyAt(e.offsetX, e.offsetY) || onHandle(r, e.offsetX, e.offsetY) ? 'grab' : 'default';
-      if (hn !== hoverNew) { hoverNew = hn; draw(); }
+      const r = rowAt(e.offsetY);
+      track.style.cursor = edgeAt(e.offsetX, e.offsetY) ? 'ew-resize' : okeyAt(e.offsetX, e.offsetY) || keyAt(e.offsetX, e.offsetY) ? 'grab' : onHandle(r, e.offsetX, e.offsetY) ? 'pointer' : 'default';
       return;
-    }
-    if (drag.kind === 'new') {
-      if (drag.a0 == null) return; // pressed on the row's name: a click
-      if (!drag.moved && Math.abs(e.offsetX - drag.x0) < 4) return;
-      drag.moved = true;
-      drag.a1 = Math.min(L.T, snapAction(aOf(e.offsetX), e));
-      return draw();
     }
     if (drag.kind === 'edge') {
       if (!drag.moved && Math.abs(e.offsetX - drag.x0) < 3) return;
-      drag.moved = true; drag.trim = e.altKey;
-      const F = drag.s.timeline.fps, min = 1 / F, end0 = drag.st0 + drag.dur0;
+      drag.moved = true;
+      const F = drag.s.timeline.fps, min = 1 / F;
       const a = Math.min(L.T, snapAction(aOf(e.offsetX), e)); // the axis grows after the drop: drag again for more
-      if (drag.side === 'right') { // the start stays; trimming can't cut off camera keys
-        const end = Math.max(drag.st0 + (drag.trim ? Math.max(min, drag.last) : min), Math.min(drag.st0 + 600, a));
-        drag.st = drag.st0; drag.dur = +(end - drag.st0).toFixed(3);
-      } else { // the end stays; trimming can't push the first key before the shot
-        const st = Math.max(0, end0 - 600, Math.min(a, end0 - min, drag.trim ? drag.st0 + drag.first : Infinity));
-        drag.st = +st.toFixed(3); drag.dur = +(end0 - st).toFixed(3);
-      }
+      drag.dur = +(Math.max(drag.st0 + min, Math.min(drag.st0 + 600, a)) - drag.st0).toFixed(3); // the start stays
       return draw();
     }
-    if (drag.kind === 'shot') {
-      const dx = e.offsetX - drag.x0, dy = e.offsetY - drag.y0;
-      if (!drag.moved && (drag.gut ? Math.abs(dy) : Math.max(Math.abs(dx), Math.abs(dy))) < 4) return;
-      if (!drag.moved) drag.axis = drag.gut || Math.abs(dy) > Math.abs(dx) ? 'y' : 'x';
-      drag.moved = true;
-      track.style.cursor = drag.axis === 'y' ? 'ns-resize' : 'grabbing';
-      if (drag.axis === 'y') { // reorder: the lane under the pointer (near the ends of a scrolled list, scroll it)
-        if (L.list.max > 0) scroll += e.offsetY < L.list.top + 10 ? -ROW_H / 2 : e.offsetY > L.list.bottom - 10 ? ROW_H / 2 : 0;
-        relayout();
-        const ys = L.rows.map((r) => r.top + r.h / 2);
-        let to = 0; for (let i = 0; i < ys.length; i++) if (Math.abs(e.offsetY - ys[i]) < Math.abs(e.offsetY - ys[to])) to = i;
-        drag.to = to;
-        return draw();
-      }
-      if (!drag.starts) { // the picked shots move together when the grabbed one is among them (or added now)
-        if (drag.add) picked.add(drag.s.id);
-        const ids = picked.has(drag.s.id) ? [...picked] : [drag.s.id];
-        drag.starts = new Map(ids.map((id) => [id, L.rows.find((r) => r.s.id === id)?.s.timeline.start || 0]).filter(([id]) => L.rows.some((r) => r.s.id === id)));
-        drag.min0 = Math.min(...drag.starts.values());
-      }
-      const F = drag.s.timeline.fps;
-      // none of them can start before 0; the grabbed one snaps to a frame (Shift: free)
-      let st = Math.max(drag.start0 - drag.min0, drag.start0 + ((e.offsetX - drag.x0) / span()) * axisT());
-      if (!e.shiftKey) st = Math.max(drag.start0 - drag.min0, Math.round(st * F) / F);
-      drag.start = +st.toFixed(3); drag.dA = drag.start - drag.start0;
-      return draw();
-    }
-    if (drag.kind === 'box') {
-      drag.x1 = e.offsetX; drag.y1 = e.offsetY;
-      if (!drag.moved && Math.hypot(drag.x1 - drag.x0, drag.y1 - drag.y0) < 4) return;
-      drag.moved = true;
-      const [xa, xb] = [Math.min(drag.x0, drag.x1), Math.max(drag.x0, drag.x1)], [ya, yb] = [Math.min(drag.y0, drag.y1), Math.max(drag.y0, drag.y1)];
-      picked = new Set(drag.base);
-      for (const r of L.rows) {
-        const st = r.s.timeline.start || 0, bx0 = xAction(st), bx1 = Math.max(bx0 + 3, xAction(st + r.s.timeline.duration));
-        if (yb >= r.top && ya < r.top + r.h && xb >= bx0 && xa <= bx1) picked.add(r.s.id);
-      }
-      return draw();
-    }
+    if (drag.kind === 'shot') return;
     drag.moved = true;
     const t = snap(tOf(e.offsetX), e);
     if (drag.kind === 'key') {
@@ -581,41 +460,12 @@ export function mountTimeline(root, { viewport, exporter }) {
   track.addEventListener('pointerup', (e) => {
     const d = drag; drag = null;
     if (!d) return;
-    if (d.kind === 'new') {
-      const lo = Math.min(d.a0 ?? 0, d.a1 ?? 0), hi = Math.max(d.a0 ?? 0, d.a1 ?? 0);
-      if (d.moved && hi - lo >= 1 / fps() - 1e-6) shots.add({ start: lo, duration: +(hi - lo).toFixed(3) });
-      else shots.add();
-      return draw();
-    }
     if (d.kind === 'edge') {
-      const ds = d.st - d.st0;
-      if (!d.moved || (Math.abs(ds) < 1e-4 && Math.abs(d.dur - d.dur0) < 1e-4)) return draw();
-      const op = { op: 'timeline', duration: d.dur, shot: d.s.id };
-      if (d.side === 'left') op.start = d.st;
-      if (!d.trim) op.retime = true;
-      // trimming the start: the keys keep their moment in the action, so they shift in shot time
-      const shift = d.trim && d.side === 'left' && Math.abs(ds) > 1e-4
-        ? d.s.timeline.keys.map((k) => ({ op: 'key.update', id: k.id, t: +(k.t - ds).toFixed(3), shot: d.s.id })) : [];
-      if (ds < 0) shift.reverse(); // moving later: the last key first, so none passes another
-      store.op([op, ...shift], d.trim ? 'trim shot' : 'retime shot').catch(() => {});
+      if (d.moved && Math.abs(d.dur - d.dur0) > 1e-4) setLength(d.s.id, d.dur);
       return draw();
     }
     if (d.kind === 'shot') {
-      if (d.moved && d.axis === 'y') { if (d.to !== d.from) store.op({ op: 'shot.move', id: d.s.id, to: d.to + 1 }, 'reorder shots').catch(() => {}); draw(); return; }
-      if (d.moved) {
-        if (d.starts && Math.abs(d.dA) > 1e-4) {
-          const ops = [...d.starts].map(([id, st]) => ({ op: 'timeline', start: +Math.max(0, st + d.dA).toFixed(3), shot: id }));
-          store.op(ops, ops.length > 1 ? `move ${ops.length} shots` : 'shot action start').catch(() => {});
-        }
-        draw(); return;
-      }
       selKeys.clear(); store.set({ key: null });
-      if (d.add) { // Shift or Cmd/Ctrl-click: add the shot to the picked ones, or take it out
-        if (picked.has(d.s.id)) picked.delete(d.s.id); else picked.add(d.s.id);
-        return draw();
-      }
-      // a click picks the shot (Delete removes it) and puts the playhead where it was clicked
-      picked = new Set([d.s.id]);
       playAt(d.s, d.gut ? L.start + store.state.time : aOf(e.offsetX), e); // from its name: stay at this moment
       return draw();
     }
@@ -628,13 +478,9 @@ export function mountTimeline(root, { viewport, exporter }) {
       const k = okeys().find((x) => Math.abs(x.t - d.t0) < 1e-3);
       if (k) store.op([{ op: 'anim.remove', id: d.id, t: d.t0 }, { op: 'anim.key', id: d.id, t: +d.t.toFixed(3), position: k.position, rotation: k.rotation, scale: k.scale, ease: k.ease }], `retime ${d.id} key`).catch(() => {});
     }
-    if (d.kind === 'box' && !d.moved) { picked = d.base; return draw(); } // a modifier-click on nothing: keep the pick
     if (d.kind === 'scrub' && !d.moved && !keyAt(e.offsetX, e.offsetY)) { selKeys.clear(); store.set({ key: null }); }
     draw();
   });
-  track.addEventListener('pointerleave', () => { if (hoverNew) { hoverNew = false; draw(); } });
-  // Esc lets go of the picked shots (the app's own Esc handler clears the key and object selection)
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && picked.size && !e.target.closest?.('input, textarea, [contenteditable]')) { picked = new Set(); draw(); } });
   track.addEventListener('dblclick', (e) => {
     if (!inActive(e.offsetY) || onHandle(rowAt(e.offsetY), e.offsetX, e.offsetY)) return; // keys go on the active shot's row
     if (!keyAt(e.offsetX, e.offsetY)) keyFromView(snap(tOf(e.offsetX), e));
@@ -642,7 +488,7 @@ export function mountTimeline(root, { viewport, exporter }) {
   track.addEventListener('contextmenu', (e) => {
     if (e.ctrlKey && !e.button) { e.preventDefault(); return; } // macOS ctrl-click is a selection toggle, not a right-click
     const r = rowAt(e.offsetY);
-    if (onHandle(r, e.offsetX, e.offsetY)) { e.preventDefault(); removeShots(picked.has(r.s.id) ? [...picked] : [r.s.id]); return; }
+    if (onHandle(r, e.offsetX, e.offsetY)) return e.preventDefault();
     const ok = okeyAt(e.offsetX, e.offsetY);
     if (ok) { e.preventDefault(); store.op({ op: 'anim.remove', id: selObj().id, t: ok.t }, 'remove object key').catch(() => {}); return; }
     const k = keyAt(e.offsetX, e.offsetY); if (k) { e.preventDefault(); if (!selKeys.has(k.id)) { selKeys = new Set([k.id]); store.set({ key: k.id }); } deleteKey(); } });
@@ -670,20 +516,11 @@ export function mountTimeline(root, { viewport, exporter }) {
     const s = covers(cur, a) ? cur : L.rows.map((r) => r.s).find((x) => covers(x, a)) || cur;
     playAt(s, a, e);
   }
-  function removeShots(ids) {
-    ids = ids.filter((id) => store.doc.shots.some((x) => x.id === id));
-    if (!ids.length) return;
-    if (store.doc.shots.length - ids.length < 1) return toast(store.doc.shots.length < 2 ? 'A scene needs at least one shot' : 'A scene needs at least one shot. Leave one out of the selection');
-    const s = store.doc.shots.find((x) => x.id === ids[0]);
-    picked = new Set();
-    store.op(ids.map((id) => ({ op: 'shot.remove', id })), ids.length > 1 ? `delete ${ids.length} shots` : 'delete shot')
-      .then(() => toast(`Deleted ${ids.length > 1 ? `${ids.length} shots` : s?.name || ids[0]}. Undo brings ${ids.length > 1 ? 'them' : 'it'} back`)).catch(() => {});
-  }
   async function keyObject(t = store.state.time) {
     const o = selObj();
     if (!o) return;
-    await store.op({ op: 'anim.key', id: o.id, t: +t.toFixed(3) }, `key ${o.id}`);
-    toast(o.anim?.length ? `Keyed ${o.id} at ${t.toFixed(2)}s` : `Keyed ${o.id} at ${t.toFixed(2)}s. Move the playhead, then drag it to key the next spot`);
+    await store.op({ op: 'anim.key', id: o.id, t: +t.toFixed(3) }, `key ${o.name}`);
+    toast(o.anim?.length ? `Keyed ${o.name} at ${t.toFixed(2)}s` : `Keyed ${o.name} at ${t.toFixed(2)}s. Move the playhead, then drag it to key the next spot`);
   }
 
   async function keyFromView(t = store.state.time) {
@@ -699,7 +536,7 @@ export function mountTimeline(root, { viewport, exporter }) {
   }
   function deleteKey() {
     const id = store.state.key;
-    if (!id) { if (picked.size) removeShots([...picked]); return; }
+    if (!id) return;
     syncSel();
     const ids = [...selKeys];
     store.op(ids.map((id) => ({ op: 'key.remove', id })), ids.length > 1 ? `delete ${ids.length} keys` : 'delete key')
@@ -733,7 +570,6 @@ export function mountTimeline(root, { viewport, exporter }) {
    *  by draw()). Inactive shots are quiet bars with their keys as ticks; accent marks only the active one. */
   function drawStack(W, H0, { text, dim, line, accent }) {
     const soft = css('--cc-accent-soft'), font = css('--cc-font'), mono = css('--cc-mono');
-    const reorder = drag?.kind === 'shot' && drag.axis === 'y';
     // structure: the active lane's header cell, lane hairlines, the header column's edge
     const act = L.active, { top: lt, bottom: lb } = L.list;
     ctx.fillStyle = line;
@@ -755,47 +591,30 @@ export function mountTimeline(root, { viewport, exporter }) {
     for (const [i, r] of L.rows.entries()) {
       const tl = r.s.timeline, my = r.top + r.h / 2 + 1;
       const ed = drag?.kind === 'edge' && drag.moved && drag.s.id === r.s.id;
-      const st = drag?.kind === 'shot' && drag.moved && drag.axis === 'x' && drag.starts?.has(r.s.id) ? +(drag.starts.get(r.s.id) + drag.dA).toFixed(3) : ed ? drag.st : tl.start || 0;
+      const st = ed ? drag.st : tl.start || 0;
       const x0 = xAction(st), bw = Math.max(3, xAction(st + (ed ? drag.dur : tl.duration)) - x0), by = r.top + 1 + INSET, bh = r.h - 1 - INSET * 2;
-      const lifted = reorder && drag.s.id === r.s.id;
       // header: position in the sequence, then the name
       ctx.save(); ctx.beginPath(); ctx.rect(0, r.top, GUT - 8, r.h); ctx.clip();
-      ctx.globalAlpha = lifted ? 0.4 : 1;
       ctx.font = `10px ${mono}`; ctx.fillStyle = dim; ctx.fillText(String(i + 1), 12, my);
       ctx.font = `${r.s.active ? 500 : 400} 11px ${font}`; ctx.fillStyle = r.s.active ? text : dim; ctx.fillText(r.s.name, 28, my);
       ctx.restore();
       // the shot: a bar from where it picks up the action
-      ctx.globalAlpha = lifted ? 0.4 : 1;
       ctx.beginPath(); ctx.roundRect(x0, by, bw, bh, 3);
       if (r.s.active) { ctx.fillStyle = soft; ctx.fill(); }
       else { ctx.save(); ctx.fillStyle = text; ctx.globalAlpha *= 0.08; ctx.fill(); ctx.restore(); }
-      if (picked.has(r.s.id)) { ctx.strokeStyle = accent; ctx.lineWidth = r.s.active ? 1 : 1.5; ctx.stroke(); } // picked: outlined in accent
       if (!r.s.active) { // its camera keys, as ticks
         ctx.fillStyle = text; ctx.globalAlpha *= 0.3;
         for (const k of tl.keys) if (k.t > 1e-6 && k.t < tl.duration - 1e-6) ctx.fillRect(Math.round(xAction(edgeKeyA(r.s, k.t) ?? st + k.t)), by + 4, 1, bh - 8);
       }
       ctx.globalAlpha = 1;
       if (ed) { // retiming: the dragged end in accent, and the new length beside it
-        const ex = Math.min(W - 1, drag.side === 'right' ? x0 + bw : x0);
+        const ex = Math.min(W - 1, x0 + bw);
         ctx.fillStyle = accent; ctx.fillRect(Math.round(ex) - 1, by, 2, bh);
-        const f = drag.dur / drag.dur0, label = `${drag.dur.toFixed(2)} s${drag.trim ? ' · trim' : Math.abs(f - 1) > 0.005 ? ` · ${f.toFixed(2)}×` : ''}`;
+        const f = drag.dur / drag.dur0, label = `${drag.dur.toFixed(2)} s${Math.abs(f - 1) > 0.005 ? ` · ${f.toFixed(2)}×` : ''}`;
         ctx.font = `500 10px ${mono}`;
-        const w = ctx.measureText(label).width, lx = drag.side === 'right' ? (ex + 6 + w < W - 2 ? ex + 6 : ex - 6 - w) : (ex - 6 - w > GUT + 2 ? ex - 6 - w : ex + 6);
+        const w = ctx.measureText(label).width, lx = ex + 6 + w < W - 2 ? ex + 6 : ex - 6 - w;
         ctx.fillStyle = text; ctx.fillText(label, lx, r.top + 1 + INSET + 6);
       }
-    }
-    drawNewRow(W, { text, dim, line, accent, font, mono });
-    // box select
-    if (drag?.kind === 'box' && drag.moved) {
-      const bx = Math.max(GUT, Math.min(drag.x0, drag.x1)), by = Math.max(RULER, Math.min(drag.y0, drag.y1));
-      const bw = Math.min(W, Math.max(drag.x0, drag.x1)) - bx, bh = Math.max(drag.y0, drag.y1) - by;
-      ctx.fillStyle = soft; ctx.globalAlpha = 0.5; ctx.fillRect(bx, by, bw, bh); ctx.globalAlpha = 1;
-      ctx.strokeStyle = accent; ctx.lineWidth = 1; ctx.strokeRect(Math.round(bx) + 0.5, Math.round(by) + 0.5, Math.round(bw), Math.round(bh));
-    }
-    // reordering: where the dragged shot will land
-    if (reorder && drag.to !== drag.from) {
-      const r = L.rows[drag.to];
-      ctx.fillStyle = accent; ctx.fillRect(0, (drag.to < drag.from ? r.top : r.top + r.h) - 0.5, W, 2);
     }
     ctx.restore();
     // more shots than fit: a scrollbar along the right edge of the lanes
@@ -812,32 +631,6 @@ export function mountTimeline(root, { viewport, exporter }) {
       ctx.restore();
     }
     ctx.textBaseline = 'top';
-    ctx.font = `10px ${mono}`;
-  }
-
-  /** The "+ New shot" row: its name in the header column and, while hovered or drawn, a dashed outline of
-   *  the shot a click (the next one) or the drag (any span) would add, with a guide where it starts. */
-  function drawNewRow(W, { text, dim, line, accent, font, mono }) {
-    const r = L.add, my = r.top + r.h / 2 + 1, live = drag?.kind === 'new';
-    const span = live && drag.moved ? { a0: Math.min(drag.a0, drag.a1), a1: Math.max(drag.a0, drag.a1) } : hoverNew || live ? nextSpan() : null;
-    if (span) { ctx.fillStyle = accent; ctx.globalAlpha = 0.06; ctx.fillRect(0, r.top + 1, W, r.h - 1); ctx.globalAlpha = 1; }
-    // header: a plus and the row's name
-    const on = !!span;
-    ctx.strokeStyle = on ? accent : dim; ctx.lineWidth = 1.4; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(10, my); ctx.lineTo(18, my); ctx.moveTo(14, my - 4); ctx.lineTo(14, my + 4); ctx.stroke();
-    ctx.lineWidth = 1; ctx.lineCap = 'butt';
-    ctx.font = `400 11px ${font}`; ctx.fillStyle = on ? text : dim; ctx.fillText('New shot', 28, my);
-    if (!span) return;
-    const x0 = xAction(span.a0), x1 = Math.min(W - 2, xAction(span.a1)), by = r.top + 1 + INSET, bh = r.h - 1 - INSET * 2;
-    ctx.save(); ctx.beginPath(); ctx.rect(GUT + 1, r.top, W - GUT - 1, r.h); ctx.clip();
-    ctx.beginPath(); ctx.roundRect(x0 + 0.75, by + 0.75, Math.max(2, x1 - x0 - 1.5), bh - 1.5, 3);
-    ctx.fillStyle = accent; ctx.globalAlpha = 0.08; ctx.fill(); ctx.globalAlpha = 1;
-    ctx.setLineDash([4, 3]); ctx.strokeStyle = accent; ctx.lineWidth = 1.5; ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
-    ctx.restore();
-    // a guide down through the lanes where it starts
-    ctx.strokeStyle = accent; ctx.globalAlpha = 0.7; ctx.setLineDash([2, 3]);
-    ctx.beginPath(); ctx.moveTo(Math.round(x0) + 0.5, RULER); ctx.lineTo(Math.round(x0) + 0.5, r.top); ctx.stroke();
-    ctx.setLineDash([]); ctx.globalAlpha = 1;
     ctx.font = `10px ${mono}`;
   }
 
@@ -1042,9 +835,9 @@ export function mountTimeline(root, { viewport, exporter }) {
     const so = selObj();
     objKeyBtn.hidden = !so;
     if (so) {
-      objKeyLabel.textContent = `Key ${so.id}`;
+      objKeyLabel.textContent = `Key ${so.name}`;
       const n = so.anim?.length || 0;
-      objKeyBtn.title = n ? `${so.id} has ${n} key${n === 1 ? '' : 's'} (circles under the track). Key it at the playhead; dragging it with the gizmo also keys it` : `Start animating ${so.id}: key where it is now at the playhead`;
+      objKeyBtn.title = n ? `${so.name} has ${n} key${n === 1 ? '' : 's'} (circles under the track). Key it at the playhead; dragging it with the gizmo also keys it` : `Start moving ${so.name}: key where it is now at the playhead`;
       objKeyBtn.classList.toggle('is-animated', !!n);
     }
     const shotView = store.state.view === 'shot';
@@ -1065,10 +858,6 @@ export function mountTimeline(root, { viewport, exporter }) {
     fstopNum.disabled = lensOff;
     fstopField.title = lensOff ? 'Select a key to change its depth of field (or Shift + scroll)' : `Depth of field: the f-stop${k ? ' of the selected key' : ' of the free view'}. Lower blurs more; empty is off. Focus is on the aim point (click to focus). Shift + scroll changes it`;
     lensField.title = lensOff ? 'Select a key to change its lens' : k ? 'Lens of the selected key; the free view uses it too' : 'Lens of the free view; new keys get it';
-    exportBtn.disabled = store.state.exporting;
-    if (exportBtn.disabled && !exportPop.hidden) toggleExportMenu(false);
-    const active = shotList(store.doc).find((s) => s.active);
-    exportShotBtn.title = `Just the current shot${active?.name ? `, ${active.name}` : ''} (mp4)`;
     draw();
     audioTrack.refresh();
     curve.refresh();
@@ -1112,7 +901,7 @@ export function mountTimeline(root, { viewport, exporter }) {
   store.on('doc', refresh);
   store.on('state', refresh);
   new ResizeObserver(draw).observe(track);
-  return { refresh, keyFromView, seek, xAt: (t) => xOf(t), yAt: () => (L ? L.active.top + L.active.h / 2 + 2 : 0), newRowY: () => (L ? L.add.top + L.add.h / 2 : 0), rowY: (id) => { const r = L?.rows.find((x) => x.s.id === id); return r ? r.top + r.h / 2 + 1 : 0; }, pickedShots: () => [...picked], xAction: (a) => xAction(a), deleteKey, draw, loadAudio: audioTrack.loadFile, shots, objKeyBtn };
+  return { refresh, keyFromView, seek, xAt: (t) => xOf(t), yAt: () => (L ? L.active.top + L.active.h / 2 + 2 : 0), rowY: (id) => { const r = L?.rows.find((x) => x.s.id === id); return r ? r.top + r.h / 2 + 1 : 0; }, xAction: (a) => xAction(a), deleteKey, draw, loadAudio: audioTrack.loadFile, shots, objKeyBtn };
 }
 
 /**
@@ -1653,22 +1442,14 @@ function mountCurveEditor(root, { updateKey, keys, onToggle, anchor, keepOpen })
 }
 
 
-/** Popover from the "5.00 s · 24 fps" chip: duration (with retime), frame rate (any value, presets), export size, shot speed. */
+/** Popover from the "5.00 s · 24 fps" chip: the shot's length, which barsheet holds, and how fast it plays. */
 function mountShotSettings(root, { anchor, keys, openSpeed }) {
-  let retime = true;
-  try { retime = localStorage.getItem(RETIME_KEY) !== '0'; } catch {}
-  const tlOp = (patch, label) => store.op({ op: 'timeline', ...patch }, label).catch(() => {});
-  const setDur = (v) => tlOp({ duration: +v.toFixed(3), retime: retime || undefined }, 'shot length');
+  const setDur = (v) => setLength(store.doc.shot, v);
 
   const durNum = number({ step: 0.1, min: 0.1, max: 600, precision: 2, width: 44, title: 'Shot length in seconds. Drag to scrub, Shift for big steps.', onChange: setDur });
   const less = button({ icon: 'minus', kind: 'ghost', title: 'Half a second shorter', onClick: () => setDur(Math.max(0.1, store.doc.timeline.duration - 0.5)) });
   const more = button({ icon: 'plus', kind: 'ghost', title: 'Half a second longer', onClick: () => setDur(Math.min(600, store.doc.timeline.duration + 0.5)) });
   const durField = h('div.cc-affix.shot-dur', {}, less, durNum, h('span.cc-affix__unit', {}, 's'), more);
-  const retimeSw = onOff({ value: retime, title: 'Scale key times with the shot length so the move keeps its timing', onChange: (v) => { retime = v; try { localStorage.setItem(RETIME_KEY, v ? '1' : '0'); } catch {} } });
-
-  const fpsNum = number({ step: 1, min: 1, max: 120, precision: 3, width: 48, title: 'Frames per second. Any value, e.g. 23.976.', onChange: (v) => tlOp({ fps: v }, 'frame rate') });
-
-  const sizeSel = select({ options: [], title: 'Export size', onChange: (v) => { const [width, height] = v.split('x').map(Number); store.op({ op: 'meta', width, height }, 'export size').catch(() => {}); } });
   const speedBtn = h('button.cc-field.tl-ease', { type: 'button', title: 'Playback speed: slow motion and fast forward for the whole shot', onClick: () => openSpeed() });
   const foot = h('div.cc-label.cc-mono.shot-foot');
 
@@ -1678,9 +1459,6 @@ function mountShotSettings(root, { anchor, keys, openSpeed }) {
   const rowEl = (label, ...c) => h('div.cc-row', {}, h('span.cc-label', {}, label), ...c);
   p.body.append(
     rowEl('Duration', durField),
-    h('div.cc-row.shot-sub', {}, retimeSw, h('span.shot-sub-text', { onClick: () => retimeSw.click() }, 'Stretch keys to fit')),
-    rowEl('Frame rate', affix(fpsNum, 'fps')),
-    rowEl('Size', sizeSel),
     rowEl('Playback', speedBtn),
     h('div.cc-divider.cc-divider--h'),
     foot,
@@ -1700,17 +1478,8 @@ function mountShotSettings(root, { anchor, keys, openSpeed }) {
   }
   function refresh() {
     if (!api.open || !store.doc) return;
-    const tl = store.doc.timeline, m = store.doc.meta;
+    const tl = store.doc.timeline;
     durNum.set(tl.duration);
-    fpsNum.set(tl.fps);
-    const cur = `${m.width}x${m.height}`;
-    const opts = SIZES.map(([w, hh]) => `${w}x${hh}`);
-    if (!opts.includes(cur)) opts.unshift(cur);
-    const ratio = (w, hh) => { const g = (a, b) => (b ? g(b, a % b) : a); const d = g(w, hh); return `${w / d}:${hh / d}`; };
-    changed(sizeSel, [opts, cur], () => {
-      sizeSel.replaceChildren(...opts.map((o) => { const [w, hh] = o.split('x').map(Number); return h('option', { value: o }, `${w} × ${hh} · ${ratio(w, hh)}`); }));
-      sizeSel.value = cur;
-    });
     const sp = tl.speed ?? 'linear';
     changed(speedBtn, sp, () => {
       speedBtn.innerHTML = easeSvg(sp);
