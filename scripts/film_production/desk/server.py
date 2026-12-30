@@ -271,6 +271,7 @@ import math
 import os
 import queue
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -367,6 +368,7 @@ TURN_MODE = "dontAsk"  # anything not allowed by the turn's settings is denied; 
 TOOL_SERVER = "desk"
 TOOL_SERVER_PY = HERE / "fp_mcp.py"
 LOOK_UP_TOOL = f"mcp__{TOOL_SERVER}__look_up"  # beside them, in a turn that looks things up online
+SCENE_TOOL = f"mcp__{TOOL_SERVER}__{fp_mcp.SCENE_3D}"  # and in one that is asked from the 3D Blockout page
 TURN_MCP_TOOLS = tuple(f"mcp__{TOOL_SERVER}__{t}" for t in ("fp", "learnings", "beats_check"))
 # notes only: every text version is written by fp alone, from the words of a turn's call (TEXT_RULE)
 PROJECT_TEXT_GLOBS = fp.TURN_FILES
@@ -561,6 +563,9 @@ CLIP_DRAFT = re.compile(r"Write a new idea for .{0,200} \((f\d+)\) from the clip
 CLIP_ROUTINE = "story-from-reference"
 MAX_ROUTINES = 200
 SIGNED_OUT = "signed_out"  # why a turn of Claude's ended: its sign-in on this PC is over
+REPLY_ID = re.compile(r"[0-9a-f]{32}")
+
+
 def _rows(*keys):
     """Whether a kept value is a list of objects whose `keys` are words."""
     return lambda v: isinstance(v, list) and all(isinstance(x, dict) and all(isinstance(x.get(k), str) for k in keys) for x in v)
@@ -576,11 +581,13 @@ TURN_EXTRAS = {"why": lambda x: x == SIGNED_OUT, "problem": lambda x: isinstance
                "ready": _rows("kind", "key", "label"), "actions": _rows("key", "label", "text"),
                "edits": lambda v: isinstance(v, dict) and isinstance(v.get("job"), str) and _rows("why", "old", "new")(v.get("rows")),
                "looked_up": _rows(), "span": lambda v: isinstance(v, list) and len(v) == 2 and all(type(x) is int for x in v) and 0 <= v[0] <= v[1],
-               "reasons": _rows("item", "why"), "said_only": _words}
+               "reasons": _rows("item", "why"), "said_only": _words,
+               # the 3D scene the turn was asked from, and the id its changes there are kept under (blockout3d.replied)
+               "scene3d": lambda v: isinstance(v, dict) and isinstance(v.get("scene"), str) and bool(REPLY_ID.fullmatch(str(v.get("reply"))))}
 TURN_RUNNING = "A conversation is still at work in this world. Wait until it ends, or press Stop, then do this again."
 # What waits while an assistant works in the same world: what costs money or uploads a file, and a cap, so that what goes out
-# is what was shown, not a text Claude is writing at that moment. A turn cannot reach these routes itself: it has no
-# tool that opens a connection to this PC (TURN_TOOLS, desk/fp_mcp.py, desk/lookup.py). run/prepare uploads (the paid runner's dry run). Nothing
+# is what was shown, not a text Claude is writing at that moment. A turn cannot reach these routes itself: its one tool
+# that asks this desk for anything (fp_mcp.py scene3d) has the address of one route, with a key of its own (App.scene3d_call). run/prepare uploads (the paid runner's dry run). Nothing
 # else of the director's waits for a turn, and no turn in another world holds anything up.
 NO_TURN_ROUTES = ("run/prepare", "run/start", "review/start", "voice/start")
 RUN_STARTS = (*NO_TURN_ROUTES, "run/resume", "local/start", "still/start")  # not while the world is being saved as an archive
@@ -613,6 +620,19 @@ ONLINE_LINE = ("The director switched on looking things up online for this messa
                "as if it were found. Never say that you cannot go online in this turn.")
 OFFLINE_LINE = ("You cannot look things up online in this turn. When the message needs that, say so in one sentence at the start: the director "
                 "can switch on Look Things Up Online beside the message box and send it again.")
+SCENE_MODES = ("do", "apply", "ask", "review", "revise")  # the turns that have the 3D scene they are asked from
+SCENE_WRITES = ("do", "apply")
+SCENE_LINE = ("The director asks this from the 3D Blockout page of scene {scene}: its set, its people and its cameras as blocks, where they look at shot {shot} at {time} s "
+              "with {selected}. Words such as this, here, now and the camera mean what they look at there. The tool scene3d reads that scene: call it first, without ops, "
+              "since they change it by hand too. {may} Figures there are blocks that stand and move as a whole; what a body does, a pose or a gesture, belongs to a take's prompt. "
+              "You have seen no picture of it: say what stands where and what the camera frames, as the tool gives it, never how it looks or that it is good.")
+SCENE_MAY = {"do": "A change to the set, to where someone stands or goes, or to a camera there is made with its ops, at once: it is no new blockout version, and fp has no part in it. "
+                   "All you change in this turn goes back with one Undo. Which shots there are, their order and their lengths are changed with fp, and the scene follows.",
+             "apply": "The change you proposed for that scene is made with its ops.",
+             "revise": "In this mode it only reads: for a change to that scene, answer with the PROPOSED CHANGE list, in the words the ops would carry out.",
+             "": "In this mode it only reads."}
+SCENE_READ_ONLY = "This turn only reads the 3D scene. Nothing was changed. The director asks for a change with Do It, or applies one you propose."
+SCENE_IN_EXPORT = "The video of this scene is being made, so it takes no changes now. Nothing was changed. Say so to the director."
 NOBODY_LOOKS_UP = "Nothing on this PC can look things up online: that takes Claude Code or Google's Antigravity CLI."
 NO_LOOK_UP = "{model} cannot use tools, so it cannot look things up online. Choose another model, or switch that off."
 REPLIERS = tuple(assistants.ASSISTANTS)  # who answers in a thread; its other author is the director
@@ -702,6 +722,7 @@ class Turn:
         self.prompt: tuple[str, str] | None = None  # a prompt review: the job, and the words it reads
         self.online = False  # the director switched on looking things up online for this message
         self.lookup: Path | None = None  # the folder of what is looked up (lookup.py), gone with the turn
+        self.scene: SimpleNamespace | None = None  # the 3D scene it was asked from (App.scene_given)
         self.extras: dict = {}  # what the done event added (changed, flags, affected, ready), kept on the line
         self.kept: dict = {}  # what its changes are made from again (App.turn_end), kept on the line too
         self.screen = reply_form.Screen(reply_form.without_keys)  # begin_turn gives it the world's paths too
@@ -2191,6 +2212,7 @@ class App:
         self.root = Path(projects_root).resolve()
         self.film_files = film_file.FilmFiles()
         self.canvases = blockout3d.Canvases()
+        self.scene_turns: dict[str, SimpleNamespace] = {}  # the key of a turn that runs -> the 3D scene it was asked from
         # the workspace a turn's documentation folders are taken from (the real one; a probe's decoy copy in tests)
         self.workspace = Path(workspace or ROOT).resolve()
         # the film platform's folder (its capability list, its conversation) and inbox; the tools are pointed at the
@@ -3789,6 +3811,85 @@ class App:
             return {**out, "url": self.canvases.open(base, sc["id"], now, self.origins).url}
         except blockout3d.No as exc:
             return {**out, "why": str(exc)}
+
+    # ---- the 3D scene in a conversation
+    def scene_given(self, name: str, item: Item, mode: str, focus: dict, turn: Turn) -> SimpleNamespace | None:
+        """The 3D scene a message is asked from, or, where a proposed change is applied, the one it was proposed in: what the turn's scene tool is
+        given (fp_mcp.py scene3d), and what the director looks at there."""
+        if name == PLATFORM or mode not in SCENE_MODES:
+            return None
+        given = focus.get("blockout3d") if focus.get("view") == "blockout" and isinstance(focus.get("blockout3d"), dict) else {}
+        sid = given.get("scene")
+        if mode == "apply":
+            last = (self.read_thread(name, item.key, keep=1) or thread_state([])).last_turn or {}
+            was = last.get("scene3d") if TURN_EXTRAS["scene3d"](last.get("scene3d")) else {}
+            if was.get("scene") != sid:
+                sid, given = was.get("scene"), {}
+        if not isinstance(sid, str) or not any(s["id"] == sid for s in self.load(name)[0].data["scenes"]):
+            return None
+        words = lambda k: given[k][:MAX_LABEL] if isinstance(given.get(k), str) else ""  # noqa: E731
+        number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)  # noqa: E731
+        cam = given.get("camera") if isinstance(given.get("camera"), dict) else {}
+        seen = ({k: cam[k] for k in ("position", "target", "fov")} if number(cam.get("fov")) and 1 < cam["fov"] < 170 and all(
+            isinstance(cam.get(k), list) and len(cam[k]) == 3 and all(map(number, cam[k])) for k in ("position", "target")) else None)
+        looking = {"shot": words("shot"), "time": given["time"] if number(given.get("time")) else 0, "view": words("view"), "selected": words("selected"),
+                   "dirty": given.get("dirty") is True, "camera": seen} if given else None
+        key = secrets.token_hex(24)
+        it = SimpleNamespace(name=name, scene=sid, reply=uuid.uuid4().hex, writes=mode in SCENE_WRITES, looking=looking,
+                             tool={"url": f"http://127.0.0.1:{self.port}/api/turn/scene3d", "key": key},
+                             line=safe_words(SCENE_LINE.format(scene=q(sid), shot=q(words("shot_name") or "the first"), time=round(looking["time"], 2) if looking else 0,
+                                                               selected=f"{q(words('selected_name'))} selected" if words("selected_name") else "nothing selected",
+                                                               may=SCENE_MAY.get(mode, SCENE_MAY[""])), 2400))
+        self.scene_turns[key] = it
+        return it
+
+    def scene3d_call(self, key: str, body: dict, bare: bool = False) -> dict:
+        """The scene tool of a turn: {text, failed}. bare: without the changes there are. Only a turn that runs has a key here, and it stands for one scene."""
+        it = self.scene_turns.get(key)
+        if it is None:
+            raise HttpError(403, "no turn has that key")
+        ops = body.get("ops")
+        if ops is not None and not it.writes:
+            return {"text": SCENE_READ_ONLY, "failed": True}
+        try:
+            canvas = self.scene_canvas(it.name, it.scene)
+            if ops is not None and canvas.making.locked():
+                return {"text": SCENE_IN_EXPORT, "failed": True}
+            got = canvas.ask("/api/barsheet/reply", {"id": it.reply, "ops": ops, "looking": it.looking, "shots": body.get("shots")}, 60)
+        except blockout3d.No as exc:
+            return {"text": str(exc), "failed": True}
+        if got.get("ok"):
+            how = "" if bare or not got.get("how") else got["how"] + "\n\n"
+            return {"text": how + self.scrub(got["text"], it.name), "failed": False}
+        return {"text": f"Nothing was changed. {got.get('why') or 'The desk log has the reason.'}", "failed": True}
+
+    def scene_canvas(self, name: str, sid: str) -> blockout3d.Canvas:
+        """The scene's canvas, in step with the ledger. blockout3d.No: it cannot be had."""
+        _, base, sc, now, _ = self.blockout3d_scene(name, {"scene": sid})
+        if now is None:
+            raise blockout3d.No("No shot of this scene has a time yet, so there is no 3D scene.")
+        return self.canvases.open(base, sc["id"], now, self.origins)
+
+    def scene3d_said(self, name: str, kept: dict) -> dict | None:
+        """What a reply changed in a 3D scene, as the page shows it."""
+        return blockout3d.replied(self.proj_dir(name), kept["scene"], kept["reply"])
+
+    def blockout3d_undo(self, name: str, body: dict) -> dict:
+        """Everything one reply changed in a 3D scene goes back, whatever was done since."""
+        reply = body.get("reply")
+        if not isinstance(reply, str) or not REPLY_ID.fullmatch(reply):
+            raise bad("reply must name a reply")
+        sid = need_id(body, "scene")
+        try:
+            canvas = self.scene_canvas(name, sid)
+            if canvas.making.locked():
+                raise HttpError(409, "The video of this scene is being made. Undo it when that is done.")
+            got = canvas.ask("/api/barsheet/undo", {"id": reply}, 60)
+        except blockout3d.No as exc:
+            raise bad(str(exc))
+        if not got.get("ok"):
+            raise HttpError(409, got.get("why") or GENERIC)
+        return {"ok": True, "also": got["also"], "scene3d": self.scene3d_said(name, {"scene": sid, "reply": reply})}
 
     def guide_takes(self, L: fp.Ledger, sc: dict) -> list[dict]:
         """The scene's takes, against the blockout in use: which of them has its clip from it, and why one cannot."""
@@ -5688,13 +5789,13 @@ class App:
         # one with no folder would fit its name anywhere below too: there it is denied again
         return [f"Read({r})" for x in rules for r in ((f"!{x}",) if "/" in x else (f"!{x}", f"*/**/{x}"))]
 
-    def turn_settings(self, name: str, only: list[tuple[str, str]] | None = None, lookup: Path | None = None) -> dict:
+    def turn_settings(self, name: str, only: list[tuple[str, str]] | None = None, lookup: Path | None = None, scene: dict | None = None) -> dict:
         """The turn's only settings (restricted mode ignores the user's, the project's and the local ones). The folder
         confinement is restricted mode's (cwd plus --add-dir); these rules allow reading those folders only, the desk's
         three tools, and edits to the project's notes; the deny rules are a second layer, with precedence.
         only (a redraft, see claude_command): it edits no file at all."""
         home = self.turn_cwd(name)
-        allow = [*TURN_MCP_TOOLS, *([LOOK_UP_TOOL] if fp_mcp.online(lookup) else []), *(f"Read({rule_path(d, '**')})" for d in (home, *self.turn_dirs(name)))]
+        allow = [*TURN_MCP_TOOLS, *([LOOK_UP_TOOL] if fp_mcp.online(lookup) else []), *([SCENE_TOOL] if scene else []), *(f"Read({rule_path(d, '**')})" for d in (home, *self.turn_dirs(name)))]
         ws = self.workspace
         deny = [f"Edit({rule_path(ws, g)})" for g in (*WORKSPACE_EDIT_DENY, *CODE_EDIT_DENY)]
         deny += [f"Read({rule_path(ws, g)})" for g in KEY_READ_DENY]
@@ -5731,13 +5832,14 @@ class App:
             del folders[folder]
         return sorted(rules)
 
-    def turn_mcp(self, name: str, only: list[tuple[str, str]] | None = None, lookup: Path | None = None) -> dict:
+    def turn_mcp(self, name: str, only: list[tuple[str, str]] | None = None, lookup: Path | None = None, scene: dict | None = None) -> dict:
         """The turn's one tool server: desk/fp_mcp.py for this project (or the platform), on this desk's inbox.
         only: beside reading, its ledger tool registers one new version of each of these and nothing else."""
         who = ["--platform"] if name == PLATFORM else ["--project", name]
         return {"mcpServers": {TOOL_SERVER: {
             "type": "stdio", "command": sys.executable,
             "args": [str(TOOL_SERVER_PY), "--projects", str(self.root), *who, "--inbox", str(self.platform_inbox), *(["--look-up", str(lookup)] if lookup else []),
+                     *(["--scene3d", json.dumps(scene)] if scene else []),
                      *(["--new-versions", *map(" ".join, only)] if only is not None else [])],
             "env": {"FILM_DESK_PANEL": "1", "PYTHONIOENCODING": "utf-8"}}}}
 
@@ -5762,14 +5864,14 @@ class App:
                 ) + self.prompt_docs() + (" " + extra if extra else "")
 
     def claude_command(self, name: str, session: str | None, model: str, focus: dict, extra: str = "",
-                       read_only: bool = False, only: list[tuple[str, str]] | None = None, lookup: Path | None = None) -> list[str]:
+                       read_only: bool = False, only: list[tuple[str, str]] | None = None, lookup: Path | None = None, scene: dict | None = None) -> list[str]:
         """The turn's command line: restricted mode (no code-running tool, no WebFetch, no settings but its own), the
         file tools only, dontAsk with nobody to answer, the desk's tool server only, its own allow and deny rules.
         read_only (a second opinion): the reading tools alone, no tool server and no rule that allows an edit.
-        only: a redraft: the only texts this turn may register a version of, (scope, kind) each. lookup: Turn.lookup. model: as a world names one
+        only: a redraft: the only texts this turn may register a version of, (scope, kind) each. lookup: Turn.lookup. scene: Turn.scene's tool. model: as a world names one
         (assistants.named), "" for the account's own."""
         prompt = self.turn_prompt(name, focus, extra)
-        settings, mcp = self.turn_settings(name, only, lookup), self.turn_mcp(name, only, lookup)
+        settings, mcp = self.turn_settings(name, only, lookup, scene), self.turn_mcp(name, only, lookup, scene)
         if read_only:
             allow = settings["permissions"]["allow"]
             settings["permissions"]["allow"] = [r for r in allow if r.startswith("Read(")]
@@ -6899,6 +7001,9 @@ class App:
                 t["text"] = self.clean(t["text"], name)
         if name != PLATFORM:
             self.with_changes(name, st.turns, turns)
+            for t in turns:
+                if (kept := t.pop("scene3d", None)) and (said := self.scene3d_said(name, kept)):
+                    t["scene3d"] = said
         return {"key": item.key, "kind": item.kind, "id": item.id, "label": item.label, "exists": exists,
                 "turns": turns,
                 "earlier": st.earlier, "proposal": st.proposal,
@@ -7024,8 +7129,10 @@ class App:
                                if mode == "do" and name != PLATFORM else ("", None))
             if mode in STAGED:
                 said.only = []  # it reads, and registers nothing
+            if said.only is None and not reply:
+                turn.scene = self.scene_given(name, item, mode, focus, turn)
             turn.limits = turn_limits(len(said.only or []))
-            said.extra = words(redo)
+            said.extra = words(f"{redo} {turn.scene.line}".strip() if turn.scene else redo)
             with self.thread_lock(name):
                 st = self.read_thread(name, item.key, keep=gemini_turn.TALK_TURNS if turn.who != CLAUDE else 1) \
                     or thread_state([])
@@ -7038,6 +7145,8 @@ class App:
                     said.packet = consistency.packet(turn.check[0]) if turn.check else self.packet(name, item, focus, gemini_turn.talk(talk_turns(st)), reply)
                     for title, text in parts:
                         said.packet.add(title, text, "the page Ask AI was pressed on" if title == film_snapshot.PAGE_HEAD else "the film as it stands", limit=len(text) + 1)
+                    if turn.scene:  # it has no tool to read the scene with
+                        said.packet.add(f"The 3D scene of {turn.scene.scene}, as blocks", self.scene3d_call(turn.scene.tool["key"], {}, bare=True)["text"], "the 3D scene")
                 if reply:
                     return None
                 if mode == "apply" and not st.proposal:
@@ -7070,7 +7179,8 @@ class App:
             if turn.check:  # Claude reads the text it is given, and has no tool that changes anything
                 return (self.claude_command(name, None, str(turn.choice), focus, read_only=True), self.turn_cwd(name), self.turn_env(),
                         said.packet.text(*given).encode("utf-8", "replace"))
-            return (self.claude_command(name, session, str(turn.choice), focus, said.extra, read_only=bool(reply), only=said.only, lookup=turn.lookup), self.turn_cwd(name),
+            return (self.claude_command(name, session, str(turn.choice), focus, said.extra, read_only=bool(reply), only=said.only, lookup=turn.lookup,
+                                        scene=turn.scene and turn.scene.tool), self.turn_cwd(name),
                     self.turn_env(), ((send or message) + said.since + (f"\n\n{said.page}" if said.page else "")).encode("utf-8", "replace"))
 
         try:
@@ -7227,8 +7337,9 @@ class App:
                                                 f"--cause={consistency.cause(v['at'], n)}",
                                                 f"--text={consistency.flag_text(row, fp.ABOUT_MAX)}"])
 
-    @staticmethod
-    def put_away(turn: Turn) -> None:
+    def put_away(self, turn: Turn) -> None:
+        if turn.scene is not None:
+            self.scene_turns.pop(turn.scene.tool["key"], None)
         if turn.lookup is not None and not review_run.remove_folder(turn.lookup):
             log.warning("the folder of what a turn looked up could not be removed: %s", turn.lookup)
 
@@ -7263,7 +7374,8 @@ class App:
             self.append_thread(name, turn.item, {
                 **kind, "role": turn.who, "model": turn.model, "mode": turn.mode, "text": store_text(turn.text), "at": stamp(),
                 "session": turn.session if isinstance(turn.session, str) and UUID_RE.fullmatch(turn.session) else None,
-                "tools": turn.tools, "denied": turn.denied, "ended": ended, **turn.extras, **turn.kept})
+                "tools": turn.tools, "denied": turn.denied, "ended": ended, **turn.extras, **turn.kept,
+                **({"scene3d": {"scene": turn.scene.scene, "reply": turn.scene.reply}} if turn.scene else {})})
         except Exception:
             log.exception("could not record the end of a turn in %s", name)
 
@@ -7384,6 +7496,8 @@ def doing_words(name, inp, home: Path | None = None) -> str:
         return "Checking the beats and the plan"
     if name == LOOK_UP_TOOL:
         return "Looking things up online"
+    if name == SCENE_TOOL:
+        return "Changing the 3D scene" if inp.get("ops") else "Reading the 3D scene"
     return "Using a tool"
 
 
@@ -7720,6 +7834,8 @@ def make_handler(app: App):
         def _api_post(self, path: str, q: dict) -> None:
             if path == "/api/claude":
                 return self._claude(self._body())
+            if path == "/api/turn/scene3d":  # the scene tool of a turn that runs, by its key
+                return self._json(200, app.scene3d_call(self.headers.get("X-Barsheet-Turn", ""), self._body()))
             if path == "/api/claude/stop":
                 body = self._body()
                 name = PLATFORM if body.get("project") is None and body.get("thread") == PLATFORM_KEY \
@@ -7801,11 +7917,12 @@ def make_handler(app: App):
                 self._same_origin("a film is made from the desk's own page only")
                 b = self._body()
                 return self._json(200, app.film_file(name, need_id(b, "film"), "stop" if sub.endswith("stop") else "make", b.get("preview") is True))
-            if sub in ("blockout3d/open", "blockout3d/export"):
+            if sub in ("blockout3d/open", "blockout3d/export", "blockout3d/undo"):
                 app.proj_dir(name)
                 self._same_origin("the 3D canvas is run from the desk's own page only")
                 app.refuse_while_archiving(name)
-                return self._json(200, (app.blockout3d_open if sub.endswith("open") else app.blockout3d_export)(name, self._body()))
+                does = {"open": app.blockout3d_open, "export": app.blockout3d_export, "undo": app.blockout3d_undo}[sub.partition("/")[2]]
+                return self._json(200, does(name, self._body()))
             if sub == "thread/learning":
                 app.proj_dir(name)
                 self._same_origin("a learning is answered from the desk's own page only")
@@ -7925,6 +8042,8 @@ def make_handler(app: App):
             if events and events[-1].get("type") == "done":
                 if turn.online:
                     events[-1]["looked_up"] = lookup.found(turn.lookup)
+                if turn.scene and (changed := app.scene3d_said(name, vars(turn.scene))):
+                    events[-1]["scene3d"] = changed
                 try:
                     events[-1]["ready"] = app.ready_of(name, turn.text) if turn.hands_over else []
                 except Exception:

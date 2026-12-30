@@ -10,10 +10,11 @@ import { audio } from './audio.js';
 import controls from './controls/index.js';
 import { gateOf } from '/core/barsheet.js';
 import { setGate } from '/core/curves.js';
-import { takeBack } from './desk.js';
+import { takeBack, tellLooking } from './desk.js';
 
 const $ = (id) => document.getElementById(id);
 const viewport = new Viewport($('stage'));
+tellLooking(() => viewport.getPose());
 const renderer = createRenderer(viewport);
 const timeline = mountTimeline($('timeline'), { viewport });
 viewport.layout();
@@ -182,6 +183,7 @@ function connect() {
   const es = new EventSource(`/api/events?client=${store.clientId}`);
   const on = (name, fn) => es.addEventListener(name, (e) => fn(JSON.parse(e.data)));
   on('doc', ({ doc, rev, source }) => {
+    const camera = () => JSON.stringify([store.doc?.shot, store.doc?.timeline.keys]), was = camera();
     store.doc = doc; store.rev = rev;
     setGate(gateOf(doc.meta));
     viewport.sync(doc);
@@ -191,7 +193,8 @@ function connect() {
       viewport._applyView();
       mountControls();
     }
-    if (source === 'agent' || source === 'file') store.set({ camDirty: false });
+    if (source === 'reply') store.emit('changed'); // Undo takes this back next, not a length saved before it
+    if (source === 'agent' || source === 'file' || (source === 'reply' && camera() !== was)) store.set({ camDirty: false }); // a camera held by hand stays while a reply changes other things
     if (store.state.key && !store.keyById(store.state.key)) store.set({ key: null });
     if (store.state.time > doc.timeline.duration) store.set({ time: doc.timeline.duration });
     store.emit('doc', doc);

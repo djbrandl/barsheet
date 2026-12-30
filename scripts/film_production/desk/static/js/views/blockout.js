@@ -136,7 +136,7 @@ function add(L) {
 async function heard(e) {
   const L = live;
   if (!L || !L.at || !L.frame || e.source !== L.frame.contentWindow || e.origin !== originOf(L.at)) return;
-  const { type, shot, seconds, n } = e.data || {};
+  const { type, shot, seconds, n, looking } = e.data || {};
   const say = (what) => { if (live === L && L.frame) L.frame.contentWindow.postMessage(what, originOf(L.at)); };
   const { ctx, scene } = L;
   if (type === "blockout3d:length" && typeof shot === "string" && Number.isFinite(seconds) && seconds > 0) {
@@ -151,7 +151,14 @@ async function heard(e) {
       if (live === L) look(L);
     }
   }
+  if (type === "blockout3d:looking" && looking && typeof looking === "object") focusOn(L, looking);
   if (type === "blockout3d:undo" && Number.isInteger(n)) await undo(ctx, n);
+}
+
+/** What a message asked from here is about: the scene, and what they look at in it (app/desk.js), which goes with the message. */
+function focusOn(L, looking = null) {
+  L.ctx.setFocus({ view: "blockout", label: `${titleOf(`scene:${L.scene}`)} in 3D`, thread: `scene:${L.scene}`, blockout3d: { ...looking, scene: L.scene },
+    with: looking ? `${looking.selected_name ? `${looking.selected_name}, in ` : ""}${looking.shot_name} at ${Number(looking.time).toFixed(1)} s` : "" });
 }
 
 function stand(L, ctx) {
@@ -162,7 +169,7 @@ function stand(L, ctx) {
     Object.assign(L, { scene, D: null, frame: null, at: null });
     setBar(null);
     clear(L.el).appendChild(h("div", { class: "bo" }, h("div", { class: "bo-why" }, h("p", {}, spinner(), " Opening the scene in 3D..."))));
-    ctx.setFocus({ view: "blockout", label: `${titleOf(`scene:${scene}`)} in 3D`, thread: `scene:${scene}` });
+    focusOn(L);
   }
   look(L);
 }

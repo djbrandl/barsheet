@@ -5,7 +5,7 @@ commit of this folder holds it as it came, without its examples, tests and comma
 
 ## What barsheet changed
 
-- `core/barsheet.js`, `server/barsheet.mjs`, `app/desk.js`, `app/barsheet.css` and `app/controls/` are barsheet's own.
+- `core/barsheet.js`, `core/reply.js`, `server/barsheet.mjs`, `app/desk.js`, `app/barsheet.css` and `app/controls/` are barsheet's own.
 - Which shots there are, their order and lengths, the frame, its rate and the song come from barsheet's ledger. The canvas refuses
   to change them; a length dragged there is saved by the desk.
 - Figures are blocks: no poses, joints or animated models.
@@ -14,6 +14,9 @@ commit of this folder holds it as it came, without its examples, tests and comma
 - A scene file that cannot be read stops the start and is left as it is; a change that cannot be written is not made; an export ends
   when its page is left; what the machine says of an error goes to the log, never to the page.
 - A lens is measured on a frame 36 mm wide, as in barsheet's Blender scenes, so one lens frames alike in both.
+- A conversation on the desk reads and changes the scene through `/api/barsheet/reply` (`core/reply.js`): all changes of a call or none, one undo
+  step for a reply, and a record in the scene's `replies/` that the desk's Undo goes by.
+- A copy takes its path along; a full circle, and a walk there and back, are moves in the words of a shot; a jump at a cut is none.
 - Its chat, image mode, saved scenes, comparison views and Comfy renders are out, and their addresses on the server do not answer.
 
 ## Vendored with it (`vendor/`)

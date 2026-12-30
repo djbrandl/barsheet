@@ -168,7 +168,7 @@ def job(app, name: str, turn, system: str, said: list[dict], tools: str, only: l
             "edits": list(("**/*.md",) if platform else fp.TURN_FILES) if writes else [],
             "closed": ["discussions/**"] if platform else app.texts_in_notes(name) if writes else [],
             "projects": str(app.root), "project": None if platform else name, "inbox": str(app.platform_inbox),
-            "new_versions": None if only is None else [list(x) for x in only], "lookup": str(turn.lookup or "")}
+            "new_versions": None if only is None else [list(x) for x in only], "lookup": str(turn.lookup or ""), "scene3d": turn.scene and turn.scene.tool}
 
 
 def launch(app, given: dict) -> tuple:

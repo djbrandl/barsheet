@@ -117,7 +117,7 @@ def launch(tool_cmd: list[str], job: dict, env: dict) -> tuple:
     about = (f"---\nname: {AGENT}\ndescription: The assistant of this desk.\nmainAgent: true\nsubagent: false\n"
              "excludeDefaultComponents: true\ntools: []\n---\n")
     files_.new(own / "agents" / f"{AGENT}.md", (about + job["system"]).encode("utf-8", "replace"))
-    tools = [t[0] for t in agent_turn.tools_for(job["tools"], bool(job["edits"]), agent_turn.fp_mcp.online(job["lookup"]))]
+    tools = [t[0] for t in agent_turn.tools_for(job["tools"], bool(job["edits"]), agent_turn.fp_mcp.online(job["lookup"]), bool(job["scene3d"]))]
     if tools:
         given = folder / "job.json"
         files_.new(given, files_.as_json({k: v for k, v in job.items() if k not in ("system", "talk")}))

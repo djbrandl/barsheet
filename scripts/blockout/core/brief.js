@@ -115,7 +115,7 @@ export function describeMove(a, b, seconds) {
     dolly: r2(dot(d, fwd)), // + toward the aim
     truck: r2(dot(d, right)), // + to the camera's right
     rise: r2(d[1]), // + up
-    pan: r1(-wrap(ab.yaw - aa.yaw)), // + right
+    pan: a.path?.type === 'turn' && a.path.angle ? r1(a.path.angle) : r1(-wrap(ab.yaw - aa.yaw)), // + right
     tilt: r1(ab.pitch - aa.pitch), // + up
     lens: [Math.round(fovToLens(A.fov)), Math.round(fovToLens(B.fov))],
     roll: r1(B.roll - A.roll),
@@ -133,9 +133,10 @@ export function describeMove(a, b, seconds) {
     if (p?.type === 'orbit' || (Math.abs(swing) >= 10 && travel > 0.3)) m.orbit = r1(swing); // + to the camera's right
   }
   const lensChange = m.lens[0] !== m.lens[1];
-  const still = travel < 0.03 && Math.abs(m.pan) < 0.5 && Math.abs(m.tilt) < 0.5 && !lensChange && Math.abs(m.roll) < 0.5;
+  const arc = p?.type === 'orbit' ? (Math.abs(m.orbit) / DEG) * Math.hypot(A.position[0] - c[0], A.position[2] - c[2]) : 0; // a full circle ends where it began
+  const still = travel < 0.03 && arc < 0.03 && Math.abs(m.pan) < 0.5 && Math.abs(m.tilt) < 0.5 && !lensChange && Math.abs(m.roll) < 0.5;
   const turnRate = Math.max(Math.abs(m.pan), Math.abs(m.tilt), Math.abs(m.orbit || 0), Math.abs(m.roll)) / Math.max(seconds, 1e-3);
-  m.speed = r2(travel / Math.max(seconds, 1e-3)); // metres per second, on average
+  m.speed = r2(Math.max(travel, arc) / Math.max(seconds, 1e-3)); // metres per second, on average
   m.pace = still ? 'still' : seconds <= 0.35 ? 'snap' : m.speed > 4 || turnRate > 90 ? 'fast' : m.speed < 0.4 && turnRate < 8 ? 'slow' : 'steady';
 
   const words = [];
@@ -210,11 +211,13 @@ export function shotBrief(doc, ref) {
   for (const o of doc.objects || []) {
     const ks = o.anim || [];
     if (ks.length < 2) continue;
-    const from = Math.max(ks[0].t, start), to = Math.min(ks[ks.length - 1].t, start + dur);
+    const from = Math.max(ks[0].t, start), end = start + dur, cut = ks.find((k) => k.ease === 'hold' && k.t < end && end - k.t < 0.004); // what stands elsewhere after the cut has not moved here (barsheet.js CUT_S)
+    const to = cut ? cut.t : Math.min(ks[ks.length - 1].t, end);
     if (to - from <= 1e-3) continue;
     const p0 = sampleObject(o, { ...tl, speed: 'linear' }, from - start), p1 = sampleObject(o, { ...tl, speed: 'linear' }, to - start);
-    const moved = r2(len(sub(p1.position, p0.position))), turned = r1(wrap(p1.rotation[1] - p0.rotation[1]));
-    if (!moved && !turned) continue;
+    const way = [p0, ...ks.filter((k) => k.t > from + 1e-3 && k.t < to - 1e-3), p1], legs = way.slice(1).map((p, i) => [way[i], p]);
+    const moved = r2(legs.reduce((s, [a, b]) => s + len(sub(b.position, a.position)), 0)), turned = r1(wrap(p1.rotation[1] - p0.rotation[1])); // the way it goes; how it is turned in the end
+    if (!moved && !legs.some(([a, b]) => Math.abs(b.rotation[1] - a.rotation[1]) > 0.05)) continue;
     objects.push({ id: o.id, type: o.type, note: o.note || undefined, from: r2(unmapTime(tl, from - start)), to: r2(unmapTime(tl, to - start)), moved, turned });
   }
   // The part of the scene's audio track this shot plays, in shot time and in seconds of the file.
@@ -247,7 +250,7 @@ export function briefText(b, beats = null, at = 0) {
     if (g.clipped) extra.push('the shot ends mid-move');
     lines.push(`${secs(g.from)}–${secs(g.to)}s  ${g.text}${extra.length ? ` [${extra.join(', ')}]` : ''}${g.end && g.kind !== 'hold' ? `  → ${g.end.text}` : ''}`);
   }
-  if (b.objects.length) lines.push('objects moving:', ...b.objects.map((o) => `  ${o.id}${o.note ? ` (${o.note})` : ''} ${secs(o.from)}–${secs(o.to)}s: ${[o.moved ? `moves ${o.moved} m` : '', o.turned ? `turns ${Math.abs(o.turned)}°` : ''].filter(Boolean).join(', ')}`));
+  if (b.objects.length) lines.push('objects moving:', ...b.objects.map((o) => `  ${o.id}${o.note ? ` (${o.note})` : ''} ${secs(o.from)}–${secs(o.to)}s: ${[o.moved ? `moves ${o.moved} m` : '', o.turned ? `turns ${Math.abs(o.turned)}°` : ''].filter(Boolean).join(', ') || 'turns there and back'}`));
   if (b.audio) {
     const a = b.audio;
     lines.push(a.silent ? `audio: ${a.name || a.file} does not play during this shot`

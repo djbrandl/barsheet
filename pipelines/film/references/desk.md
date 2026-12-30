@@ -299,6 +299,7 @@ A second way to make a blockout, beside the Blender one: by hand, on the page. I
 - **Blocks only.** A person is a block with a head, as tall as their page says, in their guide colour (one nobody else has, where none is set). Everything is grey while it is laid out; "Colours" shows the colours. Nothing has limbs.
 - **Moves.** "Key" keeps the camera as it is at the playhead; "Key <name>" keeps where a block is. Between two keys it moves. A lens frames as the same lens does in Blender.
 - **Export Blockout** makes the scene its next blockout version, in the film's own shape and rate: the guide (`guide_vNNN.mp4`: in colour, with no floor grid, no faces and no sound), a copy with the song and the shots' names to watch, the cut list and the hand-off sheet a prompt is written from. The page draws it, so it stays open until it is done; leaving it ends the export, and nothing is made. Undo puts the version before it in use again. A video that does not have exactly the frames of its shots is not kept.
+- **Said in the chat.** A message sent from this page takes along what is selected, the open shot, the time and the view; the line above the box says so ("You look at: Zed, in sh010 at 1.4 s"). The assistant reads the scene in numbers, never as a picture, and adds, moves, turns, colours and removes blocks, gives them paths and moves the cameras, at once and in the open scene. It is no new blockout version. Under the reply stands "Changes in 3D": a row for each thing, before and after, and one Undo for the whole reply. That Undo also takes back what was changed by hand since on the same things, and says which; everything else stays. In the scene, Ctrl+Z takes a reply back in one step. A message that only asks, or a review, reads the scene and changes nothing. While the scene is exported it takes no changes. Shots and their lengths are changed through the ledger as in any conversation, and a pose or a gesture belongs to the take's prompt.
 - **Attach to a Take** gives a take the stretch its shots are, as its guide clip. A take that has a prompt or versions keeps the clip they were made for; "Add New Take" there makes one that has its clip before its prompt is written.
 
 ## Shoot: one take, any model
@@ -571,6 +572,6 @@ Five kinds, each started only by the director on the desk: a paid Seedance, Happ
 - Nano Banana 3 through an API key (it would bill per picture: a paid service that needs the director's go). On the Google plan it is built.
 - Splitting one scene's version history into two films.
 - Starting a Blender pre-vis or blockout from the desk.
-- On 3D Blockout: changing the scene by conversation, laying one out from a clip, models from files.
+- On 3D Blockout: laying a scene out from a clip, models from files.
 - Retiring or deleting a reference, a board or a storyboard version.
 - Speaking to the agent, or hearing it.

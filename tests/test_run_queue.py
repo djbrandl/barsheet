@@ -797,7 +797,7 @@ def test_what_a_conversation_can_do_to_a_queued_take(q, tmp_path):
     assert err and "the director's to do" in said, said
     for args in (("queue", "h3"), ("queue", "remove", "j1"), ("take", "h3", "j1", "queue")):
         assert turn(*args)[1], args
-    assert q.path.read_bytes() == before and set(fp_mcp.TOOL_DOCS) == {"fp", "learnings", "beats_check", "look_up"}
+    assert q.path.read_bytes() == before and set(fp_mcp.TOOL_DOCS) == {"fp", "learnings", "beats_check", "look_up", "scene3d"}
     said, err = turn("job", "h3", "s01", "set", "j1", "--duration", "8")
     assert not err, said
     go(q)

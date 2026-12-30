@@ -11,6 +11,7 @@ candidates nNNN -). beats_check takes it as well, to check words before they are
   learnings    scripts/film_production/learnings.py <args>   (the platform inbox: add, list; the platform turn also
                                                               propose and close; never rule)
   beats_check  scripts/film_production/beats_check.py <args> (a beats list or plan: a file, or - and text)
+  scene3d      the scene that is open on the 3D Blockout page, with `ops` in place of args, only in a turn asked from there
   look_up      desk/lookup.py, with `questions` in place of args, only in a turn the director switched it on for, and once
 
 Each runs one program, as an argument list (never a shell), with FILM_DESK_PANEL=1 in its environment, the turn's
@@ -20,6 +21,7 @@ act (picking a take, keeping a version or going back to one, removing a version,
 addressed or ignored, setting a gate, speaking as the director, locking an asset or a lock, changing the state of one
 that is locked), writes anything but its own new versions, one of each (a redraft turn: --new-versions), names another project (a project turn), names a path
 outside the project (outside the projects folder for the platform turn), or is not one of the program's own commands.
+scene3d alone runs no program: it asks the desk (server.py scene3d_call), at an address and with a key that hold for this turn and this scene.
 Nothing here starts a render, an upload, a review, a voice run or a spend, and there is no generic run tool.
 
   python fp_mcp.py --projects <dir> (--project <name> | --platform) [--inbox <learnings.jsonl>]
@@ -33,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import http.client
 import io
 import json
 import logging
@@ -42,6 +45,7 @@ import subprocess
 import sys
 import unicodedata
 from pathlib import Path, PureWindowsPath
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 FP_DIR = HERE.parent
@@ -59,6 +63,8 @@ VERSION = "1"
 PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 TIMEOUT_S = 120
 LOOK_UP_S = 240  # a little more than a searcher has (lookup.LIMIT_S)
+SCENE_3D, SCENE_S = "scene3d", 130  # the tool, and how long the desk may take: its canvas may have to start (blockout3d.py)
+SCENE_OUT = 44_000  # holds a scene (core/reply.js ROOM) and the changes there are
 LOOK_UP, FOUND, HOW = "look_up", "found.json", "how.json"  # the tool, and the files of its folder (lookup.py)
 MAX_ARGS = 64
 MAX_ARG = 20_000
@@ -105,6 +111,11 @@ TOOL_DOCS = {
     "beats_check": ("The beats and plan checker, scripts/film_production/beats_check.py. args: [\"-\"] with the words as "
                     "`text`, to check them before they are registered, or [\"<file>\"] of a version, plus "
                     "optional \"--beats-only\" and \"--against\" \"<beats file>\"; every file inside the project."),
+    SCENE_3D: ("The scene that the director has open on the 3D Blockout page: its set, its people and its cameras as blocks. Without ops it answers "
+               "with the scene in words, in numbers and as each camera frames it, with what the director looks at, and with every change there is. "
+               "Call it so first, and again when the director may have changed something by hand since. ops: a list of changes, carried out in order, "
+               "all of them or none, e.g. [{\"op\": \"add\", \"type\": \"box\", \"name\": \"Table\", \"w\": 2, \"h\": 0.8, \"d\": 1, \"position\": [0, 0, -2]}]. "
+               "Give the changes of one ask together. What comes back is how the changed things stand and what the camera sees now. shots: only for reading, ids of the shots to read in full."),
     LOOK_UP: ("Looks things up online, once in this turn. questions: one to three, all of them now, each a full question of at "
               "most 300 characters. Whoever searches sees the question alone and knows nothing of this conversation or this "
               "world, so name the book, film, show or place, the part of it and the people you mean. They go out on the internet: "
@@ -129,10 +140,19 @@ def online(folder) -> bool:
     return bool(folder) and (Path(folder) / HOW).is_file()
 
 
+def scene_words(scene) -> dict | None:
+    """What a turn is given of the scene it was asked from: {url, key}, from the words on its command line; None without one."""
+    try:
+        got = json.loads(scene) if isinstance(scene, str) and scene else scene
+    except ValueError:
+        got = None
+    return got if isinstance(got, dict) and isinstance(got.get("url"), str) and isinstance(got.get("key"), str) else None
+
+
 class Config:
     def __init__(self, projects: Path, project: str | None, inbox: Path | None, workspace: Path = ROOT,
                  timeout: float = TIMEOUT_S, python: str = sys.executable,
-                 new_versions: list[tuple[str, str]] | None = None, who: str = "claude", lookup: Path | None = None):
+                 new_versions: list[tuple[str, str]] | None = None, who: str = "claude", lookup: Path | None = None, scene=None):
         self.projects = Path(projects).resolve()
         self.project = project  # None: the platform turn
         self.who = who  # the assistant whose turn it is (core/assistants.py): what it writes carries its name
@@ -146,6 +166,7 @@ class Config:
         self.registered: set[tuple[str, str]] = set()  # those it has registered: this server lives as long as the turn
         self.lookup = Path(lookup) if lookup else None  # the turn's folder of what is looked up online
         self.online = online(self.lookup)
+        self.scene = scene_words(scene)  # the 3D scene the turn was asked from
 
     @property
     def base(self) -> Path:
@@ -153,7 +174,7 @@ class Config:
         return self.projects / self.project if self.project else self.projects
 
     def listed(self) -> list[dict]:
-        return tools_list(self.online)
+        return tools_list(self.online, self.scene is not None)
 
     def called(self, name, args) -> tuple[list[dict], bool]:
         text, failed = call(self, name, args)
@@ -568,6 +589,35 @@ def look_up(cfg: Config, arguments) -> tuple[str, bool]:
     return run(cfg, "desk/lookup.py", [str(cfg.lookup)], words=json.dumps({"questions": asked}).encode("utf-8"), timeout=LOOK_UP_S)
 
 
+def scene3d(cfg: Config, arguments) -> tuple[str, bool]:
+    if cfg.scene is None:
+        raise Refused("no 3D scene is open for this message. The director opens one on the 3D Blockout page and asks from there.")
+    ops = arguments.get("ops") if isinstance(arguments, dict) else None
+    if isinstance(ops, str):  # smaller models write the list as one text
+        try:
+            ops = json.loads(ops)
+        except ValueError:
+            raise Refused("ops does not read as a list of changes. Give a JSON list of objects.") from None
+    if isinstance(ops, dict):
+        ops = [ops]
+    if ops is not None and not isinstance(ops, list):
+        raise Refused("ops is a list of changes, each an object with \"op\".")
+    shots = arguments.get("shots") if isinstance(arguments, dict) else None
+    shots = [shots] if isinstance(shots, str) else [s for s in shots if isinstance(s, str)][:100] if isinstance(shots, list) else []
+    at = urlsplit(cfg.scene["url"])
+    link = http.client.HTTPConnection(at.hostname, at.port, timeout=SCENE_S)  # never through a proxy
+    try:
+        link.request("POST", at.path, json.dumps({"ops": ops or None, "shots": shots}), {"Content-Type": "application/json", "Origin": f"{at.scheme}://{at.netloc}", "X-Barsheet-Turn": cfg.scene["key"]})
+        got = json.loads(link.getresponse().read())
+    finally:
+        link.close()
+    if not isinstance(got, dict) or not isinstance(got.get("text"), str):
+        log.error("the desk did not answer for the 3D scene: %s", str(got)[:300])
+        return GENERIC, True
+    text = got["text"]
+    return text if len(text) <= SCENE_OUT else text[:SCENE_OUT] + "\n(cut here: the scene is longer)", got.get("failed") is True
+
+
 def with_sources(cfg: Config, argv: list[str], words: bytes | None) -> list[str]:
     """A text version written in a turn that looked things up says what that was."""
     rests = words is not None and argv[0] in ("art", "plan") and cfg.lookup is not None and (cfg.lookup / FOUND).is_file()
@@ -580,6 +630,8 @@ def call(cfg: Config, tool: str, arguments) -> tuple[str, bool]:
     try:
         if tool == LOOK_UP:
             return look_up(cfg, arguments)
+        if tool == SCENE_3D:
+            return scene3d(cfg, arguments)
         if tool == "fp":
             if asks_help(args := check_args(args)):
                 return fp_usage(args[1] if args[0] in ("fp", "fp.py") and len(args) > 1 else args[0]), False
@@ -601,16 +653,21 @@ def call(cfg: Config, tool: str, arguments) -> tuple[str, bool]:
         return GENERIC, True
 
 
-def tools_list(online: bool = False) -> list[dict]:
+def tools_list(online: bool = False, scene: bool = False) -> list[dict]:
     schema = {"type": "object", "additionalProperties": False, "required": ["args"],
               "properties": {"args": {"type": "array", "items": {"type": "string"},
                                       "description": "the command line after the program name, one item per word"}}}
     text = {"type": "string", "description": "the whole words of the text version or draft, where args hold -"}
     asks = {"type": "object", "additionalProperties": False, "required": ["questions"], "properties": {"questions": {
         "type": "array", "items": {"type": "string"}, "description": "one to three questions, each one whole by itself"}}}
-    return [{"name": name, "description": doc, "inputSchema": asks if name == LOOK_UP else {
-        **schema, "properties": {**schema["properties"], "text": text}} if name != "learnings" else schema}
-        for name, doc in TOOL_DOCS.items() if online or name != LOOK_UP]
+    ops = {"type": "object", "additionalProperties": False, "required": [], "properties": {"ops": {
+        "type": "array", "description": "the changes, in order; leave it out to read the scene",
+        "items": {"type": "object", "required": ["op"], "properties": {"op": {"type": "string"}}, "additionalProperties": True}},
+        "shots": {"type": "array", "description": "without ops: ids of the shots to read in full", "items": {"type": "string"}}}}
+    own = {LOOK_UP: asks, SCENE_3D: ops, "learnings": schema}
+    given = {LOOK_UP: online, SCENE_3D: scene}
+    return [{"name": name, "description": doc, "inputSchema": own.get(name) or {**schema, "properties": {**schema["properties"], "text": text}}}
+            for name, doc in TOOL_DOCS.items() if given.get(name, True)]
 
 
 # --------------------------------------------------------------------------- the protocol
@@ -666,6 +723,7 @@ def main(argv=None) -> int:
     ap.add_argument("--new-versions", nargs="*", metavar="'SCOPE KIND'",
                     help="a redraft turn: reads, and registers one new version of each of these only; none given: it only reads")
     ap.add_argument("--look-up", metavar="FOLDER", help="the turn's folder of what is looked up online (lookup.py)")
+    ap.add_argument("--scene3d", metavar="JSON", help="the 3D scene the turn was asked from: {url, key} (server.py scene3d_call)")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="fp-mcp %(levelname)s %(message)s", stream=sys.stderr)
     if a.project is not None and not fp.ID_RE.fullmatch(a.project):
@@ -673,7 +731,7 @@ def main(argv=None) -> int:
         return 2
     serve(Config(Path(a.projects), a.project, Path(a.inbox) if a.inbox else None,
                  new_versions=None if a.new_versions is None else [tuple(x.split(" ", 1)) for x in a.new_versions],
-                 lookup=Path(a.look_up) if a.look_up else None),
+                 lookup=Path(a.look_up) if a.look_up else None, scene=a.scene3d),
           sys.stdin.buffer, sys.stdout.buffer)
     return 0
 

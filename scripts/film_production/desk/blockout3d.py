@@ -254,6 +254,41 @@ class Canvases:
             x.stop()
 
 
+# ----------------------------------------------------------------------------- what a reply of a conversation changed in a scene
+def replied(base: Path, sid: str, reply: str) -> dict | None:
+    """What a reply changed (core/reply.js recorded): {scene, reply, rows, undone}. undone: the scene is as it was before it, however that came.
+    None: it changed nothing, or the scene's folder is gone."""
+    folder = base / FOLDER / sid
+    try:
+        it = json.loads((folder / "replies" / f"{reply}.json").read_text(encoding="utf-8"))
+        if not it["rows"]:
+            return None
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        log.warning("what a reply changed in the 3D scene %s could not be read", sid, exc_info=True)
+        return None
+    try:
+        now = json.loads((folder / "scene.json").read_text(encoding="utf-8"))
+        def off(k):  # as it was, as it was left when the reply was taken back, or taken away by hand since
+            at = _thing(now, k)
+            return at == _thing(it["was"], k) or ("back" in it and at == _thing(it["back"], k)) or (at is None and _thing(it["now"], k) is not None)
+        undone = all(map(off, it["touched"]))
+    except (OSError, ValueError, KeyError, TypeError):  # it is being written, or it is no scene: Undo says the rest
+        undone = False
+    return {"scene": sid, "reply": reply, "rows": it["rows"], "undone": undone}
+
+
+def _thing(doc: dict, key: str):
+    """An object of a scene, or what a shot's camera does (core/reply.js thing)."""
+    kind, _, ident = key.partition(":")
+    if kind == "object":
+        return next((o for o in doc["objects"] if o["id"] == ident), None)
+    shot = next((s for s in doc["shots"] if s["id"] == ident), None)
+    line = shot and (doc["timeline"] if ident == doc["shot"] else shot["timeline"])
+    return line and [line["keys"], line.get("interp"), line.get("speed")]
+
+
 # ----------------------------------------------------------------------------- a scene as a blockout version
 @lru_cache(maxsize=1)
 def slicer():

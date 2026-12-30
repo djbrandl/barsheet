@@ -204,6 +204,8 @@ export const api = {
   blockout3d: (p, scene) => request("POST", pUrl(p, "/blockout3d/open"), { scene }),
   /** The scene as it stands there becomes its next blockout version: {ok, lines, rev, blockout, watch, takes}. */
   blockout3dExport: (p, scene) => request("POST", pUrl(p, "/blockout3d/export"), { scene }),
+  /** All that one reply changed in the 3D scene goes back: {ok, also: [what had been changed since, by name], scene3d}. */
+  blockout3dUndo: (p, scene, reply) => request("POST", pUrl(p, "/blockout3d/undo"), { scene, reply }),
   /** What the film still lacks up to its first prompts: {next: {message, what, step} | null, left, more, cannot}. */
   genesis: (p, film, to) => request("GET", pUrl(p, "/genesis") + filmQuery(film) + (to ? `&to=${to}` : "")),
   outOfDate: (p, film) => request("GET", pUrl(p, "/out-of-date") + filmQuery(film)),

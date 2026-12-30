@@ -426,7 +426,7 @@ function spin(p, c, deg) {
   return [c[0] + u[0] * Math.cos(a) + u[2] * Math.sin(a), p[1], c[2] - u[0] * Math.sin(a) + u[2] * Math.cos(a)];
 }
 // Roughly where to aim at an object: its pivot (bottom centre) plus most of its height.
-function objectCentre(doc, id, t) {
+export function centreOf(doc, id, t) {
   const o = findObject(doc, id);
   const at = sampleObject(o, { ...doc.timeline, speed: 'linear' }, t);
   const h = objectHeight(o) * (at.scale?.[1] ?? 1);
@@ -459,7 +459,7 @@ export const MOVES = {
   orbit: { name: 'orbit', params: 'angle (deg, + right), around (object id or x,y,z; default the aim), rise (m)', about: 'circle round the subject, keeping it in frame', make(s, op, doc, t) {
     const angle = num(op.angle, 'angle', 90);
     const around = typeof op.around === 'string' ? op.around : null;
-    const center = around ? objectCentre(doc, around, t) : op.around != null ? vec3(op.around, 'around') : s.target;
+    const center = around ? centreOf(doc, around, t) : op.around != null ? vec3(op.around, 'around') : s.target;
     const rise = num(op.rise, 'rise', 0);
     const position = spin(s.position, center, angle); position[1] += rise;
     return { end: { ...s, position: r3(position), target: r3(spin(s.target, center, angle)) }, path: { type: 'orbit', center: r3(center), angle, ...(around ? { around } : {}) } };
@@ -572,6 +572,7 @@ export const OPS = {
     copy.name = op.name || copy.id;
     const off = op.offset != null ? vec3(op.offset, 'offset') : [1, 0, 0];
     copy.position = copy.position.map((v, i) => round(v + off[i]));
+    for (const k of copy.anim || []) k.position = k.position.map((v, i) => round(v + off[i])); // its path goes along
     doc.objects.push(copy);
     return { id: copy.id };
   },

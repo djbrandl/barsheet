@@ -23,7 +23,7 @@ import { nextMessages, WHY } from "./nextmessage.js";
 import { lookedUp } from "./lookedup.js";
 import { renderRich } from "./markdown.js";
 import { inWords, known, named, titleOf, told } from "./names.js";
-import { showWork, askedFor, writesPrompt, changesBlock, doneWords } from "./work.js";
+import { showWork, askedFor, writesPrompt, changesBlock, sceneBlock, doneWords } from "./work.js";
 
 const FOLLOW_KEY = "film-desk.follow";
 const MODEL_KEY = "film-desk.model."; // + the world: the model the director picked there
@@ -724,10 +724,11 @@ export function mountPanel(el, shell) {
     box.disabled = none;
     box.title = none ? lacks : "";
     const open = general && !plat && focus && focus.thread && known(focus.thread) ? titleOf(focus.thread) : "";
-    about.hidden = !open;
-    if (about.dataset.said !== open) {
-      about.dataset.said = open;
-      add(clear(about), "About: ", h("b", {}, open));
+    const with_ = !plat && focus && focus.with ? focus.with : ""; // what goes with the message besides: what they look at in the 3D scene
+    about.hidden = !open && !with_;
+    if (about.dataset.said !== `${open}|${with_}`) {
+      about.dataset.said = `${open}|${with_}`;
+      add(clear(about), open ? ["About: ", h("b", {}, open), with_ ? ". " : ""] : null, with_ ? ["You look at: ", h("b", {}, with_)] : null);
     }
     const loaded = t.ask ? loadedWords(t) : "";
     loadedLine.hidden = !loaded;
@@ -838,11 +839,11 @@ export function mountPanel(el, shell) {
         t.msgs.appendChild(directorNode(typeof turn.text === "string" ? turn.text : "", turn.mode));
       } else if (isWriter(turn.role)) {
         t.msgs.appendChild(withOpinions(t, turn, storedReplyNode(turn)));
-        if (!isPlat(t.project) && (Array.isArray(turn.changes) || Array.isArray(turn.said_only))) {
+        if (!isPlat(t.project) && (Array.isArray(turn.changes) || Array.isArray(turn.said_only) || turn.scene3d)) {
           stored.add(i + 1);
           const box = h("div", { class: "rev-cl-changes" });
           if (!t.opened.has(turn.at)) t.opened.set(turn.at, new Set());
-          drawChanges(t, box, turn.changes, { saidOnly: turn.said_only, saidLoose: turn.said_loose, open: t.opened.get(turn.at) });
+          drawChanges(t, box, turn.changes, { saidOnly: turn.said_only, saidLoose: turn.said_loose, open: t.opened.get(turn.at), scene3d: turn.scene3d });
           if (!src && Array.isArray(turn.flags) && turn.flags.length) src = flagSource(t);
           doneSummary(t, turn, box, src);
           if (box.firstChild) t.msgs.appendChild(box);
@@ -1082,7 +1083,8 @@ export function mountPanel(el, shell) {
   /** What a turn changed, at the head of `host`, in place of what stood there of it (changesBlock says `how`). */
   function drawChanges(t, host, changes, how) {
     const block = changesBlock({ ...(shell.viewCtx ? shell.viewCtx() : {}), project: t.project }, changes, { ...how, onUndone: () => load(t) });
-    host.replaceChildren(...(block ? [block] : []), ...[...host.children].filter((x) => !x.classList.contains("rev-cl-changed")));
+    const scene = how.scene3d ? sceneBlock(t.project, how.scene3d, { open: how.open, onUndone: () => load(t) }) : null;
+    host.replaceChildren(...(block ? [block] : []), ...(scene ? [scene] : []), ...[...host.children].filter((x) => !x.classList.contains("rev-cl-changed")));
   }
 
   /** The flags a turn filed, each with Address, Make it a task and Ignore. */
@@ -1151,7 +1153,7 @@ export function mountPanel(el, shell) {
     const flags = Array.isArray(ev.flags) ? ev.flags.filter((x) => typeof x === "string") : [];
     const affected = typeof ev.affected === "number" ? ev.affected : null;
     if (!changes.length && !flags.length && !affected) {
-      if (ev.mode === "do" && ev.changed === false && !(ev.tools || []).some((x) => x === "Edit" || x === "Write")) host.appendChild(lineNode("quiet", "Nothing was changed."));
+      if (ev.mode === "do" && ev.changed === false && !ev.scene3d && !(ev.tools || []).some((x) => x === "Edit" || x === "Write")) host.appendChild(lineNode("quiet", "Nothing was changed."));
       if (ev.affected === null && ev.changed) host.appendChild(lineNode("quiet", "What is out of date could not be measured after this turn."));
       return;
     }
@@ -1345,7 +1347,7 @@ export function mountPanel(el, shell) {
       t.status.el.remove();
       t.status = null;
       if (doneEv && !isPlat(t.project)) {
-        if (Array.isArray(doneEv.changes) || Array.isArray(doneEv.said_only)) drawChanges(t, changesBox, doneEv.changes, { saidOnly: doneEv.said_only, saidLoose: doneEv.said_loose, open: opened });
+        if (Array.isArray(doneEv.changes) || Array.isArray(doneEv.said_only) || doneEv.scene3d) drawChanges(t, changesBox, doneEv.changes, { saidOnly: doneEv.said_only, saidLoose: doneEv.said_loose, open: opened, scene3d: doneEv.scene3d });
         doneSummary(t, { ...doneEv, mode, tools: used }, changesBox);
         if (changesBox.firstChild && !changesBox.parentNode) addToList(t, changesBox);
       }
@@ -1355,7 +1357,7 @@ export function mountPanel(el, shell) {
       t.question = halted || opinion ? null : q;
       if (t.question) store("remove", closedKey(t)); // asked anew, it may be the same words
       if (!opinion && !isPlat(t.project)) {
-        const did = doneEv ? doneWords(doneEv.changes) : "";
+        const did = doneEv ? [doneWords(doneEv.changes), doneEv.scene3d ? "changed the 3D scene" : ""].filter(Boolean).join(" and ") : "";
         ends.set(t.project, { t, bad: halted === "error", words: halted === "error" ? t.notice || errorWords(doneEv || {}) : `${who} ${halted ? "was stopped" : "is done"}.${did ? ` It ${did}${halted ? " before that" : ""}.` : ""}` });
       }
       if (t.question) notice(`${who} asks`, told(t.question.text), location.hash);

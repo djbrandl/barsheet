@@ -2,10 +2,12 @@
 // the desk that started it lives. The first line on stdout is {"port"}, or {"unreadable"}: whether the scene's file is why it did not start. stdin stays open; when it closes, this ends.
 //   node server/barsheet.mjs <scene.json>     env: BARSHEET_DESK (the desk's addresses, by commas), BARSHEET_KEY (what the desk
 //   shows to change what the ledger holds), CANVAS_EXPORTS (where a rendered file lands)
+import fs from 'node:fs';
 import path from 'node:path';
 import { check, fit, gateOf, papers, tame } from '../core/barsheet.js';
 import { setGate } from '../core/curves.js';
 import { shotList } from '../core/doc.js';
+import { HOW, carryOut, gone, readText, recorded, sceneText, shotOf, takenBack } from '../core/reply.js';
 import { startServer } from './index.mjs';
 
 const [scene] = process.argv.slice(2);
@@ -15,6 +17,25 @@ if (!scene || !key || !desks.length) { console.error('usage: BARSHEET_KEY=... BA
 
 /** What a picture of the scene is drawn from: which shot is open and what was read of the song change nothing in it. */
 const seen = (doc) => JSON.stringify([doc.meta, doc.env, doc.objects, shotList(doc).map((s) => [s.id, s.timeline])]);
+let facts = null; // what the ledger was last said to hold
+const replies = path.join(path.dirname(path.resolve(scene)), 'replies'); // <a reply's id>.json: what it changed (core/reply.js recorded)
+const recordAt = (id) => { if (!/^[0-9a-f]{32}$/.test(String(id))) throw new Error('no such reply'); return path.join(replies, `${id}.json`); };
+const recordOf = (id) => { try { return JSON.parse(fs.readFileSync(recordAt(id), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
+function keep(id, record) {
+  const at = recordAt(id);
+  if (!record) return void fs.rmSync(at, { force: true });
+  fs.mkdirSync(replies, { recursive: true });
+  fs.writeFileSync(`${at}.tmp`, JSON.stringify(record));
+  fs.renameSync(`${at}.tmp`, at);
+}
+/** The records of the scene's other replies. One that cannot be read is no reason to refuse. */
+function others(id) {
+  let names = [];
+  try { names = fs.readdirSync(replies); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  return names.map((n) => /^([0-9a-f]{32})\.json$/.exec(n)?.[1]).filter((x) => x && x !== id).flatMap((x) => {
+    try { return [{ id: x, ...recordOf(x) }]; } catch (e) { console.error(`the record of a reply could not be read: ${x}`, e); return []; }
+  });
+}
 let song = null; // {file, path}: the sound the ledger names, served from where it lies
 
 const own = {
@@ -24,7 +45,37 @@ const own = {
   only: new Set(['GET /api/doc', 'GET /api/status', 'GET /api/events', 'POST /api/op', 'POST /api/undo', 'POST /api/redo', 'POST /api/presence', 'POST /api/rpc', 'POST /api/rpc/result', 'POST /api/upload']),
   file: (pathname) => (song && pathname === `/audio/${song.file}` ? song.path : null),
   headers: { 'content-security-policy': `frame-ancestors ${desks.join(' ')}`, 'x-content-type-options': 'nosniff' },
-  routes: ({ json, readJson, rebase, rpc, now }) => ({
+  routes: ({ json, readJson, rebase, rpc, now, commit, told }) => ({
+    // the scene in a conversation. The desk asks for the reply that is being written: {looking, shots} reads it, {id, ops, looking} changes it
+    'POST /api/barsheet/reply': async (req, res) => {
+      if (req.headers['x-barsheet-key'] !== key) return json(res, 403, { ok: false });
+      try {
+        const { id, ops, looking, shots } = await readJson(req), was = now().doc;
+        if (!ops) return json(res, 200, { ok: true, how: HOW, text: readText(was, looking, shots) });
+        const { doc, results } = carryOut(was, ops), old = recordOf(id);
+        keep(id, recorded(old, was, doc, facts)); // before the change stands: what stands can be taken back
+        try { commit(doc, 'reply', 'a reply', { one: id }); } catch (e) { keep(id, old); throw e; }
+        const named = [...new Set(ops.map((o) => o.shot).filter(Boolean).map((s) => shotOf(doc, s)))];
+        const objects = results.flatMap((r) => r.id || []);
+        json(res, 200, { ok: true, text: `Done, ${ops.length === 1 ? 'one change' : `${ops.length} changes`}.\n${sceneText(doc, null, { shots: named.length ? named : [looking?.shot || doc.shot], objects })}` });
+      } catch (e) { json(res, e.status || 400, { ok: false, why: told(e) }); }
+    },
+    'POST /api/barsheet/undo': async (req, res) => {
+      if (req.headers['x-barsheet-key'] !== key) return json(res, 403, { ok: false });
+      try {
+        const { id } = await readJson(req), record = recordOf(id);
+        const rest = record ? others(id) : [], back = record && takenBack(now().doc, record, facts, rest);
+        if (record && !back) keep(id, gone(now().doc, record));
+        if (!back) return json(res, 409, { ok: false, why: 'Nothing of that reply is left in the scene to take back.' });
+        commit(back.doc, 'reply', 'a reply taken back');
+        const taken = gone(back.doc, record);
+        keep(id, taken);
+        for (const { id: other, ...r } of rest) { // a reply whose change went with it has nothing left either
+          if (r.touched.some((k) => record.touched.includes(k)) && !takenBack(back.doc, r, facts, [taken])) keep(other, gone(back.doc, r));
+        }
+        json(res, 200, { ok: true, also: back.also });
+      } catch (e) { json(res, e.status || 400, { ok: false, why: told(e) }); }
+    },
     // the scene as a video, with its cut list and its sheet: drawn by the page that has it open. `why`: a sentence for the director
     'POST /api/barsheet/export': async (req, res) => {
       if (req.headers['x-barsheet-key'] !== key) return json(res, 403, { ok: false });
@@ -43,7 +94,7 @@ const own = {
     },
     'POST /api/barsheet': async (req, res) => {
       if (req.headers['x-barsheet-key'] !== key) return json(res, 403, { ok: false, error: 'refused' });
-      const facts = await readJson(req);
+      facts = await readJson(req);
       song = facts.song ? { file: facts.song.file, path: path.resolve(facts.song.path) } : null;
       json(res, 200, { ok: true, rev: rebase((doc) => fit(doc, facts)) });
     },

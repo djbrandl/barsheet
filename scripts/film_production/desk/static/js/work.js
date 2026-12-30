@@ -5,7 +5,7 @@
 
 import { act, byAi, icon } from "./icons.js";
 import { api } from "./api.js";
-import { h, add, clear, button, spinner, fmt, modal, errorText } from "./ui.js";
+import { h, add, clear, button, spinner, fmt, modal, errorText, toast } from "./ui.js";
 import { KINDS } from "./schema.js";
 import { fieldOf, kindIcon } from "./kinds.js";
 import { undoButton } from "./bar.js";
@@ -278,6 +278,41 @@ function sidesOf(ctx, c, f) {
   const [del, ins] = [h("del", {}, less ? less[0] : was), h("span", { class: "rev-cl-now" }, less ? less[1] : now)];
   const all = less ? button("Show All", { kind: "small ghost", title: "The whole words", onClick: () => { del.textContent = was; ins.textContent = now; all.remove(); } }) : null;
   return h("dd", {}, del, h("span", { class: "rev-cl-to", attrs: { role: "img", "aria-label": "becomes" } }, "\u2192"), ins, " ", all || wholeOf(ctx, c, f));
+}
+
+/**
+ * What a reply changed in a 3D scene (blockout3d.py replied): a row for each thing, closed, and one Undo for all of it. The scene is not in the
+ * ledger, so neither is this. null when there is nothing.
+ */
+export function sceneBlock(project, s, { open = new Set(), onUndone } = {}) {
+  const rows = arr(s && s.rows).filter((x) => x && x.thing);
+  if (!rows.length) return null;
+  const row = (c) => {
+    const key = `3d/${c.thing}`;
+    const el = h("details", { class: "rev-cl-change", open: open.has(key), on: { toggle: () => (el.open ? open.add(key) : open.delete(key)) } },
+      h("summary", {}, icon(c.thing.startsWith("camera:") ? "shot" : c.cast ? "person" : "blockout"), h("span", { class: "rev-cl-change-words" }, h("span", { class: "rev-cl-change-label" }, c.name), " ", h("span", { class: "muted" }, c.is))),
+      h("div", { class: "rev-cl-change-more" }, h("dl", {}, arr(c.fields).map((f) => [h("dt", {}, f.field),
+        h("dd", {}, f.before ? [h("del", {}, f.before), h("span", { class: "rev-cl-to", attrs: { role: "img", "aria-label": "becomes" } }, "\u2192")] : null, h("span", { class: "rev-cl-now" }, f.after || "(none)"))]))));
+    return el;
+  };
+  const back = button(act("undo"), { small: true, title: "The 3D scene as it was before this reply", onClick: async () => {
+    back.disabled = true;
+    try {
+      const res = await api.blockout3dUndo(project, s.scene, s.reply);
+      toast(arr(res.also).length ? `Undone. You had changed ${res.also.join(", ")} since: that went back too. Ctrl+Z in the scene brings it back.` : "Undone", "ok");
+      if (onUndone) onUndone();
+    } catch (e) {
+      back.disabled = false;
+      toast(errorText(e), "error");
+      if (e.status === 409 && onUndone) onUndone(); // there may be nothing left of it
+    }
+  } });
+  const rest = rows.slice(SHOWN);
+  const all = rest.length ? button(`Show All ${rows.length}`, { kind: "small ghost", onClick: () => { open.add("3d/*"); all.replaceWith(...rest.map(row)); } }) : null;
+  return h("section", { class: "rev-cl-changed", attrs: { "aria-label": "Changes in 3D" } },
+    h("div", { class: "rev-cl-changed-head" }, `Changes in 3D: ${rows.length}`),
+    rows.slice(0, SHOWN).map(row), rest.length && open.has("3d/*") ? rest.map(row) : all,
+    h("div", { class: "row wrap" }, s.undone ? h("span", { class: "small muted" }, "The scene no longer has these changes.") : back));
 }
 
 function undoOf(ctx, c, others, onUndone) {

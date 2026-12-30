@@ -18,7 +18,7 @@ export const shotKey = (id) => String(id).toLowerCase().replace(/[^a-z0-9]+/g, '
 export const gateOf = (meta) => 36 * meta.height / meta.width;
 
 // ----------------------------------------------------------------------------- what a scene may hold
-const BLOCKS = 'Figures are blocks here: they stand, and they move as a whole. What a body does is written in the prompt.';
+export const BLOCKS = 'Figures are blocks here: they stand, and they move as a whole. What a body does is written in the prompt.';
 const HELD = 'The shots, their order and lengths, the frame and the song are barsheet\'s. Change them there and they change here.';
 const LONGER = 'That runs past the end of the shot. Make the shot longer first, or this shorter.';
 
@@ -60,7 +60,8 @@ const COLOURS = { 'light grey': '#bcbcbc', 'dark grey': '#454545', red: '#e73f3f
   blue: '#3f76ed', navy: '#19277c', purple: '#bc4be5', violet: '#bc4be5', pink: '#f395b3', brown: '#89613f', beige: '#d3c4a6', cream: '#ede1bf', bone: '#ede1bf', white: '#f3f3f3', grey: '#898989', gray: '#898989', black: '#161616' };
 const SPARE = ['red', 'blue', 'green', 'yellow', 'purple', 'orange', 'cyan', 'pink']; // for someone with no guide colour, the first that nobody has
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-const hexOf = (words) => {
+/** The colour a name or a #rrggbb says, or null. */
+export const colourOf = (words) => {
   const w = String(words || '').toLowerCase(), hex = /#[0-9a-f]{6}\b/.exec(w);
   return hex ? hex[0] : COLOURS[Object.keys(COLOURS).find((k) => new RegExp(`\\b${k}\\b`).test(w))] || null;
 };
@@ -79,7 +80,7 @@ export function metresOf(words) {
 }
 
 const castOf = (cast) => {
-  const said = cast.map((c) => hexOf(c.colour)), left = SPARE.map((k) => COLOURS[k]).filter((x) => !said.includes(x));
+  const said = cast.map((c) => colourOf(c.colour)), left = SPARE.map((k) => COLOURS[k]).filter((x) => !said.includes(x));
   return cast.map((c, i) => ({ name: c.name, height: metresOf(c.height), colour: said[i] || left.shift() || COLOURS.beige }));
 };
 
@@ -104,6 +105,9 @@ function part(o, a, b) {
   else if (b - a - inside[inside.length - 1].t > 1e-3) inside.push(keyOf(poseAt(o, b), b - a));
   return inside;
 }
+
+/** Keys without those that only say again what the ones beside them say. */
+export const lean = (keys) => keys.filter((k, i) => !(i && same(k, keys[i - 1]) && (i === keys.length - 1 || same(k, keys[i + 1]))));
 
 /** The parts of an object laid one after the other. rows: [{start, f (how much longer each part became), keys or null, for a shot it knows nothing of}] */
 function join(o, rows) {
@@ -130,6 +134,32 @@ const settle = (o, keys) => {
   else o.anim = keys;
   for (const k of POSE) o[k] = [...keys[0][k]];
 };
+
+/**
+ * What an object does in one shot, and no other: as `did` has it there (the object after a change, which ends `till` seconds into the shot), or
+ * standing at `stand` for all of it. Where it stood still from there to the end of the shot, it stands where the change leaves it. The shots
+ * before it stay as they were. After it the object stays where the shot leaves it, up to the first shot in which it did something else.
+ */
+export function onlyIn(doc, id, shot, { did = null, till = null, stand = null }) {
+  const next = clone(doc), o = next.objects.find((x) => x.id === id), list = shotList(doc), n = list.findIndex((s) => s.id === shot);
+  const keysIn = (x, s) => part(x, s.timeline.start || 0, (s.timeline.start || 0) + s.timeline.duration);
+  const left = keysIn(o, list[n]).at(-1);
+  const changed = (s) => {
+    const keys = keysIn(did, s), length = s.timeline.duration, a = s.timeline.start || 0;
+    if (till == null || !keysIn(o, s).every((k) => k.t < till + 1e-3 || same(k, poseAt(o, a + till)))) return keys;
+    const kept = keys.filter((k) => k.t < till + 1e-3);
+    return length - kept.at(-1).t > 1e-3 ? [...kept, keyOf(kept.at(-1), length)] : kept;
+  };
+  let follows = true;
+  const keys = join(o, list.map((s, i) => {
+    const length = s.timeline.duration, was = keysIn(o, s);
+    if (i > n) follows &&= was.every((k) => same(k, left));
+    const keys = i === n ? (did ? changed(s) : [keyOf(stand, 0), keyOf(stand, length)]) : i > n && follows ? null : was;
+    return { start: s.timeline.start || 0, length, keys, f: 1 };
+  }));
+  settle(o, lean(keys));
+  return next;
+}
 
 /**
  * The scene as the ledger has its shots now. A longer or shorter shot takes its camera and what moves in it along, in

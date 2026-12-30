@@ -168,6 +168,7 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
   let rev = 0;
   let sceneRev = 0; // counts only real scene changes (not bookkeeping amends): what a high detail review compares against
   const undo = [], redo = [];
+  let step = null; // whose the newest undo step is, where one change after another counts as one (a reply's)
   let lastWritten = '';
   const nap = new Int32Array(new SharedArrayBuffer(4));
   /** Writes the scene that is about to stand. Throws a sentence for the page: then nothing has changed, here or on the disk. */
@@ -211,13 +212,15 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
   persist(doc);
 
   // amend: a bookkeeping change (e.g. the browser recording an audio file's length) that is not an undo step
-  function commit(next, source, label, { amend = false } = {}) {
+  // one: whose change it is. While the newest step is theirs too, this one goes back together with it
+  function commit(next, source, label, { amend = false, one = null } = {}) {
     own.check(doc, next); // throws: nothing has changed yet
     persist(next); // so does this
-    if (!amend) {
+    if (!amend && !(one && one === step)) {
       undo.push(doc); if (undo.length > 200) undo.shift();
       redo.length = 0;
     }
+    if (!amend) step = one;
     doc = next; rev++;
     broadcast('doc', { doc, rev, source, label });
     if (!amend) { sceneRev++; reviewDocChanged(); }
@@ -615,13 +618,13 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
     },
     'POST /api/undo': (req, res) => {
       if (!undo.length) return json(res, 200, { ok: false, error: 'nothing to undo' });
-      persist(undo.at(-1)); redo.push(doc); doc = undo.pop(); rev++; sceneRev++; reviewDocChanged();
+      persist(undo.at(-1)); step = null; redo.push(doc); doc = undo.pop(); rev++; sceneRev++; reviewDocChanged();
       broadcast('doc', { doc, rev, source: 'undo' });
       json(res, 200, { ok: true, rev });
     },
     'POST /api/redo': (req, res) => {
       if (!redo.length) return json(res, 200, { ok: false, error: 'nothing to redo' });
-      persist(redo.at(-1)); undo.push(doc); doc = redo.pop(); rev++; sceneRev++; reviewDocChanged();
+      persist(redo.at(-1)); step = null; undo.push(doc); doc = redo.pop(); rev++; sceneRev++; reviewDocChanged();
       broadcast('doc', { doc, rev, source: 'redo' });
       json(res, 200, { ok: true, rev });
     },
@@ -1063,7 +1066,7 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
 
   for (const k of Object.keys(routes)) if (!own.only.has(k)) delete routes[k];
   Object.assign(routes, own.routes({
-    json, readJson, rpc,
+    json, readJson, rpc, commit, told,
     now: () => ({ doc, rev }),
     /** The scene and every state undo and redo go back to, each through fn: what barsheet holds is the same in all of them. */
     rebase(fn) {
