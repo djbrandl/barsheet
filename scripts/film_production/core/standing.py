@@ -394,6 +394,8 @@ class Things:
         heard = {ln.get("clip") for sc in self.data["scenes"] for ln in sc.get("lines") or []}
         sent |= heard | {(e.get("cut_from") or {}).get("ref") for e in self.data.get("library") or [] if e["id"] in heard}  # what lines are cut from
         for e in self.data.get("library") or []:
+            if e.get("kind") == "model" and self.fp.picture_there(self.L, shelf.path(e)):
+                continue  # whether a 3D scene has it is not in the ledger
             put(f"library:{e['id']}", ("to_choose" if shelf.to_choose(e) else "not_made") if shelf.to_make(e) else "missing" if not self.fp.picture_there(self.L, shelf.path(e)) else
                 "in_use" if e["id"] in sent or e["id"] in faces else "not_in_use")
         for k in self.data.get("locks") or []:

@@ -60,47 +60,106 @@ const MIME = {
 };
 
 /**
- * What a GLB holds, read from its chunks without loading it: clip names and lengths, and the height of its meshes
- * above the origin as three.js shows them: node transforms applied (an armature scaled 0.01, a Z-up root turned
- * upright), and skinned meshes placed by their joints. Null if it is not a GLB.
+ * What a GLB holds, read from its chunks without loading it. box: [least, most], the room its scene takes in its rest pose as three.js shows it: node
+ * transforms applied (an armature scaled 0.01, a Z-up root turned upright), and skinned meshes placed by their joints; null where nothing has a shape.
+ * Null if it is not a GLB, or a broken one.
  */
 export function glbInfo(buf) {
-  if (buf.length < 20 || buf.toString('latin1', 0, 4) !== 'glTF' || buf.readUInt32LE(16) !== 0x4e4f534a) return null;
-  const jsonLen = buf.readUInt32LE(12);
-  const j = JSON.parse(buf.toString('utf8', 20, 20 + jsonLen));
-  const at = 20 + jsonLen;
-  const bin = buf.length >= at + 8 && buf.readUInt32LE(at + 4) === 0x004e4942 ? buf.subarray(at + 8, at + 8 + buf.readUInt32LE(at)) : null;
-  const acc = j.accessors || [], nodes = j.nodes || [];
-  const clips = (j.animations || []).map((a, i) => ({
-    name: a.name || `clip ${i + 1}`,
-    length: Math.round(Math.max(0, ...a.samplers.map((s) => acc[s.input]?.max?.[0] ?? 0)) * 1000) / 1000,
-  }));
-  // world matrices (column-major 4x4, as glTF stores them) of the nodes in the default scene
-  const world = new Map();
-  const walk = (i, parent, depth) => {
-    const n = nodes[i];
-    if (!n || world.has(i) || depth > 256) return;
+  try {
+    if (buf.length < 20 || buf.toString('latin1', 0, 4) !== 'glTF' || buf.readUInt32LE(4) !== 2 || buf.readUInt32LE(16) !== 0x4e4f534a) return null;
+    const at = 20 + buf.readUInt32LE(12), j = JSON.parse(buf.toString('utf8', 20, at));
+    const bin = buf.length >= at + 8 && buf.readUInt32LE(at + 4) === 0x004e4942 ? buf.subarray(at + 8, at + 8 + buf.readUInt32LE(at)) : null;
+    return { box: roomOf(j, bin) };
+  } catch { return null; } // its words or its numbers are not what they say they are
+}
+
+function roomOf(j, bin) {
+  const acc = j.accessors || [], nodes = j.nodes || [], world = new Map(); // of each node of the scene its matrix (column-major 4x4, as glTF stores them)
+  const todo = (j.scenes?.[j.scene ?? 0]?.nodes || []).map((r) => [r, IDENTITY]);
+  while (todo.length) {
+    const [i, parent] = todo.pop(), n = nodes[i];
+    if (!n || world.has(i)) continue;
     const m = mul(parent, Array.isArray(n.matrix) && n.matrix.length === 16 ? n.matrix : trs(n.translation, n.rotation, n.scale));
     world.set(i, m);
-    for (const c of n.children || []) walk(c, m, depth + 1);
+    for (const c of n.children || []) todo.push([c, m]);
+  }
+  const least = [Infinity, Infinity, Infinity], most = [-Infinity, -Infinity, -Infinity];
+  const put = (m, x, y, z) => {
+    for (let i = 0; i < 3; i++) {
+      const v = m[i] * x + m[4 + i] * y + m[8 + i] * z + m[12 + i];
+      if (v < least[i]) least[i] = v;
+      if (v > most[i]) most[i] = v;
+    }
   };
-  const scene = j.scenes?.[j.scene ?? 0];
-  const children = new Set(nodes.flatMap((n) => n.children || []));
-  const roots = scene?.nodes || nodes.map((_, i) => i).filter((i) => !children.has(i));
-  for (const r of roots) walk(r, IDENTITY, 0);
-  // a file with no nodes placing its meshes is measured as authored
-  const placed = [...world].filter(([i]) => nodes[i].mesh != null).map(([i, m]) => ({ mesh: nodes[i].mesh, m: skinMatrix(j, nodes[i].skin, world, acc, bin) || m }));
-  if (!placed.length) (j.meshes || []).forEach((_, mesh) => placed.push({ mesh, m: IDENTITY }));
-  let top = null;
-  for (const { mesh, m } of placed) for (const p of j.meshes?.[mesh]?.primitives || []) {
-    const a = acc[p.attributes?.POSITION];
-    if (!a?.min || !a?.max) continue;
-    for (const x of [a.min[0], a.max[0]]) for (const y of [a.min[1], a.max[1]]) for (const z of [a.min[2], a.max[2]]) {
-      const wy = m[1] * x + m[5] * y + m[9] * z + m[13];
-      if (Number.isFinite(wy)) top = Math.max(top ?? wy, wy);
+  const read = new Map(); // of each part its numbers and which of its points a face uses: a mesh may stand in many places
+  const partOf = (p) => {
+    if (!read.has(p)) read.set(p, { at: numbersOf(j, bin, p.attributes?.POSITION), used: usedOf(acc[p.attributes?.POSITION]?.count, acc[p.indices]?.count, numbersOf(j, bin, p.indices)) });
+    return read.get(p);
+  };
+  let points = 0;
+  for (const [i, one] of world) {
+    const mesh = j.meshes?.[nodes[i].mesh];
+    if (!mesh) continue;
+    const joints = jointsOf(j, bin, nodes[i].skin, world), places = joints ? [one] : placesOf(j, bin, nodes[i], one);
+    for (const p of mesh.primitives || []) {
+      if ((p.mode ?? 4) < 4) continue; // points and lines are not drawn (app/geometry.js solidOf)
+      const a = acc[p.attributes?.POSITION], { at, used } = partOf(p);
+      const which = joints && numbersOf(j, bin, p.attributes.JOINTS_0), weight = joints && numbersOf(j, bin, p.attributes.WEIGHTS_0);
+      const bent = (p.targets || []).map((t, k) => [(nodes[i].weights || mesh.weights)?.[k], numbersOf(j, bin, t.POSITION)]).filter(([share, by]) => share && by);
+      if (at && (!joints || (which && weight))) {
+        if ((points += a.count * places.length) > POINTS_MAX) return null; // more than the page could draw: core/glb.py refuses such a file
+        for (let k = 0; k < a.count; k++) {
+          if (used && !used[k]) continue;
+          let x = at(k, 0), y = at(k, 1), z = at(k, 2);
+          for (const [share, by] of bent) { x += share * by(k, 0); y += share * by(k, 1); z += share * by(k, 2); }
+          if (joints) put(blend(joints, which, weight, k), x, y, z);
+          else for (const m of places) put(m, x, y, z);
+        }
+      } else if (a?.min && a.max) { // packed, or in a file beside it: what it says of its own bounds
+        const f = a.normalized ? 1 / NUMBERS[a.componentType][2] : 1;
+        for (const m of joints ? [usual(joints)] : places) for (const x of [a.min[0], a.max[0]]) for (const y of [a.min[1], a.max[1]]) for (const z of [a.min[2], a.max[2]]) put(m, x * f, y * f, z * f);
+      }
     }
   }
-  return { clips, height: top == null ? null : Math.round(top * 1000) / 1000, meshes: (j.meshes || []).length, skins: (j.skins || []).length };
+  return [...least, ...most].every(Number.isFinite) ? [least, most] : null;
+}
+
+const NUMBERS = { 5120: ['getInt8', 1, 127], 5121: ['getUint8', 1, 255], 5122: ['getInt16', 2, 32767], 5123: ['getUint16', 2, 65535], 5125: ['getUint32', 4, 1], 5126: ['getFloat32', 4, 1] };
+const WIDE = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
+const POINTS_MAX = 30e6; // as in core/glb.py
+/** (k, i) => number i of element k of an accessor; null where its numbers do not lie plainly in the file. */
+function numbersOf(j, bin, index) {
+  const a = j.accessors?.[index];
+  if (!a) return null;
+  const f = a.normalized ? 1 / NUMBERS[a.componentType][2] : 1, plain = a.bufferView == null ? a.sparse && (() => 0) : rowsOf(j, bin, a, a.type, a.count);
+  if (!plain) return null;
+  if (!a.sparse) return (k, i) => plain(k, i) * f;
+  const { count, indices, values } = a.sparse, which = rowsOf(j, bin, indices, 'SCALAR', count), other = rowsOf(j, bin, { ...values, componentType: a.componentType }, a.type, count);
+  if (!which || !other) return null;
+  const at = new Map(Array.from({ length: count }, (_, n) => [which(n, 0), n]));
+  return (k, i) => (at.has(k) ? other(at.get(k), i) : plain(k, i)) * f;
+}
+function rowsOf(j, bin, { bufferView, byteOffset = 0, componentType }, type, count) {
+  const v = j.bufferViews?.[bufferView];
+  if (!bin || !v || v.extensions || (v.buffer ?? 0) !== 0 || j.buffers?.[0]?.uri) return null;
+  const [get, bytes] = NUMBERS[componentType], size = bytes * WIDE[type], step = v.byteStride || size, from = (v.byteOffset || 0) + byteOffset;
+  if (from + step * (count - 1) + size > bin.length) return null;
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.length);
+  return (k, i) => view[get](from + k * step + i * bytes, true);
+}
+/** Which of `count` points the faces use, by the list of `many` corners; null for all of them. */
+function usedOf(count, many, corner) {
+  if (!corner || !(count > 0)) return null;
+  const used = new Uint8Array(count);
+  for (let k = 0; k < many; k++) used[corner(k, 0)] = 1;
+  return used;
+}
+/** Where a node's mesh stands: once, or in each place EXT_mesh_gpu_instancing lists. */
+function placesOf(j, bin, node, own) {
+  const by = node.extensions?.EXT_mesh_gpu_instancing?.attributes, first = by && j.accessors?.[by.TRANSLATION ?? by.ROTATION ?? by.SCALE];
+  if (!first) return [own];
+  const [t, r, s] = [by.TRANSLATION, by.ROTATION, by.SCALE].map((n) => numbersOf(j, bin, n)), row = (of, k, n) => (of ? Array.from({ length: n }, (_, i) => of(k, i)) : undefined);
+  return Array.from({ length: Math.min(first.count, POINTS_MAX / 100) }, (_, k) => mul(own, trs(row(t, k, 3), row(r, k, 4), row(s, k, 3))));
 }
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -118,26 +177,25 @@ function trs(t = [0, 0, 0], q = [0, 0, 0, 1], s = [1, 1, 1]) {
     t[0], t[1], t[2], 1,
   ];
 }
-/** Where a skinned mesh's vertices land in its rest pose: joint world × inverse bind matrix. A skinned mesh
- *  ignores its own node's transform. The joints usually agree; when they don't, the most common one wins. */
-function skinMatrix(j, skinIdx, world, acc, bin) {
-  const skin = j.skins?.[skinIdx];
+/** Where each joint of a skin takes what hangs on it, in the rest pose: joint world × inverse bind matrix. A skinned mesh ignores its own node's transform. */
+function jointsOf(j, bin, index, world) {
+  const skin = j.skins?.[index];
   if (!skin?.joints?.length) return null;
-  const a = acc[skin.inverseBindMatrices], bv = a && j.bufferViews?.[a.bufferView];
-  const ibm = (k) => {
-    if (!bin || !bv || a.componentType !== 5126 || (bv.buffer ?? 0) !== 0) return IDENTITY;
-    const off = (bv.byteOffset || 0) + (a.byteOffset || 0) + k * (bv.byteStride || 64);
-    if (off + 64 > bin.length) return IDENTITY;
-    return Array.from({ length: 16 }, (_, i) => bin.readFloatLE(off + i * 4));
-  };
+  const bind = numbersOf(j, bin, skin.inverseBindMatrices);
+  return skin.joints.map((n, k) => mul(world.get(n) || IDENTITY, bind ? Array.from({ length: 16 }, (_, i) => bind(k, i)) : IDENTITY));
+}
+/** The matrix of vertex k: its joints' by their weights, which count as shares of their sum. */
+function blend(joints, which, weight, k) {
+  const m = new Array(16).fill(0), shares = [0, 1, 2, 3].map((i) => (joints[which(k, i)] ? weight(k, i) : 0)), whole = shares[0] + shares[1] + shares[2] + shares[3];
+  if (!(whole > 0)) return joints[which(k, 0)] || joints[0];
+  for (let i = 0; i < 4; i++) if (shares[i]) for (let c = 0; c < 16; c++) m[c] += joints[which(k, i)][c] * shares[i] / whole;
+  return m;
+}
+/** The matrix that most joints agree on. */
+function usual(joints) {
   const votes = new Map();
-  skin.joints.forEach((jn, k) => {
-    const w = world.get(jn); if (!w) return;
-    const m = mul(w, ibm(k)), key = m.map((v) => v.toFixed(3)).join();
-    const e = votes.get(key) || { m, n: 0 }; e.n++; votes.set(key, e);
-  });
-  let best = null; for (const e of votes.values()) if (!best || e.n > best.n) best = e;
-  return best?.m || null;
+  for (const m of joints) { const key = m.map((v) => v.toFixed(3)).join(), e = votes.get(key) || { m, n: 0 }; e.n++; votes.set(key, e); }
+  return [...votes.values()].reduce((best, e) => (e.n > best.n ? e : best)).m;
 }
 
 // own: barsheet's part (server/barsheet.mjs): open(doc) as a scene is read, check(prev, next, source) before a change stands,
@@ -559,7 +617,7 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
         let end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
         if (start >= size || start > end) { res.writeHead(416, { 'content-range': `bytes */${size}` }); return res.end(); }
         res.writeHead(206, { 'content-type': type, 'cache-control': 'no-cache', 'accept-ranges': 'bytes', 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 });
-        return fs.createReadStream(file, { start, end }).pipe(res);
+        return fs.createReadStream(file, { start, end }).on('error', () => res.destroy()).pipe(res); // it went away meanwhile
       }
       const data = await fsp.readFile(file);
       res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache', 'accept-ranges': 'bytes' });
@@ -583,7 +641,6 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
     ['/saved/', savesDir],
     ['/uploads/', uploadsDir],
     ['/audio/', audioDir],
-    ['/models/', modelsDir],
     ['/images/', imagesDir],
     ['/', path.join(ROOT, 'app')],
   ];
@@ -757,8 +814,7 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
       const orig = path.basename(url.searchParams.get('name') || 'model.glb');
       const body = await readBody(req, 500 * 1024 * 1024);
       if (!body.length) return json(res, 400, { ok: false, error: 'empty model file' });
-      let info;
-      try { info = glbInfo(body); } catch (e) { return json(res, 400, { ok: false, error: `could not read the GLB: ${e.message}` }); }
+      const info = glbInfo(body);
       if (!info) return json(res, 400, { ok: false, error: 'not a GLB file (binary glTF 2.0, .glb)' });
       const stem = orig.slice(0, orig.length - path.extname(orig).length).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'model';
       const file = `${stem}-${crypto.createHash('sha1').update(body).digest('hex').slice(0, 8)}.glb`;

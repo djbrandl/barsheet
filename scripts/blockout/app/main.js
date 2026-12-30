@@ -1,6 +1,7 @@
 // The canvas's start: connects to its server, wires the viewport, the timeline, the panels at the right, the keys, and what the
 // server asks of this page (a picture, the video).
 
+import * as THREE from 'three';
 import { store } from './store.js';
 import { Viewport } from './viewport.js';
 import { mountTimeline } from './timeline.js';
@@ -10,7 +11,7 @@ import { audio } from './audio.js';
 import controls from './controls/index.js';
 import { gateOf } from '/core/barsheet.js';
 import { setGate } from '/core/curves.js';
-import { takeBack, tellLooking } from './desk.js';
+import { addModel, takeBack, tellLooking } from './desk.js';
 
 const $ = (id) => document.getElementById(id);
 const viewport = new Viewport($('stage'));
@@ -100,8 +101,35 @@ function mountControls() {
   }
 }
 
+// ---------- dropped files ----------
+/** What lies under the pointer: the thing of the set hit first, and where something dropped there stands: on an upward face, else on
+ *  the ground below the point. Off the picture (a panel, the sky) it goes where the camera aims. */
+function under(e) {
+  let point = null, thing = null;
+  if (e.target === viewport.canvas) {
+    const rect = viewport.canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1), viewport.activeCam);
+    const hit = ray.intersectObjects(viewport._pickables(), false).find((x) => store.object(x.object.userData.id)?.type !== 'person');
+    if (hit) {
+      thing = hit.object.userData.id;
+      const up = hit.face && hit.face.normal.clone().transformDirection(hit.object.matrixWorld).y > 0.7;
+      point = new THREE.Vector3(hit.point.x, up ? Math.max(0, hit.point.y) : 0, hit.point.z);
+    } else point = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
+    if (point && point.distanceTo(viewport.activeCam.position) > 1500) point = null;
+  }
+  return { thing, position: (point || viewport.focusPoint()).toArray().map((v) => +v.toFixed(3)) };
+}
+
 // a file dropped here must not make the browser navigate away from the canvas
-for (const e of ['dragover', 'drop']) addEventListener(e, (x) => x.preventDefault());
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', (e) => {
+  e.preventDefault();
+  const files = [...(e.dataTransfer?.files || [])], glb = files.filter((f) => /\.glb$/i.test(f.name));
+  if (!files.length || glb.length < files.length) toast('Only a .glb file can be dropped here.', { kind: 'error' });
+  if (!glb.length) return;
+  const { thing, position } = under(e);
+  glb.forEach((file, i) => addModel(file, !i && e.altKey && thing ? { instead: thing } : { position })); // one thing's place is one file's
+});
 
 // ---------- actions ----------
 async function duplicate() {

@@ -2,6 +2,7 @@
 and a take's clip of it. The canvas is the real one, on Node; the video a page would draw is made by ffmpeg."""
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import os
@@ -11,6 +12,7 @@ import threading
 import time
 
 import pytest
+from made_glb import glb
 from test_film_desk import Desk, fp, touch
 import blockout3d
 
@@ -48,8 +50,8 @@ def opened(d) -> dict:
     return body
 
 
-def draws(monkeypatch, frames: int | None = None, meanwhile=lambda: None) -> None:
-    """Stands in for the page: the video it would draw, of `frames` frames, with the sheet's facts as the canvas gives them."""
+def draws(monkeypatch, frames: int | None = None, meanwhile=lambda: None, **more) -> None:
+    """Stands in for the page: the video it would draw, of `frames` frames, with the sheet's facts as the canvas gives them. more: what else it answers."""
     real = blockout3d.Canvas.ask
 
     def ask(self, path, body, wait):
@@ -66,7 +68,7 @@ def draws(monkeypatch, frames: int | None = None, meanwhile=lambda: None) -> Non
                         "-frames:v", str(frames or at), "-shortest", "-pix_fmt", "yuv420p", str(out)], check=True, timeout=60)
         meanwhile()
         cut = {"fps": now["fps"], "resolution": [now["width"], now["height"]], "frames": [1, at], "guide": f"guide_{body['version']}.mp4", "shots": shots}
-        return {"ok": True, "path": str(out), "cutlist": cut, "sheet": "# Blockout hand-off\n"}
+        return {"ok": True, "path": str(out), "cutlist": cut, "sheet": "# Blockout hand-off\n", **more}
 
     monkeypatch.setattr(blockout3d.Canvas, "ask", ask)
 
@@ -250,7 +252,7 @@ def test_an_export_is_the_next_blockout_and_a_new_take_gets_its_stretch(desk, mo
     draws(monkeypatch)
     touch(desk.alpha / "blockout/s01/guide_v004.mp4", b"left by hand")  # a file of a version the ledger does not know is not written over
     status, body, _ = press(desk, EXPORT, {"scene": "s01"})
-    assert status == 200, body
+    assert status == 200 and body["boxes"] == [], body
     folder = desk.alpha / "blockout/s01"
     assert {f.name for f in folder.iterdir()} == {"guide_v001.mp4", "guide_v004.mp4", "guide_v005.mp4", "guide_labeled_v005.mp4", "cutlist_v005.json", "handoff_v005.md"}
     assert body["watch"]["name"] == "guide_labeled_v005.mp4" and body["blockout"]["file"]["name"] == "guide_v005.mp4"
@@ -286,8 +288,39 @@ def test_a_video_that_is_not_the_scenes_is_not_kept(desk, monkeypatch, frames, m
     assert len(desk.ledger()["scenes"][0]["artifacts"]["blockout"]["versions"]) == 1
 
 
+def told(d) -> list[dict]:
+    """The 3D models the canvas is told of when the page looks."""
+    return d.app.blockout3d_scene("alpha", {"scene": "s01"})[3]["models"]
+
+
+def test_the_canvas_is_told_of_the_worlds_models_whose_file_is_there(desk):
+    assert told(desk) == []
+    p = str(desk.alpha)
+    files = [touch(desk.alpha / f"refs/{n}", glb((s, 1, 1))) for n, s in (("crane.GLB", 1), ("tree.glb", 2), ("gone.glb", 3))]
+    outside = touch(desk.tmp / "tram.glb", glb((4, 1, 1)))
+    ids = []
+    for f, more in ((files[0], ["--name", "The crane"]), (files[1], []), (files[2], []), (outside, [])):
+        assert fp.main(["ref", p, "add", str(f), *more]) in (0, None)
+        ids.append(desk.ledger()["library"][-1]["id"])
+    assert fp.main(["ref", p, "want", "--kind", "model", "--about", "not here yet"]) in (0, None)
+    files[2].unlink()
+    row = lambda rid, name, f: {"id": rid, "file": f"{rid}.glb", "name": name, "v": hashlib.sha1(f.read_bytes()).hexdigest()[:8], "path": str(f)}  # noqa: E731
+    want = [row(ids[0], "The crane", files[0]), row(ids[1], "tree", files[1]), row(ids[3], "tram", outside)]
+    got = told(desk)
+    assert [{**x, "path": None} for x in got] == [{**x, "path": None} for x in want] and all(os.path.samefile(a["path"], b["path"]) and os.path.isabs(a["path"]) for a, b in zip(got, want))
+    files[1].write_bytes(glb((2, 9, 1)))  # written over outside the desk: the canvas loads it anew
+    assert told(desk)[1]["v"] == row(ids[1], "tree", files[1])["v"] != want[1]["v"]
+
+
+def test_an_export_names_the_models_drawn_as_boxes_and_one_added_meanwhile_does_not_stop_it(desk, monkeypatch):
+    f = touch(desk.alpha / "refs/crane.glb", glb())
+    draws(monkeypatch, meanwhile=lambda: fp.main(["ref", str(desk.alpha), "add", str(f)]), boxes=["Oak"])
+    status, body, _ = press(desk, EXPORT, {"scene": "s01"})
+    assert status == 200 and body["boxes"] == ["Oak"], body
+
+
 def test_why_a_take_cannot_have_its_stretch():
-    why = blockout3d.why_not_on
+    why = lambda job, listed: blockout3d.why_not_on({"takes": [], **job}, listed)  # noqa: E731
     abc = ["a", "b", "c"]
     assert why({"shots": ["b", "c"]}, abc) is None and why({"shots": ["c", "b"]}, abc) is None
     assert "names no shots" in why({"shots": []}, abc) and "does not have all" in why({"shots": ["z"]}, abc)

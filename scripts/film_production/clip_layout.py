@@ -18,7 +18,6 @@ import re
 import shutil
 import subprocess
 import threading
-import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -179,16 +178,9 @@ def prepared(base: Path, rid: str, clip: Path, sha1: str, bounds: list | None = 
             it = {"sha1": sha1, "frames": [round(t, 3) for t in frames], "length": length, "aspect": round(_aspect(new / stills[0][0]), 4), "found": found, "bounds": bounds, "stills": stills}
             files_.swap_in(new / KEPT, files_.as_json(it))
             old = folder.with_name(f"{new.name}-old")
-            for left in range(4, -1, -1):  # Windows moves no folder while one of its pictures is being read
-                try:
-                    if folder.exists():
-                        folder.rename(old)
-                    break
-                except OSError:
-                    if not left:
-                        raise
-                    time.sleep(0.25)
-            new.rename(folder)
+            if folder.exists():
+                files_.move_new(folder, old)  # Windows moves no folder while one of its pictures is being read: it is tried for a while
+            files_.move_new(new, folder)
             shutil.rmtree(old, ignore_errors=True)
             return it
         except OSError:

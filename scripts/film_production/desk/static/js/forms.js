@@ -377,7 +377,7 @@ export function openLibraryAdd(ctx, file, onAdded) {
   const name = h("input", { class: "input", type: "text", attrs: { maxlength: "80" } });
   const about = h("textarea", { class: "textarea", rows: 3 });
   const label = act("add_to_library");
-  return addForm(ctx, { title: `${label.words}: ${file.name}`, label, body: [field(fieldOf("library", "name").label, name), field(fieldOf("library", "about").label, about), h("p", { class: "small muted" }, "Whom and what it shows, and everything else about it, stands on its own page.")],
+  return addForm(ctx, { title: `${label.words}: ${file.name}`, label, body: [field(fieldOf("library", "name").label, name), field(fieldOf("library", "about").label, about), h("p", { class: "small muted" }, file.kind === "model" ? "It is then used on the 3D Blockout page." : "Whom and what it shows, and everything else about it, stands on its own page.")],
     send: async () => {
       const res = await api.set(ctx.project, { op: "ref.add", file: file.path, ...(name.value.trim() ? { name: name.value.trim() } : {}), ...(about.value.trim() ? { about: about.value.trim() } : {}) });
       return () => landed(ctx, res, `${file.name} is in the library.`, onAdded);
@@ -396,11 +396,11 @@ async function landed(ctx, res, said, onAdded) {
 /** A new picture or file that is still to be made (ref.want): what it is and what it shows. Everything else is on its page. */
 export function openWantedAdd(ctx, onAdded) {
   const label = act("add_picture");
-  const kind = h("select", { class: "select" }, [["image", "A picture"], ["video", "A video"], ["audio", "A sound"], ["text", "A text"]].map(([v, words]) => h("option", { value: v }, words)));
+  const kind = h("select", { class: "select" }, [["image", "A picture"], ["video", "A video"], ["audio", "A sound"], ["model", "A 3D model"], ["text", "A text"]].map(([v, words]) => h("option", { value: v }, words)));
   kind.value = "image";
   const about = h("textarea", { class: "textarea", rows: 3 });
   const name = h("input", { class: "input", type: "text", attrs: { maxlength: "80" } });
-  const m = addForm(ctx, { title: label.words, label, body: [field(fieldOf("library", "about").label, about), field(fieldOf("library", "name").label, name), field(fieldOf("library", "kind").label, kind), h("p", { class: "small muted" }, "Nothing is made yet. Its page has its prompt, what it is made with, and the press for your own file.")],
+  const m = addForm(ctx, { title: label.words, label, body: [field(fieldOf("library", "about").label, about), field(fieldOf("library", "name").label, name), field(fieldOf("library", "kind").label, kind), h("p", { class: "small muted" }, "Nothing is made yet. Its page has what it needs, and the press for your own file.")],
     send: async () => {
       const says = needed(about, "Say what it shows first.");
       const res = await api.set(ctx.project, { op: "ref.want", kind: kind.value, about: says, ...(name.value.trim() ? { name: name.value.trim() } : {}) });
@@ -521,7 +521,8 @@ function refsBlock(ctx, data, sc, jb, again) {
   let job = jb;
   const fillPick = () => {
     const keep = pick.value();
-    pick.set(ofLibrary(arr(model.library), "Choose a picture..."), arr(model.library).some((e) => e.id === keep) ? keep : "");
+    const sent = arr(model.library).filter((e) => e.kind !== "model"); // no take is sent a 3D model
+    pick.set(ofLibrary(sent, "Choose a picture..."), sent.some((e) => e.id === keep) ? keep : "");
     const keepRole = role.value;
     const roles = (model.vocab.target_roles && model.vocab.target_roles[job.target]) || model.vocab.roles || [];
     clear(role).appendChild(h("option", { value: "" }, "Role..."));

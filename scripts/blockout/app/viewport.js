@@ -4,11 +4,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { buildGeometry } from './geometry.js';
-import { isCut, sampleCamera, sampleObject, remapTime, fovToLens, lensToFov, fmtFstop, bezier } from '/core/curves.js';
-import { imageOf, aspectOf } from '/core/doc.js';
+import { buildGeometry, fitSolid, modelLoader, modelShadow, solidOf } from './geometry.js';
+import { isCut, sampleCamera, sampleObject, fovToLens, lensToFov, fmtFstop, bezier } from '/core/curves.js';
+import { imageOf, aspectOf, modelOf } from '/core/doc.js';
 import { Dof } from './dof.js';
 import { store } from './store.js';
 import { toast } from './ui/kit.js';
@@ -16,6 +15,8 @@ import { FACELESS } from './blockman.js';
 
 const DEG = Math.PI / 180;
 const r3 = (v) => Math.round(v * 1000) / 1000;
+/** Takes the dots of a path away for good: they are made anew with every change of the scene. */
+const wipe = (dots) => { for (const d of dots.children) { d.geometry.dispose(); d.material.dispose(); } dots.clear(); };
 const ACCENT = new THREE.Color('#ff5a1f');
 const LENS = { min: 8, max: 300 }; // mm, the same range as the timeline's lens field
 // Depth of field by Shift + scroll and the timeline's f-stop field: f/1.2 to f/22, past f/22 is off
@@ -41,9 +42,9 @@ export class Viewport {
     this.objects = new THREE.Group(); this.objects.name = 'objects';
     this.helpers = new THREE.Group(); this.helpers.name = 'helpers';
     this.scene.add(this.objects, this.helpers);
-    this.meshes = new Map(); // id -> { mesh, edges, geoKey, model?, mixer?, clipLength?, modelMats? }
-    this.gltfs = new Map(); // model file -> Promise<gltf>, loaded once and cloned per object
-    this.loading = new Set(); // model loads in flight (renders wait for them: loaded())
+    this.meshes = new Map(); // id -> { mesh, edges, geoKey, src?, fills?, model? }: src names its file in files, fills is the w h d it is put into
+    this.files = new Map(); // a model's address -> { users: the objects that show it, job, solid, failed }, read once and copied per object
+    this.told = new Set(); // the addresses it was said of that they could not be read
 
     this._buildEnvironment();
     this._buildCameras();
@@ -593,8 +594,7 @@ export class Viewport {
       let m = this.meshes.get(o.id);
       // a person without its own detail follows the scene's env.people
       const params = o.type === 'person' ? { ...o.params, detail: o.params.detail ?? env.people ?? 'low' } : o.params;
-      // a model reloads only when its file changes (offset and speed are applied each frame)
-      const geoKey = o.type === 'model' ? `model:${params.file}` : o.type + JSON.stringify(params);
+      const geoKey = o.type + JSON.stringify(params);
       if (!m) {
         const mat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0, color: o.color });
         const mesh = new THREE.Mesh(new THREE.BufferGeometry(), mat);
@@ -614,13 +614,13 @@ export class Viewport {
         // the low-detail person paints its face in vertex colours, multiplied by the object's colour
         mesh.material.vertexColors = !!mesh.geometry.attributes.color;
         mesh.material.needsUpdate = true;
-        // A body's fine creases would draw as stray lines, so people (and imported models) show selection
+        // A body's fine creases would draw as stray lines, so people (and models that stand) show selection
         // with a tint instead.
-        m.tint = o.type === 'person' || o.type === 'model';
-        if (o.type === 'model') this._loadModel(o.id, m, params.file); else this._dropModel(m);
+        m.tint = o.type === 'person';
         edges.geometry = m.tint ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(mesh.geometry, 28);
         m.geoKey = geoKey;
       }
+      if (o.type === 'model') this._model(m, o, modelOf(doc, params.file)?.v); else this._dropModel(m);
       mesh.material.color.set(store.state.colours ? o.color : GREY);
       if (!(this.dragging && this.gizmo.object === mesh)) {
         mesh.position.fromArray(o.position);
@@ -648,7 +648,7 @@ export class Viewport {
       const sel = mid === id;
       m.edges.material.color.set(sel ? ACCENT : 0x000000);
       m.edges.material.opacity = sel ? 1 : 0.22;
-      this._tint(m, sel && m.tint);
+      this._tint(m, sel && (m.tint || !!m.model));
     }
     const m = id && this.meshes.get(id);
     if (m) this.gizmo.attach(m.mesh); else this.gizmo.detach();
@@ -689,7 +689,7 @@ export class Viewport {
     }
     this.path.geometry.dispose(); this.path.geometry = new THREE.BufferGeometry().setFromPoints(pts);
     this.targetPath.geometry.dispose(); this.targetPath.geometry = new THREE.BufferGeometry().setFromPoints(tps);
-    this.keyDots.clear();
+    wipe(this.keyDots);
     for (const k of tl.keys) {
       const sel = k.id === store.state.key;
       const dot = new THREE.Mesh(new THREE.OctahedronGeometry(sel ? 0.16 : 0.11), new THREE.MeshBasicMaterial({ color: sel ? 0xff5a1f : 0x1c1c1a }));
@@ -746,9 +746,6 @@ export class Viewport {
   frame(id) {
     const box = new THREE.Box3();
     const root = id && this.meshes.get(id) ? this.meshes.get(id).mesh : this.objects.children.length ? this.objects : null;
-    // three caches a skinned mesh's box from the pose it first had (often before its clip posed it): measure it now
-    root?.updateMatrixWorld(true);
-    root?.traverse((c) => { if (c.isSkinnedMesh) { c.skeleton.update(); c.computeBoundingBox(); } });
     if (root) box.setFromObject(root);
     else box.set(new THREE.Vector3(-2, 0, -2), new THREE.Vector3(2, 2, 2));
     const center = box.getCenter(new THREE.Vector3());
@@ -796,7 +793,6 @@ export class Viewport {
   /** Put animated objects where they are at time t (the one being dragged stays under the pointer). */
   poseObjects(t, timeline = store.doc.timeline) {
     for (const o of store.doc.objects) {
-      if (o.type === 'model') this._poseModel(o, timeline, t);
       if (!o.anim?.length) continue;
       const m = this.meshes.get(o.id);
       if (!m || (this.dragging && this.gizmo.object === m.mesh)) continue;
@@ -807,90 +803,101 @@ export class Viewport {
     }
   }
 
-  // ---------- imported models ----------
-  /** Resolves once every model in the scene has loaded, so a snapshot or export never misses one. */
-  async loaded() {
-    while (this.loading.size) await Promise.allSettled([...this.loading]);
+  // ---------- 3D models ----------
+  /**
+   * Resolves once no model is being read, so a snapshot or export never misses one, with the names of those that stand as a plain box
+   * because their file could not be read. again: those are tried once more first.
+   */
+  async loaded({ again = false } = {}) {
+    if (again) for (const [src, f] of this.files) if (f.failed) this._readModel(src, f);
+    for (let jobs; (jobs = [...this.files.values()].flatMap((f) => f.job || [])).length;) await Promise.all(jobs);
+    return [...new Set(store.doc.objects.filter((o) => this.files.get(this.meshes.get(o.id)?.src)?.failed).map((o) => modelOf(store.doc, o.params.file)?.name || o.name))];
   }
 
-  /** Every mesh a click or a drop can land on. A skinned mesh keeps the bounds of the pose it had when they
-   *  were first worked out, and a ray that misses them skips the mesh: once a walk cycle has carried a model
-   *  away from that pose, a click on it went through to whatever was behind. So refresh them for the pose
-   *  it is in now (only on a click or a drop, so the cost doesn't matter). */
+  /** Every mesh a click or a drop can land on. The box a model stands in is on no layer, so a ray passes it. */
   _pickables() {
     const out = [];
     for (const m of this.meshes.values()) {
       out.push(m.mesh);
-      m.model?.traverse((c) => {
-        if (!c.isMesh) return;
-        if (c.isSkinnedMesh) { c.computeBoundingSphere(); c.computeBoundingBox(); } // both: frame() may have measured another pose
-        out.push(c);
-      });
+      m.model?.traverse((c) => { if (c.isMesh) out.push(c); });
     }
     return out;
   }
 
   _tint(m, on) {
-    for (const mat of [m.mesh.material, ...(m.modelMats || [])]) {
-      if (!mat.emissive) continue;
-      mat.emissive.set(on ? ACCENT : 0x000000);
-      mat.emissiveIntensity = 0.35;
-    }
+    m.mesh.material.emissive.set(on ? ACCENT : 0x000000);
+    m.mesh.material.emissiveIntensity = 0.35;
   }
 
-  /** Load a model's GLB (once per file) and put a copy of it, with its own skeleton and mixer, under the object. */
-  _loadModel(id, m, file) {
-    this._dropModel(m);
-    m.modelFile = file;
-    if (!this.gltfs.has(file)) this.gltfs.set(file, new GLTFLoader().loadAsync(`/models/${encodeURIComponent(file)}`));
-    const job = this.gltfs.get(file).then((gltf) => {
-      if (m.modelFile !== file || this.meshes.get(id) !== m) return; // replaced or removed while loading
-      const model = cloneSkinned(gltf.scene);
-      const mats = [];
-      model.traverse((c) => {
-        c.userData.id = id; // a click on any part selects the object
-        if (!c.isMesh) return;
-        c.castShadow = c.receiveShadow = true;
-        c.frustumCulled = false; // a skinned mesh's bounds are its rest pose, not where the animation puts it
-        c.material = Array.isArray(c.material) ? c.material.map((x) => x.clone()) : c.material.clone();
-        mats.push(...[c.material].flat());
-      });
-      m.model = model;
-      m.modelMats = mats;
-      const clip = gltf.animations[0];
-      if (clip) {
-        m.mixer = new THREE.AnimationMixer(model);
-        const action = m.mixer.clipAction(clip);
-        action.setLoop(THREE.LoopOnce, 1);
-        action.clampWhenFinished = true;
-        action.play();
-        m.clipLength = clip.duration;
-      }
-      m.mesh.add(model);
+  /** A model's object: the shape of its file, in the size the object has. Its plain box shows until the file is read. */
+  _model(m, o, v) {
+    const src = `/models/${encodeURIComponent(o.params.file)}${v ? `?v=${encodeURIComponent(v)}` : ''}`;
+    if (m.src !== src) {
+      this._dropModel(m);
+      m.src = src;
+      if (!this.files.has(src)) this.files.set(src, { users: new Set() });
+      this.files.get(src).users.add(m);
+    }
+    m.fills = o.params;
+    const f = this.files.get(src);
+    if (m.model) fitSolid(m.model, f.solid.box, m.fills);
+    else if (f.solid) this._standModel(m, f.solid);
+    else if (!f.job && !f.failed) this._readModel(src, f);
+  }
+
+  /** Reads a model's file, once for every copy of it. */
+  _readModel(src, f) {
+    f.failed = false;
+    f.job = modelLoader.loadAsync(src).then((gltf) => {
+      const solid = solidOf(gltf.scene);
+      for (const m of f.users) this._standModel(m, solid);
+      f.solid = solid;
       this._applySelection();
-      this.poseObjects(store.state.time);
     }).catch((e) => {
-      this.gltfs.delete(file);
-      toast(`Could not load model ${file}: ${e.message}`);
-    }).finally(() => this.loading.delete(job));
-    this.loading.add(job);
+      f.failed = true;
+      console.error(`3D model ${src}`, e);
+      const o = store.doc.objects.find((x) => f.users.has(this.meshes.get(x.id)));
+      if (!o || this.told.has(src)) return;
+      this.told.add(src);
+      toast(`${modelOf(store.doc, o.params.file)?.name || o.name} is shown as a plain box: its file could not be read.`, { kind: 'error', ms: 9000 });
+    }).finally(() => { f.job = null; });
+  }
+
+  /** A copy of the model in place of the object's box, drawn with the object's own material. */
+  _standModel(m, solid) {
+    const model = cloneSkinned(solid.scene);
+    model.traverse((c) => {
+      c.userData.id = m.mesh.userData.id; // a click on any part selects the object
+      if (c.isMesh) { c.material = m.mesh.material; c.customDepthMaterial = modelShadow; }
+    });
+    fitSolid(model, solid.box, m.fills);
+    m.model = model;
+    m.mesh.add(model);
+    this._showBox(m, false);
+  }
+
+  /** The object's own box, seen or not. Unseen it casts no shadow and is not hit either; what hangs on it is still drawn. */
+  _showBox(m, on) {
+    if (on) m.mesh.layers.set(0); else m.mesh.layers.disableAll();
+    m.edges.visible = on;
+    m.mesh.material.side = on ? THREE.FrontSide : THREE.DoubleSide; // a model's sheets are seen from behind as well
+    m.mesh.material.needsUpdate = true;
   }
 
   _dropModel(m) {
-    if (!m.model && !m.modelFile) return;
-    m.mixer?.stopAllAction();
-    if (m.model) m.mesh.remove(m.model);
-    for (const mat of m.modelMats || []) mat.dispose();
-    m.model = m.mixer = m.modelMats = m.modelFile = m.clipLength = null;
-  }
-
-  /** Put a model's animation where it is at shot time t: the action time, less its offset, times its speed. */
-  _poseModel(o, timeline, t) {
-    const m = this.meshes.get(o.id);
-    if (!m?.mixer) return;
-    const action = remapTime(timeline, t) + (timeline.start || 0);
-    const ct = (action - (o.params.offset || 0)) * (o.params.speed ?? 1);
-    m.mixer.setTime(Math.min(Math.max(0, ct), Math.max(0, m.clipLength - 1e-4)));
+    if (!m.src) return;
+    const f = this.files.get(m.src);
+    f.users.delete(m);
+    if (m.model) {
+      m.mesh.remove(m.model);
+      m.model.traverse((c) => { c.skeleton?.dispose(); if (c.isInstancedMesh) c.dispose(); });
+      this._showBox(m, true);
+    }
+    if (!f.users.size) {
+      f.solid?.scene.traverse((c) => c.geometry?.dispose());
+      this.files.delete(m.src);
+    }
+    m.src = m.model = null;
   }
 
   _rebuildObjPath() {
@@ -902,7 +909,7 @@ export class Viewport {
     const o = store.state.selection && store.object(store.state.selection);
     const has = !!o?.anim?.length && o.anim.length > 1;
     this.objPath.visible = this.objKeyDots.visible = has;
-    this.objKeyDots.clear();
+    wipe(this.objKeyDots);
     if (!has) return;
     const t0 = o.anim[0].t, t1 = o.anim[o.anim.length - 1].t;
     const tl = { ...store.doc.timeline, speed: 'linear', start: 0 }; // anim key times are action time
@@ -969,7 +976,7 @@ export class Viewport {
     const out = new Map();
     for (const [id, m] of this.meshes) {
       if (!m.mesh.visible) continue;
-      const b = new THREE.Box3().setFromObject(m.mesh, true);
+      const b = new THREE.Box3().setFromObject(m.model || m.mesh, true);
       if (!b.isEmpty()) out.set(id, b);
     }
     this.poseObjects(store.state.time);

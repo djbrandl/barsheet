@@ -47,18 +47,12 @@ export const PRIMITIVES = {
     check: { joints: (v) => normJoints(v) },
     about: 'human figure facing +z; body male|female|child, h (standing height) defaults to 1.8 / 1.65 / 1.3 m; detail high|low (unset: the scene\'s env.people); pose (see canvas poses); joints {jointName: degrees} on top of the pose',
   },
-  // An imported GLB (uploaded with "canvas import"), drawn as it comes with its own materials. Its first
-  // animation clip plays on the shared action time: offset is the action time where the clip starts, speed its
-  // playback rate; before the clip it holds the first frame, after it the last. length (clip seconds) and h
-  // (height above the pivot) are measured at upload and only describe it.
-  model: {
-    params: { file: null, offset: 0, speed: 1, length: null, h: null }, size: [], strings: { file: /^[a-z0-9][a-z0-9._-]*\.glb$/i },
-    about: 'imported GLB (canvas import <file>); its animation plays on the action time from offset, at speed',
-  },
+  // A 3D model of barsheet's library (modelsOf below), one rigid thing. w h d is the box it fills, always in the file's proportions.
+  model: { params: { file: null, w: 1, h: 1, d: 1 }, size: ['w', 'h', 'd'], about: '3D model of the library, w × h × d in its own proportions' },
 };
 
-// Model files the scene can hold (a plain file name inside the scene folder's models/).
-export const MODEL_FILE = PRIMITIVES.model.strings.file;
+// What a 3D model's file is called.
+export const MODEL_FILE = /^[a-z0-9][a-z0-9._-]*\.glb$/i;
 
 // How people are drawn when a person's own detail is not set: 'low' (the default for new scenes) is a box
 // body with a cube head, 'high' the jointed mannequin. Set per scene with env.people.
@@ -156,6 +150,75 @@ export function objectHeight(o) {
   const p = o.params || {};
   if (o.type === 'person') return (p.h ?? PERSON_HEIGHT[p.body || 'male'] ?? PERSON_HEIGHT.male) * (PERSON_POSES[p.pose]?.top ?? 1);
   return p.h ?? (p.r != null ? p.r * 2 : 1);
+}
+
+/** The box an object fills in its own space, standing on its origin: [least, most]. */
+export function boxOf(o) {
+  const p = o.params, h = objectHeight(o);
+  const span = (list, i, pad = 0) => [Math.min(...list.map((x) => x[i])) - pad, Math.max(...list.map((x) => x[i])) + pad];
+  const box = ([x0, x1], [y0, y1], [z0, z1]) => [[x0, y0, z0], [x1, y1, z1]], both = (v) => [-v, v];
+  if (o.type === 'person') return box(both(h * 0.15), [0, h], both(h * 0.1));
+  if (o.type === 'plane') return box(both(p.w / 2), [0, 0], both(p.d / 2));
+  if (o.type === 'torus') return box(both(p.r + p.tube), [0, 2 * p.tube], both(p.r + p.tube));
+  if (o.type === 'extrude') return box(span(p.pts, 0), span(p.pts, 1), both(p.d / 2));
+  if (o.type === 'lathe') { const r = Math.max(...p.pts.map((x) => x[0])); return box(both(r), span(p.pts, 1), both(r)); }
+  if (o.type === 'tube') return box(span(p.pts, 0, p.r), span(p.pts, 1, p.r), span(p.pts, 2, p.r));
+  if (o.type === 'loft') {
+    const edge = p.sections.flatMap((s) => (s.pts || [[-s.w / 2, s.y ?? 0], [s.w / 2, (s.y ?? 0) + s.h]]).map(([x, y]) => [x, y, s.z]));
+    return box(span(edge, 0), span(edge, 1), span(edge, 2));
+  }
+  if (p.r != null && p.w == null) { const r = Math.max(p.r, p.rTop ?? 0); return box(both(r), [0, h], both(r)); }
+  return box(both((p.w ?? 1) / 2), [0, h], both((p.d ?? 1) / 2));
+}
+
+// ----- 3D models -----
+export const BLOCKS = 'Figures are blocks here: they stand, and they move as a whole. What a body does is written in the prompt.';
+const NO_MODEL = 'There is no such 3D model in the library.';
+const SIDES = ['w', 'h', 'd'];
+const LARGEST = 60, SMALLEST = 0.05; // metres: a file whose longest side is not between them was drawn in another unit
+
+/** The 3D models a scene may be given: [{file, name, v, w, h, d}], v: which state of the file, w h d: its size in metres. */
+export const modelsOf = (doc) => doc.controls?.barsheet?.models || [];
+/** Whether the library's file cannot be measured, so that no scene is offered it. */
+export const unreadModel = (doc, file) => !!doc.controls?.barsheet?.unread?.includes(file);
+export const modelOf = (doc, file) => modelsOf(doc).find((m) => m.file === file);
+/** Whether these can be the params of a 3D model. */
+export const isModel = (p) => typeof p?.file === 'string' && MODEL_FILE.test(p.file) && SIDES.every((k) => Number.isFinite(p[k]) && p[k] >= 0) && SIDES.some((k) => p[k] > 0);
+
+/** The largest size of a model that stays inside a box. A side of the box that is 0 or missing does not limit it. */
+export function sizedModel(entry, box) {
+  const by = SIDES.filter((k) => box[k] > 0 && entry[k] > 0).map((k) => box[k] / entry[k]), f = by.length ? Math.min(...by) : 1;
+  return Object.fromEntries(SIDES.map((k) => [k, entry[k] > 0 ? Math.max(0.001, round(entry[k] * f)) : 0]));
+}
+
+/** The size a model is put in with when none is said: its own; where that cannot be meant in metres, as if it were
+ *  centimetres, or millimetres where that is still over 10 m; or 1 m along its longest side, where none of these is the size of a thing. */
+export function modelSize(entry) {
+  const longest = Math.max(...SIDES.map((k) => entry[k])), all = (v) => ({ w: v, h: v, d: v });
+  return sizedModel(entry, longest > LARGEST ? all([longest / 100, longest / 1000].find((v) => v <= 10) ?? 1) : longest < SMALLEST ? all(1) : {});
+}
+
+/** The params of a model that is put in, or takes the place of `was`, or changes its size. given: {file, w, h, d} as far as they are said. */
+function modelParams(doc, given, was = null) {
+  const own = was?.type === 'model' ? was.params : null, file = given.file ?? own?.file, stays = own?.file === file;
+  const entry = modelOf(doc, file) || (stays ? own : null); // one whose file is gone from the library keeps its proportions
+  if (!entry) throw new Error(NO_MODEL);
+  const said = SIDES.filter((k) => given[k] != null);
+  for (const k of said) if (!Number.isFinite(given[k])) throw new Error(`model.${k} must be a number`);
+  if (said.length && !said.some((k) => given[k] > 0)) throw new Error('A 3D model needs a size above 0.');
+  if (said.some((k) => given[k] > 0 && entry[k] > 0)) return { file, ...sizedModel(entry, given) };
+  if (said.length) throw new Error('This 3D model is flat, and has no such side. Give another of its sides.');
+  if (stays) return { ...own };
+  if (!was) return { file, ...modelSize(entry) };
+  const [lo, hi] = boxOf(was), [w, h, d] = hi.map((v, i) => (v - lo[i]) * (own ? 1 : Math.abs(was.scale[i])));
+  return { file, ...sizedModel(entry, { w, h, d }) };
+}
+
+/** A scale as a 3D model takes it, which keeps its proportions: on every side that of the side that was changed most. base: its scale until then. */
+function wholeScale(o, scale, base = [1, 1, 1]) {
+  if (o.type !== 'model') return scale;
+  const far = scale.map((v, i) => Math.abs(Math.abs(v) - Math.abs(base[i])));
+  return scale.map(() => Math.abs(scale[far.indexOf(Math.max(...far))]));
 }
 
 export const DEFAULT_COLOR = '#d8d4cc';
@@ -260,10 +323,8 @@ function normParams(type, params = {}, base) {
   const out = { ...(base || spec.params) };
   for (const [k, v] of Object.entries(params)) {
     if (!(k in spec.params)) throw new Error(`${type} has no param "${k}" (params: ${Object.keys(spec.params).join(', ')})`);
-    const choices = spec.choices?.[k], pattern = spec.strings?.[k];
-    if (pattern) {
-      if (v !== null && (typeof v !== 'string' || !pattern.test(v) || v.includes('..'))) throw new Error(`${type}.${k} must be a file name in the scene's models/ folder (.glb), got ${JSON.stringify(v)}`);
-    } else if (spec.check?.[k]) {
+    const choices = spec.choices?.[k];
+    if (spec.check?.[k]) {
       out[k] = spec.check[k](v); continue;
     } else if (choices) {
       if (v !== null && !choices.includes(v)) throw new Error(`${type}.${k} must be one of ${choices.join(', ')}, got ${JSON.stringify(v)}`);
@@ -402,6 +463,7 @@ const actionStart = (doc) => doc.timeline.start || 0;
 function putAnimKey(doc, o, k) {
   const at = sampleObject(o, { ...doc.timeline, speed: 'linear' }, k.t);
   const key = normAnimKey({ ...k, t: k.t + actionStart(doc) }, at);
+  key.scale = wholeScale(o, key.scale, at.scale);
   o.anim ||= [];
   const i = o.anim.findIndex((x) => Math.abs(x.t - key.t) < 1e-3);
   if (i >= 0) { if (k.ease == null) key.ease = o.anim[i].ease; o.anim[i] = key; } else o.anim.push(key);
@@ -504,44 +566,60 @@ export const MOVE_NAMES = Object.keys(MOVES);
 
 /** Operation handlers. Each mutates doc in place and returns a result. */
 export const OPS = {
-  add(doc, op) {
+  /** read: it comes from a scene file (migrate). A 3D model stands there as it was, whether or not its file is still in the library. */
+  add(doc, op, read = false) {
     const type = op.type;
     if (!PRIMITIVES[type]) throw new Error(`unknown type "${type}" (types: ${Object.keys(PRIMITIVES).join(', ')})`);
-    const id = op.id ? slug(op.id) : op.name ? uniqueId(doc, slug(op.name), { named: true }) : uniqueId(doc, type);
+    const given = pickParams(type, op);
+    const params = type !== 'model' ? normParams(type, given) : read ? { ...PRIMITIVES.model.params, ...given } : modelParams(doc, given);
+    const name = op.name || (type === 'model' && !read && modelOf(doc, params.file).name);
+    const id = op.id ? slug(op.id) : name ? uniqueId(doc, slug(name), { named: true }) : uniqueId(doc, type);
     if (doc.objects.some((o) => o.id === id)) throw new Error(`id "${id}" already exists`);
     const obj = {
       id,
-      name: op.name || id,
+      name: name || id,
       type,
-      params: normParams(type, pickParams(type, op)),
+      params,
       position: op.position != null ? vec3(op.position, 'position') : [0, 0, 0],
       rotation: op.rotation != null ? vec3(op.rotation, 'rotation') : [0, 0, 0],
       scale: op.scale != null ? vec3(op.scale, 'scale') : [1, 1, 1],
       color: color(op.color),
     };
-    if (type === 'model' && !obj.params.file) throw new Error('a model needs a file: upload it with "canvas import <file.glb>"');
+    obj.scale = wholeScale(obj, obj.scale);
     if (op.note) obj.note = String(op.note);
-    if (Array.isArray(op.anim) && op.anim.length) { obj.anim = op.anim.map((k) => normAnimKey(k, obj)); syncAnim(obj); }
+    if (Array.isArray(op.anim) && op.anim.length) {
+      obj.anim = op.anim.map((k) => normAnimKey(k, obj));
+      for (const k of obj.anim) k.scale = wholeScale(obj, k.scale, obj.scale);
+      syncAnim(obj);
+    }
     doc.objects.push(obj);
     return { id };
   },
 
   update(doc, op) {
     const o = findObject(doc, op.id);
-    if (op.type && op.type !== o.type) {
-      if (!PRIMITIVES[op.type]) throw new Error(`unknown type "${op.type}"`);
-      o.type = op.type;
-      o.params = normParams(op.type, {});
-    }
-    const params = pickParams(o.type, op);
-    if (Object.keys(params).length) o.params = normParams(o.type, params, o.params);
-    if (o.type === 'model' && !o.params.file) throw new Error('a model needs a file: upload it with "canvas import <file.glb>"');
+    const type = op.type || o.type;
+    if (!PRIMITIVES[type]) throw new Error(`unknown type "${type}"`);
+    const params = pickParams(type, op);
+    if (type === 'model') {
+      if (o.type === 'person') throw new Error(BLOCKS);
+      o.params = modelParams(doc, params, o);
+      if (o.type !== 'model') { // its size is that of the block as it was scaled, so it begins unscaled; on its path it stays inside the block
+        const first = o.scale;
+        for (const k of o.anim || []) k.scale = k.scale.map(() => round(Math.min(...k.scale.map((v, i) => (first[i] ? Math.abs(v / first[i]) : 1)))));
+        o.scale = [1, 1, 1];
+      }
+    } else if (type !== o.type) {
+      const { w, h, d } = o.params;
+      o.params = normParams(type, params, type === 'box' && o.type === 'model' ? { w, h, d } : undefined);
+    } else if (Object.keys(params).length) o.params = normParams(type, params, o.params);
+    o.type = type;
     if (op.name != null) o.name = String(op.name);
     // On an animated object, changing its transform shifts the whole move (every key) by the same amount.
     const before = { position: [...o.position], rotation: [...o.rotation], scale: [...o.scale] };
     if (op.position != null) o.position = vec3(op.position, 'position');
     if (op.rotation != null) o.rotation = vec3(op.rotation, 'rotation');
-    if (op.scale != null) o.scale = vec3(op.scale, 'scale');
+    if (op.scale != null) o.scale = wholeScale(o, vec3(op.scale, 'scale'), before.scale);
     if (op.move != null) o.position = vec3(op.move, 'move').map((v, i) => round(o.position[i] + v));
     if (o.anim?.length) {
       for (const k of o.anim) {
@@ -1116,8 +1194,7 @@ export function migrate(input) {
     // person's pose); drop them so the rest of the scene still opens instead of refusing the whole file.
     const known = PRIMITIVES[o.type]?.params;
     if (known && params) params = Object.fromEntries(Object.entries(params).filter(([k]) => k in known));
-    const { doc: tmp } = applyOps(doc, { op: 'add', ...o, params });
-    doc.objects = tmp.objects;
+    OPS.add(doc, { op: 'add', ...o, params }, true);
   }
   doc.version = 1;
   return doc;

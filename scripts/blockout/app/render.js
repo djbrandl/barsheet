@@ -188,7 +188,7 @@ export function createRenderer(viewport) {
    */
   async function exportVideo({ fps, width, height, grid, name, shot, sequence } = {}) {
     if (store.state.exporting) throw new Error('an export is already running');
-    await viewport.loaded();
+    const boxes = new Set(await viewport.loaded({ again: true })); // the models drawn as a plain box, by name
     const all = shotList(store.doc);
     const seq = all.length > 1 && (sequence ?? shot == null);
     const shots = seq ? all : [pick(shot)];
@@ -196,7 +196,7 @@ export function createRenderer(viewport) {
     if (empty) throw new Error(seq ? `shot "${empty.name || empty.id}" has no camera keys: add one before exporting the timeline` : 'add at least one camera key before exporting');
     const rate = fps || (seq ? store.doc.timeline.fps : shots[0].timeline.fps);
     const parts = shots.map((s) => ({ s, frames: Math.max(1, Math.round(s.timeline.duration * rate)) }));
-    const realtime = () => exportRealtime({ rate, width, height, grid, name, parts, seq });
+    const realtime = () => exportRealtime({ rate, width, height, grid, name, parts, seq, boxes });
     if (typeof VideoEncoder === 'undefined') return realtime();
     const M = await import('/vendor/mediabunny.mjs');
     const [w, hh] = size({ width, height });
@@ -225,6 +225,7 @@ export function createRenderer(viewport) {
       let done = 0;
       for (const { s, frames } of parts) {
         for (let i = 0; i < frames; i++) {
+          for (const model of await viewport.loaded()) boxes.add(model); // one can be changed while this runs
           viewport.renderShot(i / rate, w, hh, { grid, timeline: s.timeline });
           await source.add((done + i) / rate, 1 / rate);
           if (i % 6 === 0) { progress.textContent = `Rendering ${what}… ${Math.round(((done + i) / total) * 100)}%`; await new Promise((r) => setTimeout(r)); }
@@ -235,7 +236,7 @@ export function createRenderer(viewport) {
       const blob = new Blob([target.buffer], { type: 'video/mp4' });
       const file = `${fileStem(name, seq, shots[0])}-${stamp()}.mp4`;
       const r = await upload(blob, file, codec !== 'avc' ? '&transcode=h264' : aCodec && aCodec !== 'aac' ? '&transcode=aac' : '');
-      const result = { path: r.path, url: r.url, frames: total, fps: rate, width: w, height: hh, codec: codec === 'avc' ? 'h264' : `${codec} (transcoded to h264 if ffmpeg was available)`, bytes: blob.size };
+      const result = { path: r.path, url: r.url, frames: total, fps: rate, width: w, height: hh, codec: codec === 'avc' ? 'h264' : `${codec} (transcoded to h264 if ffmpeg was available)`, bytes: blob.size, boxes: [...boxes] };
       if (seq) result.shots = parts.map(({ s, frames }) => ({ id: s.id, name: s.name, frames }));
       else result.shot = shots[0].id;
       if (aCodec) result.audio = aCodec === 'aac' ? 'aac' : `${aCodec} (transcoded to aac if ffmpeg was available)`;
@@ -266,7 +267,7 @@ export function createRenderer(viewport) {
   }
 
   // Fallback for browsers without WebCodecs: real-time capture with MediaRecorder, the parts played back to back.
-  async function exportRealtime({ rate, width, height, grid, name, parts, seq }) {
+  async function exportRealtime({ rate, width, height, grid, name, parts, seq, boxes }) {
     const [w, hh] = size({ width, height });
     const ends = []; let D = 0;
     for (const p of parts) ends.push(D += p.frames / rate);
@@ -309,7 +310,7 @@ export function createRenderer(viewport) {
       const blob = new Blob(chunks, { type: rec.mimeType });
       const ext = rec.mimeType.includes('mp4') ? 'mp4' : 'webm';
       const r = await upload(blob, `${fileStem(name, seq, parts[0].s)}-${stamp()}.${ext}`, '&transcode=h264');
-      const result = { path: r.path, url: r.url, frames: parts.reduce((n, p) => n + p.frames, 0), fps: rate, width: w, height: hh, codec: `${rec.mimeType} (realtime)`, bytes: blob.size };
+      const result = { path: r.path, url: r.url, frames: parts.reduce((n, p) => n + p.frames, 0), fps: rate, width: w, height: hh, codec: `${rec.mimeType} (realtime)`, bytes: blob.size, boxes: [...boxes] };
       if (seq) result.shots = parts.map(({ s, frames }) => ({ id: s.id, name: s.name, frames }));
       else result.shot = parts[0].s.id;
       return result;

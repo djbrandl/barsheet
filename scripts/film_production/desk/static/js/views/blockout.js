@@ -1,6 +1,7 @@
 // barsheet: 3D Blockout. One scene as blocks and cameras, laid out by hand over its shots and its song. The canvas is a page of its own
 // (scripts/blockout), run beside the desk and shown in a frame. What the ledger holds stays the desk's: a shot's length that is dragged there
-// comes back here as a message and is saved as anywhere else, with Undo. Export makes the scene the next version of its blockout.
+// comes back here as a message and is saved as anywhere else, with Undo, and so is a 3D model file added there, which goes into the
+// library. Export makes the scene the next version of its blockout.
 
 import { h, clear, button, modal, spinner, toast, errorText, emptyState, openFile } from "../ui.js";
 import { act, face } from "../icons.js";
@@ -84,7 +85,8 @@ async function make(L) {
   try {
     const res = await api.blockout3dExport(ctx.project, scene);
     if (live === L && L.scene === scene) Object.assign(L.D, { blockout: res.blockout, watch: res.watch, takes: res.takes });
-    afterSave(ctx, res, `Blockout ${res.blockout.v} is made.`);
+    const boxes = arr(res.boxes);
+    afterSave(ctx, res, `Blockout ${res.blockout.v} is made.${boxes.length ? ` Drawn as a plain box, because its file could not be read: ${boxes.join(", ")}.` : ""}`);
     ctx.refreshAll().catch(() => {});
   } catch (e) {
     toast(errorText(e), "error");
@@ -146,7 +148,7 @@ function add(L) {
 async function heard(e) {
   const L = live;
   if (!L || !L.at || !L.frame || e.source !== L.frame.contentWindow || e.origin !== originOf(L.at)) return;
-  const { type, shot, seconds, n, looking } = e.data || {};
+  const { type, shot, seconds, n, looking, file, put } = e.data || {};
   const say = (what) => { if (live === L && L.frame) L.frame.contentWindow.postMessage(what, originOf(L.at)); };
   const { ctx, scene } = L;
   if (type === "blockout3d:length" && typeof shot === "string" && Number.isFinite(seconds) && seconds > 0) {
@@ -161,8 +163,27 @@ async function heard(e) {
       if (live === L) look(L);
     }
   }
+  if (type === "blockout3d:model" && put && typeof put === "object") await addModel(L, file, put);
   if (type === "blockout3d:looking" && looking && typeof looking === "object") focusOn(L, looking);
   if (type === "blockout3d:undo" && Number.isInteger(n)) await undo(ctx, n);
+}
+
+/** A 3D model file from the canvas, into the library. The canvas that sent it is answered once it has been told to follow. */
+async function addModel(L, file, put) {
+  const { ctx, scene, frame } = L;
+  const here = () => live === L && L.scene === scene && L.frame === frame;
+  const say = (what) => { if (here()) frame.contentWindow.postMessage(what, originOf(L.at)); };
+  if (!(file instanceof File) || !/\.glb$/i.test(file.name)) return say({ type: "blockout3d:refused", model: true, why: "Only a .glb file can be a 3D model." });
+  try {
+    const up = await api.uploadBeside(ctx.project, file);
+    const res = await api.set(ctx.project, { op: "ref.add", file: up.file.path, tags: ["reference"], about: `3D model: ${file.name.replace(/\.glb$/i, "")}` });
+    if (here()) await look(L);
+    say({ type: "blockout3d:model", file: `${String(res.change.item).split(":")[1].toLowerCase()}.glb`, put });
+    afterSave(ctx, res, `${file.name} is in the library.`);
+    ctx.refreshAll().catch(() => {});
+  } catch (err) {
+    say({ type: "blockout3d:refused", model: true, why: errorText(err) });
+  }
 }
 
 /** What a message asked from here is about: the scene, and what they look at in it (app/desk.js), which goes with the message. */

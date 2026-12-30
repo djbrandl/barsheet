@@ -11,6 +11,6 @@
   --cc-size-sm: 11px;
 }
 .bs-people { display: flex; flex-wrap: wrap; gap: 4px; }
-.bs-people[hidden] { display: none; }
+.bs-people[hidden], .cc-row[hidden] { display: none; }
 .bs-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
 .bs-note { margin: 4px 0; color: var(--cc-text-dim); line-height: 1.4; }

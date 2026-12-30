@@ -330,7 +330,7 @@ import redraft  # noqa: E402  (reads a loaded ledger)
 import run_queue  # noqa: E402  (the takes that are lined up, and what starts them while the director has it on)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
 from film_production.core import rows as beat_rows, wires  # noqa: E402  (what went wrong with a service, in a sentence)
-from film_production.core import assistants, cut, files as files_, film_format, guides, guises, money as money_, names as names_, pace, paid, sends as sends_, standing, stills, versions  # noqa: E402
+from film_production.core import assistants, cut, files as files_, film_format, glb, guides, guises, money as money_, names as names_, pace, paid, sends as sends_, standing, stills, versions  # noqa: E402
 
 log = logging.getLogger("film-desk")
 
@@ -341,6 +341,7 @@ AUDIO_EXT = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".flac": "audio/flac", "
              ".m4a": "audio/mp4"}
 MEDIA_TYPES = {**IMAGE_EXT, **VIDEO_EXT, **AUDIO_EXT}
 TEXT_EXT = (".md", ".txt", ".json")
+MODEL_EXT = fp.REF_KINDS["model"]  # looked at on the 3D Blockout page alone: never served as a file, nor sent to a model
 STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                 ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
                 ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".ico": "image/x-icon",
@@ -1110,6 +1111,8 @@ def file_kind(path: Path | None, exists: bool) -> str:
         return "video"
     if ext in AUDIO_EXT:
         return "audio"
+    if ext in MODEL_EXT:
+        return "model"
     return "text" if ext in TEXT_EXT else "other"
 
 
@@ -2791,7 +2794,7 @@ class App:
                           for k, g in data["gates"].items() if isinstance(g, dict)],
                 "film": film["id"] if film else None, "films": self.films_view(L, name, base, every, all_),
                 "steps": self.steps_view(all_, every),
-                "assets": fp.asset_counts(data),
+                "assets": {**fp.asset_counts(data), "pictures": Counter(fp.state_of(x) for x in fp.library_of(data) if x.get("kind") == "image")},
                 "notices": fp.same_failure_notices(data, film),
                 "waiting": waiting, "scenes": scenes,
                 "cast": [self.cast_view(name, base, data, k, e) for k, e in (bible.get("cast") or {}).items()],
@@ -3986,15 +3989,15 @@ class App:
                 for jb in cut.stands_on(L.data, sc)] if cur else []
 
     def blockout3d_export(self, name: str, body: dict) -> dict:
-        """The scene as it stands in the 3D canvas becomes its next blockout version."""
+        """The scene as it stands in the 3D canvas becomes its next blockout version. boxes: the 3D models drawn as plain boxes, by name."""
         L, base, sc, now, _ = self.blockout3d_scene(name, body)
         if now is None:
             raise bad("No shot of this scene has a time yet.")
         guide = None
         try:
             it = self.canvases.open(base, sc["id"], now, self.origins)
-            guide = blockout3d.export(it, base / "blockout" / sc["id"], fp.next_vnum(fp.slot("scene", sc, "blockout")))
-            if self.blockout3d_scene(name, body)[3] != now:
+            guide, boxes = blockout3d.export(it, base / "blockout" / sc["id"], fp.next_vnum(fp.slot("scene", sc, "blockout")))
+            if {**(self.blockout3d_scene(name, body)[3] or {}), "models": now["models"]} != now:  # a model that joined the library meanwhile is not in it
                 raise blockout3d.No("The scene's shots were changed while its video was being made. Press again.")
             with self.project_lock(name):
                 out, err = self.run_checked(name, "fp.py", ["art", str(base), sc["id"], "blockout", "add", str(guide), "--note", "Made in 3D"])
@@ -4008,7 +4011,7 @@ class App:
             raise
         sc = fp.find_scene(L.data, sc["id"])
         return {"ok": True, "lines": self.tool_lines(name, out, err), "rev": self.rev(name), "undo": fp.history(L.data)[0]["n"], "blockout": self.menu_view(name, base, fp.slot("scene", sc, "blockout")),
-                "watch": self.guide_shown(L, name, base, sc), "takes": self.guide_takes(L, sc)}
+                "watch": self.guide_shown(L, name, base, sc), "takes": self.guide_takes(L, sc), "boxes": boxes}
 
     def guide_shown(self, L: fp.Ledger, name: str, base: Path, sc: dict) -> dict | None:
         """What is watched of the blockout in use: the copy with the song and the shots' names, else the guide itself."""
@@ -5070,6 +5073,8 @@ class App:
             guides.append({"scene": sc["id"], "name": sc.get("name"), "film": sc.get("film"), "track": tr,
                            "rungs": rungs})
         listed = wanted_list.rows(fp, L, film["id"] if film else None, self.paid.reviewer_tool)
+        models = {f"library:{x['id']}" for x in fp.library_of(data) if x.get("kind") == "model"}  # wanted among the 3D models, not among the pictures
+        listed["left"] = [x for x in listed["left"] if x["item"] not in models]
         all_ = {"make": [{k: x[k] for k in ("item", "label", "maker")} for x in listed["make"]], "left": listed["left"], "mark": wanted_list.mark(listed),
                 "time": self.paid.list_time(listed["make"])[1]}
         return {"film": film["id"] if film else None, "counts": fp.asset_counts(data), "cast": cast, "make_all": all_,
@@ -5811,8 +5816,8 @@ class App:
         if not isinstance(fname, str) or len(fname) > 200 or fname[:1] == "." or BAD_CHARS.search(fname):
             raise bad("name must be a plain file name")
         fname = clean_filename(fname)
-        if Path(fname).suffix.lower() not in MEDIA_TYPES:
-            raise bad("only image, video and audio files can be uploaded")
+        if Path(fname).suffix.lower() not in (*MEDIA_TYPES, *MODEL_EXT):
+            raise bad("only pictures, videos, sounds and 3D models (.glb) can be uploaded")
         if length > MAX_UPLOAD:
             raise HttpError(413, "the file is over 512 MB")
         inbox = resolve_inside(base, "refs/_inbox")
@@ -5835,6 +5840,8 @@ class App:
 
         try:
             files_.pour(tmp, sent())
+            if dest.suffix.lower() in MODEL_EXT and (why := glb.why_not(tmp, fname)):
+                raise bad(why)
             with self.guard:
                 files_.move_new(tmp, dest)
         except FileExistsError:

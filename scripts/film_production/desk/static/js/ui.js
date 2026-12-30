@@ -5,6 +5,7 @@ import { richText } from "./markdown.js";
 import { api, ApiError } from "./api.js";
 import { act, sign, face, orderOf, withIcon } from "./icons.js";
 import { told } from "./names.js";
+import { KINDS } from "./schema.js";
 
 /**
  * Build an element. attrs: {class, dataset: {}, on: {event: fn}, style: {}, attrs: {raw attributes}, ...properties}.
@@ -439,6 +440,9 @@ function unreadable(box, file) {
   clear(box).appendChild(document.createTextNode(missingText(file, true)));
 }
 
+/** What a kind of file is called on the page. */
+export const fileWord = (kind) => (kind === "model" ? KINDS.model.word : kind);
+
 /** A thumbnail for a {file}. Images and video show a frame; audio, text, folders and missing files show a label. */
 export function mediaThumb(file, { onClick, shape = "" } = {}) {
   const cls = `thumb ${shape}`.trim();
@@ -452,7 +456,7 @@ export function mediaThumb(file, { onClick, shape = "" } = {}) {
     return add(box, h("video", { src: file.url, preload: "metadata", muted: true, playsInline: true, on: { error: () => unreadable(box, file) } }),
       h("span", { class: "badge" }, "video"));
   }
-  return h("div", { class: `${cls} placeholder`, style: onClick ? { cursor: "pointer" } : {}, on: onClick ? { click: onClick } : {} }, file.kind);
+  return h("div", { class: `${cls} placeholder`, style: onClick ? { cursor: "pointer" } : {}, on: onClick ? { click: onClick } : {} }, fileWord(file.kind));
 }
 
 /**
@@ -544,5 +548,6 @@ export function openFile(file, project, siblings) {
       (d) => clear(body).appendChild(fileGrid(d.files, { project })),
       (e) => clear(body).appendChild(h("p", { class: "red" }, errorText(e))));
   }
+  if (file.kind === "model") return toast("A 3D model is looked at on the 3D Blockout page, once it is in the library.", "info");
   return toast("This kind of file cannot be shown here.", "error");
 }

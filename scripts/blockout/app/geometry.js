@@ -5,11 +5,14 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { LoftGeometry } from 'three/addons/geometries/LoftGeometry.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mannequin } from './mannequin.js';
 import { blockman } from './blockman.js';
 import { PERSON_HEIGHT } from '/core/doc.js';
 
 const up = (g, y) => g.translate(0, y, 0);
+// how far a model as thin as a sheet is lifted, so that it does not flicker with the ground it lies on (as the plane is)
+const clear = (h) => Math.max(0, 0.003 - h);
 
 // A rounded rectangle as n points, counter-clockwise from the bottom centre: width w, height h, bottom at y.
 function roundRect(w, h, y, r, n) {
@@ -100,10 +103,69 @@ export const BUILDERS = {
     const posed = (pose && pose !== 'stand') || joints;
     return (detail === 'low' && !posed ? blockman(body) : mannequin(body, pose || 'stand', joints)).clone().scale(H, H, H);
   },
-  // An imported GLB: the object itself is an empty mesh (it carries the transform, gizmo and moves); the
-  // viewport loads the file and puts it inside (Viewport._loadModel).
-  model: () => new THREE.BufferGeometry(),
+  // A 3D model of the library: the plain box it fills. The viewport puts the file's own shape in its place (Viewport._model).
+  model: ({ w, h, d }) => up(new THREE.BoxGeometry(w, h, d), h / 2 + clear(h)),
 };
+
+/** Reads a model's file. Its materials and pictures are never fetched: a model is drawn in its object's one colour. */
+const NONE = new THREE.MeshBasicMaterial();
+export const modelLoader = new GLTFLoader().register(() => ({ name: 'one colour', loadMaterial: () => Promise.resolve(NONE) }));
+
+/** What a model's shadow is drawn with. Both its sides cast one, so its depth is pushed back by its slope: else its lit sides speckle with their own shadow. */
+export const modelShadow = new THREE.MeshDepthMaterial();
+modelShadow.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <logdepthbuf_fragment>', 'gl_FragDepth = gl_FragCoord.z + 3.0 * fwidth(gl_FragCoord.z);'); };
+
+/** Whether a shape lists points that no face uses: they are not seen, and must not count in its size. */
+function spare({ index, attributes }) {
+  if (!index) return false;
+  const used = new Uint8Array(attributes.position.count);
+  for (let k = 0; k < index.count; k++) used[index.getX(k)] = 1;
+  return used.includes(0);
+}
+
+/**
+ * What is drawn of a model's file, as it stands at rest: { scene, box }, box as measured on its shapes. Its lights, cameras, points and
+ * lines go, and so do its colours. A shape without normals gets flat ones. Throws when there is no shape in it.
+ */
+export function solidOf(scene) {
+  const other = [], sharp = new Map();
+  scene.traverse((c) => { if (c.isLight || c.isCamera || c.isPoints || c.isLine || c.isSprite) other.push(c); });
+  for (const c of other) { // what hangs on it stays where it is
+    const bare = new THREE.Object3D().copy(c, false);
+    for (const kid of [...c.children]) bare.add(kid);
+    c.parent.add(bare);
+    c.removeFromParent();
+  }
+  scene.updateMatrixWorld(true);
+  scene.traverse((c) => {
+    if (!c.isMesh) return;
+    const flat = !c.geometry.attributes.normal;
+    if (flat || spare(c.geometry)) {
+      if (!sharp.has(c.geometry)) {
+        const g = c.geometry.index ? c.geometry.toNonIndexed() : c.geometry;
+        if (flat) g.computeVertexNormals();
+        sharp.set(c.geometry, g);
+      }
+      c.geometry = sharp.get(c.geometry);
+    }
+    for (const name of ['color', 'tangent', 'uv', 'uv1', 'uv2', 'uv3']) c.geometry.deleteAttribute(name);
+    delete c.geometry.morphAttributes.color;
+    if (c.isInstancedMesh) c.instanceColor = null;
+    if (c.isSkinnedMesh) { c.computeBoundingBox(); c.computeBoundingSphere(); } // each copy takes them over: at rest they never change
+    c.castShadow = c.receiveShadow = true;
+  });
+  const box = new THREE.Box3().setFromObject(scene, true), size = box.getSize(new THREE.Vector3());
+  if (box.isEmpty() || !(Math.max(size.x, size.y, size.z) > 0) || !Number.isFinite(size.x + size.y + size.z)) throw new Error('there is no shape in it');
+  return { scene, box };
+}
+
+/** Puts a model, measured as box, into the w h d its object fills: sized by its longest side, the middle of its underside at the object's origin. */
+export function fitSolid(model, box, { w, h, d }) {
+  const size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
+  const k = Math.max(w, h, d) / Math.max(size.x, size.y, size.z);
+  model.scale.setScalar(k);
+  model.position.set(-mid.x * k, clear(size.y * k) - box.min.y * k, -mid.z * k);
+}
 
 export function buildGeometry(type, params) {
   const b = BUILDERS[type];

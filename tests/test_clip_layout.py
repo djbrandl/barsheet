@@ -141,9 +141,8 @@ def test_the_stills_come_from_the_pictures_own_times(tmp_path, monkeypatch):
     one = made(tmp_path / "d.mp4", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=24:duration=0.04", "-pix_fmt", "yuv420p")
     with pytest.raises(cl.No, match="single picture"):
         cl.prepared(tmp_path, "r9", one, "x")
-    real = type(tmp_path).rename  # Windows: a picture of the folder is being read all the while
-    monkeypatch.setattr(type(tmp_path), "rename", lambda a, b: (_ for _ in ()).throw(PermissionError()) if a.name == "r1" else real(a, b))
-    monkeypatch.setattr(cl.time, "sleep", lambda s: None)
+    real = cl.files_.move_new  # Windows: a picture of the folder is being read all the while
+    monkeypatch.setattr(cl.files_, "move_new", lambda a, b: (_ for _ in ()).throw(PermissionError()) if a.name == "r1" else real(a, b))
     was = cl.kept(tmp_path, "r1")
     with pytest.raises(cl.No):
         cl.prepared(tmp_path, "r1", few, "x", [0, 1, 2])

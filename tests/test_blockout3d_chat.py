@@ -6,12 +6,16 @@ import http.client
 import json
 import re
 import shutil
+import subprocess
 import sys
+import threading
 
 import pytest
+from made_glb import glb
 from test_blockout3d_core import CANVAS, say
 from test_blockout3d_desk import opened, press, scene
 from test_film_desk import FAKE_CLAUDE, Desk, fp, server, touch
+import blockout3d
 import fp_mcp
 
 pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="Node is not on this PC")
@@ -297,3 +301,167 @@ def test_a_circle_and_a_walk_there_and_back_are_moves_in_words_too():
     assert "orbit 360° to the right around zed" in circle and "hold (orbit" not in circle and "in the picture at 1 s:" in circle  # the middle of a move too
     assert "zed (cast:Zed) 0.00–2.00s: moves 2 m" in walk
     assert ahead == -90 and spot == [[0, 0, 0], [1, 0, 90]] and "the very point" in own_point
+
+
+# ----------------------------------------------------------------------------- 3D models of the library
+# d1: the scene of SET with a library of three models, two of one name
+MODELS = SET + """
+  const F1 = { ...F, models: [['R012', 'Car', 1.8, 1.5, 4.2], ['r3', 'Old Table', 1, 0.8, 2], ['r4', 'old table', 1, 1, 1]].map(([id, name, w, h, d]) => ({ file: `${id.toLowerCase()}.glb`, name, v: 'a', w, h, d })) };
+  const d1 = fit(d0, F1), params = (d, id) => at(d, id)?.params;
+"""
+
+
+def test_a_reply_puts_a_model_in_by_its_name_or_its_id_in_any_case():
+    car, by_id, larger, table = say("""[at(go(d1, { op: 'add', model: 'car', position: [1, 0, 2], facing: 'zed', color: 'red' }), 'car'), params(go(d1, { op: 'add', model: 'R4', name: 'Stool' }), 'stool'),
+      params(go(d1, { op: 'add', model: 'CAR', type: 'model', h: 3 }), 'car'), at(go(d1, { op: 'update', id: 'Table', model: 'r3' }), 'table')]""", MODELS)
+    assert (car["name"], car["type"], car["color"], car["position"], car["params"]) == ("Car", "model", "#e73f3f", [1, 0, 2], {"file": "r012.glb", "w": 1.8, "h": 1.5, "d": 4.2}) and car["rotation"][1] == -153.43
+    assert by_id == {"file": "r4.glb", "w": 1, "h": 1, "d": 1} and larger["d"] == 8.4
+    assert table["name"] == "Table" and table["position"] == [2, 0, 0] and table["params"] == {"file": "r3.glb", "w": 0.5, "h": 0.4, "d": 1}
+
+
+def test_what_a_reply_may_not_do_with_a_model_is_said():
+    got = say("""[{ op: 'add', model: 'Old table' }, { op: 'add', model: 'Boat' }, { op: 'update', id: 'zed', model: 'Car' }, { op: 'add', cast: 'Zed', model: 'Car' }, { op: 'add', type: 'model', file: 'r012.glb' },
+      { op: 'add', model: 'Car', file: 'r3.glb' }, { op: 'update', id: 'table', type: 'model' }, { op: 'add', type: 'box', model: 'Car' }, { op: 'update', id: 'table', file: 'r012.glb' }, { op: 'add', model: 'Car', pose: 'sit' }].map((x) => no(d1, x))""", MODELS)
+    assert "r3 or r4" in got[0] and "There is no such 3D model in the library. It has: Car (r012), Old Table (r3), old table (r4)" in got[1]
+    assert "Figures are blocks" in got[2] and "Figures are blocks" in got[3] and "Figures are blocks" in got[9]
+    assert all('takes no "file"' in got[i] for i in (5, 8)) and all('with "model"' in got[i] for i in (4, 6)) and '"type" or a "model"' in got[7]
+
+
+def test_a_reply_reads_which_models_there_are_and_which_stand_in_the_scene():
+    empty, read, gone_, many, changed, how = say("""[readText(d0, null), readText(go(d1, { op: 'add', model: 'Car' }), null), sceneText(fit(go(d1, { op: 'add', model: 'Car' }), F)),
+      readText(fit(d0, { ...F, models: [...Array(45)].map((_, i) => ({ ...F1.models[0], file: `m${i}.glb`, name: `M${i}` })) }), null), sceneText(d1, null, { shots: [], objects: ['zed'] }), HOW]""",
+                                                  MODELS.replace("gone }", "gone, HOW }", 1))
+    assert "3D model" not in empty and "Car (r012) w 1.8 h 1.5 d 4.2 m; Old Table (r3) w 1 h 0.8 d 2 m; old table (r4)" in read
+    assert '- car "Car": 3D model Car, w 1.8 h 1.5 d 4.2 m' in read and "gone from the library, w 1.8" in gone_
+    assert "M39 (m39)" in many and "M40" not in many and "and 5 more" in many and "r012" not in changed and '"model":"Car"' in how and "one rigid thing" in how
+
+
+def test_a_replys_models_are_one_change_that_is_taken_back():
+    rows, left, table, stays = say("""(() => { const a = go(d1, { op: 'add', model: 'Car' }, { op: 'update', id: 'table', model: 'r3' }), r = recorded(null, d1, a, F1), back = takenBack(a, r, F1).doc;
+      const b = go(a, { op: 'remove', id: 'car' }), q = recorded(null, a, b, F1), without = takenBack(fit(b, F), q, F).doc;
+      return [r.rows.map((x) => [x.name, x.is, x.fields.find((f) => f.field === 'Shape')]).sort(), back.objects.map((o) => o.id), at(back, 'table').type, params(without, 'car')]; })()""", MODELS)
+    assert rows == [["Car", "added", {"field": "Shape", "before": "", "after": "3D model Car, w 1.8 h 1.5 d 4.2 m"}],
+                    ["Table", "changed", {"field": "Shape", "before": "box, w 1 h 1 d 1 m", "after": "3D model Old Table, w 0.5 h 0.4 d 1 m"}]]
+    assert left == ["zed", "table"] and table == "box" and stays == {"file": "r012.glb", "w": 1.8, "h": 1.5, "d": 4.2}  # it comes back, though its file is gone
+
+
+# the canvas as it runs, told of the library by hand
+FACTS = {"width": 320, "height": 180, "fps": 24, "shots": [{"id": "a", "name": "a", "frames": 24, "lens": 35}], "song": None, "grid": None, "cast": []}
+
+
+@pytest.fixture
+def canvas(tmp_path):
+    it = blockout3d.Canvas(tmp_path / "scene/scene.json", {"http://127.0.0.1:8770"})
+    yield it
+    it.stop()
+
+
+def library(it, *entries) -> dict:
+    """The scene after the desk named these (file, name, v, path)."""
+    assert it.ask("/api/barsheet", {**FACTS, "models": [dict(zip(("file", "name", "v", "path"), map(str, e))) for e in entries]}, 20)["ok"]
+    return json.loads(call(it, "/api/doc")[2])["doc"]
+
+
+def call(it, path, body=None, headers=None):
+    c = http.client.HTTPConnection("127.0.0.1", it.port, timeout=20)
+    c.request("GET" if body is None else "POST", path, body, headers or {})
+    r = c.getresponse()
+    try:
+        return r.status, r.headers, r.read()
+    finally:
+        c.close()
+
+
+def test_the_canvas_measures_the_librarys_files_and_serves_them_from_where_they_lie(canvas, tmp_path):
+    car, bad, whole = tmp_path / "The car.glb", tmp_path / "bad.glb", glb((1.8, 1.5, 4.2))
+    car.write_bytes(whole)
+    bad.write_bytes(b"no model")
+    touch(tmp_path / "scene/models/own.glb", "x")
+    doc = library(canvas, ("r1.glb", "Car", "aa", car), ("r2.glb", "Bad", "bb", bad), ("r3.glb", "Gone", "cc", tmp_path / "gone.glb"), ("r4.exe", "Odd", "dd", car))
+    assert doc["controls"]["barsheet"]["models"] == [{"file": "r1.glb", "name": "Car", "v": "aa", "w": 1.8, "h": 1.5, "d": 4.2}]
+    assert doc["controls"]["barsheet"]["unread"] == ["r2.glb", "r3.glb"]  # what the page says of a file that was just added
+    status, headers, data = call(canvas, "/models/r1.glb?v=aa")
+    assert status == 200 and data == whole and headers["content-type"] == "model/gltf-binary" and headers["cache-control"] == "no-cache"
+    status, headers, data = call(canvas, "/models/r1.glb", headers={"Range": "bytes=4-7"})
+    assert status == 206 and data == whole[4:8] and headers["content-range"] == f"bytes 4-7/{len(whole)}"
+    for path in ("r2.glb", "r3.glb", "r4.exe", "own.glb", "../scene.json", "%2e%2e/scene.json", "The%20car.glb", ""):
+        assert call(canvas, f"/models/{path}")[0] == 404, path
+    assert call(canvas, "/api/model?name=x.glb", whole)[0] == 404 and not (tmp_path / "scene/models/x.glb").exists()
+    # another state of the file is measured again, and what is not said to be new is not
+    car.write_bytes(glb((1, 1, 1)))
+    assert library(canvas, ("r1.glb", "The Car", "aa", car))["controls"]["barsheet"]["models"][0] == {"file": "r1.glb", "name": "The Car", "v": "aa", "w": 1.8, "h": 1.5, "d": 4.2}
+    assert library(canvas, ("r1.glb", "Car", "ab", car))["controls"]["barsheet"]["models"][0]["w"] == 1 and call(canvas, "/models/r1.glb")[2] == glb((1, 1, 1))
+    car.unlink()
+    assert call(canvas, "/models/r1.glb")[0] == 404 and call(canvas, "/models/r1.glb", headers={"Range": "bytes=0-3"})[0] == 404 and call(canvas, "/api/status")[0] == 200
+    assert library(canvas)["controls"]["barsheet"]["models"] == [] and call(canvas, "/models/r1.glb")[0] == 404
+
+
+def test_undo_goes_back_to_a_model_whose_file_is_gone(canvas, tmp_path):
+    f = tmp_path / "car.glb"
+    f.write_bytes(glb((1.8, 1.5, 4.2)))
+    library(canvas, ("r1.glb", "Car", "aa", f))
+    send = lambda path, body: json.loads(call(canvas, path, json.dumps(body), {"Content-Type": "application/json"})[2])  # noqa: E731
+    assert send(OP, {"ops": [{"op": "add", "type": "model", "file": "r1.glb"}]})["ok"] and send(OP, {"ops": [{"op": "remove", "id": "car"}]})["ok"]
+    assert library(canvas)["objects"] == [] and send("/api/undo", {})["ok"]
+    assert send(OP, {"ops": [{"op": "update", "id": "car", "color": "#ff0000", "move": [1, 0, 0]}]})["ok"]
+    no = send(OP, {"ops": [{"op": "add", "type": "model", "file": "r1.glb"}]})
+    assert no == {"ok": False, "error": "There is no such 3D model in the library."} and send("/api/undo", {})["ok"] and send("/api/undo", {})["ok"] and send("/api/redo", {})["ok"]
+    assert [(o["id"], o["color"], o["params"]["w"]) for o in library(canvas)["objects"]] == [("car", "#d8d4cc", 1.8)]
+
+
+def test_a_file_that_goes_away_while_it_is_sent_ends_that_answer_only(tmp_path):
+    f = touch(tmp_path / "car.glb", "x" * 64)
+    got = subprocess.run(["node", "--input-type=module", "-e", """
+      import fs from 'node:fs';
+      const read = fs.createReadStream;
+      fs.createReadStream = (file, how) => read(`${file}.gone`, how); // as if it went between the look at it and the reading
+      const { startServer } = await import('%s/server/index.mjs');
+      const s = await startServer({ port: 0, scene: process.argv[1], quiet: true, own: { open: (d) => d, check() {}, only: new Set(), routes: () => ({}), headers: {}, file: (p) => (p === '/models/r1.glb' ? process.argv[2] : null) } });
+      const at = `http://127.0.0.1:${(s.server || s).address?.().port ?? s.port}/models/r1.glb`;
+      const ask = (headers) => fetch(at, { headers, signal: AbortSignal.timeout(5000) }).then((r) => r.text()).then((t) => t.length, (e) => (e.name === 'TimeoutError' ? 'hangs' : 'cut off'));
+      console.log(JSON.stringify([await ask({ range: 'bytes=0-9' }), await ask({})]));
+      process.exit(0);
+    """ % CANVAS.as_uri(), str(tmp_path / "scene.json"), str(f)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert got.returncode == 0, got.stderr
+    assert json.loads(got.stdout.strip().splitlines()[-1]) == ["cut off", 64]
+
+
+def drawn_by(canvas, result: dict, meanwhile=lambda: None) -> dict:
+    """What an export answers, with a page that says it drew this."""
+    page = http.client.HTTPConnection("127.0.0.1", canvas.port, timeout=20)
+    page.request("GET", "/api/events")
+    lines = page.getresponse()
+
+    def draw():
+        kind = None
+        for line in lines:
+            line = line.decode().strip()
+            if line.startswith("event:"):
+                kind = line[6:].strip()
+            elif line.startswith("data:") and kind == "rpc":
+                meanwhile()
+                call(canvas, "/api/rpc/result", json.dumps({"id": json.loads(line[5:])["id"], "result": result}), {"Content-Type": "application/json"})
+                return
+
+    threading.Thread(target=draw, daemon=True).start()
+    try:
+        return canvas.ask("/api/barsheet/export", {"version": "v001"}, 20)
+    finally:
+        page.close()
+
+
+def test_a_file_that_is_replaced_during_an_export_ends_it(canvas, tmp_path):
+    f, other, made = tmp_path / "car.glb", tmp_path / "van.glb", {"path": "x.mp4", "frames": 24, "fps": 24}
+    for x in (f, other):
+        x.write_bytes(glb((1.8, 1.5, 4.2)))
+    library(canvas, ("r1.glb", "Car", "aa", f))
+    call(canvas, OP, json.dumps({"ops": [{"op": "add", "type": "model", "file": "r1.glb"}]}), {"Content-Type": "application/json"})
+    assert drawn_by(canvas, made, lambda: library(canvas, ("r1.glb", "Car", "aa", f), ("r2.glb", "Van", "cc", other)))["ok"]  # one that joins the library is not in the scene
+    late = drawn_by(canvas, made, lambda: library(canvas, ("r1.glb", "Car", "bb", f)))  # as large as before, and still another file
+    assert not late["ok"] and "changed while its video was being made" in late["why"]
+
+
+def test_an_export_says_which_models_were_drawn_as_a_box(canvas):
+    library(canvas)
+    got = drawn_by(canvas, {"path": "x.mp4", "frames": 24, "fps": 24, "boxes": ["Car"]})
+    assert got["ok"] and got["boxes"] == ["Car"] and got["sheet"]

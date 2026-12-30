@@ -457,7 +457,7 @@ function addPicture(job, refs) {
   const there = new Set(refs.map((r) => r.ref));
   const roles = ((S.model && S.model.vocab && S.model.vocab.target_roles) || {})[job.target] || [];
   const roleOf = (e) => arr(e.tags).map((t) => (t === "style" ? "look" : t)).find((t) => roles.includes(t)) || (arr(e.cast).length ? "character" : arr(e.locations).length ? "location" : e.kind === "audio" ? "sound" : e.kind === "video" ? "guide" : "prop");
-  const all = arr(S.model && S.model.library).filter((e) => !there.has(e.id) && e.file && e.file.exists && roles.includes(roleOf(e)));
+  const all = arr(S.model && S.model.library).filter((e) => e.kind !== "model" && !there.has(e.id) && e.file && e.file.exists && roles.includes(roleOf(e)));
   const out = h("div", { class: "hint red", attrs: { role: "alert" } });
   const m = modal({ title: `${act("attach").words} a picture or a file`, wide: true, body: [
     all.length ? h("div", { class: "sent choose" }, all.map((e) => h("button", { type: "button", class: "sent-pick", on: { click: async () => {

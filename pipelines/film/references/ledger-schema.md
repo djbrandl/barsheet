@@ -76,7 +76,7 @@ A slot's `removed_max` is the highest version number an undo or a removal took a
 v4 adds, at project level (v5 moves `story` and `script` into the film; `song` stays here):
 ```json
 "artifacts": {"song": {"current": "v1", "versions": [...]}},
-"library": [{"id": "r001", "path": "refs/fury_front.png", "kind": "image|video|audio|text", "tags": ["character"],
+"library": [{"id": "r001", "path": "refs/fury_front.png", "kind": "image|video|audio|model|text", "tags": ["character"],
              "about": "...", "cast": ["Fury"], "locations": [], "scenes": ["s01"], "sha1": "...", "bytes": 0, "date": "...",
              "route": "krea2|nano-banana-3-plan|nano-banana-3|seedream-5.5|blender|elevenlabs|by-hand|other", "surface": "Gemini app", "prompt": "...",
              "uses": 3, "state": "draft|tested|locked", "state_log": [...]}],

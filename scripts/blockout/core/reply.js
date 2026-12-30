@@ -2,7 +2,7 @@
 // so that it is taken back as one. Pure: no DOM, no Node, no clock. (server/barsheet.mjs has the routes, desk/fp_mcp.py the tool.)
 
 import { sampleCamera, sampleObject, lensToFov, fovToLens } from './curves.js';
-import { MOVES, PRIMITIVES, applyOps, centreOf, objectHeight, shotList, shotTimeline } from './doc.js';
+import { MOVES, PRIMITIVES, applyOps, boxOf, centreOf, modelOf, modelSize, modelsOf, objectHeight, shotList, shotTimeline } from './doc.js';
 import { briefText, shotBrief } from './brief.js';
 import { BLOCKS, check, colourName, colourOf, fit, lean, onlyIn, shotKey } from './barsheet.js';
 
@@ -18,7 +18,7 @@ const castName = (o) => (o.note?.startsWith('cast:') ? o.note.slice(5) : null);
 // ----------------------------------------------------------------------------- what a reply may change
 // each change and what it takes; those of TIMED are in the seconds of one shot
 const LOOKS = ['id', 'name', 'type', 'position', 'rotation', 'facing', 'scale', 'color', 'note'], VIEW = ['t', 'position', 'target', 'lens', 'fov', 'roll', 'ease', 'fstop'];
-const TAKES = { add: ['cast', ...LOOKS], update: [...LOOKS, 'move'], remove: ['id', 'ids'], duplicate: ['id', 'name', 'offset'],
+const TAKES = { add: ['cast', 'model', ...LOOKS], update: ['model', ...LOOKS, 'move'], remove: ['id', 'ids'], duplicate: ['id', 'name', 'offset'],
   'anim.place': ['id', 'position', 'rotation', 'facing'], 'anim.move': ['id', 'at', 'over', 'to', 'by', 'rotation', 'turn', 'facing', 'ease'],
   'anim.key': ['id', 't', 'position', 'rotation', 'facing', 'ease'], 'anim.remove': ['id', 't'],
   'key.add': VIEW, 'key.update': ['id', ...VIEW], 'key.remove': ['id'], 'key.clear': [], 'key.easeAll': ['ease'],
@@ -31,6 +31,8 @@ export const HOW = `Changes are given as ops, a list carried out in order, all o
 {"op":"add","type":"box","name":"Table","w":2,"h":0.8,"d":1,"position":[x,y,z],"rotation":[0,90,0],"color":"brown"}
   What is added stands there in every shot. Furniture is made of boxes; name each part.
   types: box, roundbox, plane (w d), ramp, stairs, arch, pyramid (w h d); cylinder, cone, capsule (r h); sphere (r); torus (r tube); person (h) for someone who is not of the cast
+{"op":"add","model":"Car","position":[x,y,z]}  a 3D model of the library, by its name or its id: one rigid thing in one colour, in its own size, or as large as one of "w", "h", "d" says; its proportions stay
+{"op":"update","id":"table","model":"Old Table"}  a thing of the set becomes that model, in the box it filled. People stay blocks
 {"op":"update","id":"table", ...any of the above, or "move":[dx,dy,dz]}  a thing that moves takes its whole path along
 {"op":"remove","id":"table"}   {"op":"duplicate","id":"table","name":"Table 2","offset":[dx,dy,dz]}
 {"op":"anim.place","id":"ann","shot":"sh010","position":[x,y,z]}  stands there for the whole of that shot. To keep someone out of a shot, place them out of its picture
@@ -55,6 +57,18 @@ export function shotOf(doc, given) {
 const castHere = (doc, name) => doc.objects.find((o) => castName(o)?.toLowerCase() === String(name).toLowerCase());
 
 const BODY = ['pose', 'joints', 'detail'];
+
+/** A 3D model as a reply and the ledger call it: by its id in the library. */
+const modelId = (m) => m.file.replace(/\.glb$/i, '');
+const calledModel = (m) => `${String(m.name).replace(/\s+/g, ' ').slice(0, 80)} (${modelId(m)})`;
+/** The 3D model that is meant by an id or a name, in any case. */
+function modelMeant(doc, said) {
+  const all = modelsOf(doc), is = (x) => String(x).trim().toLowerCase() === String(said).trim().toLowerCase();
+  const named = all.filter((m) => is(m.name)), it = all.find((m) => is(modelId(m))) || named[0];
+  if (!it) throw new Error(`There is no such 3D model in the library. It has: ${all.length ? listed(all.map(calledModel), ', ', MOST_MODELS) : 'none'}`);
+  if (named.length > 1 && !is(modelId(it))) throw new Error(`${named.length} 3D models are called "${it.name}". Say which by its id: ${named.map(modelId).join(' or ')}`);
+  return it;
+}
 
 /** The turn round y that faces something, the short way from how it is turned: at `t` of a shot, from where it stands or will stand. */
 function facing(doc, op, its) {
@@ -83,10 +97,18 @@ function meant(doc, given) {
   if (op.t != null && op.op === 'anim.move') { op.at ??= op.t; delete op.t; }
   const its = op.op === 'add' || op.id == null ? undefined : find(doc, op.id);
   if (its) op.id = its.id;
-  const kind = op.cast != null ? 'person' : op.type || its?.type;
-  const takes = [...TAKES[op.op], ...(TIMED.includes(op.op) ? ['shot'] : []), ...(op.op === 'add' || op.op === 'update' ? Object.keys(PRIMITIVES[kind]?.params || {}) : [])].filter((k) => !BODY.includes(k));
+  if (op.model != null) {
+    if (op.cast != null || its?.type === 'person') throw new Error(BLOCKS);
+    if (op.type != null && op.type !== 'model') throw new Error('it is either a "type" or a "model"');
+  } else if (op.type === 'model' && its?.type !== 'model') throw new Error('say which 3D model, with "model": its name or its id in the library');
+  const kind = op.cast != null ? 'person' : op.model != null ? 'model' : op.type || its?.type;
+  const takes = [...TAKES[op.op], ...(TIMED.includes(op.op) ? ['shot'] : []), ...(op.op === 'add' || op.op === 'update' ? Object.keys(PRIMITIVES[kind]?.params || {}) : [])].filter((k) => k !== 'file' && !BODY.includes(k));
   const odd = Object.keys(op).find((k) => k !== 'op' && !takes.includes(k));
   if (odd) throw new Error(BODY.includes(odd) ? BLOCKS : `it takes no "${odd}". It takes: ${takes.join(', ')}${odd === 'shot' ? '. This change holds for every shot' : ''}`);
+  if (op.model != null) {
+    Object.assign(op, { type: 'model', file: modelMeant(doc, op.model).file });
+    delete op.model;
+  }
   if (op.shot != null) op.shot = shotOf(doc, op.shot);
   else if (TIMED.includes(op.op)) {
     if (doc.shots.length > 1) throw new Error('say which shot, with "shot"');
@@ -162,22 +184,6 @@ export function carryOut(doc, ops, most = MOST_OPS) {
 }
 
 // ----------------------------------------------------------------------------- the scene in words
-/** The box an object fills in its own space, standing on its origin: [least, most]. */
-function boxOf(o) {
-  const p = o.params, h = objectHeight(o);
-  const span = (list, i, pad = 0) => [Math.min(...list.map((x) => x[i])) - pad, Math.max(...list.map((x) => x[i])) + pad];
-  const box = ([x0, x1], [y0, y1], [z0, z1]) => [[x0, y0, z0], [x1, y1, z1]], both = (v) => [-v, v];
-  if (o.type === 'person') return box(both(h * 0.15), [0, h], both(h * 0.1));
-  if (o.type === 'plane') return box(both(p.w / 2), [0, 0], both(p.d / 2));
-  if (o.type === 'torus') return box(both(p.r + p.tube), [0, 2 * p.tube], both(p.r + p.tube));
-  if (o.type === 'extrude') return box(span(p.pts, 0), span(p.pts, 1), both(p.d / 2));
-  if (o.type === 'lathe') { const r = Math.max(...p.pts.map((x) => x[0])); return box(both(r), span(p.pts, 1), both(r)); }
-  if (o.type === 'tube') return box(span(p.pts, 0, p.r), span(p.pts, 1, p.r), span(p.pts, 2, p.r));
-  if (o.type === 'loft') return box(both(Math.max(...p.sections.map((s) => s.w)) / 2), [Math.min(...p.sections.map((s) => s.y ?? 0)), Math.max(...p.sections.map((s) => (s.y ?? 0) + s.h))], span(p.sections.map((s) => [s.z]), 0));
-  if (p.r != null && p.w == null) return box(both(p.r), [0, h], both(p.r));
-  return box(both((p.w ?? 1) / 2), [0, h], both((p.d ?? 1) / 2));
-}
-
 function turned([x, y, z], [a, b, c]) { // degrees, x then y then z, as three.js has them
   const R = Math.PI / 180, r = (u, v, d) => [u * Math.cos(d * R) - v * Math.sin(d * R), u * Math.sin(d * R) + v * Math.cos(d * R)];
   [x, y] = r(x, y, c); [z, x] = r(z, x, b); [y, z] = r(y, z, a);
@@ -240,7 +246,8 @@ function inFrame(o, stands, cam, aspect) {
   return `${mid < -0.33 ? 'left' : mid > 0.33 ? 'right' : 'middle'}, ${tall}% of the height${side}${cut.length ? `, cut off at the ${cut.join(' and ')}` : ''}`;
 }
 
-const MOST_SEEN = 16; // people first
+const MOST_SEEN = 16, MOST_MODELS = 40; // people first
+const listed = (list, sep, most) => (list.length > most ? `${list.slice(0, most).join(sep)}${sep}and ${list.length - most} more` : list.join(sep));
 function framed(doc, tl, t) {
   const cam = sampleCamera(tl, t), aspect = doc.meta.width / doc.meta.height, there = [], out = [];
   const all = [...doc.objects.filter((o) => o.type === 'person'), ...doc.objects.filter((o) => o.type !== 'person' && o.type !== 'plane')].map((o) => [o, sampleObject(o, tl, t)]);
@@ -248,17 +255,19 @@ function framed(doc, tl, t) {
     const words = inFrame(o, at, cam, aspect);
     if (words) there.push(`${o.id} (${words}${hiddenBy(o, at, cam, all.filter(([x]) => x !== o))})`); else out.push(o.id);
   }
-  const some = (list, sep) => (list.length > MOST_SEEN ? `${list.slice(0, MOST_SEEN).join(sep)}${sep}and ${list.length - MOST_SEEN} more` : list.join(sep));
+  const some = (list, sep) => listed(list, sep, MOST_SEEN);
   return `  in the picture at ${n2(t)} s${t > tl.duration - 1.5 / tl.fps ? ', its last frame' : ''}: ${some(there, '; ') || 'nothing'}${out.length ? `. Not in it: ${some(out, ', ')}` : ''}`;
 }
 
 const SIDES = { person: ['h'], plane: ['w', 'd'], sphere: ['r'], torus: ['r', 'tube'], cylinder: ['r', 'h'], cone: ['r', 'h'], capsule: ['r', 'h'] };
 const FREE = ['extrude', 'lathe', 'tube', 'loft'];
+const sizeIn = (p, sides) => `${sides.map((k) => `${k} ${n2(p[k])}`).join(' ')} m`;
 /** Its shape and size: "box, w 2 h 0.8 d 1 m". */
-function shapeOf(o) {
+function shapeOf(doc, o) {
   if (FREE.includes(o.type)) return 'freeform shape';
   const p = { ...o.params, ...(o.type === 'person' ? { h: objectHeight(o) } : {}) };
-  return `${o.type === 'person' ? 'figure' : o.type}, ${(SIDES[o.type] || ['w', 'h', 'd']).map((k) => `${k} ${n2(p[k])}`).join(' ')} m${o.scale.some((v) => v !== 1) ? `, scaled ${at3(o.scale)}` : ''}`;
+  const kind = o.type === 'person' ? 'figure' : o.type === 'model' ? `3D model ${modelOf(doc, o.params.file)?.name ?? 'that is gone from the library'}` : o.type;
+  return `${kind}, ${sizeIn(p, SIDES[o.type] || ['w', 'h', 'd'])}${o.scale.some((v) => v !== 1) ? `, scaled ${at3(o.scale)}` : ''}`;
 }
 
 /** Where a time of the whole scene lies: the shot, and the seconds into it. */
@@ -306,12 +315,14 @@ export function sceneText(doc, looking = null, only = null, whole = null) {
   const objects = doc.objects.filter((o) => !only || only.objects.includes(o.id));
   if (objects.length || !only) out.push(only ? 'Changed:' : `In the scene: ${objects.length || 'nothing yet'}`);
   for (const o of objects) {
-    out.push(`- ${o.id} "${o.name}"${castName(o) ? ' (cast)' : ''}: ${shapeOf(o)}, ${colourName(o.color)}, at ${at3(o.position)}${o.rotation.some(Boolean) ? `, turned ${at3(o.rotation)}` : ''}`
+    out.push(`- ${o.id} "${o.name}"${castName(o) ? ' (cast)' : ''}: ${shapeOf(doc, o)}, ${colourName(o.color)}, at ${at3(o.position)}${o.rotation.some(Boolean) ? `, turned ${at3(o.rotation)}` : ''}`
       + `${o.note && !castName(o) ? `, note: ${o.note}` : ''}${o.anim?.length ? `; moves: ${pathOf(doc, o)}` : ''}`);
   }
   if (!only) {
     const missing = (doc.controls.barsheet?.cast || []).filter((c) => !castHere(doc, c.name));
     if (missing.length) out.push(`Of the scene's cast and not in it yet: ${missing.map((c) => `${c.name}${c.height ? ` (${c.height} m)` : ''}`).join(', ')}`);
+    const models = modelsOf(doc);
+    if (models.length) out.push(`3D models of the library, each with its id and its size: ${listed(models.map((m) => `${calledModel(m)} ${sizeIn(modelSize(m), ['w', 'h', 'd'])}`), '; ', MOST_MODELS)}`);
   }
   for (const s of list) {
     if (only && !only.shots.includes(s.id)) continue;
@@ -431,7 +442,7 @@ function rowsOf(touched, before, after, was) {
       const others = before.objects.filter((o) => !was.objects.some((x) => x.id === o.id) && !touched.includes(`object:${o.id}`)); // what it was framed on
       field('Camera', cameraWords({ ...was, objects: [...was.objects, ...others] }, k.slice(7)), cameraWords(after, k.slice(7)));
     } else {
-      const say = (doc, o) => (o ? { Name: o.name, Shape: shapeOf(o), Colour: colourName(o.color), Place: at3(o.position), Turned: at3(o.rotation), Path: pathOf(doc, o), Note: castName(o) ? '' : o.note || '' } : {});
+      const say = (doc, o) => (o ? { Name: o.name, Shape: shapeOf(doc, o), Colour: colourName(o.color), Place: at3(o.position), Turned: at3(o.rotation), Path: pathOf(doc, o), Note: castName(o) ? '' : o.note || '' } : {});
       const [x, y] = [say(was, a), say(after, b)];
       for (const f of ['Name', 'Shape', 'Colour', 'Place', 'Turned', 'Path', 'Note']) field(f, x[f] ?? '', y[f] ?? '');
       if (!a) row.fields = row.fields.filter((f) => !(f.field === 'Name' || (f.field === 'Turned' && f.after === '[0, 0, 0]') || (f.field === 'Path' && f.after === 'stands still')));

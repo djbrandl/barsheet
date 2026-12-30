@@ -11,6 +11,7 @@ from .kinds import KINDS
 
 WORDS = 7
 LOOSE = set("a an the and or but as at by for from in into of on onto over to up with his her their its he she it they that which while so".split())  # no word to end on
+AS = {"audio": "recording", "model": "model"}  # library entries that are no pictures: the kind they are shown as
 ORDERED = ("scene", "beat", "shot", "job", "take", "line")  # the kinds that stand in an order
 
 
@@ -117,17 +118,23 @@ def book(data: dict) -> dict:
         of = next((shots[t] for t in e.get("tags") or [] if t in shots), None)  # made for one shot: called after it
         own = str(e.get("name") or "").strip()
         if e.get("kind") == "audio" and not own:  # a line's recording after the line, another after its file
-            own = f"Recording: {heard[e['id']]}" if e["id"] in heard else re.sub(r"\.\w+$", "", str(shelf.path(e) or "").replace("\\", "/").rpartition("/")[2])
-        name = own or short(change) or (f"Picture of {of}" if of else "") or (", ".join(who) + "'s picture" if who and isinstance(e.get("cast"), list) and e["cast"] else ", ".join(who)) or short(e.get("about")) or "Picture"
+            own = f"Recording: {heard[e['id']]}" if e["id"] in heard else file_name(e)
+        model = short(e.get("about")) or file_name(e) or KINDS["model"][0] if e.get("kind") == "model" else ""  # what it is, else after its file
+        name = own or model or short(change) or (f"Picture of {of}" if of else "") or (", ".join(who) + "'s picture" if who and isinstance(e.get("cast"), list) and e["cast"] else ", ".join(who)) or short(e.get("about")) or "Picture"
         if not own:
             used.setdefault(name, []).append(f"library:{e['id']}")
-        out[f"library:{e['id']}"] = {"n": None, "name": name, "own": bool(own), "scene": None, **({"as": "recording"} if e.get("kind") == "audio" else {})}
+        out[f"library:{e['id']}"] = {"n": None, "name": name, "own": bool(own), "scene": None, **({"as": AS[e["kind"]]} if e.get("kind") in AS else {})}
     for name, keys in used.items():  # several of one name are numbered, the first too
         for n, key in enumerate(keys, 1):
             out[key]["name"] = name if len(keys) == 1 else f"{name} {n}"
     for k in data.get("locks") or []:
         out[f"lock:{k['id']}"] = {"n": None, "name": str(k.get("title") or f"{k.get('owner') or ''} {k.get('kind') or 'words'}".strip()), "own": True, "scene": None}
     return out
+
+
+def file_name(entry: dict) -> str:
+    """A library entry's file without its folders and its ending."""
+    return re.sub(r"\.\w+$", "", str(shelf.path(entry) or "").replace("\\", "/").rpartition("/")[2])
 
 
 def shot_mark(sid: str) -> str:

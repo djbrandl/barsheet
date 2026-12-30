@@ -31,7 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import assistants, base, clock, cut, cuts, files as files_, film_format, guises, idents, kinds, model, names as names_, paid, rehearsals, requests_store, settings, shelf, shelf_undo, sources, spoken, standing, stills, versions  # noqa: E402
+from film_production.core import assistants, base, clock, cut, cuts, files as files_, film_format, glb, guises, idents, kinds, model, names as names_, paid, rehearsals, requests_store, settings, shelf, shelf_undo, sources, spoken, standing, stills, versions  # noqa: E402
 from film_production.core import money as money_, plan as plan_, rows as rows_, said as said_  # noqa: E402  (`money` is a figure in words here, `rows` and `said` any list)
 from film_production.desk import assumed  # noqa: E402  (pure: how a text's beats are told apart)
 
@@ -123,7 +123,8 @@ AUDIO_IN = (0.0, 3600.0)  # seconds skipped at the head of the file
 AUDIO_GAIN = (-60.0, 12.0)  # dB
 AUDIO_LABEL_MAX = 120
 REF_KINDS = {"image": (".png", ".jpg", ".jpeg", ".webp"), "video": (".mp4", ".mov", ".webm", ".mkv"),
-             "audio": AUDIO_EXT, "text": (".md", ".txt", ".json")}
+             "audio": AUDIO_EXT, "model": (".glb",), "text": (".md", ".txt", ".json")}
+KIND_WORDS = {"model": "3D model"}  # what a sentence calls the kinds of file that have another name there
 TAG_RE = re.compile(r"[a-z0-9-]{1,32}|shot-[a-z0-9-]+")  # the second: names.shot_mark, as long as the shot's id
 TAGS_MAX = 12
 ABOUT_MAX = 600  # a line of words about something: a library entry's `about`, a note
@@ -735,8 +736,15 @@ def need_version(L: Ledger, kind: str, value: str) -> Path:
     """A version's path: a file for FILE_KINDS (a registered folder would change when files land beside the guide or
     plan), a folder that keeps its contract for DIR_KINDS, a file or a directory for the rest."""
     if kind in FILE_KINDS:
-        return need_file(L, value)
-    return need_stills(L, value) if kind in DIR_KINDS else need_artifact(L, value)
+        return no_model(need_file(L, value))
+    return need_stills(L, value) if kind in DIR_KINDS else no_model(need_artifact(L, value))
+
+
+def no_model(f: Path) -> Path:
+    """The file, where a picture, a video or a sound is asked for: a 3D model is none of them, and no video or picture model is sent one."""
+    if f.suffix.lower() in REF_KINDS["model"]:
+        raise refusal(f"{f.name} is a 3D model. It is used on the 3D Blockout page, and not as a picture, a video or a sound.")
+    return f
 
 
 STILLS_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*_.+\.png|CONTACT_.+\.jpe?g|SHOTLIST\.md", re.I)
@@ -773,6 +781,12 @@ def path_or_ref(L: Ledger, value: str) -> str:
         return store_path(L, p)
     print(f"warning: {value} does not exist here; stored as typed", file=sys.stderr)
     return value.replace("\\", "/")
+
+
+def media_or_ref(L: Ledger, value: str) -> str:
+    """path_or_ref for a picture, a video or a sound."""
+    no_model(Path(value))
+    return path_or_ref(L, value)
 
 
 # --------------------------------------------------------------------------- lookups
@@ -2097,7 +2111,7 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                         needs.append(_need(f"motion:{jb['id']}", "motion", "the chain's panels", segs, None, None,
                                            f"{len(segs)} panel(s)"))
                 for x in library_of(data):
-                    if shelf.to_make(x) and (sid in links(x, "scenes")
+                    if shelf.to_make(x) and x.get("kind") != "model" and (sid in links(x, "scenes")
                                             or set(links(x, "cast")) & set(shown)
                                             or (loc and loc in links(x, "locations"))
                                             or set(links(x, "props")) & set(guises.props_of(sh))):
@@ -2744,7 +2758,7 @@ def _fill_picture(L: Ledger, a, entries: dict, what: str, key: str) -> int:
         raise refusal(f"The {key} of {a.name} is there already: {there}.", f"fp {what} {L.cli} set {a.name} --{key} P")
     f = need_file(L, a.value)
     if ref_kind(f) != "image":
-        raise refusal(f"The {key} of {a.name} is a picture; {f.name} is {ref_kind(f)}.")
+        raise refusal(f"The {key} of {a.name} is a picture; {f.name} is {kind_said(ref_kind(f))}.")
     was, before = copy.deepcopy(entry), guises.pid(entry)
     guises.put(was, None)  # one that is named here is not there
     rid, more = picture_id(L, what, a.name, entry, store_path(L, f))
@@ -2841,7 +2855,7 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
         elif key == "voice_name":
             entry[key] = free_text(value, "the voice name", 120)
         else:
-            entry[key] = path_or_ref(L, value) if key in path_keys else value
+            entry[key] = media_or_ref(L, value) if key in path_keys else value
     if getattr(a, path_keys[0]) is not None:  # after the words, which its library entry takes
         rid, more = picture_id(L, what, a.name, entry, path_or_ref(L, picked)) if picked else (None, "")
         guises.put(entry, rid)
@@ -4982,7 +4996,7 @@ def _add_job(L: Ledger, a, sc: dict):
                       f"fp job {L.cli} {sc['id']} set {a.jid} --h3-mode M ...")
     clip = None
     if a.clip:
-        f = need_file(L, a.clip)
+        f = no_model(need_file(L, a.clip))
         v = norm_v(a.blockout) if a.blockout else clip_blockout(L, sc, f)
         get_version(slot("scene", sc, "blockout"), v)
         sha, size, _ = facts(f)
@@ -5024,7 +5038,7 @@ def _add_job(L: Ledger, a, sc: dict):
         job["clip"] = clip
         inputs["video"] = clip["path"]  # the job clip is the guide video the runner sends; --video overrides
     if a.video:
-        inputs["video"] = path_or_ref(L, a.video)
+        inputs["video"] = media_or_ref(L, a.video)
     for name in ("images", "audio"):
         if getattr(a, name) is not None:
             inputs[name] = getattr(a, name)
@@ -5108,7 +5122,7 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
     changed += set_sent(L, a, job, f"fp job {L.cli} SID set {job['id']} --target {'|'.join(paid.PAID)}")
     inputs = job.setdefault("inputs", {})
     if a.video is not None:
-        inputs["video"] = path_or_ref(L, a.video) if a.video else None
+        inputs["video"] = media_or_ref(L, a.video) if a.video else None
         changed.append(f"video {inputs['video'] or '-'}")
     for name in ("images", "audio"):
         if getattr(a, name) is not None:
@@ -5213,6 +5227,8 @@ def filled_ref(data, rid: str, how: str | None = None) -> dict:
     entry = find_ref(data, rid)
     if shelf.to_make(entry):
         raise refusal(f"Library {rid} is wanted: it has no file yet. Fill it first.", how)
+    if entry.get("kind") == "model":
+        raise refusal(f"Library {rid} is a 3D model. It is used on the 3D Blockout page, and no take is sent one.")
     return entry
 
 
@@ -6087,7 +6103,7 @@ def cmd_take(a):
             raise UserError("--usd must be >= 0")
         check_date(a.date)
         verdict = a.verdict or "pending"
-        f = need_file(L, args[1])
+        f = no_model(need_file(L, args[1]))
         known = answered_by(L, job, a.request_id, a.asked)
         a.usd = known if a.usd is None else a.usd
         take, sup = add_take(job, f, L, a.usd, a.request_id, a.date, verdict, a.note, a.t)
@@ -6966,7 +6982,12 @@ def ref_kind(f: Path) -> str:
         if f.suffix.lower() in exts:
             return kind
     raise UserError(f"{f.name} is not a reference file the library takes: "
-                    + "; ".join(f"{k} {' '.join(v)}" for k, v in REF_KINDS.items()))
+                    + "; ".join(f"{KIND_WORDS.get(k, k)} {' '.join(v)}" for k, v in REF_KINDS.items()))
+
+
+def kind_said(kind: str | None) -> str:
+    """A kind of file with "a" where a sentence has it: "a 3D model"; the others as they are."""
+    return f"a {KIND_WORDS[kind]}" if kind in KIND_WORDS else str(kind)
 
 
 def long_text(text: str, what: str, limit: int) -> str:
@@ -7298,6 +7319,8 @@ def library_file(L: Ledger, lib: list[dict], entry: dict, f: Path, take: dict | 
     """Put a file into a library entry, as the director's own or as one of its takes; one file is one entry."""
     stored = store_path(L, f)
     check_one_entry(lib, stored, entry, f"fp ref {L.cli} set rNNN ...")
+    if ref_kind(f) == "model" and (why := glb.why_not(f)):
+        raise refusal(why)
     sha, size, _ = facts(f)
     (entry if take is None else take).update({"path": stored, "sha1": sha, "bytes": size})
     return stored
@@ -7329,13 +7352,13 @@ def picture_id(L: Ledger, what: str, name: str, entry: dict, stored: str, gid: s
     by_id = next((x for x in lib if x["id"] == stored), None)
     if by_id and (shelf.to_make(by_id) or by_id.get("kind") != "image"):
         raise refusal(f"Library {stored} is not a picture that is there.", f"fp ref {L.cli} list")
+    f = no_model(abs_path(L, stored))
     if hit := by_id or next((x for x in lib if shelf.path(x) == stored), None):
         if by_id and name not in links(hit, OWNED[what][3]):
             hit[OWNED[what][3]] = [*links(hit, OWNED[what][3]), name]
         if not any((k, n) == (what, name) and g != gid for k, n, g in guises.holders(L.data, hit["id"])):  # it shows the look it is the picture of
             guises.choose(hit, what, name, gid)
         return hit["id"], ""
-    f = abs_path(L, stored)
     if f.is_file() and f.suffix.lower() in REF_KINDS["image"]:
         made = library_add(L, f)
     else:
@@ -7504,7 +7527,7 @@ def cmd_ref(a):
         check_unlocked("library", entry["id"], entry)
         f = need_file(L, a.value)
         if ref_kind(f) != entry.get("kind"):
-            raise refusal(f"Library {entry['id']} wants a {entry.get('kind')} file; {f.name} is {ref_kind(f)}.")
+            raise refusal(f"Library {entry['id']} wants a {KIND_WORDS.get(entry.get('kind'), entry.get('kind'))} file; {f.name} is {kind_said(ref_kind(f))}.")
         entry.pop("look", None)
         entry.pop("style", None)
         used = hand_list(L, entry["id"]) if entry.get("route") in HAND_ROUTES else {}

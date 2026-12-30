@@ -4141,7 +4141,7 @@ def test_films_split_every_scene_read_and_an_unknown_film_is_a_plain_refusal(pde
     assert [s["id"] for s in p["scenes"]] == ["s01", "s02"] and {s["film"] for s in p["scenes"]} == {"f01", "f02"}
     assert [s["n"] for s in p["steps"]] == list(range(1, 7)) and all(set(s["films"]) == {"f01", "f02"} for s in p["steps"])
     assert all(set(f) == {"state", "waiting"} for s in p["steps"] for f in s["films"].values())
-    assert set(p["assets"]) == {"cast", "places", "props", "locks", "library"} and isinstance(p["notices"], list)
+    assert set(p["assets"]) == {"cast", "places", "props", "locks", "library", "pictures"} and isinstance(p["notices"], list)
     for sub in ("", "/storyboard", "/model", "/refs"):
         body = d.get(f"/api/projects/beta{sub}?film=f02")[1]
         assert body["film"] == "f02", sub

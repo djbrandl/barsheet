@@ -4,7 +4,7 @@
 // what each shot has, the words kept the same, the guides and the files dropped in; each address names one of them.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, emptyState, errorText, toast, modal, mediaThumb, moreMenu, openFile, fileGrid, spinner, field, attempt } from "../ui.js";
+import { h, add, clear, fmt, button, emptyState, errorText, toast, modal, mediaThumb, moreMenu, openFile, fileGrid, fileWord, spinner, field, attempt } from "../ui.js";
 import { versionSelect } from "../picker.js";
 import { act, sign, face, byAi } from "../icons.js";
 import { activityItem, toastUndo } from "../activity.js";
@@ -34,8 +34,8 @@ import { OF, SUBJECTS } from "../subjects.js";
 import { titleOf, nameOf, known, setNames, say, told, placed } from "../names.js";
 import { ai } from "../models.js";
 
-const ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.m4v,.wav,.mp3,.flac,.ogg,.m4a";
-const ACCEPT_BY_KIND = { image: ".png,.jpg,.jpeg,.webp", video: ".mp4,.webm,.mov,.m4v", audio: ".wav,.mp3,.flac,.ogg,.m4a" };
+const ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.m4v,.wav,.mp3,.flac,.ogg,.m4a,.glb";
+const ACCEPT_BY_KIND = { image: ".png,.jpg,.jpeg,.webp", video: ".mp4,.webm,.mov,.m4v", audio: ".wav,.mp3,.flac,.ogg,.m4a", model: ".glb" };
 const NO_TEXT = "A text cannot be uploaded here: put its file in the world's folder and have the AI fill this with it.";
 const SHOW_FIRST = 60;
 const LOCK_ORDER = ["lens", "light", "voice", "behaviour", "other"];
@@ -563,7 +563,7 @@ function takesDrop(el, take) {
 }
 
 /** Fill an entry that is still to be made with a file of the director's (ref.fill). */
-const ownFill = (e, file, out) => fillWith(file, (path) => ({ op: "ref.fill", id: e.id, file: path }), "The picture is in its place.", out);
+const ownFill = (e, file, out) => fillWith(file, (path) => ({ op: "ref.fill", id: e.id, file: path }), e.kind === "model" ? "The 3D model is in its place." : "The picture is in its place.", out);
 
 /** One more picture of a cast member or place (kind location), from a file of the director's. The first is the one in use: it fills
  * the wanted entry that stands for it, else goes straight there. A later one joins the others. */
@@ -715,9 +715,9 @@ function inboxCard(f, files) {
       ? h("div", { class: "thumb placeholder lib-audiobox" }, h("audio", { src: f.url, controls: true, preload: "none", attrs: { "aria-label": f.name } }))
       : mediaThumb(f, { onClick: f.exists ? () => openFile(f, L.project, files) : undefined }),
     h("div", { class: "thumb-caption", title: f.path }, f.name),
-    h("div", { class: "small faint" }, [f.kind, fmt.bytes(f.bytes)].filter(Boolean).join(" · ")),
+    h("div", { class: "small faint" }, [fileWord(f.kind), fmt.bytes(f.bytes)].filter(Boolean).join(" · ")),
     h("div", { class: "row wrap" },
-      roles.length ? button(act("use_as"), { small: true, onClick: () => useAs(f, roles) }) : h("span", { class: "small faint" }, "view only"),
+      roles.length ? button(act("use_as"), { small: true, onClick: () => useAs(f, roles) }) : f.kind === "model" ? null : h("span", { class: "small faint" }, "view only"),
       f.exists ? button(act("add_to_library"), { small: true, onClick: () => openLibraryAdd(formCtx(), f) }) : null));
 }
 
@@ -810,7 +810,7 @@ function inboxSection(refs) {
       dragleave: () => drop.classList.remove("over"),
       drop: (e) => { e.preventDefault(); drop.classList.remove("over"); uploadAll([...e.dataTransfer.files]); },
     },
-  }, h("span", { class: "muted" }, "Drop pictures, video or audio here"), button(act("upload"), { onClick: () => input.click() }), input);
+  }, h("span", { class: "muted" }, "Drop pictures, video, audio or 3D models here"), button(act("upload"), { onClick: () => input.click() }), input);
   const reportHost = h("div", { class: "lib-report" });
   L.reportHost = reportHost;
   paintReport(reportHost);
@@ -901,7 +901,7 @@ function choiceOf(L) {
 // ----------------------------------------------------------------------------- the list
 function listView(d, now) {
   const a = d.assets;
-  const at = now.x ? hrefFor(now.kind, now.x) : now.kind === "voice" ? href("assets", `voice:${now.name}`) : now.kind === "library" ? ownerHref(now.e) || href("assets", "pictures") : now.kind === "recording" && now.e ? href("assets", `recording:${now.e.id}`) : href("assets", now.kind === "record" ? RECORDS[now.of].board : now.kind);
+  const at = now.x ? hrefFor(now.kind, now.x) : now.kind === "voice" ? href("assets", `voice:${now.name}`) : now.kind === "library" ? (now.e.kind === "model" ? href("assets", `library:${now.e.id}`) : ownerHref(now.e) || href("assets", "pictures")) : now.kind === "recording" && now.e ? href("assets", `recording:${now.e.id}`) : href("assets", now.kind === "record" ? RECORDS[now.of].board : now.kind);
   const row = (words, to, { file, sub, plain, none, kind, end } = {}) => h("a", { class: `as-row${plain ? " plain" : ""}`, href: to, dataset: { key: `row:${to}` }, attrs: to === at ? { "aria-current": "true" } : {} },
     plain ? null : file && file.exists && file.kind === "image" ? h("img", { src: file.url, alt: "", loading: "lazy" }) : h("span", { class: "as-row-none" }, none ? flag("none", none, { drawn: KINDS[kind].icon }) : null),
     h("span", { class: "as-row-words" }, h("span", {}, words), sub ? h("span", { class: "small muted" }, sub) : null), end || null);
@@ -912,17 +912,19 @@ function listView(d, now) {
   const own = (arr(use.films).find((f) => f.id === L_film()) || {}).style;
   const style = arr(a.styles).find((k) => k.id === (own && own !== "same" ? own : use.world));
   const example = style && arr(style.refs).map((id) => arr(a.library).find((e) => e.id === id)).find((e) => e && e.file && e.file.exists);
-  const more = { pictures: arr(a.library).filter((e) => e.kind !== "audio").length, files: arr(d.refs.inbox).length };
+  const more = { pictures: arr(a.library).filter((e) => !["audio", "model"].includes(e.kind)).length, files: arr(d.refs.inbox).length };
   const group = (title, rows, plus = null) => (rows.length || plus ? [h("h2", {}, title), rows, plus] : null);
   const cuts = (e) => arr(a.library).filter((x) => x.cut_from && x.cut_from.ref === e.id).length;
   const recording = (e) => { const n = cuts(e); return row(nameOf(`library:${e.id}`), href("assets", `recording:${e.id}`), { plain: true, end: n ? h("span", { class: "st small muted" }, String(n), flag("done", `${n} ${n === 1 ? "line" : "lines"} cut from it`, { drawn: "cut" })) : flag("none", "No line cut from it yet") }); };
-  const plus = (kind, go) => button(act("add", KINDS[kind].word), { small: true, kind: "ghost", title: `Add a ${KINDS[kind].word.toLowerCase()}`, onClick: go });
+  const model3d = (e) => row(nameOf(`library:${e.id}`), href("assets", `library:${e.id}`), { plain: true, end: e.to_make ? flag("none", "No file yet") : pictureThere(e.file) ? null : flag("failed", "Its file is not there any more") });
+  const plus = (kind, go) => button(act("add", KINDS[kind].word), { small: true, kind: "ghost", title: `Add a ${kind === "model" ? KINDS[kind].word : KINDS[kind].word.toLowerCase()}`, onClick: go });
   return h("nav", { class: "as-list-p", attrs: { "aria-label": "What this film has" } },
     group(KINDS.cast.plural, arr(a.cast).map(person("cast")), plus("cast", () => addOne("cast"))),
     group(KINDS.location.plural, arr(a.places).map(person("location")), plus("location", () => addOne("location"))),
     group(KINDS.prop.plural, arr(a.props).map(person("prop")), plus("prop", () => addOne("prop"))),
     group(KINDS.voice.plural, spoken.map((v) => row(`${v.name}'s voice`, href("assets", `voice:${v.name}`), { ...(!v.bare && v.voice && v.voice.voice_name ? { sub: v.voice.voice_name } : {}), plain: true, end: v.bare ? flag("none", "No voice yet") : flag("done", "Has a voice or a sound") }))),
     group(KINDS.recording.plural, recordingsOf(a.library).map(recording), plus("recording", () => pickFile("audio", addRecording))),
+    group(KINDS.model.plural, arr(a.library).filter((e) => e.kind === "model").map(model3d), plus("model", () => pickFile("model", addModel))),
     group(KINDS.style.plural, style ? [row(style.title, href("assets", "style"), { file: example && example.file, plain: !example })] : [], plus("style", addStyle)),
     group("Also", PAGES.filter(([k]) => k !== "files" || more.files || arr(d.refs.loose).length).map(([k, words]) => row(`${words}${more[k] ? ` (${more[k]})` : ""}`, href("assets", k), { plain: true }))));
 }
@@ -931,6 +933,12 @@ function listView(d, now) {
 function addRecording(file) {
   const L = live;
   fillWith(file, (path) => ({ op: "recording.add", file: path }), "The recording is here. Choose a line on it.", L.out || h("div", {}), (res) => { setNames(res.names); L.ctx.navigate(href("assets", `recording:${res.change.item.slice(8)}`)); return true; });
+}
+
+/** A 3D model from this PC, then its own page. */
+function addModel(file) {
+  const L = live;
+  fillWith(file, (path) => ({ op: "ref.add", file: path }), "", L.out || h("div", {}), (res) => { setNames(res.names); L.ctx.navigate(href("assets", res.change.item)); return true; });
 }
 
 function recordingPage(e) {
@@ -1361,6 +1369,41 @@ function shownBlock(e) {
 
 const libraryRecord = (e) => recordOf(live.ctx, `library:${e.id}`, "Picture updated.");
 
+const modelRecord = (e) => recordOf(live.ctx, `library:${e.id}`, "3D model updated.");
+
+/** A 3D model has no picture here, and no picture or video model is given it: its file is named, and where it is used. */
+function modelView(e) {
+  const L = live;
+  const key = `library:${e.id}`;
+  const its = known(key) || {};
+  const set = (name) => (v) => ({ op: "ref.set", id: e.id, [name]: v });
+  const out = h("div", { class: "fm-out" });
+  L.out = out;
+  const there = !e.to_make && pictureThere(e.file);
+  const has = e.to_make ? "" : `It has its file. ${act("add_model").words} takes another one.`;
+  const file = h("div", {},
+    h("div", { class: "pic-none" }, h("p", {}, KINDS.model.word), h("p", { class: "small" }, there ? `${e.file.name}, ${fmt.bytes(e.file.bytes)}` : e.to_make ? "No file yet. Drop its .glb file here." : "Its file is not there any more.")),
+    out, h("div", { class: "row wrap" }, button(act("attach"), { small: true, disabled: Boolean(has), title: has || "Its .glb file, in its place", onClick: () => pickFile("model", (f) => ownFill(e, f, out)) })),
+    h("p", { class: "muted" }, "It is used on the 3D Blockout page."));
+  if (e.to_make) takesDrop(file, (f) => ownFill(e, f, out));
+  return [h("div", {}, plainHead(titleOf(key), key), props(L.ctx, key, [nameRow(its.own ? its.name : "", set("name"), its.name || "Give it a name"),
+    { key: "about", kind: "area", value: e.about, by: (e.made_by || {}).about, body: set("about") },
+    { key: "tags", kind: "text", value: arr(e.tags).join(", "), body: (v) => ({ op: "ref.set", id: e.id, tags: v.split(",").map((t) => t.trim()).filter(Boolean) }) }], modelRecord(e).F),
+  whoKey((e.made_by || {}).about === "ai")), file];
+}
+
+function modelBar(e) {
+  const L = live;
+  const key = `library:${e.id}`;
+  const name = nameOf(key);
+  const x = modelRecord(e);
+  const stays = told(e.kept_by || "");
+  setRecordBar(x, "update_model", { state: e.to_make ? "No file yet." : pictureThere(e.file) ? "" : "Its file is not there any more.", what: "this 3D model",
+    others: [{ label: act("add_model"), onClick: () => pickFile("model", addModel) },
+      { label: act("delete_model"), disabled: Boolean(stays), title: stays || undefined, onClick: removeItem(L.ctx, KINDS.model.word, key, { op: "ref.remove", id: e.id }, href("assets", "pictures"), e.to_make ? "" : " Its file stays on disk.")[1] }],
+    ask: () => L.ctx.askAi(key, name, { title: "this 3D model", fields: x.F.fields() }), more: [activityItem(L.ctx, key, name)] });
+}
+
 function libraryView(e) {
   const L = live;
   const { model, assets } = L.data;
@@ -1434,10 +1477,13 @@ function libraryBar(e) {
 }
 
 // ----------------------------------------------------------------------------- the other pages
+/** What stands on All pictures: the recordings and the 3D models have a list of their own. */
+const inPictures = (a) => arr(a.library).filter((e) => e.kind !== "model" && (e.kind !== "audio" || e.to_make));
+
 /** Every picture and clip of the world: what is still to be made, then what is there. */
 function picturesView(d) {
   const a = d.assets;
-  const lib = arr(a.library).filter((e) => e.kind !== "audio" || e.to_make);
+  const lib = inPictures(a);
   const cell = (e) => h("a", { class: "as-cell", href: href("assets", `library:${e.id}`), title: e.about || "" },
     !e.to_make && e.file && e.file.exists && e.file.kind === "image" ? h("img", { src: e.file.url, alt: "", loading: "lazy" }) : h("span", { class: "as-cell-none" }, e.to_make ? (isIn(`library:${e.id}`, "to_choose") ? mark(`library:${e.id}`, true) : flag("none", "Not made yet", { drawn: "picture" })) : e.kind),
     h("span", {}, nameOf(`library:${e.id}`)), isRough(e) ? h("span", { class: "small muted" }, "Rough still") : null);
@@ -1470,7 +1516,7 @@ function wideBar(kind, d) {
   const a = d.assets;
   const board = (title, fields) => () => live.ctx.askAi("project", "The world's conversation", { title, fields });
   const all = kind === "pictures" ? makeAll(formCtx(), a.make_all, live.film) : null;
-  const lib = arr(a.library).filter((e) => e.kind !== "audio" || e.to_make);
+  const lib = inPictures(a);
   const wanted = lib.filter((e) => e.to_make);
   const names = (list) => list.map((e) => nameOf(`library:${e.id}`, e.id)).join(", ");
   const shots = arr((a.readiness || {}).films).flatMap((f) => arr(f.scenes)).flatMap((sc) => arr(sc.shots));
@@ -1515,7 +1561,7 @@ function render(force) {
     L.parts = [];
     L.waiting = [];
     L.out = null;
-    const cols = now.x ? personView(now.kind, asOpen(now.kind, now.x)) : now.kind === "library" ? libraryView(now.e) : now.kind === "record" ? recordView(now) : now.kind === "voice" ? voiceView(now.name) : now.kind === "recording" ? [recordingPage(now.e)] : [WIDE[now.kind](d)];
+    const cols = now.x ? personView(now.kind, asOpen(now.kind, now.x)) : now.kind === "library" ? (now.e.kind === "model" ? modelView : libraryView)(now.e) : now.kind === "record" ? recordView(now) : now.kind === "voice" ? voiceView(now.name) : now.kind === "recording" ? [recordingPage(now.e)] : [WIDE[now.kind](d)];
     const box = columns(listView(d, now), ...cols);
     if (cols.length === 1) box.className = "cols cl";
     return box;
@@ -1523,7 +1569,7 @@ function render(force) {
   for (const go of L.parts.splice(0)) go();
   if (moved) for (const c of [...L.main.querySelectorAll(".col-p")].slice(1)) c.scrollTop = 0;
   if (now.x) personBar(now.kind, asOpen(now.kind, now.x));
-  else if (now.kind === "library") libraryBar(now.e);
+  else if (now.kind === "library") (now.e.kind === "model" ? modelBar : libraryBar)(now.e);
   else if (now.kind === "record") recordBar(now);
   else if (now.kind === "voice") voiceBar(now.name);
   else if (now.kind === "recording") recordingBar(now.e);

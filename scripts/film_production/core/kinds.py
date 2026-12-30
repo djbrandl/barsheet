@@ -29,6 +29,7 @@ KINDS = {  # key: (word, plural, icon, the kind it belongs to)
     "lock": ("Fixed words", "Fixed words", "lock", "world"),
     "voice": ("Voice", "Voices", "voice", "cast"),
     "recording": ("Recording", "Recordings", "wave", "world"),
+    "model": ("3D model", "3D models", "blockout", "world"),
     "flag": ("Reminder", "Reminders", "flag", None),
     "story": ("Idea", "Ideas", "idea", "film"),
     "script": ("Script", "Scripts", "script", "film"),
@@ -211,6 +212,9 @@ ACTS = {  # key: (words, icon). A menu has its rows in this order; "remove" is t
     "add_recording": ("Add New Recording", "add"),
     "update_recording": ("Update Recording", "check"),
     "delete_recording": ("Delete Recording", "remove"),
+    "add_model": ("Add New 3D Model", "add"),
+    "update_model": ("Update 3D Model", "check"),
+    "delete_model": ("Delete 3D Model", "remove"),
     "add_line": ("Add New Line", "add"),
     "update_line": ("Update Line", "check"),
     "delete_line": ("Delete Line", "remove"),
@@ -316,7 +320,7 @@ RUNG_STEP = {  # what is made on the way (a rung, or a part of a film), and the 
     "previs": "assets", "blockout": "assets", "refs": "assets", "paint": "assets", "prompt": "shoot", "draft": "shoot", "final": "shoot", "take": "shoot", "finish": "cut"}
 KIND_STEP = {  # the step whose page shows a kind of thing
     "story": "idea", "song": "idea", "script": "script", "line": "script", "scene": "storyboard", "beat": "storyboard", "shot": "storyboard",
-    "cast": "assets", "location": "assets", "prop": "assets", "guise": "assets", "voice": "assets", "recording": "assets", "library": "assets", "ref": "assets", "look": "assets", "style": "assets", "lock": "assets",
+    "cast": "assets", "location": "assets", "prop": "assets", "guise": "assets", "voice": "assets", "recording": "assets", "model": "assets", "library": "assets", "ref": "assets", "look": "assets", "style": "assets", "lock": "assets",
     "job": "shoot", "take": "shoot", "cut": "cut", "piece": "cut", "timeline": "cut", "audio": "cut"}
 
 # ----------------------------------------------------------------------------- fields

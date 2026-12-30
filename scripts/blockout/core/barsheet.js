@@ -3,7 +3,7 @@
 // tempo; the canvas holds the set, the figures and the cameras. fit() lays the first over the second, check() keeps them apart.
 
 import { sampleObject, sampleCamera, lensToFov, fovToLens, setGate } from './curves.js';
-import { shotList } from './doc.js';
+import { BLOCKS, isModel, modelOf, shotList, sizedModel } from './doc.js';
 import { shotBrief, briefText } from './brief.js';
 
 const round = (n) => Math.round(n * 1000) / 1000;
@@ -18,7 +18,7 @@ export const shotKey = (id) => String(id).toLowerCase().replace(/[^a-z0-9]+/g, '
 export const gateOf = (meta) => 36 * meta.height / meta.width;
 
 // ----------------------------------------------------------------------------- what a scene may hold
-export const BLOCKS = 'Figures are blocks here: they stand, and they move as a whole. What a body does is written in the prompt.';
+export { BLOCKS };
 const HELD = 'The shots, their order and lengths, the frame and the song are barsheet\'s. Change them there and they change here.';
 const LONGER = 'That runs past the end of the shot. Make the shot longer first, or this shorter.';
 
@@ -26,12 +26,12 @@ const held = (doc) => JSON.stringify([doc.meta.width, doc.meta.height, doc.contr
   doc.audio ? [doc.audio.file, doc.audio.offset, doc.audio.in ?? null, doc.audio.out ?? null] : null,
   shotList(doc).map((s) => [s.id, s.name, s.timeline.fps, s.timeline.start || 0, s.timeline.duration])]);
 
-/** The figures of a scene are blocks: throws where one is not. */
+/** The figures of a scene are blocks, and nobody is a 3D model: throws where it is not so. */
 export function onlyBlocks(doc) {
   if (doc.env.people !== 'low') throw new Error(BLOCKS);
   for (const o of doc.objects) {
     if (o.type === 'person' && ((o.params.pose ?? 'stand') !== 'stand' || Object.keys(o.params.joints || {}).length || o.params.detail === 'high')) throw new Error(BLOCKS);
-    if (o.type === 'model') throw new Error('A 3D model cannot be put in a scene yet.');
+    if (o.type === 'model' && (o.note?.startsWith('cast:') || !isModel(o.params))) throw new Error(BLOCKS);
   }
 }
 
@@ -45,11 +45,11 @@ export function check(prev, next) {
   throw new Error(grew ? LONGER : HELD);
 }
 
-/** A scene file as it may be opened: a figure that is not a block stands as one again. */
+/** A scene file as it may be opened: a figure that is not a block stands as one again, and what only calls itself a 3D model is left out. */
 export function tame(doc) {
   const out = clone(doc);
   out.env.people = 'low';
-  out.objects = out.objects.filter((o) => o.type !== 'model');
+  out.objects = out.objects.filter((o) => o.type !== 'model' || isModel(o.params));
   for (const o of out.objects) if (o.type === 'person') Object.assign(o.params, { pose: 'stand', joints: null, detail: null });
   return out;
 }
@@ -165,7 +165,9 @@ export function onlyIn(doc, id, shot, { did = null, till = null, stand = null })
  * The scene as the ledger has its shots now. A longer or shorter shot takes its camera and what moves in it along, in
  * proportion; a shot that moved takes them to its new place; one that is gone leaves them in controls.barsheet.parked, so
  * that it has them again when it comes back. facts: {width, height, fps, shots: [{id, name, frames, lens}], song: {file,
- * name, offset, in, volume, muted} or null (offset: where its first second lies, in: the second it is heard from), grid: {bpm, beats} or null, cast: [{name, height, colour}] in the ledger's words}.
+ * name, offset, in, volume, muted} or null (offset: where its first second lies, in: the second it is heard from), grid: {bpm, beats} or null, cast: [{name, height, colour}] in the ledger's words,
+ * models: [{file, name, v, w, h, d}] (the library's 3D models as they are measured: doc.js modelsOf)}. A model whose file was replaced by one of other
+ * proportions takes those, as long as before; one whose file is gone stays as it is.
  */
 export function fit(doc, facts) {
   const next = clone(doc);
@@ -246,7 +248,16 @@ export function fit(doc, facts) {
     next.audio = { ...a, ...(same && next.audio ? {} : { volume, muted }), name, offset: round(offset), ...(facts.song.in > 0 ? { in: round(facts.song.in) } : {}) };
   } else delete next.audio;
   const song = facts.song ? { volume: facts.song.volume, muted: facts.song.muted } : null;
-  next.controls.barsheet = { ids, grid: facts.grid || null, cast: castOf(facts.cast || []), song, parked };
+  next.controls.barsheet = { ids, grid: facts.grid || null, cast: castOf(facts.cast || []), song, parked, models: (facts.models || []).map(({ file, name, v, w, h, d }) => ({ file, name, v, w, h, d })),
+    ...(facts.unread?.length ? { unread: facts.unread } : {}) };
+
+  // the 3D models
+  for (const o of next.objects) {
+    const entry = o.type === 'model' && modelOf(next, o.params.file);
+    if (!entry) continue;
+    const long = Math.max(o.params.w, o.params.h, o.params.d), size = sizedModel(entry, { w: long, h: long, d: long });
+    if (Object.keys(size).some((k) => Math.abs(size[k] - o.params[k]) > 0.002)) Object.assign(o.params, size); // less is what rounding to the millimetre leaves
+  }
   return next;
 }
 
@@ -279,7 +290,7 @@ export function papers(doc, version) {
   const people = doc.objects.filter((o) => o.type === 'person'), things = doc.objects.filter((o) => o.type !== 'person');
   const row = (...cells) => `| ${cells.map((c) => String(c).replaceAll('|', '/')).join(' | ')} |`;
   const legend = (list) => [row('Colour', 'Shown as', 'Who or what', 'Size'), row('---', '---', '---', '---'),
-    ...list.map((o) => row(colourName(o.color), o.color, o.note && !o.note.startsWith('cast:') ? `${o.name}: ${o.note}` : o.name, o.type === 'person' ? `${o.params.h ?? 'usual'}${o.params.h ? ' m tall' : ' height'}` : o.type))];
+    ...list.map((o) => row(colourName(o.color), o.color, o.note && !o.note.startsWith('cast:') ? `${o.name}: ${o.note}` : o.name, o.type === 'person' ? `${o.params.h ?? 'usual'}${o.params.h ? ' m tall' : ' height'}` : o.type === 'model' ? '3D model' : o.type))];
   const sheet = [
     `# Blockout hand-off, ${version}`, '',
     `Format: ${fps} fps, ${width}x${height}, ${frame} frames, ${(frame / fps).toFixed(3)} s. Guide clip: ${guide}, no sound. Made in the 3D Blockout.`, '',

@@ -6,9 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { check, fit, gateOf, papers, tame } from '../core/barsheet.js';
 import { setGate } from '../core/curves.js';
-import { shotList } from '../core/doc.js';
+import { MODEL_FILE, modelOf, shotList } from '../core/doc.js';
 import { HOW, carryOut, gone, readText, recorded, sceneText, shotOf, takenBack } from '../core/reply.js';
-import { startServer } from './index.mjs';
+import { glbInfo, startServer } from './index.mjs';
 
 const [scene] = process.argv.slice(2);
 const desks = (process.env.BARSHEET_DESK || '').split(',').filter((x) => /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(x));
@@ -16,7 +16,7 @@ const key = process.env.BARSHEET_KEY;
 if (!scene || !key || !desks.length) { console.error('usage: BARSHEET_KEY=... BARSHEET_DESK=http://127.0.0.1:8770 node server/barsheet.mjs <scene.json>'); process.exit(2); }
 
 /** What a picture of the scene is drawn from: which shot is open and what was read of the song change nothing in it. */
-const seen = (doc) => JSON.stringify([doc.meta, doc.env, doc.objects, shotList(doc).map((s) => [s.id, s.timeline])]);
+const seen = (doc) => JSON.stringify([doc.meta, doc.env, doc.objects, doc.objects.map((o) => modelOf(doc, o.params.file)?.v), shotList(doc).map((s) => [s.id, s.timeline])]);
 let facts = null; // what the ledger was last said to hold
 const replies = path.join(path.dirname(path.resolve(scene)), 'replies'); // <a reply's id>.json: what it changed (core/reply.js recorded)
 const recordAt = (id) => { if (!/^[0-9a-f]{32}$/.test(String(id))) throw new Error('no such reply'); return path.join(replies, `${id}.json`); };
@@ -37,13 +37,42 @@ function others(id) {
   });
 }
 let song = null; // {file, path}: the sound the ledger names, served from where it lies
+let models = new Map(); // the library's 3D models by their file's name: {path, v, size: {w, h, d} or null}, served from where they lie too
+
+/** The 3D models the desk names ([{file, name, v, path}]), each measured once as long as its file is the same: {models, unread}. unread: the files of those that
+ *  cannot be measured, which no scene is offered. */
+async function measured(list) {
+  const now = new Map(), out = [], unread = [];
+  for (const { file, name, v, path: given } of list) {
+    if (!MODEL_FILE.test(file)) continue;
+    const at = path.resolve(given), was = models.get(file);
+    let it = was?.path === at && was.v === v ? was : null;
+    if (!it) {
+      try {
+        const box = glbInfo(await fs.promises.readFile(at))?.box;
+        it = { path: at, v, size: box && Object.fromEntries(['w', 'h', 'd'].map((k, i) => [k, +(box[1][i] - box[0][i]).toPrecision(6)])) };
+        if (it.size && !(Math.max(...Object.values(it.size)) > 0)) it.size = null;
+      } catch (e) { console.error(`the 3D model ${file} could not be read: ${e.message}`); unread.push(file); continue; }
+    }
+    if (!it.size && it !== was) console.error(`the 3D model ${file} has no shape that can be measured`);
+    now.set(file, it);
+    if (it.size) out.push({ file, name, v, ...it.size });
+    else unread.push(file);
+  }
+  models = now;
+  return { models: out, unread };
+}
 
 const own = {
   open(doc) { setGate(gateOf(doc.meta)); return tame(doc); },
   check,
   // what the page and the desk use. The rest of the canvas's server (its chat, saves, image mode, keys, uploads) does not answer.
   only: new Set(['GET /api/doc', 'GET /api/status', 'GET /api/events', 'POST /api/op', 'POST /api/undo', 'POST /api/redo', 'POST /api/presence', 'POST /api/rpc', 'POST /api/rpc/result', 'POST /api/upload']),
-  file: (pathname) => (song && pathname === `/audio/${song.file}` ? song.path : null),
+  file(pathname) {
+    if (song && pathname === `/audio/${song.file}`) return song.path;
+    const model = pathname.startsWith('/models/') && models.get(pathname.slice('/models/'.length));
+    return model?.size ? model.path : null;
+  },
   headers: { 'content-security-policy': `frame-ancestors ${desks.join(' ')}`, 'x-content-type-options': 'nosniff' },
   routes: ({ json, readJson, rebase, rpc, now, commit, told }) => ({
     // the scene in a conversation. The desk asks for the reply that is being written: {looking, shots} reads it, {id, ops, looking} changes it.
@@ -86,7 +115,7 @@ const own = {
       try {
         const made = await rpc('export', { name: 'guide', grid: false }, 15 * 60 * 1000);
         if (seen(now().doc) !== seen(was)) return json(res, 409, { ok: false, why: 'The scene was changed while its video was being made. Press again.' });
-        json(res, 200, { ok: true, path: made.path, frames: made.frames, fps: made.fps, ...papers(was, version) });
+        json(res, 200, { ok: true, path: made.path, frames: made.frames, fps: made.fps, boxes: made.boxes || [], ...papers(was, version) });
       } catch (e) {
         console.error(e.message);
         json(res, 409, { ok: false, why: { 409: 'The 3D page of this scene is not open, and the video is made there. Open it, then press again.',
@@ -95,7 +124,8 @@ const own = {
     },
     'POST /api/barsheet': async (req, res) => {
       if (req.headers['x-barsheet-key'] !== key) return json(res, 403, { ok: false, error: 'refused' });
-      facts = await readJson(req);
+      const given = await readJson(req);
+      facts = { ...given, ...await measured(given.models || []) };
       song = facts.song ? { file: facts.song.file, path: path.resolve(facts.song.path) } : null;
       json(res, 200, { ok: true, rev: rebase((doc) => fit(doc, facts)) });
     },

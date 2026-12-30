@@ -26,7 +26,7 @@ from pathlib import Path
 
 from film_production import clip_layout, cut_reel, fp, review_run
 from film_production.clip_layout import FONT, FONTS
-from film_production.core import files as files_, film_format
+from film_production.core import cut as cut_, files as files_, film_format, names, shelf
 
 log = logging.getLogger("film-desk")
 ROOT = Path(__file__).resolve().parents[3]
@@ -99,6 +99,22 @@ def _song(L, sc: dict, starts: float) -> dict | None:
     return None
 
 
+def _models(L) -> list[dict]:
+    """The world's 3D models whose file is there, in the library's order. `v` follows the file itself, which may be written over outside the desk."""
+    out, called = [], names.book(L.data)
+    with files_.for_show(L.dir):
+        for e in fp.library_of(L.data):
+            path = fp.abs_path(L, shelf.path(e)) if e.get("kind") == "model" and shelf.path(e) else None
+            if path is None:
+                continue
+            try:
+                v = files_.sha1(path)[:8]
+            except OSError:
+                continue
+            out.append({"id": e["id"], "file": f"{e['id'].lower()}.glb", "name": called[f"library:{e['id']}"]["name"], "v": v, "path": str(path.absolute())})
+    return out
+
+
 def facts(L, sc: dict, shots: list[dict]) -> tuple[dict | None, list[str]]:
     """(what the canvas lays its scene over: core/barsheet.js fit, the shots left out because they have no time). shots: the scene's, as the desk lists
     them. None: no shot has a time. Frames are counted on the scene's clock, so that every cut falls where the film has it."""
@@ -123,7 +139,7 @@ def facts(L, sc: dict, shots: list[dict]) -> tuple[dict | None, list[str]]:
     named = list(dict.fromkeys(n for s in shots for n in s["cast"]))
     cast = [{"name": n, "height": (book.get(n) or {}).get("height"), "colour": (book.get(n) or {}).get("colour")} for n in named or book]
     starts = next(s["range_s"][0] for s in shots if s["id"] == laid[0]["id"])
-    return {"width": width, "height": height, "fps": fps, "shots": laid, "song": _song(L, sc, starts), "grid": grid, "cast": cast}, left
+    return {"width": width, "height": height, "fps": fps, "shots": laid, "song": _song(L, sc, starts), "grid": grid, "cast": cast, "models": _models(L)}, left
 
 
 # ----------------------------------------------------------------------------- the canvases
@@ -385,9 +401,10 @@ def next_number(folder: Path, least: int) -> int:
     return max([least, *(n + 1 for n in there)])
 
 
-def export(it: Canvas, folder: Path, least: int) -> Path:
+def export(it: Canvas, folder: Path, least: int) -> tuple[Path, list[str]]:
     """The scene as a video in `folder` (<world>/blockout/<scene>), with its cut list, its hand-off sheet and a copy with the song and the shots' names
-    to look at. Returns the guide: the picture alone, which is what a take is sent."""
+    to look at. Returns the guide, the picture alone, which is what a take is sent, and the names of the 3D models that were drawn as plain boxes
+    because their files could not be read."""
     if not it.making.acquire(blocking=False):
         raise No("Its video is being made already.")
     try:
@@ -411,15 +428,15 @@ def export(it: Canvas, folder: Path, least: int) -> Path:
             lettered = (FONTS / FONT).is_file()
             _ffmpeg(["-i", made, *(["-vf", _labels(cut)] if lettered else []), "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16",
                      "-movflags", "+faststart", "-c:a", "copy", shown], cwd=FONTS if lettered else None)
-            (here / f"cutlist_{ver}.json").write_text(json.dumps(cut, indent=1), encoding="utf-8")
-            (here / f"handoff_{ver}.md").write_text(got["sheet"], encoding="utf-8")
+            files_.new(here / f"cutlist_{ver}.json", files_.as_json(cut))
+            files_.new(here / f"handoff_{ver}.md", files_.as_text(got["sheet"]))
             folder.mkdir(parents=True, exist_ok=True)
             if next_number(folder, least) != number:
                 raise No("Another blockout of this scene was made meanwhile, so this one was not kept. Press again.")
             for f in sorted(here.iterdir(), key=lambda f: f == guide):  # the guide last: where it stands, the rest does
-                shutil.move(f, folder / f.name)
+                files_.copy_new(f, folder / f.name)
         made.unlink(missing_ok=True)
-        return folder / guide.name
+        return folder / guide.name, got.get("boxes") or []
     finally:
         it.making.release()
 
@@ -449,7 +466,7 @@ def why_not_on(job: dict, listed: list[str]) -> str | None:
     at = sorted(listed.index(x) for x in shots)
     if at != list(range(at[0], at[0] + len(at))):
         return "Its shots do not follow one another."
-    if job.get("takes") or (job.get("prompt") or {}).get("versions"):
+    if cut_.numbers(job) or (job.get("prompt") or {}).get("versions"):
         return "It has a prompt or versions already, and a new guide is a new take."
     return None
 
@@ -484,6 +501,7 @@ def clip(guide: Path, job: dict, home: Path) -> Path:
             if (there / name).is_file() and (there / name).read_bytes() == (Path(tmp) / "clip" / name).read_bytes():
                 return there / name
             n += 1
-        home.mkdir(parents=True, exist_ok=True)
-        shutil.move(Path(tmp) / "clip", there)
+        there.mkdir(parents=True)
+        for f in sorted((Path(tmp) / "clip").iterdir(), key=lambda f: f.name == name):  # the clip last: where it stands, the rest does
+            files_.copy_new(f, there / f.name)
     return there / name

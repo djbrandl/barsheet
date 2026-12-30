@@ -126,6 +126,12 @@ export const KINDS = {
   "icon": "wave",
   "of": "world"
  },
+ "model": {
+  "word": "3D model",
+  "plural": "3D models",
+  "icon": "blockout",
+  "of": "world"
+ },
  "flag": {
   "word": "Reminder",
   "plural": "Reminders",
@@ -638,6 +644,7 @@ export const KIND_STEP = {
  "guise": "assets",
  "voice": "assets",
  "recording": "assets",
+ "model": "assets",
  "library": "assets",
  "ref": "assets",
  "look": "assets",
@@ -1159,6 +1166,18 @@ export const ACTS = {
  },
  "delete_recording": {
   "words": "Delete Recording",
+  "icon": "remove"
+ },
+ "add_model": {
+  "words": "Add New 3D Model",
+  "icon": "add"
+ },
+ "update_model": {
+  "words": "Update 3D Model",
+  "icon": "check"
+ },
+ "delete_model": {
+  "words": "Delete 3D Model",
   "icon": "remove"
  },
  "add_line": {
