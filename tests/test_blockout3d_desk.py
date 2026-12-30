@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import shutil
 import subprocess
+import threading
+import time
 
 import pytest
 from test_film_desk import Desk, fp, touch
@@ -131,6 +134,118 @@ def test_an_export_with_no_page_open_says_so_and_leaves_nothing(desk):
     assert [f.name for f in (desk.alpha / "blockout/s01").iterdir()] == ["guide_v001.mp4"]
 
 
+def canvas(d) -> blockout3d.Canvas:
+    (it,) = d.app.canvases._open.values()
+    return it
+
+
+def asks(it: blockout3d.Canvas, path: str, body: dict | None = None) -> tuple[int, dict]:
+    """The canvas asked as its own page asks it."""
+    c = http.client.HTTPConnection("127.0.0.1", it.port, timeout=10)
+    try:
+        c.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), {"Content-Type": "application/json"})
+        r = c.getresponse()
+        return r.status, json.loads(r.read())
+    finally:
+        c.close()
+
+
+def test_a_scene_file_that_cannot_be_read_is_left_as_it_is(desk):
+    f = desk.alpha / "blockout3d/s01/scene.json"
+    touch(f, b'{"meta": {"name": "cut o')
+    body = press(desk, OPEN, {"scene": "s01"})[1]
+    assert body["url"] is None and "left as it is: blockout3d/s01/scene.json" in body["why"]
+    assert f.read_bytes() == b'{"meta": {"name": "cut o'
+    f.unlink()
+    assert lengths(scene(desk)) == [2, 3] if opened(desk) else False
+
+
+def test_a_page_that_is_left_ends_its_export_at_once(desk):
+    opened(desk)
+    page = http.client.HTTPConnection("127.0.0.1", canvas(desk).port, timeout=20)
+    page.request("GET", "/api/events?client=c1")
+    events, got = page.getresponse(), []
+    run = threading.Thread(target=lambda: got.append(press(desk, EXPORT, {"scene": "s01"})))
+    run.start()
+    while events.readline() != b"event: rpc\n":  # the page is asked for the video
+        pass
+    events.close()
+    page.close()
+    run.join(15)
+    assert got and got[0][0] == 400 and "was left before" in got[0][1]["error"]
+    assert not canvas(desk).making.locked()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows keeps a file that is open from being replaced")
+def test_a_change_that_cannot_be_saved_is_not_made(desk):
+    opened(desk)
+    it, box = canvas(desk), {"ops": [{"op": "add", "type": "box", "name": "Crate"}], "source": "ui"}
+    with open(desk.alpha / "blockout3d/s01/scene.json", "rb"):
+        status, body = asks(it, "/api/op", box)
+    assert status == 500 and body["error"] == "The scene could not be saved, so nothing was changed. Try again."
+    assert "Crate" not in json.dumps(asks(it, "/api/doc")[1]) and "Crate" not in json.dumps(scene(desk))
+    assert asks(it, "/api/op", box)[0] == 200
+    assert [o["name"] for o in scene(desk)["objects"]].count("Crate") == 1
+
+
+def test_what_the_canvas_stumbles_over_is_in_the_log_and_not_on_the_page(desk, caplog):
+    opened(desk)
+    it = canvas(desk)
+    got = it.ask("/api/barsheet", {"shots": None}, 10)
+    assert got == {"ok": False, "error": "That did not work. The server log has the reason."}
+    end = time.monotonic() + 5
+    while "TypeError" not in caplog.text and time.monotonic() < end:
+        time.sleep(0.05)
+    assert "TypeError" in caplog.text
+
+
+def test_a_slow_start_keeps_no_other_scene_waiting(tmp_path, monkeypatch):
+    go, begun = threading.Event(), threading.Event()
+
+    class Slow:
+        def __init__(self, scene, desks):
+            self.used, self.making, self.stopped = 0, threading.Lock(), False
+            if scene.parent.name == "slow":
+                begun.set()
+                go.wait(10)
+
+        runs, tell = lambda self: True, lambda self, now: None
+
+        def stop(self):
+            self.stopped = True
+
+    monkeypatch.setattr(blockout3d, "Canvas", Slow)
+    C, got = blockout3d.Canvases(), []
+    first = threading.Thread(target=lambda: got.append(C.open(tmp_path, "slow", {}, set())))
+    first.start()
+    assert begun.wait(5)
+    C.open(tmp_path, "quick", {}, set())  # would stand here until the slow one is up
+    go.set()
+    first.join(5)
+    assert len(got) == 1 and len(C._open) == 2
+
+
+def test_a_node_that_was_too_old_is_asked_again(monkeypatch):
+    said = iter([18, None, 22])
+    monkeypatch.setattr(blockout3d, "_FIT", set())
+    monkeypatch.setattr(blockout3d, "_version", lambda path: next(said))
+    assert "needs 20" in blockout3d.why_no_node() and "does not answer" in blockout3d.why_no_node()
+    assert blockout3d.why_no_node() is None and blockout3d.why_no_node() is None
+
+
+def test_two_scenes_do_not_differ_in_the_case_of_their_ids_alone(desk, capsys):
+    assert fp.main(["scene", str(desk.alpha), "add", "S01", "--name", "Two"]) not in (0, None)
+    assert "is the scene s01 in other letters" in "".join(capsys.readouterr())
+
+
+def test_an_export_does_not_replace_a_blockout_made_meanwhile(desk, monkeypatch):
+    other = desk.alpha / "blockout/s01/guide_v002.mp4"
+    draws(monkeypatch, meanwhile=lambda: touch(other, b"from Blender"))
+    status, body, _ = press(desk, EXPORT, {"scene": "s01"})
+    assert status == 400 and "made meanwhile" in body["error"]
+    assert other.read_bytes() == b"from Blender" and len(list(other.parent.iterdir())) == 2
+
+
 def test_an_export_is_the_next_blockout_and_a_new_take_gets_its_stretch(desk, monkeypatch):
     draws(monkeypatch)
     touch(desk.alpha / "blockout/s01/guide_v004.mp4", b"left by hand")  # a file of a version the ledger does not know is not written over
@@ -142,6 +257,11 @@ def test_an_export_is_the_next_blockout_and_a_new_take_gets_its_stretch(desk, mo
     is_ = blockout3d.slicer().ffprobe(folder / "guide_v005.mp4")
     assert (is_["nb_read_frames"], is_["audio_streams"]) == (120, 0)
     assert {t["id"]: t["why"] for t in body["takes"]}["j_a"].startswith("It has a prompt")
+    # Undo puts the one before it in use again
+    assert fp.main(["revert", str(desk.alpha), str(body["undo"])]) in (0, None)
+    assert press(desk, OPEN, {"scene": "s01"})[1]["blockout"]["file"]["name"] == "guide_v001.mp4"
+    status, body, _ = press(desk, EXPORT, {"scene": "s01"})
+    assert status == 200 and body["blockout"]["file"]["name"] == "guide_v006.mp4"
     # a take of the second shot: 72 frames of its own
     assert desk.post("/api/projects/alpha/set", {"op": "job.add", "scene": "s01", "id": "j9", "target": "h3", "shots": ["sh010"], "duration": 3})[0] == 200
     status, res, _ = desk.post("/api/projects/alpha/set", {"op": "job.guide", "scene": "s01", "id": "j9"})

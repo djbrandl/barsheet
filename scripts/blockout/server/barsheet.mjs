@@ -1,5 +1,5 @@
 // The canvas as barsheet runs it (desk/blockout3d.py): one process for one scene of a film, on a port of its own, for as long as
-// the desk that started it lives. The first line on stdout is {"port"}. stdin stays open; when it closes, this ends.
+// the desk that started it lives. The first line on stdout is {"port"}, or {"unreadable"}: whether the scene's file is why it did not start. stdin stays open; when it closes, this ends.
 //   node server/barsheet.mjs <scene.json>     env: BARSHEET_DESK (the desk's addresses, by commas), BARSHEET_KEY (what the desk
 //   shows to change what the ledger holds), CANVAS_EXPORTS (where a rendered file lands)
 import path from 'node:path';
@@ -37,7 +37,8 @@ const own = {
         json(res, 200, { ok: true, path: made.path, frames: made.frames, fps: made.fps, ...papers(was, version) });
       } catch (e) {
         console.error(e.message);
-        json(res, 409, { ok: false, why: e.status === 409 ? 'The 3D page of this scene is not open, and the video is made there. Open it, then press again.' : null });
+        json(res, 409, { ok: false, why: { 409: 'The 3D page of this scene is not open, and the video is made there. Open it, then press again.',
+          410: 'The 3D page was left before its video was done, so none was made. Open it, then press again.' }[e.status] || null });
       }
     },
     'POST /api/barsheet': async (req, res) => {
@@ -50,4 +51,10 @@ const own = {
 };
 
 process.stdin.on('end', () => process.exit(0)).on('error', () => process.exit(0)).resume();
-startServer({ port: 0, scene, quiet: true, own }).then(({ port }) => console.log(JSON.stringify({ port })), (e) => { console.error(e.message); process.exit(1); });
+try {
+  const { port } = await startServer({ port: 0, scene, quiet: true, own });
+  console.log(JSON.stringify({ port }));
+} catch (e) {
+  console.error(e.message);
+  process.stdout.write(`${JSON.stringify({ unreadable: Boolean(e.unreadable) })}\n`, () => process.exit(1));
+}

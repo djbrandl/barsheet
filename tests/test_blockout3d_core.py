@@ -104,6 +104,13 @@ def test_an_opened_file_with_a_posed_figure_has_a_block():
     assert (got["pose"], got["joints"], got["detail"]) == ("stand", None, None)
 
 
+def test_a_song_is_heard_from_where_barsheet_starts_it_and_as_loud_until_it_says_otherwise():
+    got = say("[a, b, c].map((d) => [d.audio.offset, d.audio.in ?? 0, d.audio.volume, d.audio.muted])",
+              "const song = (more) => ({ ...AB, song: { file: 'song-a.mp3', name: 'A', offset: -5, in: 10, volume: 1, muted: false, ...more } });"
+              " const a = fit(tame(createDoc()), song()), b = fit(ops(a, { op: 'audio', volume: 0.5 }), song({ offset: 0, in: 0 })), c = fit(b, song({ volume: 0.8, muted: true }));")
+    assert got == [[-5, 10, 1, False], [0, 0, 0.5, False], [-5, 10, 0.8, True]]
+
+
 def test_the_shots_and_the_song_are_changed_in_barsheet_only():
     got = say("[refused(d, { op: 'shot.add' }), refused(d, { op: 'shot.remove' }), refused(d, { op: 'shot.move', to: 2 }), refused(d, { op: 'timeline', duration: 9 }), refused(d, { op: 'timeline', fps: 30 }),"
               " refused(d, { op: 'meta', width: 640 }), refused(d, { op: 'audio', offset: 3 }), refused(d, { op: 'load', doc: createDoc() }), refused(d, { op: 'controls.set', key: 'barsheet', value: 1 }),"

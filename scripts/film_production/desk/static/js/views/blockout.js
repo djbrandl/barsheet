@@ -13,9 +13,11 @@ import { versionMenu } from "../verdicts.js";
 import { openJobAdd } from "../forms.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
-let live = null; // {el, ctx, scene, D, frame, at, asking, again, making, saving}
+let live = null; // {el, ctx, scene, D, frame, at, asking, again}
+const making = new Set(); // the scenes whose video is being made: a scene opened meanwhile has its own Export
 
 const sceneOf = (ctx) => arr(ctx.params)[0] || placeIn(ctx.project, ctx.film).scene || (arr(ctx.data && ctx.data.scenes)[0] || {}).id || null;
+const keyOf = (L) => `${L.ctx.project}/${L.scene}`;
 const originOf = (url) => new URL(url).origin;
 
 /** The scene read again, and its canvas in step with the shots. One read at a time; one more after it when something moved meanwhile. */
@@ -57,12 +59,12 @@ function draw(L) {
 function bar(L) {
   const { D } = L;
   const b = D.blockout;
-  const takes = arr(D.takes);
-  const state = L.making ? h("span", {}, spinner(), " Making the video. Stay on this page until it is done.")
+  const busy = making.has(keyOf(L));
+  const state = busy ? h("span", {}, spinner(), " Making the video. Stay on this page until it is done.")
     : b ? h("span", {}, "Blockout ", versionMenu(L.ctx.project, { scope: L.scene, kind: "blockout", what: "the blockout" }, b, () => L.ctx.refreshAll())) : "No blockout yet.";
   setBar({
     state, what: "the blockout", of: L.scene,
-    main: D.url ? { label: act("export_blockout"), key: "export", disabled: Boolean(L.making), title: "The scene as it stands becomes the next version of its blockout", onClick: () => make(L) } : null,
+    main: D.url ? { label: act("export_blockout"), key: "export", disabled: busy, title: "The scene as it stands becomes the next version of its blockout", onClick: () => make(L) } : null,
     others: b ? [
       ...(D.watch && D.watch.exists ? [{ label: act("watch"), key: "watch", title: `Plays ${b.v}`, onClick: () => openFile(D.watch, L.ctx.project) }] : []),
       { label: act("guide_take"), key: "attach", title: `A take gets the stretch of ${b.v} that its shots are, as its guide clip`, onClick: () => attach(L) },
@@ -71,10 +73,10 @@ function bar(L) {
 }
 
 async function make(L) {
-  if (L.making) return;
-  L.making = true;
+  const { ctx, scene } = L, key = keyOf(L);
+  if (making.has(key)) return;
+  making.add(key);
   bar(L);
-  const { ctx, scene } = L;
   try {
     const res = await api.blockout3dExport(ctx.project, scene);
     if (live === L && L.scene === scene) Object.assign(L.D, { blockout: res.blockout, watch: res.watch, takes: res.takes });
@@ -83,8 +85,8 @@ async function make(L) {
   } catch (e) {
     toast(errorText(e), "error");
   } finally {
-    L.making = false;
-    if (live === L) bar(L);
+    making.delete(key);
+    if (live && live.D && keyOf(live) === key) bar(live);
   }
 }
 

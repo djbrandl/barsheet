@@ -59,7 +59,7 @@ function refreshSel() {
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 const SHORTCUTS = [
   ['WASD', 'fly · drag to look around the aim point'], ['Q E', 'fly down / up · Shift faster · Alt slower'], ['Z X', 'roll (Dutch tilt)'], ['Right-drag', 'with W A S D or arrows: fly and look with the mouse, scroll sets the speed'],
-  ['Click', 'aim the camera at that point'], ['Ctrl Click', 'select an object'], ['1 2 3', 'move / rotate / scale'], ['F', 'frame selection (or all)'],
+  ['Click', 'select an object · aim the camera at a point'], ['1 2 3', 'move / rotate / scale'], ['F', 'frame selection (or all)'],
   ['Shift D', 'duplicate'], ['⌫', 'delete object or key'], ['Esc', 'deselect'],
   ['Space', 'play / pause'], ['K', 'key the current view at the playhead'], ['C', 'Free ↔ Shot camera'],
   ['[ ]', 'previous / next shot'],
@@ -197,6 +197,7 @@ function connect() {
     store.emit('doc', doc);
   });
   on('reload', () => location.reload());
+  on('say', ({ kind, text }) => { if (kind === 'error') toast(text, { kind: 'error', ms: 9000 }); });
   on('rpc', async ({ id, method, params }) => {
     let result, error;
     try {
@@ -217,6 +218,7 @@ setInterval(presence, 10000);
 
 store.on('error', (msg) => toast(msg, { kind: 'error', ms: 5000 }));
 store.on('state', (c) => { if (c.selection || c.gizmo) refreshSel(); });
+store.on('doc', refreshSel); // what was selected before a reload is there again once the scene is
 refreshSel();
 
 // ---------- frame loop ----------

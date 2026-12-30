@@ -112,7 +112,7 @@ export function number({ value = 0, step = 0.1, min = -Infinity, max = Infinity,
     const moved = drag.moved;
     drag = null;
     if (moved) onChange?.(value);
-    else { el.focus(); el.select(); }
+    else el.focus();
   });
   const commit = () => {
     if (empty && (!el.value.trim() || el.value.trim().toLowerCase() === empty.toLowerCase())) {
@@ -128,6 +128,7 @@ export function number({ value = 0, step = 0.1, min = -Infinity, max = Infinity,
     if (e.key === 'Enter') { commit(); el.blur(); }
     if (e.key === 'Escape') { el.value = value == null ? '' : fmt(value); el.blur(); }
   });
+  el.addEventListener('focus', () => el.select()); // also from its unit or its label: what is typed takes the number's place
   el.addEventListener('blur', commit);
   el.get = () => value;
   el.set = set;

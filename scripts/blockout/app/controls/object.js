@@ -29,7 +29,7 @@ export default {
         ...sizes,
         row('Colour', color({ value: o.color, onChange: (v) => send(o, { color: v }) })),
         // something that moves is placed by its keys, on the timeline
-        ...(o.anim?.length ? [h('p.bs-note', {}, `It moves: ${o.anim.length} keys. Go to a moment and drag it to change where it is then.`)]
+        ...(o.anim?.length ? [h('p.bs-note', {}, `It moves: ${o.anim.length} ${o.anim.length === 1 ? "key" : "keys"}. Go to a moment and drag it to change where it is then.`)]
           : [row('Place', ...['x', 'y', 'z'].map((k, i) => number({ value: o.position[i], step: 0.05, precision: 2, width: 44, title: { x: 'Left and right', y: 'Up and down', z: 'Near and far' }[k], onChange: (v) => place(i, v) }))),
             row('Turned', affix(number({ value: o.rotation[1], step: 1, precision: 0, width: 40, title: 'Turned on the spot, in degrees', onChange: (v) => send(o, { rotation: [o.rotation[0], v, o.rotation[2]] }) }), '°'))]),
       );

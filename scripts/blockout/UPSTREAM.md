@@ -9,6 +9,10 @@ commit of this folder holds it as it came, without its examples, tests and comma
 - Which shots there are, their order and lengths, the frame, its rate and the song come from barsheet's ledger. The canvas refuses
   to change them; a length dragged there is saved by the desk.
 - Figures are blocks: no poses, joints or animated models.
+- A click on an object selects it; it aimed the camera.
+- An exported video is in colour, with no floor grid and no faces: a video model would copy them.
+- A scene file that cannot be read stops the start and is left as it is; a change that cannot be written is not made; an export ends
+  when its page is left; what the machine says of an error goes to the log, never to the page.
 - A lens is measured on a frame 36 mm wide, as in barsheet's Blender scenes, so one lens frames alike in both.
 - Its chat, image mode, saved scenes, comparison views and Comfy renders are out, and their addresses on the server do not answer.
 

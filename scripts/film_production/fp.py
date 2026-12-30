@@ -897,6 +897,9 @@ def check_id(data, ident: str, cat: str, scene: dict | None = None) -> None:
     for c, _, sc in id_owners(data, ident):
         if c != cat or (scene is not None and sc is not scene):
             raise UserError(f"id {ident} is already a {KIND_SAID.get(c, c)} in scene {sc['id']}")
+    alike = next((sc["id"] for sc in data["scenes"] if cat == "scene" and sc["id"] != ident and sc["id"].casefold() == ident.casefold()), None)
+    if alike and not any(sc["id"] == ident for sc in data["scenes"]):  # each has folders by its id, and Windows holds the two for one
+        raise UserError(f"id {ident} is the scene {alike} in other letters; pick another id")
     gone = next((x for x in requests_store.removed(data) if ident in x["ids"]), None)
     if gone:
         kind = gone.get("kind") or "film"

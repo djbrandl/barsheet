@@ -627,7 +627,7 @@ export function mountTimeline(root, { viewport }) {
     const so = selObj();
     if (so?.anim?.length) {
       ctx.save(); ctx.beginPath(); ctx.rect(0, H0 - LANE, GUT - 8, LANE); ctx.clip();
-      ctx.font = `10px ${mono}`; ctx.fillStyle = dim; ctx.fillText(so.id, 12, laneY() + 1);
+      ctx.font = `10px ${mono}`; ctx.fillStyle = dim; ctx.textBaseline = 'middle'; ctx.fillText(so.name, 12, laneY() + 1);
       ctx.restore();
     }
     ctx.textBaseline = 'top';

@@ -46,11 +46,13 @@ class No(ValueError):
 
 
 # ----------------------------------------------------------------------------- Node
+_FIT: set[str] = set()  # the Node that answered and is new enough; any other is asked again, so that a mended one is seen
+
+
 def node() -> str | None:
     return os.environ.get("FILM_NODE") or shutil.which("node")
 
 
-@lru_cache(maxsize=4)
 def _version(path: str) -> int | None:
     try:
         said = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=20, creationflags=review_run.NO_WINDOW).stdout
@@ -65,10 +67,15 @@ def why_no_node() -> str | None:
     path = node()
     if not path:
         return "Node is not on this PC. Install it from nodejs.org, then start barsheet again."
+    if path in _FIT:
+        return None
     v = _version(path)
     if v is None:
         return "Node is on this PC but does not answer. Install it again from nodejs.org."
-    return None if v >= NODE_AT_LEAST else f"Node {v} is on this PC, and the 3D canvas needs {NODE_AT_LEAST} or newer."
+    if v < NODE_AT_LEAST:
+        return f"Node {v} is on this PC, and the 3D canvas needs {NODE_AT_LEAST} or newer."
+    _FIT.add(path)
+    return None
 
 
 # ----------------------------------------------------------------------------- what the ledger holds of a scene
@@ -85,7 +92,8 @@ def _song(L, sc: dict, starts: float) -> dict | None:
             continue
         key = re.sub(r"[^a-z0-9]", "", str(x.get("sha1") or x.get("id") or "").lower())[:12]
         return {"file": f"song-{key or 'file'}{ext}", "name": x.get("label") or at.name, "path": str(at), "muted": bool(x.get("mute")),
-                "offset": round((x.get("at_s") or 0) - (x.get("in_s") or 0) - starts, 3), "volume": round(min(2.0, 10 ** ((x.get("gain_db") or 0) / 20)), 3)}
+                "offset": round((x.get("at_s") or 0) - (x.get("in_s") or 0) - starts, 3), "in": round(x.get("in_s") or 0, 3),
+                "volume": round(min(2.0, 10 ** ((x.get("gain_db") or 0) / 20)), 3)}
     return None
 
 
@@ -138,11 +146,15 @@ class Canvas:
         threading.Thread(target=self._read, args=(first,), daemon=True).start()
         threading.Thread(target=self._warn, daemon=True).start()
         try:
-            self.port = int(json.loads(first.get(timeout=START_S))["port"])
-        except (queue.Empty, ValueError, KeyError, TypeError):
+            said = json.loads(first.get(timeout=START_S))
+        except (queue.Empty, ValueError):
+            said = None
+        if not isinstance(said, dict) or not isinstance(said.get("port"), int):
             log.error("the 3D canvas did not say its port")
             self.stop()
-            raise No(NOT_STARTED)
+            raise No(f"The 3D file of this scene cannot be read, and it was left as it is: {FOLDER}/{scene.parent.name}/{scene.name} in the world's folder. "
+                     "Put a good copy in its place, or delete it to start the scene over." if isinstance(said, dict) and said.get("unreadable") else NOT_STARTED)
+        self.port = said["port"]
 
     def _read(self, first: queue.Queue) -> None:
         first.put(self.proc.stdout.readline())
@@ -193,7 +205,8 @@ class Canvas:
 class Canvases:
     def __init__(self) -> None:
         self._open: dict[tuple[str, str], Canvas] = {}
-        self._guard = threading.Lock()
+        self._guard = threading.Lock()  # of the list, never held while one starts
+        self._turn: dict[tuple[str, str], threading.Lock] = {}  # one scene is started once
         self._closed = False
 
     def open(self, base: Path, sid: str, now: dict, desks: set[str]) -> Canvas:
@@ -203,20 +216,33 @@ class Canvases:
         key = (os.path.normcase(str(base)), sid)
         gone = []
         with self._guard:
-            if self._closed:
-                raise No(NOT_STARTED)
-            it = self._open.get(key)
-            if it and not it.runs():
-                gone.append(self._open.pop(key))
-                it = None
+            turn = self._turn.setdefault(key, threading.Lock())
+        with turn:
+            with self._guard:
+                if self._closed:
+                    raise No(NOT_STARTED)
+                it = self._open.get(key)
+                if it and not it.runs():
+                    gone.append(self._open.pop(key))
+                    it = None
+                if it:
+                    it.used = time.monotonic()
+            for x in gone:
+                x.stop()
             if it is None:
-                spare = sorted((k for k, x in self._open.items() if not x.making.locked()), key=lambda k: self._open[k].used)
-                while len(self._open) >= MOST and spare:
-                    gone.append(self._open.pop(spare.pop(0)))
-                it = self._open[key] = Canvas(base / FOLDER / sid / "scene.json", desks)
-            it.used = time.monotonic()
-        for x in gone:
-            x.stop()
+                it, gone = Canvas(base / FOLDER / sid / "scene.json", desks), []
+                with self._guard:
+                    if self._closed:  # the desk ended meanwhile
+                        gone.append(it)
+                    else:
+                        spare = sorted((k for k, x in self._open.items() if not x.making.locked()), key=lambda k: self._open[k].used)
+                        while len(self._open) >= MOST and spare:
+                            gone.append(self._open.pop(spare.pop(0)))
+                        self._open[key] = it
+                for x in gone:
+                    x.stop()
+                if it in gone:
+                    raise No(NOT_STARTED)
         it.tell(now)
         return it
 
@@ -278,7 +304,8 @@ def export(it: Canvas, folder: Path, least: int) -> Path:
     if not it.making.acquire(blocking=False):
         raise No("Its video is being made already.")
     try:
-        ver = f"v{next_number(folder, least):03d}"
+        number = next_number(folder, least)
+        ver = f"v{number:03d}"
         got = it.ask("/api/barsheet/export", {"version": ver}, EXPORT_S)
         if not got.get("ok"):
             raise No(got.get("why") or NOT_MADE)
@@ -300,6 +327,8 @@ def export(it: Canvas, folder: Path, least: int) -> Path:
             (here / f"cutlist_{ver}.json").write_text(json.dumps(cut, indent=1), encoding="utf-8")
             (here / f"handoff_{ver}.md").write_text(got["sheet"], encoding="utf-8")
             folder.mkdir(parents=True, exist_ok=True)
+            if next_number(folder, least) != number:
+                raise No("Another blockout of this scene was made meanwhile, so this one was not kept. Press again.")
             for f in sorted(here.iterdir(), key=lambda f: f == guide):  # the guide last: where it stands, the rest does
                 shutil.move(f, folder / f.name)
         made.unlink(missing_ok=True)

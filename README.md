@@ -44,12 +44,13 @@ Everything below is optional, and **Tools and keys** says what is there and what
   - Only to change a finished picture with Krea: the add-on [comfyui-krea2edit](https://github.com/lbouaraba/comfyui-krea2edit) and its LoRA.
 - Paid video and pictures (fal, Replicate) and voices (ElevenLabs): a key each, added on the same page. fal and Replicate also need one Python package: `py -m pip install requests`. Without them, every run can be exported, made elsewhere and brought back as a file.
 - Reviews of pictures and video: Google's `agy` program, signed in.
-- ffmpeg, for joining and cutting; Blender, for pre-vis.
+- ffmpeg, for joining and cutting; Blender, for pre-vis; Node 20 or newer, for the page 3D Blockout.
 
 ## Layout
 
 - `scripts/film_production/` the ledger tool (`fp.py`), the run tools and the desk (`desk/`)
 - `scripts/blender/` pre-vis and blockout builders
+- `scripts/blockout/` the canvas of the page 3D Blockout, from [shrimbly/blockout](https://github.com/shrimbly/blockout) (MIT)
 - `pipelines/film/` the method, step by step, and its reference pages
 - `pipelines/film-platform/` what the platform can do today, and its learnings inbox
 - `.claude/skills/` the specialist skills an agent session loads

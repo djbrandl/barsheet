@@ -10,6 +10,7 @@ Both: `pipelines/film/03-previs/stage.md` (ledger side).
 | Rebuild a scene as its next version | agent **previs-rebuild** (Sonnet): it reports facts, I look | |
 | Re-direct a camera or a block path live | `pipelines/film/03-previs/live-stage.md` | |
 | Blockout build | `pipelines/film/03-previs/blockout.md`, `pipelines/film/03-previs/blockout-build.md` | `pipelines/film/03-previs/references/blockout-rules.md` (formats, cast and set, cut types); `pipelines/film/03-previs/references/blockout-qc.md` (an audit problem) |
+| A blockout the director made by hand on the desk (3D Blockout) | `pipelines/film/references/desk.md`, "3D Blockout: a scene blocked by hand" | the same files as a Blender one: guide, cut list, hand-off sheet |
 | Blockout review and hand-off | `pipelines/film/03-previs/blockout-review.md` | |
 
 - **Tools:** `scripts/blender/previs_run.py`, `scripts/blender/blockout_run.py` (headless Blender 5.2). A build needs my go.

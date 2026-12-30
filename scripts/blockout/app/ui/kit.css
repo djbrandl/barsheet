@@ -55,7 +55,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .cc-affix:focus-within { border-color: var(--cc-line-strong); }
 .cc-affix > .cc-field { height: calc(var(--cc-h) - 2px); border: 0; background: transparent; padding-right: 1px; }
 .cc-affix > .cc-btn { height: 20px; min-width: 20px; width: 20px; margin-left: 1px; }
-.cc-affix__unit { color: var(--cc-text-dim); font-size: var(--cc-size-sm); }
+.cc-affix__unit { color: var(--cc-text-dim); font-size: var(--cc-size-sm); user-select: none; }
 .cc-color { width: var(--cc-h); height: var(--cc-h); padding: 2px; border: 1px solid var(--cc-line); border-radius: var(--cc-radius); background: var(--cc-surface-solid); cursor: pointer; flex: none !important; }
 .cc-color::-webkit-color-swatch-wrapper { padding: 0; }
 .cc-color::-webkit-color-swatch { border: 0; border-radius: 3px; }

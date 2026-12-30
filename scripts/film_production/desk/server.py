@@ -3811,15 +3811,16 @@ class App:
                 raise blockout3d.No("The scene's shots were changed while its video was being made. Press again.")
             with self.project_lock(name):
                 out, err = self.run_checked(name, "fp.py", ["art", str(base), sc["id"], "blockout", "add", str(guide), "--note", "Made in 3D"])
+                guide = None  # the ledger has it: its files stay, whatever comes
+                L, base = self.load(name)
         except BaseException as exc:
             if guide:
                 blockout3d.drop(guide)
             if isinstance(exc, blockout3d.No):
                 raise bad(str(exc))
             raise
-        L, base = self.load(name)
         sc = fp.find_scene(L.data, sc["id"])
-        return {"ok": True, "lines": self.tool_lines(name, out, err), "rev": self.rev(name), "blockout": self.menu_view(name, base, fp.slot("scene", sc, "blockout")),
+        return {"ok": True, "lines": self.tool_lines(name, out, err), "rev": self.rev(name), "undo": fp.history(L.data)[0]["n"], "blockout": self.menu_view(name, base, fp.slot("scene", sc, "blockout")),
                 "watch": self.guide_shown(L, name, base, sc), "takes": self.guide_takes(L, sc)}
 
     def guide_shown(self, L: fp.Ledger, name: str, base: Path, sc: dict) -> dict | None:

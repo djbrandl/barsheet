@@ -12,6 +12,7 @@ import { imageOf, aspectOf } from '/core/doc.js';
 import { Dof } from './dof.js';
 import { store } from './store.js';
 import { toast } from './ui/kit.js';
+import { FACELESS } from './blockman.js';
 
 const DEG = Math.PI / 180;
 const r3 = (v) => Math.round(v * 1000) / 1000;
@@ -238,9 +239,10 @@ export class Viewport {
       const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
       ray.setFromCamera(ndc, this.activeCam);
       const hit = ray.intersectObjects(this._pickables(), false)[0];
-      // Ctrl/Cmd-click selects (or clears the selection on empty space). Plain click aims the camera
-      // at the clicked point: the object surface, else the ground.
-      if (e.ctrlKey || e.metaKey) { store.set({ selection: hit ? hit.object.userData.id : null }); return; }
+      // A click on an object selects it. One on the object that is selected, or on the ground, aims the
+      // camera at that point. Ctrl/Cmd-click on empty space clears the selection.
+      const id = hit ? hit.object.userData.id : null;
+      if (e.ctrlKey || e.metaKey || (id && id !== store.state.selection)) { store.set({ selection: id }); return; }
       const point = hit ? hit.point : ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
       if (point && point.distanceTo(this.activeCam.position) < 1500) this.aimAt(point);
     });
@@ -984,14 +986,17 @@ export class Viewport {
   }
 
   // ---------- offscreen rendering (snapshots, storyboard, export) ----------
+  /** Every object in its own colour, or all in one grey: grey while the shapes are being placed, colours in what is exported. */
+  paint(colours) { for (const o of store.doc?.objects || []) this.meshes.get(o.id)?.mesh.material.color.set(colours ? o.color : GREY); }
+
+  /** The faces show which way someone looks while the scene is laid out. A video has none: a video model would copy them. */
+  faces(on) { for (const o of store.doc?.objects || []) if (o.type === 'person') this.meshes.get(o.id)?.mesh.geometry.setDrawRange(0, on ? Infinity : FACELESS); }
+
   /**
    * Render the shot camera at time t into an offscreen canvas of width × height.
    * Helpers and gizmos are hidden; the grid follows opts.grid (default: the scene setting).
    * opts.timeline renders another shot's camera and action instead of the active one.
    */
-  /** Every object in its own colour, or all in one grey: grey while the shapes are being placed, colours in what is exported. */
-  paint(colours) { for (const o of store.doc?.objects || []) this.meshes.get(o.id)?.mesh.material.color.set(colours ? o.color : GREY); }
-
   renderShot(t, width, height, { grid, view = 'shot', from, target, fov, up, only, extra, dof = true, timeline = store.doc.timeline } = {}) {
     // One offscreen renderer for the life of the tab, resized to each request. Making a new one per size
     // (snapshot, storyboard, inspect sheets and save thumbnails all differ) leaked a WebGL context each
@@ -1030,13 +1035,13 @@ export class Viewport {
     if (only) for (const [id, m] of this.meshes) if (!only.has(id)) { restore.push([m.mesh, m.mesh.visible]); m.mesh.visible = false; }
     if (extra?.length) this.scene.add(...extra);
     this.poseObjects(t, timeline);
-    this.paint(true);
+    this.paint(true); this.faces(false);
     if (lens && dof) {
       if (!this.off.dof) this.off.dof = new Dof(160); // more samples than the live view: exports want smooth bokeh
       this.off.dof.render(renderer, this.scene, cam, lens);
     } else renderer.render(this.scene, cam);
     this.poseObjects(store.state.time);
-    this.paint(store.state.colours);
+    this.paint(store.state.colours); this.faces(true);
     if (extra?.length) this.scene.remove(...extra);
     for (const [o, v] of restore) o.visible = v;
     if (sel) this._applySelection();

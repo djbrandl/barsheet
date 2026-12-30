@@ -135,7 +135,7 @@ const settle = (o, keys) => {
  * The scene as the ledger has its shots now. A longer or shorter shot takes its camera and what moves in it along, in
  * proportion; a shot that moved takes them to its new place; one that is gone leaves them in controls.barsheet.parked, so
  * that it has them again when it comes back. facts: {width, height, fps, shots: [{id, name, frames, lens}], song: {file,
- * name, offset, volume, muted} or null, grid: {bpm, beats} or null, cast: [{name, height, colour}] in the ledger's words}.
+ * name, offset, in, volume, muted} or null (offset: where its first second lies, in: the second it is heard from), grid: {bpm, beats} or null, cast: [{name, height, colour}] in the ledger's words}.
  */
 export function fit(doc, facts) {
   const next = clone(doc);
@@ -210,11 +210,13 @@ export function fit(doc, facts) {
 
   // the song
   if (facts.song) {
-    const a = next.audio?.file === facts.song.file ? next.audio : { file: facts.song.file, beats: true, volume: facts.song.volume, muted: facts.song.muted };
+    const { file, name, offset, volume, muted } = facts.song, a = next.audio?.file === file ? next.audio : { file, beats: true };
+    const same = kept?.song && kept.song.volume === volume && kept.song.muted === muted; // how loud it was set here stays until barsheet says otherwise
     delete a.in; delete a.out;
-    next.audio = { ...a, name: facts.song.name, offset: round(facts.song.offset) };
+    next.audio = { ...a, ...(same && next.audio ? {} : { volume, muted }), name, offset: round(offset), ...(facts.song.in > 0 ? { in: round(facts.song.in) } : {}) };
   } else delete next.audio;
-  next.controls.barsheet = { ids, grid: facts.grid || null, cast: castOf(facts.cast || []), parked };
+  const song = facts.song ? { volume: facts.song.volume, muted: facts.song.muted } : null;
+  next.controls.barsheet = { ids, grid: facts.grid || null, cast: castOf(facts.cast || []), song, parked };
   return next;
 }
 

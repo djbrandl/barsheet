@@ -34,6 +34,9 @@ function build({ w, d, head: s }) {
   return mergeGeometries(parts);
 }
 
+/** How much of the geometry is the body and the head: two boxes of 36 corners. The face is what comes after. */
+export const FACELESS = 72;
+
 const CACHE = {};
 /** The low-detail person for a body (male, female or child), one unit tall, feet on y = 0, facing +z. */
 export function blockman(body) {

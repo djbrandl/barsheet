@@ -159,23 +159,39 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
 
   // ---------- document ----------
   let doc;
-  try { doc = migrate(JSON.parse(fs.readFileSync(scenePath, 'utf8'))); }
+  try { doc = own.open(migrate(JSON.parse(fs.readFileSync(scenePath, 'utf8')))); }
   catch (e) {
-    if (fs.existsSync(scenePath)) log(`could not read ${scenePath} (${e.message}); starting a new scene`);
-    doc = createDoc();
+    // a file that is there and cannot be read is somebody's scene: nothing starts, and nothing is written over it
+    if (e.code !== 'ENOENT') throw Object.assign(new Error(`could not read ${scenePath}: ${e.message}`), { unreadable: true });
+    doc = own.open(createDoc());
   }
-  doc = own.open(doc);
   let rev = 0;
   let sceneRev = 0; // counts only real scene changes (not bookkeeping amends): what a high detail review compares against
   const undo = [], redo = [];
   let lastWritten = '';
-  const persist = () => {
-    const text = JSON.stringify(doc, null, 2) + '\n';
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  /** Writes the scene that is about to stand. Throws a sentence for the page: then nothing has changed, here or on the disk. */
+  const persist = (next) => {
+    const text = JSON.stringify(next, null, 2) + '\n';
+    try {
+      fs.mkdirSync(path.dirname(scenePath), { recursive: true });
+      fs.writeFileSync(scenePath + '.tmp', text);
+      for (let left = 6; ; left--) { // a virus scanner or a backup holds a file for a moment
+        try { fs.renameSync(scenePath + '.tmp', scenePath); break; }
+        catch (e) { if (!left || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e; Atomics.wait(nap, 0, 0, 50); }
+      }
+    } catch (e) {
+      console.error(`the scene was not saved: ${e.message}`);
+      throw Object.assign(new Error('The scene could not be saved, so nothing was changed. Try again.'), { status: 500 });
+    }
     lastWritten = text;
-    fs.mkdirSync(path.dirname(scenePath), { recursive: true });
-    fs.writeFileSync(scenePath + '.tmp', text);
-    fs.renameSync(scenePath + '.tmp', scenePath);
     scheduleAutosave();
+  };
+  /** What the page is told of an error: a sentence written for it as it is; what the machine said goes to the log. */
+  const told = (e) => {
+    if (e.constructor === Error && !e.code) return e.message;
+    console.error(e.stack || e);
+    return 'That did not work. The server log has the reason.';
   };
   // Autosave into the named version you are on (scenes/saved/<meta.name>.json), so a saved version never goes stale.
   let autosaveTimer = null;
@@ -192,17 +208,17 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
       } catch (e) { console.error(`[canvas] autosave to ${file} failed: ${e.message}`); }
     }, 800);
   }
-  persist();
+  persist(doc);
 
   // amend: a bookkeeping change (e.g. the browser recording an audio file's length) that is not an undo step
   function commit(next, source, label, { amend = false } = {}) {
     own.check(doc, next); // throws: nothing has changed yet
+    persist(next); // so does this
     if (!amend) {
       undo.push(doc); if (undo.length > 200) undo.shift();
       redo.length = 0;
     }
     doc = next; rev++;
-    persist();
     broadcast('doc', { doc, rev, source, label });
     if (!amend) { sceneRev++; reviewDocChanged(); }
   }
@@ -217,7 +233,8 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
       log('scene.json changed on disk, reloading');
       commit(next, 'file', 'edit scene.json');
     } catch (e) {
-      broadcast('say', { from: 'system', text: `scene.json has an error and was not loaded: ${e.message}`, kind: 'error', at: Date.now() });
+      console.error(`scene.json was changed by hand and not taken: ${e.message}`);
+      broadcast('say', { from: 'system', text: 'scene.json was changed by hand and cannot be used, so the scene stays as it was. The next change here writes over that file.', kind: 'error', at: Date.now() });
     }
   });
 
@@ -265,7 +282,7 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
   }
 
   // ---------- RPC to the browser ----------
-  const pending = new Map(); // rpc id -> { resolve, reject, timer }
+  const pending = new Map(); // rpc id -> { resolve, reject, timer, res: the page that was asked }
   let rpcSeq = 0;
   function rpc(method, params = {}, timeoutMs = 30000) {
     const target = pickClient();
@@ -273,7 +290,7 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
     const id = `r${++rpcSeq}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out after ${timeoutMs / 1000}s`)); }, timeoutMs);
-      pending.set(id, { resolve, reject, timer });
+      pending.set(id, { resolve, reject, timer, res: target[1].res });
       send(target[1].res, 'rpc', { id, method, params });
     });
   }
@@ -594,17 +611,17 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
         const { doc: next, results } = applyOps(doc, ops);
         commit(next, body.source || 'agent', body.label || [].concat(ops).map((o) => o.op).join(', '), { amend: !!body.amend });
         json(res, 200, { ok: true, rev, results });
-      } catch (e) { json(res, 400, { ok: false, error: e.message }); }
+      } catch (e) { json(res, e.status || 400, { ok: false, error: told(e) }); }
     },
     'POST /api/undo': (req, res) => {
       if (!undo.length) return json(res, 200, { ok: false, error: 'nothing to undo' });
-      redo.push(doc); doc = undo.pop(); rev++; persist(); sceneRev++; reviewDocChanged();
+      persist(undo.at(-1)); redo.push(doc); doc = undo.pop(); rev++; sceneRev++; reviewDocChanged();
       broadcast('doc', { doc, rev, source: 'undo' });
       json(res, 200, { ok: true, rev });
     },
     'POST /api/redo': (req, res) => {
       if (!redo.length) return json(res, 200, { ok: false, error: 'nothing to redo' });
-      undo.push(doc); doc = redo.pop(); rev++; persist(); sceneRev++; reviewDocChanged();
+      persist(redo.at(-1)); undo.push(doc); doc = redo.pop(); rev++; sceneRev++; reviewDocChanged();
       broadcast('doc', { doc, rev, source: 'redo' });
       json(res, 200, { ok: true, rev });
     },
@@ -618,7 +635,7 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
       if (fs.existsSync(file) && !overwrite) return json(res, 409, { ok: false, error: `a save called "${n}" already exists (overwrite it, or pick another name)`, exists: true, name: n });
       fs.mkdirSync(savesDir, { recursive: true });
       // the scene takes the save's name (shown in the Scenes menu, used for export file names); not an undo step
-      if (doc.meta.name !== n) { doc = { ...doc, meta: { ...doc.meta, name: n } }; rev++; persist(); broadcast('doc', { doc, rev, source: 'save' }); }
+      if (doc.meta.name !== n) { doc = { ...doc, meta: { ...doc.meta, name: n } }; rev++; persist(doc); broadcast('doc', { doc, rev, source: 'save' }); }
       fs.writeFileSync(file, JSON.stringify({ ...doc, meta: { ...doc.meta, savedAs: n, savedAt: new Date().toISOString() } }, null, 2) + '\n');
       broadcast('saves', { saves: listSaves() });
       json(res, 200, { ok: true, name: n, path: file });
@@ -668,7 +685,13 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
       send(res, 'status', statusPayload());
       send(res, 'history', currentChat());
       send(res, 'takes', { takes });
-      req.on('close', () => clients.delete(id));
+      req.on('close', () => {
+        if (clients.get(id)?.res === res) clients.delete(id);
+        for (const [n, p] of pending) if (p.res === res) { // nobody is there to answer
+          pending.delete(n); clearTimeout(p.timer);
+          p.reject(Object.assign(new Error('the page was left'), { status: 410 }));
+        }
+      });
     },
     'POST /api/presence': async (req, res) => {
       const { client, visible } = await readJson(req);
@@ -1044,10 +1067,11 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
     now: () => ({ doc, rev }),
     /** The scene and every state undo and redo go back to, each through fn: what barsheet holds is the same in all of them. */
     rebase(fn) {
-      const now = fn(doc);
-      for (const list of [undo, redo]) list.splice(0, list.length, ...list.map(fn));
-      if (JSON.stringify(now) === JSON.stringify(doc)) return rev;
-      doc = now; rev++; persist(); sceneRev++;
+      const now = fn(doc), lists = [undo, redo].map((list) => list.map(fn)), same = JSON.stringify(now) === JSON.stringify(doc);
+      if (!same) persist(now);
+      [undo, redo].forEach((list, i) => list.splice(0, list.length, ...lists[i]));
+      if (same) return rev;
+      doc = now; rev++; sceneRev++;
       broadcast('doc', { doc, rev, source: 'barsheet' });
       return rev;
     },
@@ -1093,7 +1117,8 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
       }
       res.writeHead(404); res.end('not found');
     } catch (e) {
-      if (!res.headersSent) json(res, e.status || 500, { ok: false, error: e.message });
+      if (!e.status) console.error(e.stack || e); // nobody foresaw it
+      if (!res.headersSent) json(res, e.status || 500, { ok: false, error: e.status ? e.message : 'That did not work. The server log has the reason.' });
     }
   });
 
