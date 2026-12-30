@@ -34,7 +34,7 @@ STILL = 1280  # the long side of a still
 SHAPES = ("box", "plane", "cylinder", "cone", "sphere", "ramp", "stairs", "arch", "pyramid")
 MOST = {"places": 4, "set": 40, "figures": 10, "points": 24, "path": 8}
 FAR = 500.0  # metres: no reading goes past it
-APART = 200.0  # between the sets of two places, which stand in one scene
+APART, CLEAR = 200.0, 50.0  # sets that share a scene stand a multiple of the one apart, with at least the other between them
 FLAT = {"position": [0.0, 1.6, 6.0], "target": [0.0, 1.2, 0.0], "lens": 35.0, "roll": 0.0}  # for a picture without depth
 COLOURS = ("#4a7fb5", "#c2703d", "#5b8f5a", "#8d6bb0", "#b8a13c", "#4d9a9a", "#b0566f", "#7a6a58", "#6c7a89", "#94a34e")  # of those who are not of the cast
 FONTS, FONT = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "Fonts", "arial.ttf"  # ffmpeg runs there: no drive colon to escape
@@ -424,9 +424,16 @@ def _stands(o: dict, a: float, b: float) -> tuple[list, list] | None:
     return poses[0] if all(p == poses[0] for p in poses) else None
 
 
-def laid(doc: dict, now: dict, clip: str, read: dict, aspect: float, onto: dict[int, str], who: dict[str, str], ours: list[str] = ()) -> dict:
-    """{ops, beside: whether it stands beside what was there, added: ids of the cast members it adds, cameras}: what puts a reading into the scene `doc`. now: the ledger's side of it (desk/blockout3d.py facts). onto: which shot of the scene gets which shot of the clip, by its number.
-    who: a figure's id and the cast member it stands for. What this clip put there before goes out (by its note; ours: the cast members it added, by id); anything else stays, and then the clip's set stands beside it."""
+def _another(was: dict, bounds: list[float], shots: set[str]) -> bool:
+    """Whether what an earlier layout of the same clip put there stays: it was read from another stretch of the clip, and a shot it went to gets nothing now."""
+    both = min(was["to"], bounds[-1]) - max(was["from"], bounds[0])
+    return both <= min(was["to"] - was["from"], bounds[-1] - bounds[0]) / 2 and not set(was["shots"]) <= shots
+
+
+def laid(doc: dict, now: dict, clip: str, read: dict, aspect: float, onto: dict[int, str], who: dict[str, str], before: list[dict] = ()) -> dict:
+    """{ops, beside: whether it stands beside what was there, added: what this clip has there then, by layout, cameras}: what puts a reading into the scene `doc`. now: the ledger's side of it (desk/blockout3d.py facts). onto: which shot of the scene gets which shot of the clip, by its number.
+    who: a figure's id and the cast member it stands for. before: the layouts of this clip that are there: [{from, to: its stretch of the clip, shots, set, cast: ids it added}]. They go out, but for those of another stretch,
+    by which a scene of many shots is laid out in parts; anything else stays, and then the clip's set stands beside it."""
     fps, ids, starts, t = now["fps"], {}, {}, 0.0
     for s in now["shots"]:
         ids[s["id"]], starts[s["id"]] = s["frames"] / fps, t
@@ -439,12 +446,19 @@ def laid(doc: dict, now: dict, clip: str, read: dict, aspect: float, onto: dict[
     if not pairs:
         raise No("Choose at least one shot of the scene that a shot of the clip goes to.")
     note = NOTE.format(clip)
-    mine = [o for o in doc["objects"] if o.get("note") == note or o["id"] in ours]
+    parts = [x for x in before if _another(x, read["bounds"], {sid for _, sid in pairs})]
+    stays, cast_ids = {i for x in parts for i in x["set"]}, {i for x in parts for i in x["cast"]}
+    goes = {i for x in before for i in x["cast"]} - cast_ids
+    mine = [o for o in doc["objects"] if (o.get("note") == note and o["id"] not in stays) or o["id"] in goes]
     rest = [o for o in doc["objects"] if o not in mine]
     ops = [{"op": "remove", "ids": [o["id"] for o in mine]}] if mine else []
-    first = max(APART, (math.floor(max(map(_span, rest)) / APART) + 1) * APART) if any(o["type"] != "person" for o in rest) else 0.0
-    used = list(dict.fromkeys(shots[n]["place"] for n, _ in pairs))
-    at = {p: first + i * APART for i, p in enumerate(used)}
+    used, at = list(dict.fromkeys(shots[n]["place"] for n, _ in pairs)), {}
+    right = max((_span(o) for o in rest if o["type"] != "person"), default=None)
+    beside = right is not None
+    for p in used:
+        sides = [(x["position"][0], max(x["size"][0], x["size"][2]) / 2) for x in read["places"][p]] or [(0.0, 0.0)]
+        at[p] = 0.0 if right is None else max(1, math.ceil((right + CLEAR - min(x - half for x, half in sides)) / APART)) * APART
+        right = at[p] + max(x + half for x, half in sides)
     put = lambda p, xyz: [round(xyz[0] + at[p], 3), round(xyz[1], 3), round(xyz[2], 3)]  # noqa: E731
     taken = {o["id"] for o in rest}
 
@@ -462,7 +476,7 @@ def laid(doc: dict, now: dict, clip: str, read: dict, aspect: float, onto: dict[
             size = {"plane": {"w": w, "d": d}, "sphere": {"r": round(max(w, h, d) / 2, 3)}, "cylinder": {"r": round(max(w, d) / 2, 3), "h": h}, "cone": {"r": round(max(w, d) / 2, 3), "h": h}}.get(x["shape"], {"w": w, "h": h, "d": d})
             ops.append({"op": "add", "id": fresh(x["name"]), "type": x["shape"], "name": x["name"], "position": put(p, x["position"]), "rotation": [0, round(x["turn"], 1), 0], "note": note, **size})
     walks = {(n, f["id"]): f["path"] for n, _ in pairs for f in shots[n]["figures"]}
-    people, played, added, stood = {}, set(), [], {}
+    people, played, own, set_ids, stood = {}, set(), [], [o["id"] for o in ops if o["op"] == "add"], {}
     for i, (fid, f) in enumerate(read["figures"].items()):
         here = next(((n, walks[n, fid]) for n, _ in pairs if (n, fid) in walks), None)
         if here is None:
@@ -473,13 +487,15 @@ def laid(doc: dict, now: dict, clip: str, read: dict, aspect: float, onto: dict[
             played.add(name)
             there = next((o for o in rest if o.get("note") == f"cast:{name}"), None)
             people[fid] = there["id"] if there else fresh(name)
+            if not there or there["id"] in cast_ids:
+                own.append(people[fid])
             if there:
                 stood[people[fid]] = there
             else:
-                added.append(people[fid])
                 ops.append({"op": "add", "id": people[fid], "cast": name, **stand})
         else:
             people[fid] = fresh(f["name"])
+            set_ids.append(people[fid])
             ops.append({"op": "add", "id": people[fid], "type": "person", "name": f["name"], "h": round(f["height"], 2), "color": COLOURS[i % len(COLOURS)], "note": note, **stand})
 
     def when(sid: str, clip_s: float, n: int, snap: bool = True) -> float:
@@ -530,7 +546,8 @@ def laid(doc: dict, now: dict, clip: str, read: dict, aspect: float, onto: dict[
         for i, sid in enumerate(ids):
             if sid not in got and any(x in got for x in list(ids)[:i]) and (pose := _stands(o, starts[sid], starts[sid] + ids[sid])):
                 ops.append({"op": "anim.place", "id": ident, "shot": sid, "position": pose[0], "rotation": pose[1]})
-    return {"ops": ops, "beside": bool(first), "added": added, "cameras": [{**rows[n], "shot": sid, "said": said(rows[n])} for n, sid in pairs]}
+    added = [*parts, {"from": read["bounds"][0], "to": read["bounds"][-1], "shots": sorted(got), "set": set_ids, "cast": own}]
+    return {"ops": ops, "beside": beside, "added": added, "cameras": [{**rows[n], "shot": sid, "said": said(rows[n])} for n, sid in pairs]}
 
 
 def by_order(read: dict, now: dict) -> dict[int, str]:

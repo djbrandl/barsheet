@@ -322,12 +322,12 @@ def lay(it: Canvas, base: Path, sid: str, clip: str, read: dict, aspect: float, 
     return {"reply": reply, "same": same, "beside": got["beside"], "cameras": got["cameras"], "text": said["text"]}
 
 
-def _added(base: Path, sid: str) -> dict[str, list[str]]:
-    """The cast members that laying a clip out put into the scene, by the clip: such a block says whose it is, not where it came from."""
+def _added(base: Path, sid: str) -> dict[str, list[dict]]:
+    """The layouts that are in the scene, by the clip, as clip_layout.laid gives them: which things came with which stretch of it."""
     try:
         was = json.loads((base / FOLDER / sid / LAID).read_text(encoding="utf-8"))
         back = (replied(base, sid, was["reply"]) or {}).get("undone")
-        return {k: [x for x in v if isinstance(x, str)] for k, v in was["before" if back else "added"].items()}
+        return {k: [{**{x: float(row[x]) for x in ("from", "to")}, **{x: [str(i) for i in row[x]] for x in ("shots", "set", "cast")}} for row in v] for k, v in was["before" if back else "added"].items()}
     except FileNotFoundError:
         return {}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):

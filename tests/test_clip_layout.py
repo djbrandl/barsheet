@@ -218,6 +218,31 @@ def test_laid_out_again_it_takes_its_own_place_and_leaves_what_was_there(clip):
     assert things(clip.d) == ["back-wall", "mine", "table"] and wall() == [200, 0, -5]
 
 
+def test_a_scene_of_many_shots_is_laid_out_from_two_stretches_of_a_clip(clip):
+    spot = lambda now, who, sid: next(o for o in now["objects"] if o["id"] == who)["anim"]  # noqa: E731
+    one, two = answer((0, 1, 2)), answer((2, 3, 4))
+    clip.read(one, bounds=(0, 1, 2))
+    assert lay(clip, onto={"1": "sh005"}, who={"a": "Zed"})[0] == 200
+    before = scene(clip.d)
+    zed = next(o["id"] for o in before["objects"] if o.get("note") == "cast:Zed")
+    began = [k for k in spot(before, zed, "sh005") if k["t"] < 1.9]
+    clip.read(two, bounds=(2, 3, 4))
+    status, got = lay(clip, onto={"1": "sh010"}, who={"a": "Zed"})
+    now = scene(clip.d)
+    assert status == 200 and got["beside"] is True and things(clip.d) == ["back-wall", "back-wall-2", "table", "table-2", zed]
+    assert keys(now, "sh005") == keys(before, "sh005") and [k for k in spot(now, zed, "sh005") if k["t"] < 1.9] == began and keys(now, "sh010")[0]["position"][0] > 190
+    # the second stretch once more takes its own place, and the first too, while the other stays
+    lay(clip, onto={"1": "sh010"}, who={"a": ""})
+    assert things(clip.d) == ["back-wall", "back-wall-2", "table", "table-2", "woman-in-red", zed] and keys(scene(clip.d), "sh010") == keys(now, "sh010")
+    clip.read(one, bounds=(0, 1, 2.1))
+    lay(clip, onto={"1": "sh005"}, who={"a": ""})
+    assert len(things(clip.d)) == 6 and zed not in things(clip.d) and keys(scene(clip.d), "sh010") == keys(now, "sh010")
+    # another stretch in place of all there is
+    clip.read(answer((0.5, 2, 3.5)), bounds=(0.5, 2, 3.5))
+    lay(clip)
+    assert things(clip.d) == ["back-wall", "table", "woman-in-red"]
+
+
 def test_what_the_director_has_in_the_scene_stays_where_it_is(clip):
     by_hand(clip.d, {"op": "add", "type": "box", "name": "Left", "w": 2, "position": [-5, 0, 0]}, {"op": "add", "type": "person", "name": "Zed", "note": "cast:Zed", "position": [1, 0, 1]})
     clip.read(answer())
@@ -268,6 +293,17 @@ def test_two_places_stand_apart_and_a_move_is_stretched_over_a_longer_shot_onto_
     assert at["back-wall"] == 0 and at["kerb"] == 200 and keys(now, "sh005")[0]["position"][0] > 190 and [k["t"] for k in keys(now, "sh010")] == [0, 3]
     walk = next(o for o in now["objects"] if o["id"] == "woman-in-red")["anim"]
     assert any(k["t"] == pytest.approx(3.6, abs=1e-3) and k["position"] == [0, 0, -2] for k in walk), walk
+
+
+def test_a_place_as_wide_as_a_plain_does_not_reach_into_the_next(clip):
+    said = answer()
+    said["places"][0]["set"].append({"name": "Ground", "shape": "plane", "position": [0, 0, 0], "size": [420, 0, 420]})
+    said["places"].append({"id": "street", "set": [{"name": "Kerb", "shape": "plane", "position": [0, 0, 0], "size": [420, 0, 6]}]})
+    said["shots"][1]["place"] = "street"
+    clip.read(said)
+    assert lay(clip)[0] == 200
+    at = {o["id"]: o["position"][0] for o in scene(clip.d)["objects"]}
+    assert at["ground"] == 0 and at["kerb"] - 210 >= 210 + cl.CLEAR
 
 
 def test_two_moments_on_one_beat_still_get_her_there(clip):
