@@ -66,7 +66,7 @@ export function tellLooking(pose) {
     const { doc, state } = store;
     if (!doc || state.playing) return;
     const shot = doc.shots.find((s) => s.id === doc.shot), it = store.object(state.selection), { position, target, fov } = pose();
-    const looking = { shot: doc.shot, shot_name: shot.name || shot.id, time: +state.time.toFixed(3), view: state.view, selected: it?.id || '', selected_name: it?.name || '', dirty: state.camDirty, camera: { position, target, fov } };
+    const looking = { shot: doc.shot, ledger_shot: doc.controls.barsheet?.ids[doc.shot] || '', shot_name: shot.name || shot.id, time: +state.time.toFixed(3), view: state.view, selected: it?.id || '', selected_name: it?.name || '', dirty: state.camDirty, camera: { position, target, fov } };
     const now = JSON.stringify(looking);
     if (now !== told) { told = now; tell('looking', { looking }); }
   }, 300);

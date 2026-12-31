@@ -976,7 +976,11 @@ function apply(mine, D) {
   if (!E.playing) sync(mine, true);
   paint(mine);
   reflect(mine);
-  if (sceneChanged) announceFocus(mine);
+  if (sceneChanged) {
+    announceFocus(mine);
+    const open = !mine.goTo && D.shots.find((s) => s.shot === mine.ctx.place.shot); // the shot that was chosen on another page of the scene
+    if (open) { select(mine, `shot:${open.id}`); seek(mine, open.start); }
+  }
   if (mine.goTo && mine.goTo.sid === D.scene.id) goToMoment(mine, D.scene.id, mine.goTo.t);
 }
 
@@ -1147,6 +1151,8 @@ const historyOf = (mine, key, name) => { const [, open] = activityItem(mine.ctx,
 function select(mine, key) {
   mine.trim.flush();
   mine.selected = mine.selected === key ? null : key;
+  const now = chosen(mine);
+  if (now && now.kind === "shot") mine.ctx.chose(now.x.shot);
   mine.eng.look = null;
   renderRows(mine);
   renderFacts(mine);

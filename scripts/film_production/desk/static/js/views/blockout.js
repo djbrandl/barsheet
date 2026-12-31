@@ -50,6 +50,7 @@ function draw(L) {
   } else {
     if (L.at !== D.url) { // a frame that shows it already stays as it is: nothing in it is loaded again
       L.at = D.url;
+      L.shot = L.ctx.place.shot; // the canvas opens on the shot that was chosen, not on the one it had open last
       L.frame = h("iframe", { src: `${D.url}?desk=${encodeURIComponent(location.origin)}`, attrs: { "aria-label": `${titleOf(`scene:${L.scene}`)} in 3D`, allow: "autoplay" } });
       L.left = h("div", { class: "bo-left small" });
       clear(L.el).appendChild(h("div", { class: "bo" }, L.left, L.frame));
@@ -168,7 +169,12 @@ async function heard(e) {
     }
   }
   if (type === "blockout3d:model" && put && typeof put === "object") await addModel(L, file, put);
-  if (type === "blockout3d:looking" && looking && typeof looking === "object") focusOn(L, looking);
+  if (type === "blockout3d:looking" && looking && typeof looking === "object") {
+    if (L.shot && L.shot !== looking.ledger_shot) say({ type: "blockout3d:show", shot: L.shot });
+    else ctx.chose(looking.ledger_shot);
+    L.shot = null;
+    focusOn(L, looking);
+  }
   if (type === "blockout3d:undo" && Number.isInteger(n)) await undo(ctx, n);
 }
 

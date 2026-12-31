@@ -1,4 +1,4 @@
-// barsheet: the shell. Routes, the top bar (the world menu, the film menu, the modes of the film and their pages, the spend and
+// barsheet: the shell. Routes, the top bar (the world menu, the film menu, the pages of the film and of a scene, the spend and
 // the tools), the head (the slim strip of the film on every step but Film, which draws its own), the Claude dock and the
 // refresh poll. Views live in ./views/ and follow one shape: export default { mount(el, ctx), update?(ctx), unmount?(),
 // step?(dir), byClick?: for the keys (keys.js) }.
@@ -40,7 +40,7 @@ import cut from "./views/cut.js";
 import { mountPanel, PLATFORM_SPACE } from "./claude.js";
 import { readFilm } from "./filmdata.js";
 import { sceneView } from "./sceneview.js";
-import { placeIn, stand, see, placeOf, placeHref, itemAt, carrierOf } from "./place.js";
+import { placeIn, stand, see, placeOf, placeHref, itemAt, carrierOf, onShot } from "./place.js";
 import { openJobAdd, openSceneAdd } from "./forms.js";
 import { addShot } from "./newshot.js";
 import { addBeat } from "./things.js";
@@ -213,6 +213,8 @@ function ctx() {
     data: state.data,
     health: state.health,
     projects: state.projects,
+    get place() { return here(); }, // {scene, shot, job}: as it is when it is asked for
+    chose,
     navigate,
     refreshProject,
     refreshAll,
@@ -715,8 +717,8 @@ function filmMenu() {
 // skipped: the film went past this step without a version of it; it blocks nothing
 const lastPages = new Map(); // "<world>/<film>" -> {mode: the page of it last open}; for this session only
 
-/** The open film's menu, {modes, pages}: the three modes, and the row of the pages of the open one (null where it has one page).
- *  A page shows its step's state from the project read (done, current, skipped) and what waits; a mode the sum of what waits. */
+/** The open film's menu, {modes, pages}: Film and Scene, and the row of the pages of the open one. A page shows its
+ *  step's state from the project read (done, current, skipped) and what waits; a group the sum of what waits. */
 function stepNav() {
   const d = state.data;
   const fid = state.film;
@@ -743,10 +745,9 @@ function stepNav() {
     STEP_STATES[s] && s !== "ahead" ? h("span", { class: `top-step-mark ${s}`, attrs: { "aria-hidden": "true" } }, STEP_STATES[s].icon ? icon(STEP_STATES[s].icon) : null) : null,
     waiting ? h("span", { class: "top-step-wait", attrs: { "aria-hidden": "true" } }, String(waiting)) : null);
   };
-  const row = modes.find((m) => m.current && m.pages.length > 1);
+  const row = modes.find((m) => m.current);
   return {
-    modes: h("nav", { class: "top-modes", attrs: { "aria-label": "Modes of the film" } }, modes.map((m) => link(m.go, m.label, m.pages.reduce((n, k) => n + waits(k), 0),
-      { cls: "top-mode", s: m.pages.length > 1 ? null : (stepOf(m.pages[0]) || {}).state, current: m.current ? (m.pages.length > 1 ? "true" : "page") : null }))), // with no row under it the mode is the page, and carries its state
+    modes: h("nav", { class: "top-modes", attrs: { "aria-label": "The film and its scenes" } }, modes.map((m) => link(m.go, m.label, m.pages.reduce((n, k) => n + waits(k), 0), { cls: "top-mode", current: m.current ? "true" : null }))),
     pages: row ? h("nav", { class: "top-nav", attrs: { "aria-label": `Pages of ${row.label}` } }, row.pages.map((key) => link(key, PAGE_LABELS[key], waits(key),
       { cls: "top-step", s: (stepOf(key) || {}).state, current: key === open ? "page" : null, lead: icon(key) }))) : null,
   };
@@ -857,6 +858,14 @@ function shown({ job, take }) {
   state.take = n === null ? null : { job, n };
   const at = was.job === job ? was : placeOf("shoot", [job], sceneRows(), was);
   if (at) moveTo(at);
+}
+
+/** A page with a clock of its own (3D Blockout, Cut) says which shot is open on it: the other pages of the scene open on that one. */
+function chose(shot) {
+  const was = here();
+  if (!shot || was.shot === shot || !IN_SCENE.includes(state.tab)) return;
+  const at = onShot(sceneRows(), shot, was);
+  if (at && at.scene === was.scene) moveTo(at);
 }
 
 /** The scene view on top of the steps that look at one scene; null when the film has no scene. */

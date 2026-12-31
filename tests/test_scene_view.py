@@ -107,6 +107,24 @@ def test_the_place_is_kept_from_step_to_step():
                             ["s02", "scene:s02", "s02", None], [None] * 4]
 
 
+def test_the_shot_that_is_chosen_stays_on_every_page_of_its_scene_and_the_take_goes_with_it():
+    rows = [{"id": "s01", "jobs": [job("j1", "sh010", "sh020"), job("j2", "sh030"), job("old", "sh030", on=False)]}, {"id": "s02", "jobs": []}]
+    got = js("""
+      const go = (...pages) => { let was = { scene: 's01', shot: null, job: 'j1' }; for (const [step, ...params] of pages) was = P.placeOf(step, params, rows, was) || was; return was; };
+      const shot = ['storyboard', 's01', 's01_sh030'];
+      out({
+        take: go(shot), blockout: go(shot, ['blockout', 's01']), beside: go(shot, ['blockout', 's01', 'beside']), cut: go(shot, ['cut', 's01']),
+        round: ['storyboard', 'shoot'].map((s) => P.itemAt(s, go(shot, ['blockout', 's01'], ['cut', 's01']))),
+        another: go(shot, ['blockout', 's02']), scene: go(shot, ['storyboard', 's01']), own: go(['shoot', 'old'], ['storyboard', 's01', 's01_sh030']),
+        there: P.onShot(rows, 's01_sh020', { scene: 's01', shot: 's01_sh030', job: 'j2' }), nowhere: P.onShot(rows, 'x9', {}),
+      });""", rows=rows)
+    at = {"scene": "s01", "shot": "s01_sh030", "job": "j2"}  # not the take that was open before the shot was chosen
+    assert got["take"] == got["blockout"] == got["beside"] == got["cut"] == at and got["round"] == ["s01", "j2"]
+    assert got["another"] == {"scene": "s02", "shot": None, "job": None} and got["scene"]["shot"] is None
+    assert got["own"]["job"] == "old"  # an earlier take that films the shot, and is the one open, stays open
+    assert got["there"] == {"scene": "s01", "shot": "s01_sh020", "job": "j1"} and got["nowhere"] is None
+
+
 def test_a_place_is_of_one_film():
     assert js("P.stand('w', 'f01', { scene: 's01' }); out([P.placeIn('w', 'f01'), P.placeIn('w', 'f02'), P.placeHref('w', 'f01', 'shoot')]);") == [
         {"scene": "s01", "shot": None, "job": None}, {"scene": None, "shot": None, "job": None}, "#/p/w/f/f01/shoot/scene%3As01"]

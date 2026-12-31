@@ -35,7 +35,7 @@ export function asked(about, notes) {
 
 /** -> {el, update(ctx), destroy()} */
 export function besideView(first, scene) {
-  let ctx = first, D = null, at = 0, playing = false, rate = 1, sound = "clip", raf = 0, last = 0, dead = false, seq = 0;
+  let ctx = first, D = null, at = 0, playing = false, rate = 1, sound = "clip", opened = false, raf = 0, last = 0, dead = false, seq = 0;
   const draft = `beside:${ctx.project}\n${scene}`;
   const shots = () => arr(D && D.shots);
   const end = () => (shots().length ? shots()[shots().length - 1].to : 0);
@@ -108,12 +108,16 @@ export function besideView(first, scene) {
     playing = false;
     place(true);
     reflect();
+    chose();
   }
   function seek(t) {
     at = Math.min(Math.max(0, Number(t) || 0), end());
     last = performance.now();
     place(true);
+    if (!playing) chose();
   }
+  /** The other pages of the scene open on the shot that is looked at here. */
+  const chose = () => { const s = shotAt(shots(), at); if (s && !dead) ctx.chose(s.id); };
   const step = (dir) => { pause(); seek((Math.round(at * D.fps) + dir) / D.fps); };
   range.addEventListener("input", () => seek(range.value));
   range.addEventListener("pointerup", () => range.blur()); // the space and arrow keys go back to the videos
@@ -194,6 +198,9 @@ export function besideView(first, scene) {
         if ((v.dataset.url || "") !== url) { v.dataset.url = url; if (url) v.src = url; else { v.removeAttribute("src"); v.load(); } }
       }
       range.max = String(end());
+      const open = !opened && shots().find((s) => s.id === ctx.place.shot); // the shot that was chosen on another page of the scene
+      if (open) at = open.from;
+      opened = true;
       add(clear(strip), shots().map((s) => h("button", { class: "sb-shot", type: "button", title: titleOf(`shot:${s.id}`), style: { flexGrow: String(s.to - s.from) }, dataset: { shot: s.id }, on: { click: () => seek(s.from) } }, numberOf(`shot:${s.id}`))));
       drawNotes();
       if (at > end()) at = end();

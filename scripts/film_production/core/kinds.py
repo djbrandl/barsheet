@@ -314,8 +314,9 @@ PAGES = (("film", "Bar Sheet"), ("idea", "Idea"), ("script", "Script"), ("storyb
          ("shoot", "Shoot"), ("cut", "Cut"))
 PAGE_STEP = {"blockout": "assets"}  # a page that is no step of its own, and the step whose work it does
 STEP_NAMES = tuple(k for k, _ in PAGES if k != "film" and k not in PAGE_STEP)
-# the top menu's three modes, each a row of pages; PAGE_IN_MODE: what a page is called in that row where its step is named otherwise
-MODES = (("write", "Write & Board", ("film", "idea", "script", "storyboard")), ("shoot", "Shoot", ("shoot", "assets", "blockout")), ("cut", "Cut & Ship", ("cut",)))
+# the top menu's two groups, each a row of pages: what the whole film has, and the ways to look at one scene, which keep the shot that is
+# chosen from page to page; PAGE_IN_MODE: what a page is called in that row where its step is named otherwise
+MODES = (("film", "Film", ("film", "idea", "script", "assets")), ("scene", "Scene", ("storyboard", "blockout", "shoot", "cut")))
 PAGE_IN_MODE = {"shoot": "Takes"}
 WAS_STEP = {"shots": "shoot", "pick": "shoot"}  # what a ledger or an address of before 2026-12-25 calls a step
 RUNG_STEP = {  # what is made on the way (a rung, or a part of a film), and the step it is made on

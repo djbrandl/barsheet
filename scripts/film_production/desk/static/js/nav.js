@@ -12,7 +12,7 @@ export const pageStep = (page) => PAGE_STEP[page] || page;
 /** {page: its name in the row under its mode}. */
 export const PAGE_LABELS = { ...PAGES, ...PAGE_IN_MODE };
 
-/** The top menu's modes for the open page (`tab`, "" for the film's own): {key, label, pages, current, go}. `go` is the page a
+/** The top menu's groups of pages for the open page (`tab`, "" for the film's own): {key, label, pages, current, go}. `go` is the page a
  *  press on the mode opens: the one of it last open (`last`, {mode: page}), else its first. */
 export function modesFor(tab, last = {}) {
   return MODES.map((m) => ({ ...m, current: m.pages.includes(tab || "film"), go: m.pages.includes(last[m.key]) ? last[m.key] : m.pages[0] }));
@@ -60,7 +60,7 @@ export function needHref(project, film, n) {
     case "watch": { const [job, take] = id.split("/"); return `${at("shoot", job)}/${take}`; }
     case "write": return n.rung === "story" ? at("idea") : n.rung === "script" ? at("script") : n.rung === "prompt" ? at("shoot", id) : at("storyboard", n.scene);
     case "add": return n.rung === "prompt" ? at("shoot", `scene:${n.scene}`) : at("storyboard", n.scene);
-    case "make": return n.rung === "stills" ? at("storyboard", n.scene) : at("assets", `rung:${n.scene}/${n.rung}`);
+    case "make": return n.rung === "blockout" ? at("blockout", n.scene) : n.rung === "stills" ? at("storyboard", n.scene) : at("assets", `rung:${n.scene}/${n.rung}`);
     case "picture": return at("assets", n.key.replace(/^location:/, "place:"));
     case "voice": return at("assets", `voice:${id}`);
     case "finish": return at("cut");

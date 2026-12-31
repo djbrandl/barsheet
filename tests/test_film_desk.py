@@ -539,7 +539,7 @@ def test_each_place_a_rejection_points_at_has_an_address_in_the_takes_film_from_
     assert got == {
         "cast:Bronson": "assets/cast:Bronson", "location:Hall": "assets/place:Hall",
         "K001": "assets/lock:K001", "K002": "assets/lock:K002", "K003": "assets/lock:K003", "K004": "assets/lock:K004",
-        "rung:s01/blockout": "assets/rung:s01/blockout", "rung:s01/plan": "storyboard/s01", "rung:s01/beats": "storyboard/s01",
+        "rung:s01/blockout": "blockout/s01", "rung:s01/plan": "storyboard/s01", "rung:s01/beats": "storyboard/s01",
         "job:j_a": "shoot/j_a", "timeline:s01": "cut/s01", "step shoot": "shoot"}
 
 

@@ -80,7 +80,8 @@ export function itemHref(project, key, model, film = null) {
     case "rung": {
       const [sid, rung] = id.split("/");
       const film = filmOf(sceneById(sid));
-      return ["previs", "blockout", "refs"].includes(rung) ? to(film, "assets", k) : to(film, "storyboard", sid);
+      if (rung === "blockout") return to(film, "blockout", sid);
+      return ["previs", "refs"].includes(rung) ? to(film, "assets", k) : to(film, "storyboard", sid);
     }
     case "shot": {
       const sc = scenes.find((s) => (s.shots || []).some((x) => x.id === id));

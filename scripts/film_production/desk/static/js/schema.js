@@ -584,28 +584,22 @@ export const PAGE_STEP = {
 };
 export const MODES = [
  {
-  "key": "write",
-  "label": "Write & Board",
+  "key": "film",
+  "label": "Film",
   "pages": [
    "film",
    "idea",
    "script",
-   "storyboard"
+   "assets"
   ]
  },
  {
-  "key": "shoot",
-  "label": "Shoot",
+  "key": "scene",
+  "label": "Scene",
   "pages": [
+   "storyboard",
+   "blockout",
    "shoot",
-   "assets",
-   "blockout"
-  ]
- },
- {
-  "key": "cut",
-  "label": "Cut & Ship",
-  "pages": [
    "cut"
   ]
  }

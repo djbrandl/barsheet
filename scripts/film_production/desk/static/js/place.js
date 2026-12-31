@@ -38,16 +38,25 @@ const sceneOfJob = (scenes, jid) => arr(scenes).find((s) => arr(s.jobs).some((j)
 export const sceneOfShot = (scenes, shot) => arr(scenes).find((s) => arr(s.jobs).some((j) => arr(j.shots).includes(shot)))
   || arr(scenes).filter((s) => String(shot).startsWith(`${s.id}_`)).sort((a, b) => b.id.length - a.id.length)[0] || null;
 
-/** What an address of a step stands on, given where the director stood; null when it says nothing of a place. */
+/** The take that goes with a shot: the one they stood on where it films that shot, else the one that carries it now. */
+const jobOf = (sc, shot, was) => (arr(sc && sc.jobs).some((j) => j.id === was.job && arr(j.shots).includes(shot)) ? was.job : (carrierOf(sc && sc.jobs, shot) || { id: null }).id);
+
+/** Where they stand once they choose a shot. */
+export const onShot = (scenes, shot, was = NOWHERE) => { const sc = sceneOfShot(scenes, shot); return sc ? { scene: sc.id, shot, job: jobOf(sc, shot, was) } : null; };
+
+/** What an address of a step stands on, given where the director stood; null when it says nothing of a place. A scene named on 3D Blockout
+    or Cut keeps the shot of it that was chosen; on Storyboard the scene alone means none is. */
 export function placeOf(step, params, scenes, was = NOWHERE) {
   const [item, second] = arr(params);
   if (!item) return null;
   if (BY_SCENE.includes(step)) {
     if (arr(scenes).length && !scenes.some((s) => s.id === item)) { // a shot named without its scene
       const of = sceneOfShot(scenes, item);
-      return of ? { scene: of.id, shot: step === "storyboard" ? item : null, job: null } : null;
+      return of ? { scene: of.id, shot: item, job: jobOf(of, item, was) } : null;
     }
-    return { scene: item, shot: (step === "storyboard" && second !== "rehearse" && second) || null, job: was.scene === item ? was.job : null }; // the scene alone: no shot of it is chosen
+    const kept = was.scene === item ? was : NOWHERE;
+    const shot = step !== "storyboard" ? kept.shot : (second !== "rehearse" && second) || null;
+    return { scene: item, shot, job: shot ? jobOf(scenes.find((s) => s.id === item), shot, kept) : kept.job };
   }
   if (step !== "shoot") return null;
   if (item.startsWith("test:")) return null;
