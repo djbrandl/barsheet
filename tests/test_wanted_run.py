@@ -20,6 +20,8 @@ from standin_comfy import StillComfy, workspace  # noqa: E402
 from test_film_desk_runs import FAKE, TOOLS, refused, runs, tool_done, until  # noqa: E402
 from world_file import picture_of  # noqa: E402
 from test_making import entry, fp_run, ledger, png, server  # noqa: E402
+import runs_local  # noqa: E402
+import runs_tools  # noqa: E402
 from test_plan_picture import AGY, ROUTE as PLAN  # noqa: E402
 from test_stills import facts  # noqa: E402
 
@@ -165,7 +167,7 @@ def test_one_that_breaks_is_left_out_and_the_list_is_closed(env, monkeypatch, ca
 
 def test_a_list_that_ends_without_its_end_line_is_not_done():
     lines = ["making: {}", "picture: refs/a.png", "ledger: library r002 registered (draft): refs/a.png", 'end: "the hall" is made']
-    assert runs.tool_end_list(lines) == ("unknown", None) and runs.tool_end_list([*lines, "end of list: 1 of 4 pictures are made"])[0] == "done"
+    assert runs_tools.tool_end_list(lines) == ("unknown", None) and runs_tools.tool_end_list([*lines, "end of list: 1 of 4 pictures are made"])[0] == "done"
 
 
 def test_a_film_leaves_out_what_only_another_film_shows(env):
@@ -185,9 +187,9 @@ def test_it_never_starts_from_a_conversation_nor_on_another_list(env):
 # --------------------------------------------------------------------------- the desk
 def test_the_desk_makes_them_and_keeps_each_ones_time(env):
     mgr = env.desk()
-    q = mgr.still_prepare("alpha", runs.ALL)
+    q = mgr.still_prepare("alpha", runs_local.ALL)
     assert (q["n"], q["paid"], q["one_press"], q["time"], q["problems"]) == (4, False, False, "no run yet", [])
-    mgr.still_start("alpha", q["quote"], runs.ALL)
+    mgr.still_start("alpha", q["quote"], runs_local.ALL)
     r = tool_done(mgr, "alpha", "still")
     assert (r["state"], r["outcome"], r["left"], r["n"], r["made"]) == ("done", "All 4 pictures are made.", [], 4, 4) and "away" not in r
     rows = [json.loads(x) for x in (env.p / "takes/runs/times.jsonl").read_text("utf-8").splitlines()]
@@ -196,7 +198,7 @@ def test_the_desk_makes_them_and_keeps_each_ones_time(env):
     for about in ("a mill", "a barn"):
         assert fp_run(env.p, "ref", "want", "--kind", "image", "--about", about, "--route", "krea2", "--prompt", about) == 0
     mark = wanted_list.mark(wanted_list.rows(fp, fp.Ledger(str(env.p)).load()))
-    q = mgr.still_prepare("alpha", runs.ALL, mark)
+    q = mgr.still_prepare("alpha", runs_local.ALL, mark)
     assert q["one_press"] and not q["changed"] and q["time"].startswith("at most")
     refused(409, mgr.still_prepare, "alpha", "every")
 

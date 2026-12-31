@@ -17,7 +17,7 @@ from pathlib import Path, PureWindowsPath
 
 import fp  # read only: writes go through fp.py run as a subprocess
 import learnings as platform_learnings  # constants and the inbox's path; written only by learnings.py
-import runs as film_runs  # the only code that may start a paid run
+import runs_base
 import gemini_tool  # how the tool is pinned, and whether paid credits are on
 import reply_form  # what every assistant is told of its reply, and its WHY lines
 import gemini_turn  # a Gemini turn's text, command and stream; started only by start_claude
@@ -294,7 +294,7 @@ class Turns:
             run.proc = subprocess.Popen(cmd, cwd=str(cwd), env=env,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                         start_new_session=os.name != "nt")
-            run.created = film_runs.proc_created(run.proc.pid)
+            run.created = runs_base.proc_created(run.proc.pid)
             self.mark_turns()
             try:
                 run.job = attach_job(run.proc)
@@ -348,7 +348,7 @@ class Turns:
                 f.unlink(missing_ok=True)
                 return
             f.parent.mkdir(exist_ok=True)
-            files_.swap_in(f, json.dumps({"desk": [os.getpid(), film_runs.proc_created(os.getpid())], "turns": kids})
+            files_.swap_in(f, json.dumps({"desk": [os.getpid(), runs_base.proc_created(os.getpid())], "turns": kids})
                            .encode("utf-8"))
         except OSError:
             log.exception("could not write the turn marker")
@@ -367,10 +367,10 @@ class Turns:
                 log.warning("an unreadable turn marker was removed: %s", f.name)
                 f.unlink(missing_ok=True)
                 continue
-            if desk_pid != os.getpid() and film_runs.proc_alive(desk_pid, desk_created):
+            if desk_pid != os.getpid() and runs_base.proc_alive(desk_pid, desk_created):
                 continue  # another desk is running: its turns are its own
             for pid, created in turns if isinstance(turns, list) else []:
-                if isinstance(pid, int) and (isinstance(created, int) or os.name != "nt") and film_runs.proc_alive(pid, created):
+                if isinstance(pid, int) and (isinstance(created, int) or os.name != "nt") and runs_base.proc_alive(pid, created):
                     try:
                         if os.name == "nt":
                             subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=15)

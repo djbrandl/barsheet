@@ -35,6 +35,9 @@ from pathlib import Path
 import comfy_canvas
 import fp
 import runs as film_runs
+import runs_base  # noqa: E402
+import runs_facts  # noqa: E402
+import runs_paid  # noqa: E402
 from film_production.core import cut, files, names
 
 log = logging.getLogger("film-desk.queue")
@@ -81,12 +84,12 @@ def valid(x) -> bool:
         return False
     e, mark, shown, usd, over, had = (x.get(k) for k in ("ended", "mark", "shown", "usd", "over", "had"))
     return (text_of(x.get("id"), 16) and bool(ID_RE.fullmatch(x["id"]))
-            and all(text_of(x.get(k), 128) and bool(film_runs.NAME_RE.fullmatch(x[k])) for k in ("world", "job"))
+            and all(text_of(x.get(k), 128) and bool(runs_base.NAME_RE.fullmatch(x[k])) for k in ("world", "job"))
             and text_of(x.get("at"), 40) and (x.get("run") is None or text_of(x["run"], 128))
-            and (usd is None or (film_runs.finite_num(usd) is not None and usd >= 0))
+            and (usd is None or (runs_base.finite_num(usd) is not None and usd >= 0))
             and (mark is None or isinstance(mark, dict) and all(isinstance(v, str) for v in mark.values()))
             and (shown is None or isinstance(shown, list) and all(isinstance(v, str) for v in shown))
-            and (over is None or film_runs.finite_num(over) is not None)
+            and (over is None or runs_base.finite_num(over) is not None)
             and (had is None or isinstance(had, dict) and isinstance(had.get("versions"), list) and isinstance(had.get("requests"), dict))
             and (e is None or isinstance(e, dict) and text_of(e.get("said"), 1000) and text_of(e.get("at"), 40)))
 
@@ -106,18 +109,18 @@ def valid_line(x) -> dict:
 
 
 def ended(said: str, **more) -> dict:
-    return {"said": said[:1000], "at": film_runs.utc(), **more}
+    return {"said": said[:1000], "at": runs_base.utc(), **more}
 
 
 def sentence(x: str) -> str:
-    x = film_runs.without_commands(x).strip()
+    x = runs_base.without_commands(x).strip()
     return f"{x[:1].upper()}{x[1:]}" + ("" if x.endswith((".", "!", "?")) else ".")
 
 
 class RunQueue:
     def __init__(self, folder: Path):
         self.path = Path(folder) / "takes" / "runs" / FILE
-        self.desk = {"pid": os.getpid(), "created": film_runs.proc_created(os.getpid()), "key": secrets.token_hex(8)}
+        self.desk = {"pid": os.getpid(), "created": runs_base.proc_created(os.getpid()), "key": secrets.token_hex(8)}
         self._last: tuple | None = None  # what the file held when it was last read
         self.claimed: str | None = None  # the claim of the row this desk is pressing for now
 
@@ -180,7 +183,7 @@ class RunQueue:
     def _open(self, line: dict) -> bool:
         """Whether the desk that wrote the line is open."""
         d = line["desk"]
-        return bool(d) and (d["key"] == self.desk["key"] or d["pid"] != os.getpid() and film_runs.proc_alive(d["pid"], d.get("created")))
+        return bool(d) and (d["key"] == self.desk["key"] or d["pid"] != os.getpid() and runs_base.proc_alive(d["pid"], d.get("created")))
 
     def mine(self) -> list[dict] | None:
         """The rows in order while this desk has the queue on, else None."""
@@ -250,11 +253,11 @@ class RunQueue:
             if hit is None:
                 if len(rows) >= MAX:
                     raise film_runs.RunError(409, f"the run queue holds {MAX} takes at most")
-                hit = {"id": secrets.token_hex(8), "world": world, "job": job, "at": film_runs.utc(), **new}
+                hit = {"id": secrets.token_hex(8), "world": world, "job": job, "at": runs_base.utc(), **new}
                 return [*rows, hit], hit
             if not hit["ended"] and not hit["run"]:
                 raise film_runs.RunError(409, f"take {job} is in the run queue already")
-            again = {**hit, "at": film_runs.utc(), **new}
+            again = {**hit, "at": runs_base.utc(), **new}
             return [again if x is hit else x for x in rows], again
         return self._change(fn)
 
@@ -522,7 +525,7 @@ class Runner:
                 return self._hold(row, CHANGED)
             if local:
                 p = app.local_prepare(world, {"job": job}, queued=True)
-                if app.paid.not_as_shown(row["mark"], {k: v for k, v in p["mark"].items() if k not in film_runs.LOOKED_AT}):
+                if app.paid.not_as_shown(row["mark"], {k: v for k, v in p["mark"].items() if k not in runs_facts.LOOKED_AT}):
                     return self._hold(row, CHANGED)
                 if not self.look():  # again: what it holds now is what the quote was made over, or older
                     return False
@@ -613,7 +616,7 @@ class Runner:
         if not refusal:
             self.queue.fail(row, NOT_STARTED)
             return True
-        return self._hold(row, CHANGED if exc.message == film_runs.SINCE_CHECK else next(iter(exc.lines if local else ()), exc.message))
+        return self._hold(row, CHANGED if exc.message == runs_paid.SINCE_CHECK else next(iter(exc.lines if local else ()), exc.message))
 
     def _hold(self, row: dict, said: str, found: list[str] | None = None) -> bool:
         self._forget(row)
@@ -645,7 +648,7 @@ def going_now(app) -> list[dict]:
     with app.guard:
         turns, saving = [n for n in app.runs], set(app.archiving)
     now += [{"kind": "archive", "world": d.name} for d in app.paid._projects() if d.name in saving or fp.archiving(d)]
-    now += [{"kind": "turn", "world": n if film_runs.NAME_RE.fullmatch(n) else None} for n in turns]
+    now += [{"kind": "turn", "world": n if runs_base.NAME_RE.fullmatch(n) else None} for n in turns]
     return now
 
 

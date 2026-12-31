@@ -303,6 +303,7 @@ import fp  # read only: writes go through fp.py run as a subprocess
 import takes  # noqa: E402
 import learnings as platform_learnings  # constants and the inbox's path; written only by learnings.py
 import runs as film_runs  # the only code that may start a paid run
+import runs_base  # noqa: E402
 import comfy_canvas  # reads ComfyUI, sends it nothing
 import tool_health  # looks only: starts nothing, opens no key
 import gemini_turn  # a Gemini turn's text, command and stream; started only by start_claude
@@ -387,13 +388,13 @@ TOLD = {"error", "lines", "line", "problems", "problem", "notices", "refused", "
 
 
 def no_commands(x, world: str | None = None, told: bool = False):
-    """An answer as the pages show it: no tool sentence in it ends in an fp command (film_runs.without_commands)."""
+    """An answer as the pages show it: no tool sentence in it ends in an fp command (runs_base.without_commands)."""
     if isinstance(x, dict):
         return {k: no_commands(v, world, k in TOLD) for k, v in x.items()}
     if isinstance(x, (list, tuple)):
         said = [(y, no_commands(y, world, told)) for y in x]
         return [now for was, now in said if now != "" or was == ""]  # a line that was only a command goes
-    return film_runs.without_commands(x, world) if told and isinstance(x, str) else x
+    return runs_base.without_commands(x, world) if told and isinstance(x, str) else x
 
 
 # --------------------------------------------------------------------------- field commands (POST set)

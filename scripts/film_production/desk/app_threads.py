@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 import fp  # read only: writes go through fp.py run as a subprocess
-import runs as film_runs  # the only code that may start a paid run
+import run_times
 import tool_health  # looks only: starts nothing, opens no key
 import gemini_tool  # how the tool is pinned, and whether paid credits are on
 import film_snapshot  # the film as one text, for a conversation begun with Ask AI
@@ -350,7 +350,7 @@ class Threads:
             wired = self.wired(a.id)
             for m in (*(x for x in MODES if x != "decline"), OPINION):
                 size = m if a.id == CLAUDE and m != OPINION else f"{m}-{a.id}"
-                out[size] = film_runs.run_times.last_said(rows, "turn", wired, size, "turn")
+                out[size] = run_times.last_said(rows, "turn", wired, size, "turn")
         return out
 
     def wired(self, who: str) -> str:
@@ -647,7 +647,7 @@ class Threads:
 
         return {"running": bool(run and run.mode == CHECK), "ready": any(s["script"] for s in given), "missing": missing,
                 "by": by.id, "sends": [*(gemini_tool.own_ways()[1] if assistants.on_agy(by.id) else []), *(s["label"] for s in given if consistency.whole(s))], "cut": consistency.cut(given), "ended": ended,
-                "time": film_runs.run_times.last_said(self.paid.times(), "turn", self.wired(by.id), CHECK if by.id == CLAUDE else f"{CHECK}-{by.id}",
+                "time": run_times.last_said(self.paid.times(), "turn", self.wired(by.id), CHECK if by.id == CLAUDE else f"{CHECK}-{by.id}",
                                                       "check"),
                 "last": consistency.shown(reads, given, L.data, link)}
 
@@ -685,7 +685,7 @@ class Threads:
         if ended is None:
             ended = ("stopped" if run.stopped or turn.gone else "timeout" if run.timed_out else "error")
         if ended == "done":  # before the line: a page that reads the turn reads its time
-            film_runs.run_times.add(self.root / (TURN_MARKS if name == PLATFORM else name), "turn",
+            run_times.add(self.root / (TURN_MARKS if name == PLATFORM else name), "turn",
                                     self.wired(turn.who), uuid.uuid4().hex, turn.timed,
                                     time.monotonic() - turn.began, turn.item.key)
         self.record_turn(name, turn, ended)

@@ -26,6 +26,8 @@ from film_production.desk import server  # noqa: E402
 from standin_comfy import EDIT, INK, StillComfy, recipe, workspace  # noqa: E402
 from test_film_desk import ok, pdesk  # noqa: E402,F401  (pdesk is a fixture)
 from test_film_desk_runs import FAKE, TOOLS, refused, runs, tool_done, until  # noqa: E402
+import runs_base  # noqa: E402
+import runs_paid  # noqa: E402
 from test_find import NODE  # noqa: E402
 from test_pictures_page import PAGE, answers, page  # noqa: E402,F401  (page is a fixture)
 
@@ -587,12 +589,12 @@ def test_only_a_time_on_record_over_five_minutes_shows_first(desk):
 def test_a_run_reads_as_ended_only_when_its_place_is_free(desk, monkeypatch):
     """The place is asked for at the very moment the run stops reading as going."""
     assert fp_run(desk.p, "picture", "want", "cast:Ada") == 0
-    seen, real = [], runs.remove_marker
+    seen, real = [], runs_base.remove_marker
 
     def watched(path):
         seen.append(desk.mgr._tool_runs["still"]["alpha"]["state"])
         return real(path)
-    monkeypatch.setattr(runs, "remove_marker", watched)
+    monkeypatch.setattr(runs_paid, "remove_marker", watched)
     ended = []
     desk.mgr.on_end = lambda run: ended.append((run["state"], len(desk.mgr.times())))
     q = desk.mgr.still_prepare("alpha", "r001")

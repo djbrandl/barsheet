@@ -346,7 +346,7 @@ def test_a_file_used_from_outside_the_world_is_named(capsys, world, tmp_path):
 
 
 def test_no_archive_while_a_run_is_going(capsys, world, monkeypatch):
-    from test_film_desk_runs import runs
+    from test_film_desk_runs import runs_base as runs
     assert set(backups.RUN_MARKS) == {runs.MARKER, runs.REVIEW_MARKER, runs.VOICE_MARKER}
     for mark in backups.RUN_MARKS:
         f = touch(world / "takes/runs" / mark, "{}")

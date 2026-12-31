@@ -221,6 +221,7 @@ def test_a_take_goes_to_replicate_once_and_is_registered(tmp_path, monkeypatch, 
         assert sent["task_type"] == "auto" and not any(k.startswith("reference") for k in sent)
     take = job_of(p)["takes"][0]
     assert (take["target"], take["request_id"], take["usd"]) == ("happywan", "p1", job["price"]["usd"])
+from film_production.core import sends as sends_  # noqa: E402
 
 
 # --------------------------------------------------------------------------- the desk
@@ -253,7 +254,7 @@ def test_the_desk_starts_a_happywan_take_and_logs_it_at_its_own_rates(desk):
 
 
 def test_a_missing_key_is_said_beside_start_and_nothing_starts(desk, monkeypatch, tmp_path):
-    provider = desk.runs.sends_.ROUTES["happywan"].provider
+    provider = sends_.ROUTES["happywan"].provider
     monkeypatch.setattr(provider, "key_file", tmp_path / "replicate_token.txt")
     desk.mgr.runner = "live"
     said = "Replicate's key is missing, and nothing starts without it: add it under Settings, Tools and keys"

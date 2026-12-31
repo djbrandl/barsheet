@@ -13,6 +13,7 @@ from pathlib import Path
 import fp  # read only: writes go through fp.py run as a subprocess
 import learnings as platform_learnings  # constants and the inbox's path; written only by learnings.py
 import runs as film_runs  # the only code that may start a paid run
+import runs_base
 import genesis  # reads a loaded ledger
 import redraft  # reads a loaded ledger
 import run_queue  # the takes that are lined up, and what starts them while the director has it on
@@ -258,8 +259,8 @@ class Runs:
 
     def queue_start(self, body: dict) -> dict:
         """The director's go for everything that waits."""
-        if film_runs.in_panel():
-            raise HttpError(403, film_runs.IN_PANEL)
+        if runs_base.in_panel():
+            raise HttpError(403, runs_base.IN_PANEL)
         for name in {r["world"] for r in run_queue.view(self)["rows"] if r["state"] == "waits"}:
             self.refuse_while_archiving(name)
         self.queue.turn_on()
@@ -270,8 +271,8 @@ class Runs:
 
     def queue_replace(self, body: dict) -> dict:
         """The director lets the renders of the queue replace what ComfyUI's canvas holds: canvas is what the page said it is, {id, unread}."""
-        if film_runs.in_panel():
-            raise HttpError(403, film_runs.IN_PANEL)
+        if runs_base.in_panel():
+            raise HttpError(403, runs_base.IN_PANEL)
         told = body.get("canvas") if isinstance(body.get("canvas"), dict) else {}
         self.queue.allow({"id": told.get("id") if isinstance(told.get("id"), str) else None, "unread": told.get("unread") is True})
         self.runner.look()

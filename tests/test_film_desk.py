@@ -2394,11 +2394,11 @@ def test_a_turn_child_left_by_a_dead_desk_is_killed_and_a_live_desks_is_not(desk
     kid = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     try:
-        created = server.film_runs.proc_created(kid.pid)
+        created = runs_base.proc_created(kid.pid)
         (marks / "1.json").write_text(json.dumps({"desk": [999999, 1], "turns": [[kid.pid, created]]}))
-        mine = [os.getppid(), server.film_runs.proc_created(os.getppid())]               # a live desk
+        mine = [os.getppid(), runs_base.proc_created(os.getppid())]               # a live desk
         (marks / "2.json").write_text(json.dumps({"desk": mine, "turns": [[other.pid,
-                                                                          server.film_runs.proc_created(other.pid)]]}))
+                                                                          runs_base.proc_created(other.pid)]]}))
         assert desk.app.sweep_turns() == 1
         assert wait_until(lambda: kid.poll() is not None, 10) and other.poll() is None
         assert not (marks / "1.json").exists() and (marks / "2.json").exists()
@@ -5154,6 +5154,7 @@ def fp_mcp_docs():
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m.TOOL_DOCS
+import runs_base  # noqa: E402
 from film_production import cut_reel  # noqa: E402
 from film_production.core import standing  # noqa: E402
 import app_changes  # noqa: E402
@@ -5396,7 +5397,7 @@ def test_a_first_beats_list_and_plan_open_with_an_outline_that_reads(pdesk):
 
 def test_no_page_shows_a_command_as_the_way_out(pdesk):
     d, beta = pdesk, pdesk.projects / "beta"
-    say = server.film_runs.without_commands
+    say = runs_base.without_commands
     for told, shown in (("no prompt yet (fp art beta j1 prompt add jobs/j1/prompt.txt)", "no prompt yet"),
                         ("no package.json in jobs/j1: run fp package <p> j1 --write", "no package.json in jobs/j1"),
                         ("it changed (2 more: fp sends beta j1)", "it changed (2 more)"), ("fp art beta s01 beats add X", ""),

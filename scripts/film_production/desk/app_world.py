@@ -15,6 +15,7 @@ import fp  # read only: writes go through fp.py run as a subprocess
 import takes
 import learnings as platform_learnings  # constants and the inbox's path; written only by learnings.py
 import runs as film_runs  # the only code that may start a paid run
+import runs_base
 from film_production import shot_pictures
 import finder  # reads a loaded ledger
 import genesis  # reads a loaded ledger
@@ -342,7 +343,7 @@ class World:
                     out.append({**row, "kind": "failed", "queue": gone["id"] if gone else None,
                                 "take": {"job": jb["id"], "n": record["n"]} if record else None,
                                 "what": f"{jb['id']}: "
-                                        + (film_runs.without_commands(gone["ended"]["said"]) if gone else PROVIDER_REFUSED)})
+                                        + (runs_base.without_commands(gone["ended"]["said"]) if gone else PROVIDER_REFUSED)})
         return out
 
     def job_brief(self, all_: standing.Things, sc: dict, jb: dict, on_ladder: bool) -> dict:
@@ -363,7 +364,7 @@ class World:
                 out[g["what"]] = ("going", "")
         try:
             for u in self.paid._unanswered(base.resolve(), L):
-                out.setdefault(u["job"], ("no_answer", film_runs.without_commands(u["said"])))
+                out.setdefault(u["job"], ("no_answer", runs_base.without_commands(u["said"])))
             for u in self.paid._unfinished(base.resolve(), L):
                 out.setdefault(u["job"], ("unfetched", ""))
         except film_runs.RunError:  # logged there; the run panels say it
@@ -372,7 +373,7 @@ class World:
             if x["world"] == name:
                 if x["ended"] and x["ended"].get("held"):
                     continue  # nothing of it was started, and nothing will be: it stands as it did
-                out.setdefault(x["job"], ("failed", film_runs.without_commands(x["ended"]["said"])) if x["ended"] else ("queued", ""))
+                out.setdefault(x["job"], ("failed", runs_base.without_commands(x["ended"]["said"])) if x["ended"] else ("queued", ""))
         return out
 
     def live_mark(self, name: str) -> str:

@@ -34,6 +34,14 @@ _spec = importlib.util.spec_from_file_location(
 runs = importlib.util.module_from_spec(_spec)
 sys.modules["film_desk_runs"] = runs
 _spec.loader.exec_module(runs)
+import comfy_canvas  # noqa: E402
+import run_times  # noqa: E402
+import runs_base  # noqa: E402
+import runs_facts  # noqa: E402
+import runs_local  # noqa: E402
+import runs_paid  # noqa: E402
+import runs_tools  # noqa: E402
+import targets  # noqa: E402
 
 FAKE = REPO / "tests" / "fake_seedance_runner.py"
 TOOLS = REPO / "scripts" / "film_production"
@@ -174,7 +182,7 @@ def test_the_prompt_check_is_said_first_and_the_press_goes_past_it(desk, monkeyp
     desk.mgr.start("alpha", q["id"], 1.32, "test", None)
     assert wait_done(desk.mgr)["state"] == "done"
     (go,) = desk.calls("--go")
-    assert go == f"--go --lint-override={runs.LINT_PRESS}"
+    assert go == f"--go --lint-override={runs_paid.LINT_PRESS}"
     monkeypatch.setenv("FAKE_RUNNER_MODE", "ok")  # a prompt that passes: no reason is given for it
     desk.mgr.start("alpha", ready(desk.mgr)["id"], 1.32, "test", None)
     wait_done(desk.mgr)
@@ -186,7 +194,7 @@ def test_a_crash_shows_no_traceback_and_no_absolute_path(desk, monkeypatch):
     r = desk.mgr.prepare("alpha", "j_a")
     assert not r["ok"] and r["stage"] == "dry"
     text = "\n".join(r["lines"])
-    assert runs.TOOL_FAILED in text and "Traceback" not in text and "RuntimeError" not in text
+    assert runs_base.TOOL_FAILED in text and "Traceback" not in text and "RuntimeError" not in text
     assert str(desk.tmp) not in text and desk.tmp.as_posix() not in text
 
 
@@ -368,10 +376,10 @@ def test_an_unfetched_request_blocks_a_new_take(desk):
     touch(desk.alpha / "jobs/j_a/take_1.json", json.dumps({"prediction_id": "req-aaaaaa"}))
     refused(409, desk.mgr.start, "alpha", q["id"], 1.32, "test", None)
     e = refused(409, desk.mgr.prepare, "alpha", "j_a")
-    assert e.message == runs.UNFETCHED
+    assert e.message == runs_facts.UNFETCHED
     assert desk.calls("--go") == [] and len(desk.calls("")) == 1  # only the first prepare's dry run
     touch(desk.alpha / "jobs/j_a/take_1.mp4", b"video")  # fetched, but the ledger does not hold it yet
-    assert refused(409, desk.mgr.prepare, "alpha", "j_a").message == runs.ON_DISK
+    assert refused(409, desk.mgr.prepare, "alpha", "j_a").message == runs_facts.ON_DISK
     desk.mgr.resume("alpha", "j_a", "req-aaaaaa")  # registered: the job can take again
     assert ready(desk.mgr)["take"] == 2
 
@@ -466,9 +474,9 @@ def test_a_failed_run_is_not_retried_and_resume_fetches_it(desk, monkeypatch):
     assert job_takes(desk.alpha) == [] and log_entries(desk.alpha) == []
     assert desk.mgr.status("alpha")["unfinished"] == [{"job": "j_a", "take": 1, "request_id": rid, "on_disk": False}]
     e = refused(409, desk.mgr.prepare, "alpha", "j_a")
-    assert e.message == runs.UNFETCHED
+    assert e.message == runs_facts.UNFETCHED
 
-    kept = runs.kept_path(desk.alpha, "j_a", 1)
+    kept = runs_paid.kept_path(desk.alpha, "j_a", 1)
     assert json.loads(kept.read_text(encoding="utf-8"))["request_id"] == rid  # what the director typed, kept
 
     assert desk.mgr.status("alpha")["fetch_time"] == "no run yet"
@@ -551,18 +559,18 @@ def go(desk, monkeypatch, mode: str) -> dict:
 def test_a_request_without_an_answer_is_named_first_and_one_press_clears_it(desk, monkeypatch):
     run = go(desk, monkeypatch, "noanswer")
     assert (run["state"], run["resume_id"], run["unanswered"]) == ("failed", None, True)
-    assert runs.REQUEST_UNSURE in run["lines"] and runs.REQUEST_REFUSED not in run["lines"]
+    assert runs_base.REQUEST_UNSURE in run["lines"] and runs_base.REQUEST_REFUSED not in run["lines"]
     assert "Bad gateway" not in json.dumps(run) and "nothing billed" not in run["lines"]
     [open_] = desk.mgr.status("alpha")["unanswered"]
     assert (open_["job"], open_["take"]) == ("j_a", 1) and "$1.32" in open_["said"]
     assert "This may have been charged: look at fal's own page." in open_["said"]
-    said = f"{open_['said']} {runs.NOT_MADE}"
+    said = f"{open_['said']} {runs_facts.NOT_MADE}"
     assert refused(409, desk.mgr.prepare, "alpha", "j_a").message == said
     assert desk.mgr.estimate("alpha", "j_a", desk.mgr._ledger(desk.alpha))["cannot"] == said
-    assert refused(409, desk.mgr.not_made, "alpha", "j_a", 2).message == runs.NOT_OPEN
-    monkeypatch.setenv(runs.PANEL, "1")
-    assert refused(403, desk.mgr.not_made, "alpha", "j_a", 1).message == runs.IN_PANEL
-    monkeypatch.delenv(runs.PANEL)
+    assert refused(409, desk.mgr.not_made, "alpha", "j_a", 2).message == runs_base.NOT_OPEN
+    monkeypatch.setenv(runs_base.PANEL, "1")
+    assert refused(403, desk.mgr.not_made, "alpha", "j_a", 1).message == runs_base.IN_PANEL
+    monkeypatch.delenv(runs_base.PANEL)
     assert desk.mgr.not_made("alpha", "j_a", 1) == {"ok": True}
     assert desk.mgr.status("alpha")["unanswered"] == [] and refused(409, desk.mgr.not_made, "alpha", "j_a", 1)
     run = go(desk, monkeypatch, "ok")
@@ -572,14 +580,14 @@ def test_a_request_without_an_answer_is_named_first_and_one_press_clears_it(desk
 
 def test_a_request_the_provider_refused_leaves_nothing_open(desk, monkeypatch):
     run = go(desk, monkeypatch, "refused")
-    assert (run["state"], run["unanswered"]) == ("failed", False) and runs.REQUEST_REFUSED in run["lines"]
+    assert (run["state"], run["unanswered"]) == ("failed", False) and runs_base.REQUEST_REFUSED in run["lines"]
     assert desk.mgr.status("alpha")["unanswered"] == [] and ready(desk.mgr)["take"] == 1
 
 
 def test_a_run_that_was_killed_while_it_asked_leaves_its_request_open(desk):
     asked = {"asked": {"id": "a1", "at": "2026-12-20T10:00:00Z", "what": "5 s at 480p", "usd": 1.32}}
     touch(desk.alpha / "jobs/j_a/take_1.json", json.dumps({"route": "fal-seedance", **asked}))
-    live = marker(desk.alpha, pid=os.getpid(), created=runs.proc_created(os.getpid()))
+    live = marker(desk.alpha, pid=os.getpid(), created=runs_base.proc_created(os.getpid()))
     assert desk.mgr._unanswered(desk.alpha) == []  # it is being asked for now
     live.unlink()
     marker(desk.alpha)  # the same run, dead
@@ -600,7 +608,7 @@ def test_a_request_the_director_found_is_fetched_into_its_own_take(desk, monkeyp
     go(desk, monkeypatch, "noanswer")
     fetch = lambda rid, take=1: desk.mgr.resume("alpha", "j_a", rid, take)  # noqa: E731
     assert "copy it from the provider's own page" in refused(409, fetch, "no").message
-    assert refused(409, fetch, "found-one", 2).message == runs.NOT_OPEN
+    assert refused(409, fetch, "found-one", 2).message == runs_base.NOT_OPEN
     monkeypatch.setenv("FAKE_RUNNER_MODE", "unknown")
     fetch("typed-wrong")
     run = wait_done(desk.mgr)
@@ -651,7 +659,7 @@ def test_a_damaged_record_is_named_and_set_aside_by_one_press(desk, monkeypatch)
     f = touch(desk.alpha / "jobs/j_a/take_1.json", '{"route": "fal-se')
     [u] = desk.mgr.status("alpha")["unanswered"]
     assert u["unread"] == "damaged" and u["said"].startswith("The record of version 1 cannot be read")
-    assert refused(409, desk.mgr.prepare, "alpha", "j_a").message == f"{u['said']} {runs.NOT_MADE}"
+    assert refused(409, desk.mgr.prepare, "alpha", "j_a").message == f"{u['said']} {runs_facts.NOT_MADE}"
     assert refused(409, desk.mgr.resume, "alpha", "j_a", "found-one", 1).message == u["said"]
     assert desk.mgr.not_made("alpha", "j_a", 1) == {"ok": True}
     assert not f.exists() and f.with_name("take_1.json.set-aside").read_text() == '{"route": "fal-se'
@@ -699,7 +707,7 @@ def test_a_take_registered_from_disk_is_logged_with_its_kept_values(desk, monkey
     assert (run["state"], run["take"], run["logged"]) == ("done", 1, True)
     (e,) = log_entries(desk.alpha)
     assert (e["take"], e["label"], e["usd"]) == (1, "action", 1.32)
-    assert not runs.kept_path(desk.alpha, "j_a", 1).exists()
+    assert not runs_paid.kept_path(desk.alpha, "j_a", 1).exists()
     assert desk.calls("--resume") == []
     run = desk.mgr.status("alpha")["run"]  # a later look finishes nothing twice
     assert len(log_entries(desk.alpha)) == 1 and run["logged"] is True
@@ -710,28 +718,28 @@ def test_a_request_with_nothing_kept_is_fetched_without_an_entry(desk):
     desk.mgr.resume("alpha", "j_a", "req-byhand1")
     run = wait_done(desk.mgr)
     assert (run["state"], run["take"], run["logged"]) == ("done", 1, False)
-    assert runs.NOT_KEPT in run["lines"] and log_entries(desk.alpha) == []
+    assert runs_paid.NOT_KEPT in run["lines"] and log_entries(desk.alpha) == []
 
 
 @pytest.mark.parametrize("body", [b"{not json", json.dumps({"kind": "film-desk-kept-take", "job": "j_a", "file_n": 1,
                                                              "label": "action", "seconds": "5"}).encode()])
 def test_a_corrupt_kept_record_means_no_entry_and_the_take_still_registers(desk, monkeypatch, body):
     rid = fail_a_take(desk, monkeypatch)
-    kept = runs.kept_path(desk.alpha, "j_a", 1)
+    kept = runs_paid.kept_path(desk.alpha, "j_a", 1)
     kept.write_bytes(body)
     desk.mgr.resume("alpha", "j_a", rid)
     run = wait_done(desk.mgr)
     assert (run["state"], run["take"], run["logged"]) == ("done", 1, False)
-    assert runs.NOT_KEPT in run["lines"] and log_entries(desk.alpha) == []
+    assert runs_paid.NOT_KEPT in run["lines"] and log_entries(desk.alpha) == []
     assert [t["request_id"] for t in job_takes(desk.alpha)] == [rid] and not kept.exists()
-    assert runs.read_marker(runs.marker_path(desk.alpha)) is None
+    assert runs.read_marker(runs_base.marker_path(desk.alpha)) is None
 
 
 def test_the_desk_follows_a_record_that_went_under_another_number(desk, monkeypatch):
     monkeypatch.setenv("FAKE_RUNNER_MODE", "moved")
     q = ready(desk.mgr)
     desk.mgr.start("alpha", q["id"], 1.32, "action", None)
-    until(lambda: runs.read_marker(runs.marker_path(desk.alpha))["file_n"] == 2)
+    until(lambda: runs.read_marker(runs_base.marker_path(desk.alpha))["file_n"] == 2)
     st = desk.mgr.status("alpha")  # while it goes on, its request is the run's own
     assert st["run"]["state"] == "running" and st["unfinished"] == st["unanswered"] == []
     run = wait_done(desk.mgr)
@@ -748,7 +756,7 @@ def test_a_fetched_take_whose_record_moved_is_logged_with_its_kept_values(desk, 
     desk.mgr.resume("alpha", "j_a", rid)
     run = wait_done(desk.mgr)
     assert (run["state"], run["take"], run["logged"]) == ("done", 1, True)
-    assert log_entries(desk.alpha)[0]["label"] == "action" and not runs.kept_path(desk.alpha, "j_a", 1).exists()
+    assert log_entries(desk.alpha)[0]["label"] == "action" and not runs_paid.kept_path(desk.alpha, "j_a", 1).exists()
     assert [Path(t["path"]).name for t in job_takes(desk.alpha)] == ["take_2.mp4"]
 
 
@@ -800,7 +808,7 @@ def test_a_target_that_is_no_word_breaks_no_read(desk, odd):
     assert "no target the desk runs" in desk.mgr.run_view(desk.alpha, L, fp.resolve_scope(L.data, "j_a")[1])["why_not"]
 
 
-@pytest.mark.parametrize("route", runs.targets.KLING_ROUTES)
+@pytest.mark.parametrize("route", targets.KLING_ROUTES)
 def test_a_route_that_makes_a_kling_take_is_never_started_nor_priced(desk, route):
     q = ready(desk.mgr)
     job_json(desk.alpha / "jobs/j_a", route=route)
@@ -838,7 +846,7 @@ def test_a_request_of_the_world_an_archive_was_saved_from_is_fetched_there_only(
     e = refused(409, desk.mgr.resume, "alpha_2", "j_a", "req-aaaaaa")
     assert "from the world alpha: fetch it there" in e.message and desk.calls("--resume") == []
     assert desk.mgr.prepare("alpha_2", "j_a")["ok"]  # it is not the copy's debt: a take of its own can be made
-    assert refused(409, desk.mgr.prepare, "alpha", "j_a").message == runs.UNFETCHED
+    assert refused(409, desk.mgr.prepare, "alpha", "j_a").message == runs_facts.UNFETCHED
     touch(desk.projects / "alpha_2/takes/runs/opened_from.json", "{broken")
     [u] = desk.mgr.status("alpha_2")["unanswered"]  # it cannot be told whose it is, and every place says so
     assert (u["job"], u["take"], u["unread"]) == ("j_a", 1, "held") and "opened_from.json does not read" in u["said"]
@@ -980,7 +988,7 @@ def test_a_dead_runner_with_its_take_on_disk_is_finished_from_the_files(desk):
     assert not path.exists()
     run = desk.mgr.status("alpha")["run"]
     assert (run["state"], run["take"], run["usd"], run["logged"], run["exit"]) == ("done", 1, 1.32, True, None)
-    assert runs.TOOL_FAILED in run["lines"] and not any("Boom" in ln for ln in run["lines"])
+    assert runs_base.TOOL_FAILED in run["lines"] and not any("Boom" in ln for ln in run["lines"])
     (t,) = job_takes(desk.alpha)
     assert t["request_id"] == "req-zzzzzz" and t["path"] == "jobs/j_a/take_1.mp4"
     assert log_entries(desk.alpha)[-1]["label"] == "action"
@@ -991,7 +999,7 @@ def test_a_dead_runner_with_nothing_is_failed_and_frees_the_desk(desk):
     marker(desk.alpha)
     st = desk.mgr.status("alpha")
     assert st["busy"] is None and st["run"]["state"] == "failed" and st["run"]["take"] is None
-    assert st["run"]["lines"][-1] == runs.NO_TAKE
+    assert st["run"]["lines"][-1] == runs_paid.NO_TAKE
     assert ready(desk.mgr)["take"] == 1
 
 
@@ -1005,7 +1013,7 @@ def test_a_pidless_marker_with_no_log_file_is_busy_then_cleared(desk):
     path = marker(desk.alpha, pid=None)
     (desk.alpha / "takes/runs" / "j_a_take1_20261220T000000.log").unlink()
     refused(409, desk.mgr.prepare, "alpha", "j_a")  # another desk is starting it now
-    backdate(path, runs.RESERVE_STALE_S + 5)
+    backdate(path, runs_base.RESERVE_STALE_S + 5)
     assert not desk.mgr.busy() and not path.exists()
     assert desk.mgr.status("alpha")["run"]["lines"][-1] == "desk: a start that never began was cleared"
 
@@ -1015,18 +1023,18 @@ def test_a_pidless_marker_whose_runner_wrote_its_log_stays_busy_until_the_runner
     path = marker(desk.alpha, pid=None)
     log_file = desk.alpha / "takes/runs" / "j_a_take1_20261220T000000.log"
     backdate(path, 3 * 3600)
-    backdate(log_file, runs.RUNNER_MAX_S - 120)
+    backdate(log_file, runs_paid.RUNNER_MAX_S - 120)
     other = runs.RunManager(desk.projects, [sys.executable, str(FAKE)], TOOLS)
     try:
         assert other.busy("alpha") and path.exists()
         refused(409, other.prepare, "alpha", "j_a")
-        backdate(log_file, runs.RUNNER_MAX_S + 5)
+        backdate(log_file, runs_paid.RUNNER_MAX_S + 5)
         assert not other.busy() and not path.exists()  # finished from the evidence on disk
         assert other.status("alpha")["run"]["state"] == "failed"
         assert desk.calls() == []
     finally:
         other.shutdown()
-    assert runs.RUNNER_MAX_S >= 3600 + 600
+    assert runs_paid.RUNNER_MAX_S >= 3600 + 600
 
 
 def hold_unreadable(path: Path):
@@ -1056,7 +1064,7 @@ def test_a_marker_that_cannot_be_read_is_busy_for_as_long_as_that_lasts(desk):
         close()
     try:
         assert not other.busy() and not path.exists()  # readable again: the dead runner is finished
-        assert other.status("alpha")["run"]["lines"][-1] == runs.NO_TAKE
+        assert other.status("alpha")["run"]["lines"][-1] == runs_paid.NO_TAKE
     finally:
         other.shutdown()
 
@@ -1078,7 +1086,7 @@ def test_a_bad_marker_is_removed_with_a_line_and_never_breaks_another_project(de
 def test_a_bad_marker_tied_to_a_live_process_stays_busy(desk):
     import os
     me = os.getpid()
-    path = marker(desk.alpha, pid=me, created=runs.proc_created(me), seconds="five")
+    path = marker(desk.alpha, pid=me, created=runs_base.proc_created(me), seconds="five")
     assert desk.mgr.busy("alpha") and path.exists()
     refused(409, desk.mgr.prepare, "alpha", "j_a")
     path.unlink()  # this test's own process is no runner: nothing must adopt it
@@ -1092,8 +1100,8 @@ def test_every_marker_field_is_checked(field, value):
          "usd": 1.32, "label": "action", "changed": None, "runner": "test", "route": "fal-seedance", "seconds": 5,
          "res": "480p", "guide": 5, "before": [], "pid": None, "created": None,
          "log": "j_a_take1_20261220T000000.log", "started": "2026-12-20T00:00:00Z"}
-    assert runs.marker_problem(m) is None
-    assert runs.marker_problem({**m, field: value}) == f"its field {field} is not valid"
+    assert runs_base.marker_problem(m) is None
+    assert runs_base.marker_problem({**m, field: value}) == f"its field {field} is not valid"
 
 
 def test_a_take_on_disk_blocks_and_registers_without_the_runner(desk):
@@ -1103,7 +1111,7 @@ def test_a_take_on_disk_blocks_and_registers_without_the_runner(desk):
     assert desk.mgr.status("alpha")["unfinished"] == [
         {"job": "j_a", "take": 1, "request_id": "req-orphan1", "on_disk": True}]
     e = refused(409, desk.mgr.prepare, "alpha", "j_a")
-    assert e.message == runs.ON_DISK
+    assert e.message == runs_facts.ON_DISK
     r = desk.mgr.resume("alpha", "j_a", "req-orphan1")
     run = r["run"]
     assert (run["state"], run["phase"], run["take"], run["usd"], run["logged"]) == ("done", "resume", 1, 1.32, False)
@@ -1122,7 +1130,7 @@ def test_a_reader_that_cannot_start_leaves_nothing_stuck(desk, monkeypatch):
         def start(self):
             raise RuntimeError("no threads")
 
-    monkeypatch.setattr(runs, "Thread", NoThread)
+    monkeypatch.setattr(runs_paid, "Thread", NoThread)
     q = ready(desk.mgr)
     desk.mgr.start("alpha", q["id"], 1.32, "test", None)
     assert desk.mgr.busy()
@@ -1139,7 +1147,7 @@ def test_nothing_spends_from_the_claude_panel(desk, monkeypatch):
     for call in ((desk.mgr.prepare, "alpha", "j_a"), (desk.mgr.start, "alpha", q["id"], 1.32, "test", None),
                  (desk.mgr.resume, "alpha", "j_a", "req-123456")):
         e = refused(403, *call)
-        assert e.message == runs.IN_PANEL
+        assert e.message == runs_base.IN_PANEL
     assert desk.mgr.status("alpha")["runner"] == "test"
     monkeypatch.delenv("FILM_DESK_PANEL")
     assert desk.mgr.start("alpha", q["id"], 1.32, "test", None)["ok"]  # the panel's try did not use the quote
@@ -1152,7 +1160,7 @@ def test_a_runner_that_ends_with_no_take_is_failed(desk, monkeypatch):
     desk.mgr.start("alpha", q["id"], 1.32, "test", None)
     run = wait_done(desk.mgr)
     assert (run["state"], run["exit"], run["take"], run["usd"], run["logged"]) == ("failed", 0, None, None, False)
-    assert run["lines"][-1] == runs.NO_TAKE
+    assert run["lines"][-1] == runs_paid.NO_TAKE
 
 
 def test_a_refused_take_log_entry_is_shown(desk):
@@ -1182,11 +1190,11 @@ def test_only_this_workspaces_fake_is_a_test_runner(desk, tmp_path):
 
 
 def test_the_cleaner():
-    c = runs.Cleaner(Path("C:/x/projects/alpha"))
+    c = runs_base.Cleaner(Path("C:/x/projects/alpha"))
     lines = c.text("before\nTraceback (most recent call last):\n  File \"a.py\", line 1, in <module>\n"
                    "    boom()\nValueError: secret detail\nC:\\x\\projects\\alpha\\jobs\\j_a\\take_1.mp4\n"
                    + "y" * 900)
-    assert lines == ["before", runs.TOOL_FAILED, "jobs\\j_a\\take_1.mp4", "y" * 500]
+    assert lines == ["before", runs_base.TOOL_FAILED, "jobs\\j_a\\take_1.mp4", "y" * 500]
 
 
 @pytest.mark.parametrize("line, said", [
@@ -1194,8 +1202,8 @@ def test_the_cleaner():
     ("submit refused: HTTP 422 secret.", "REQUEST_REFUSED"), ("upload failed for a.png: HTTP 500 secret (nothing billed)", "UPLOAD_REFUSED"),
     ("poll stopped: status HTTP 404 secret; the job may still be running; resume with --resume r1", "FETCH_REFUSED")])
 def test_a_providers_reply_is_told_as_what_is_known(line, said):
-    lines = runs.Cleaner(Path("C:/x")).text(line + "\nsecret, second line")
-    assert lines[0] == getattr(runs, said) and "secret" not in " ".join(lines)
+    lines = runs_base.Cleaner(Path("C:/x")).text(line + "\nsecret, second line")
+    assert lines[0] == getattr(runs_base, said) and "secret" not in " ".join(lines)
 
 
 # =========================================================================== the local H3 render and the Gemini review
@@ -1291,7 +1299,7 @@ def test_local_start_renders_once_and_ends_done(lw):
     assert (r["kind"], r["job"], r["state"], r["found"]) == ("local", "j1", "running", False)
     refused(410, lw.mgr.local_start, "alpha", q["quote"], "j1")  # used once
     run = tool_done(lw.mgr, "alpha", "local")
-    assert (run["state"], run["exit"], run["outcome"]) == ("done", 0, runs.LOCAL_END["done"])
+    assert (run["state"], run["exit"], run["outcome"]) == ("done", 0, runs_base.LOCAL_END["done"])
     assert "registered (pending)" in run["said"] and "Traceback" not in json.dumps(run)
     (t,) = h3_takes(lw.alpha)
     assert t["usd"] == 0 and t["request_id"].startswith("h3-local-")
@@ -1315,7 +1323,7 @@ def test_the_quote_ends_with_a_ledger_or_package_change_or_after_ten_minutes(lw,
     pkg.write_text(pkg.read_text(encoding="utf-8") + " ", encoding="utf-8")
     refused(409, lw.mgr.local_start, "alpha", q["quote"], "j1")
     tt.wp(lw.alpha, "j1")
-    monkeypatch.setattr(runs, "LOCAL_QUOTE_S", 0)
+    monkeypatch.setattr(runs_local, "LOCAL_QUOTE_S", 0)
     q = lw.mgr.local_prepare("alpha", "j1")
     refused(410, lw.mgr.local_start, "alpha", q["quote"], "j1")
     assert lw.calls() == []
@@ -1327,7 +1335,7 @@ def test_each_end_of_a_local_render_is_one_sentence(lw, monkeypatch):
     refused(409, lw.mgr.local_start, "alpha", q["quote"], "j1")  # and the desk before it
     q = lw.mgr.local_prepare("alpha", "j1")
     with monkeypatch.context() as m:  # the job came between the desk's look and the runner's own
-        m.setattr(runs.comfy_canvas, "read", lambda url: {"running": 0, "pending": 0, "holds": False, "id": None, "lines": []})
+        m.setattr(comfy_canvas, "read", lambda url: {"running": 0, "pending": 0, "holds": False, "id": None, "lines": []})
         lw.mgr.local_start("alpha", q["quote"], "j1")
     run = tool_done(lw.mgr, "alpha", "local")
     assert (run["state"], run["exit"], run["outcome"]) == (
@@ -1352,7 +1360,7 @@ def test_stop_ends_the_local_render_of_that_job_only(lw, monkeypatch):
     refused(409, lw.mgr.comfy_bring, "alpha", "j1", None, str(touch(lw.alpha / "refs/_inbox/x.mp4", "v")))  # it would take its number
     assert lw.mgr.local_stop("alpha", "j1") == {"ok": True}
     run = tool_done(lw.mgr, "alpha", "local")
-    assert (run["state"], run["exit"], run["outcome"]) == ("stopped", 6, runs.LOCAL_END["stopped"])
+    assert (run["state"], run["exit"], run["outcome"]) == ("stopped", 6, runs_base.LOCAL_END["stopped"])
     assert h3_takes(lw.alpha) == [] and not list((lw.alpha / "takes/runs").glob("*.stop"))
     assert lw.mgr.local_prepare("alpha", "j1")["problems"] == []  # it can start again
 
@@ -1418,7 +1426,7 @@ def test_a_dead_local_render_is_finished_from_its_log(lw):
     path = tool_marker(lw.alpha, log_text="take: x\nledger: take j1/1 registered (pending) $0.00\nlog: y\n")
     assert lw.mgr.status("alpha")["local"]["run"]["state"] == "done" and not path.exists()
     path = tool_marker(lw.alpha, log_text="half a line")
-    assert lw.mgr.status("alpha")["local"]["run"]["outcome"] == runs.LOCAL_END["unknown"]
+    assert lw.mgr.status("alpha")["local"]["run"]["outcome"] == runs_base.LOCAL_END["unknown"]
 
 
 def test_a_pidless_local_marker_stays_busy_while_its_log_is_recent(lw):
@@ -1429,14 +1437,14 @@ def test_a_pidless_local_marker_stays_busy_while_its_log_is_recent(lw):
     assert lw.mgr.busy("alpha")
     refused(409, lw.mgr.local_prepare, "beta", "j1")
     log_file = lw.alpha / "takes/runs/j1_local_20261220T000000_abcd.log"
-    os.utime(log_file, (time.time() - runs.LOCAL_MAX_S - 5,) * 2)
+    os.utime(log_file, (time.time() - runs_base.LOCAL_MAX_S - 5,) * 2)
     assert not lw.mgr.busy() and not path.exists()
 
 
 def test_neither_start_from_a_claude_panel(lw, monkeypatch):
     q = lw.mgr.local_prepare("alpha", "j1")
     monkeypatch.setenv("FILM_DESK_PANEL", "1")
-    assert refused(403, lw.mgr.local_start, "alpha", q["quote"], "j1").message == runs.LOCAL_IN_PANEL
+    assert refused(403, lw.mgr.local_start, "alpha", q["quote"], "j1").message == runs_local.LOCAL_IN_PANEL
     refused(403, lw.mgr.local_prepare, "alpha", "j1")
     refused(403, lw.mgr.review_prepare, "alpha", "take:j1/1")
     refused(403, lw.mgr.review_start, "alpha", "q")
@@ -1486,10 +1494,10 @@ def test_review_prepare_shows_the_brief_and_the_files_and_sends_nothing(rw):
     assert isinstance(r["quote"], str) and r["key"] == "take:j_a/1" and r["expires_s"] == 600
     assert "Do not give a quality judgment" in r["brief"] and "Ana walks in" in r["brief"]
     n = {f: (rw.p / f).stat().st_size for f in ("jobs/j_a/take_1.mp4", "cast/ana_sheet.png", "plates/hall.png")}
-    assert r["files"] == [{"name": f, "bytes": n[f], "size": runs.size_text(n[f]), "mb": n[f] / 1e6, "proxy": False,
+    assert r["files"] == [{"name": f, "bytes": n[f], "size": runs_base.size_text(n[f]), "mb": n[f] / 1e6, "proxy": False,
                            "shows": shows} for f, shows in zip(n, (None, "the sheet of Ana", "the plate of Hall"))]
     total = sum(n.values())
-    assert (r["total_bytes"], r["total_size"]) == (total, runs.size_text(total)) and r["total_size"] != "0 MB"
+    assert (r["total_bytes"], r["total_size"]) == (total, runs_base.size_text(total)) and r["total_size"] != "0 MB"
     assert r["not_sent"] == []
     assert rw.sent() == [] and not (rw.p / "reviews").exists()
 
@@ -1553,7 +1561,7 @@ def test_review_start_sends_once_and_keeps_the_report(rw):
     assert (run["kind"], run["key"], run["brief"], run["state"]) == ("review", "take:j_a/1", "review", "running")
     refused(410, rw.mgr.review_start, "proj", r["quote"])
     run = tool_done(rw.mgr, "proj", "review")
-    assert (run["state"], run["exit"], run["outcome"]) == ("done", 0, runs.REVIEW_END["done"])
+    assert (run["state"], run["exit"], run["outcome"]) == ("done", 0, runs_base.REVIEW_END["done"])
     assert run["report"].startswith("reviews/take-j_a-1_") and (rw.p / run["report"]).is_file()
     assert run["said"] == "report R001 registered on take:j_a/1"
     assert len(rw.sent()) == 1 and len(rw.registered()) == 1
@@ -1568,7 +1576,7 @@ def test_each_end_of_a_review_is_one_sentence(rw, monkeypatch, mode, state, code
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
     rw.mgr.review_start("proj", r["quote"])
     run = tool_done(rw.mgr, "proj", "review")
-    assert (run["state"], run["exit"], run["outcome"]) == (state, code, runs.REVIEW_END[state])
+    assert (run["state"], run["exit"], run["outcome"]) == (state, code, runs_base.REVIEW_END[state])
     assert run["report"] is None and "authentication required" not in json.dumps(run)
 
 
@@ -1584,18 +1592,18 @@ def test_one_review_at_a_time_per_project_beside_the_render_slot(rw, monkeypatch
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
     rw.mgr.review_start("proj", r["quote"])
     assert rw.mgr.status("proj")["review"]["busy"] == {"key": "take:j_a/1"}
-    assert refused(409, rw.mgr.review_prepare, "proj", "cast:Ana").message == runs.REVIEW_BUSY
+    assert refused(409, rw.mgr.review_prepare, "proj", "cast:Ana").message == runs_tools.REVIEW_BUSY
     assert not rw.mgr.busy()  # the render slot is free
     tool_done(rw.mgr, "proj", "review")
     assert rw.mgr.review_prepare("proj", "cast:Ana")["files"][0]["name"] == "cast/ana_sheet.png"
 
 
 def test_review_input_is_checked_and_a_tool_refusal_passes_through(rw):
-    assert refused(409, rw.mgr.review_prepare, "proj", "-x").message == runs.NO_ITEM + "-x"
+    assert refused(409, rw.mgr.review_prepare, "proj", "-x").message == runs_tools.NO_ITEM + "-x"
     refused(409, rw.mgr.review_prepare, "proj", "nothing:1")
     refused(400, rw.mgr.review_prepare, "proj", "take:j_a/1", "a\nb")
     for key in ("take:j_a/9", "take:j_zz/1", "cast:Nobody", "library:r999", "shot:s09_01"):
-        assert refused(409, rw.mgr.review_prepare, "proj", key).message == runs.NO_ITEM + key  # the tool's line: log
+        assert refused(409, rw.mgr.review_prepare, "proj", key).message == runs_tools.NO_ITEM + key  # the tool's line: log
     e = refused(409, rw.mgr.review_prepare, "proj", "rung:s01/beats")  # a known item the tool will not review
     assert "is text; Gemini reviews pictures, video and sound" in e.message
     gone = runs.RunManager(rw.projects, None, TOOLS, reviewer_tool=str(rw.p / "no_tool.exe"))
@@ -1680,7 +1688,7 @@ def test_voice_start_needs_the_characters_back_and_speaks_once(vw):
     assert (r["kind"], r["scene"], r["state"]) == ("voice", "s01", "running")
     refused(410, vw.mgr.voice_start, "proj", q["quote"], 52)
     run = tool_done(vw.mgr, "proj", "voice")
-    assert (run["state"], run["exit"], run["outcome"]) == ("done", 0, runs.VOICE_END["done"])
+    assert (run["state"], run["exit"], run["outcome"]) == ("done", 0, runs_base.VOICE_END["done"])
     assert run["said"].startswith("done: 2 line(s), 52 characters")
     assert [c["method"] for c in vw.srv.calls] == ["POST", "POST"] and len(vw.placed()) == 2
     assert not (vw.p / "takes/runs/voice.json").exists() and run["log"].startswith("takes/runs/s01_desk_voice_")
@@ -1692,7 +1700,7 @@ def test_a_failed_voice_request_is_one_sentence(vw):
     q = vw.mgr.voice_prepare("proj", "s01")
     vw.mgr.voice_start("proj", q["quote"], 52)
     run = tool_done(vw.mgr, "proj", "voice")
-    assert (run["state"], run["exit"], run["outcome"]) == ("failed", 4, runs.VOICE_END["failed"])
+    assert (run["state"], run["exit"], run["outcome"]) == ("failed", 4, runs_base.VOICE_END["failed"])
     assert vw.placed() == []
 
 
@@ -1701,7 +1709,7 @@ def test_one_voice_run_per_project_beside_the_render_slot(vw):
     q = vw.mgr.voice_prepare("proj", "s01")
     vw.mgr.voice_start("proj", q["quote"], 52)
     assert vw.mgr.status("proj")["voice"]["busy"] == {"scene": "s01"}
-    assert refused(409, vw.mgr.voice_prepare, "proj", "s01").message == runs.VOICE_BUSY
+    assert refused(409, vw.mgr.voice_prepare, "proj", "s01").message == runs_tools.VOICE_BUSY
     assert not vw.mgr.busy()
     assert tool_done(vw.mgr, "proj", "voice")["state"] == "done"
 
@@ -1750,20 +1758,20 @@ def test_a_runner_refusing_the_desks_arguments_is_the_desks_bug_not_a_ledger_err
     monkeypatch.setattr(vw.mgr, "_voice_args", lambda: [*real(), "--no-such-flag"])  # the stand-in --api stays
     with caplog.at_level(logging.ERROR, logger=runs.log.name):
         e = refused(500, vw.mgr.voice_prepare, "proj", "s01")  # the dry run
-        assert e.message == runs.TOOL_FAILED and "usage" not in e.message
-        assert refused(500, vw.mgr.voices_refresh).message == runs.TOOL_FAILED
+        assert e.message == runs_base.TOOL_FAILED and "usage" not in e.message
+        assert refused(500, vw.mgr.voices_refresh).message == runs_base.TOOL_FAILED
     assert "--no-such-flag" in caplog.text
     monkeypatch.setattr(vw.mgr, "_voice_args", real)
     q = vw.mgr.voice_prepare("proj", "s01")
     monkeypatch.setattr(vw.mgr, "_voice_args", lambda: [*real(), "--no-such-flag"])
     vw.mgr.voice_start("proj", q["quote"], 52)  # the start
     run = tool_done(vw.mgr, "proj", "voice")
-    assert (run["state"], run["exit"], run["outcome"], run["said"]) == ("error", 2, runs.TOOL_FAULT, None)
+    assert (run["state"], run["exit"], run["outcome"], run["said"]) == ("error", 2, runs_tools.TOOL_FAULT, None)
     assert vw.srv.calls == [] and vw.placed() == []
     # a runner's own exit 2 still reads as its ledger error
-    assert not runs.usage_error(2, "error: the ledger could not be read\n")
-    assert runs.usage_error(2, "usage: h3_run.py [-h] project job\nh3_run.py: error: unrecognized arguments: --x\n")
-    assert runs.usage_error(None, "usage: voice_run.py voices [-h]\nvoice_run.py voices: error: unrecognized\n")
+    assert not runs_base.usage_error(2, "error: the ledger could not be read\n")
+    assert runs_base.usage_error(2, "usage: h3_run.py [-h] project job\nh3_run.py: error: unrecognized arguments: --x\n")
+    assert runs_base.usage_error(None, "usage: voice_run.py voices [-h]\nvoice_run.py voices: error: unrecognized\n")
 
 
 @pytest.mark.parametrize("name", ["FILM_DESK_PANEL", "film_desk_panel"])
@@ -1777,7 +1785,8 @@ def _mark_set_but_gate_open(monkeypatch):
     """The mark in the desk's own environment (empty), the desk's gate opened: only the child's environment decides
     whether the runner refuses --go. A leak shows as a refused run."""
     monkeypatch.setenv("FILM_DESK_PANEL", "")
-    monkeypatch.setattr(runs, "in_panel", lambda: False)
+    for m in (runs_facts, runs_local, runs_paid, runs_tools):
+        monkeypatch.setattr(m, "in_panel", lambda: False)
 
 
 def test_the_panel_mark_never_reaches_a_voice_start(vw, monkeypatch):
@@ -1823,17 +1832,17 @@ def test_a_providers_reply_never_reaches_the_page(desk, tmp_path, caplog):
     with caplog.at_level(logging.WARNING, logger=runs.log.name):
         r = mgr.prepare("alpha", "j_a")
     assert not r["ok"] and r["stage"] == "dry"
-    assert runs.UPLOAD_REFUSED in r["lines"] and "nothing billed" in r["lines"]
+    assert runs_base.UPLOAD_REFUSED in r["lines"] and "nothing billed" in r["lines"]
     assert BODY_MARK not in json.dumps(r) and BODY_MARK in caplog.text  # logged in full, never on the page
     # the same lines read back from a run's log (a run found after a restart reads them so)
-    c = runs.Cleaner(desk.alpha)
+    c = runs_base.Cleaner(desk.alpha)
     out = c.text(f'  uploading 2 files\nupload of x.mp4 failed: HTTP 422 {{"a": "{BODY_MARK}",\n'
                  f'  "b": "{BODY_MARK}"}} (nothing billed)\n  ledger: failed record kept\n')
-    assert out == ["  uploading 2 files", runs.UPLOAD_REFUSED, "nothing billed", "  ledger: failed record kept"]
-    assert runs.Cleaner(desk.alpha).text(f"poll stopped: HTTP 500 {BODY_MARK}") == [runs.FETCH_REFUSED]
+    assert out == ["  uploading 2 files", runs_base.UPLOAD_REFUSED, "nothing billed", "  ledger: failed record kept"]
+    assert runs_base.Cleaner(desk.alpha).text(f"poll stopped: HTTP 500 {BODY_MARK}") == [runs_base.FETCH_REFUSED]
     # the voice tool's own sentence carries a status, never a body: it stays as it is
     voice = "failed: l01: ElevenLabs refused the request (HTTP 500); 0 of 2 line(s) made before it stay; log x"
-    assert runs.Cleaner(desk.alpha).text(voice) == [voice]
+    assert runs_base.Cleaner(desk.alpha).text(voice) == [voice]
     mgr.shutdown()
 
 
@@ -1847,7 +1856,7 @@ def test_a_providers_reply_after_start_never_reaches_the_run(desk, tmp_path):
     mgr.start("alpha", q["id"], q["usd"], "test", None)
     run = wait_done(mgr)
     st = mgr.status("alpha")
-    assert runs.UPLOAD_REFUSED in run["lines"] and BODY_MARK not in json.dumps(st)
+    assert runs_base.UPLOAD_REFUSED in run["lines"] and BODY_MARK not in json.dumps(st)
     assert BODY_MARK not in json.dumps(takes.read_log(desk.alpha))
     assert BODY_MARK not in (desk.alpha / "production.json").read_text(encoding="utf-8")
     mgr.shutdown()
@@ -1978,7 +1987,7 @@ def test_a_world_from_an_archive_never_sends_or_shows_a_file_outside_it(lw, tmp_
         assert not ok and says(jid) in line
         _, jb, sc = fp.resolve_scope(L.data, jid)
         assert fp.prompt_text(L, jb) == (None, "v1") and fp.send_facts(L, sc, jb)["prompt"]["sha1_now"] is None
-        assert "Nobody" not in str([review_run.prompt_text(L, jb, None), runs.targets.compile(L, sc, jb)])
+        assert "Nobody" not in str([review_run.prompt_text(L, jb, None), targets.compile(L, sc, jb)])
     # nor does a variant of the film take it in, or a job.json written by hand get it past
     assert fp.main(["film", str(world), "fork", "f01"]) in (0, None)
     assert not [f for f in (world / "jobs").rglob("*.txt") if "Nobody" in f.read_text()]
@@ -2085,22 +2094,22 @@ def test_the_writes_line_is_whole_sentences_on_every_prepare(vw, lw, rw):
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
     assert r["writes"].endswith("and registers it in the project as a report") and "fp" not in r["writes"].split()
     assert "registers it with" in r["writes_detail"] and not r["writes_detail"].endswith("with")
-    odd = runs.writes_fields(vw.p, "writes: a.md. Then b\n  fp x --y\n", "report")
+    odd = runs_base.writes_fields(vw.p, "writes: a.md. Then b\n  fp x --y\n", "report")
     assert odd == {"writes": "a.md", "writes_detail": "a.md. Then b fp x --y"}
     long = "writes: " + "; ".join(f"part {i} of a long sentence with words" for i in range(40)) + "\n  blocked: x\n"
-    cut = runs.writes_line(vw.p, long)
-    assert len(cut) <= runs.MAX_LINE and cut.endswith("words") and cut.startswith("part 0 ")
+    cut = runs_base.writes_line(vw.p, long)
+    assert len(cut) <= runs_base.MAX_LINE and cut.endswith("words") and cut.startswith("part 0 ")
 
 
 def test_sizes_shown_to_the_director_never_round_to_zero(rw):
-    assert [runs.size_text(x) for x in (0, 1, 200, 999, 1000, 1499, 200_000, 999_499, 999_500, 2_400_000)] == [
+    assert [runs_base.size_text(x) for x in (0, 1, 200, 999, 1000, 1499, 200_000, 999_499, 999_500, 2_400_000)] == [
         "0 bytes", "1 byte", "200 bytes", "999 bytes", "1 KB", "1 KB", "200 KB", "999 KB", "1.0 MB", "2.4 MB"]
     take = rw.p / "jobs/j_a/take_1.mp4"
     for n, shown in ((200, "200 bytes"), (2_400_000, "2.4 MB")):
         take.write_bytes(b"\0" * n)
         r = rw.mgr.review_prepare("proj", "take:j_a/1")
         assert (r["files"][0]["bytes"], r["files"][0]["size"]) == (n, shown)
-        assert (r["total_bytes"], r["total_size"]) == (n + 400, runs.size_text(n + 400))  # and a sheet and a plate
+        assert (r["total_bytes"], r["total_size"]) == (n + 400, runs_base.size_text(n + 400))  # and a sheet and a plate
 
 
 def test_a_small_file_outside_the_project_does_not_read_as_empty(rw):
@@ -2213,7 +2222,7 @@ def test_how_a_job_runs_is_read_with_the_prepares_own_checks(desk):
 
 # --------------------------------------------------------------------------- how long runs took, and the film's budget
 def times(p: Path) -> list[dict]:
-    f = p / "takes" / "runs" / runs.run_times.FILE
+    f = p / "takes" / "runs" / run_times.FILE
     return [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines()] if f.exists() else []
 
 
@@ -2299,9 +2308,9 @@ def test_a_price_in_the_job_file_that_cannot_be_one_reads_as_no_price(desk, monk
 
 @pytest.mark.parametrize("line", ("no job j9", "no take j9", "job j1 has no take 4", "take j1 has no version 4", "bad take number 'x'", "bad version number 'x'"))
 def test_an_unknown_item_is_known_by_the_old_words_and_the_new(line):
-    assert runs.UNKNOWN_ITEM.match(line) and not runs.UNKNOWN_ITEM.match("take j1 has no prompt yet")
+    assert runs_tools.UNKNOWN_ITEM.match(line) and not runs_tools.UNKNOWN_ITEM.match("take j1 has no prompt yet")
 
 
 def test_a_render_ends_the_same_by_the_old_words_and_the_new():
     for video, line in (("take: x", "ledger: take j1/1 registered (pending) $0.00"), ("version: x", "ledger: version j1/1 registered (pending) $0.00")):
-        assert runs.tool_end_local([video, line, "log: y"]) == ("done", line) and runs.tool_end_local([video, "log: y"]) == ("unregistered", video)
+        assert runs_base.tool_end_local([video, line, "log: y"]) == ("done", line) and runs_base.tool_end_local([video, "log: y"]) == ("unregistered", video)

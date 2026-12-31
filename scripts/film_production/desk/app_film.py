@@ -7,7 +7,7 @@ from pathlib import Path
 
 import fp  # read only: writes go through fp.py run as a subprocess
 import takes
-import runs as film_runs  # the only code that may start a paid run
+import run_times
 import film_snapshot  # the film as one text, for a conversation begun with Ask AI
 import service_turn  # who can answer here, and a turn by a model that is a service
 import assumed  # pure
@@ -670,7 +670,7 @@ class Film:
             cap = takes.cap_record(raw, jb["id"])
             jb["cap_usd"] = float(cap["usd"]) if cap else None
             jb["cap_over"] = fp.over_by(jb.pop("cap_spent"), jb["cap_usd"])  # what the cap check counts
-        return {**out, "runs": film_runs.run_times.totals(base)}
+        return {**out, "runs": run_times.totals(base)}
 
     def price(self, q: dict) -> dict:
         def one(key: str, default: str) -> str:

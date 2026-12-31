@@ -21,6 +21,8 @@ from test_film_desk_runs import FAKE, H3_STUB, SLOW, Comfy, h3_project, touch, u
 import fp
 import run_queue
 import runs
+import runs_base  # noqa: E402
+import runs_facts  # noqa: E402
 import server
 import desk_base  # noqa: E402
 import takes
@@ -83,7 +85,7 @@ def test_a_stopped_render_makes_no_row_and_keeps_the_one_it_has(q, monkeypatch):
         q.app.local_stop("h3", {"job": "j1"})
         until(lambda: not q.app.paid.busy())
         rows = q.view()["rows"]
-        assert [r["said"] for r in rows] == ([runs.LOCAL_END["stopped"]] if listed else [])
+        assert [r["said"] for r in rows] == ([runs_base.LOCAL_END["stopped"]] if listed else [])
 
 
 def order(v: dict) -> list[tuple]:
@@ -237,7 +239,7 @@ def test_a_row_whose_run_gave_no_take_stays_with_the_reason_and_can_wait_again(q
     q.app.paid.local_start("h3", quote["quote"], "j1")
     until(lambda: not q.app.paid.busy())
     (row,) = q.view()["rows"]
-    assert (row["state"], row["said"]) == ("failed", runs.LOCAL_END["failed"]) and q.app.projects()["queued"] == 1
+    assert (row["state"], row["said"]) == ("failed", runs_base.LOCAL_END["failed"]) and q.app.projects()["queued"] == 1
     (row,) = q.add("h3", "j1")["rows"]
     assert (row["state"], row["said"]) == ("waits", None)
 
@@ -258,7 +260,7 @@ def test_a_paid_take_that_was_sent_and_not_fetched_says_so_and_leaves_when_it_is
     pay(q.app)
     until(lambda: not q.app.paid.busy())
     (row,) = q.view()["rows"]
-    assert (row["state"], row["said"], row["cannot"]) == ("failed", run_queue.TO_FETCH, runs.UNFETCHED)
+    assert (row["state"], row["said"], row["cannot"]) == ("failed", run_queue.TO_FETCH, runs_facts.UNFETCHED)
     assert row["budget"] is None
     monkeypatch.delenv("FAKE_RUNNER_MODE")
     (u,) = q.app.paid.status("alpha")["unfinished"]
@@ -628,7 +630,7 @@ def test_a_failure_stays_with_its_reason_and_the_next_one_goes(q, monkeypatch):
     q.add("alpha", "j_a")
     go(q)
     until(lambda: still(q))
-    assert rows(q) == {("h3", "j1"): ("failed", runs.LOCAL_END["failed"])}
+    assert rows(q) == {("h3", "j1"): ("failed", runs_base.LOCAL_END["failed"])}
     n = len(starts(q))
     q.app.runner.step()
     assert len(starts(q)) == n
@@ -657,7 +659,7 @@ def test_a_stop_pauses_the_queue(q, monkeypatch):
     q.app.local_stop("h3", {"job": "j1"})
     until(lambda: not q.app.paid.busy(), timeout=40)
     time.sleep(0.7)
-    assert rows(q) == {("h3", "j1"): ("failed", runs.LOCAL_END["stopped"]), ("alpha", "j_a"): ("waits", None)} and starts(q) == []
+    assert rows(q) == {("h3", "j1"): ("failed", runs_base.LOCAL_END["stopped"]), ("alpha", "j_a"): ("waits", None)} and starts(q) == []
     assert (q.view()["queue"]["on"], q.view()["queue"]["why"]) == (False, run_queue.STOPPED)
 
 
@@ -739,8 +741,8 @@ def test_a_paid_take_is_queued_only_for_what_the_page_showed(q):
     body = asked(q.app, "alpha", "j_a")
     add = lambda **x: refused(x.pop("code", 409), q.app.queue_add, {**body, **x}).message  # noqa: E731
     assert "amount confirmed" in refused(400, q.app.queue_add, {"project": "alpha", "job": "j_a"}).message
-    assert add(confirm_usd=1.0) == runs.MOVED and "amount confirmed" in add(confirm_usd="1.32", code=400)
-    assert runs.MOVED == add(mark={**body["mark"], "the prompt": "0"})
+    assert add(confirm_usd=1.0) == runs_facts.MOVED and "amount confirmed" in add(confirm_usd="1.32", code=400)
+    assert runs_facts.MOVED == add(mark={**body["mark"], "the prompt": "0"})
     assert takes.main(["log", str(q.alpha), "cap", "--job", "j_a", "--usd", "0.5"]) == 0
     assert "does not fit in the budget" in add()
     assert q.view()["rows"] == [] and starts(q) == []
@@ -857,7 +859,7 @@ def test_the_budget_go_is_for_the_amount_that_was_shown(q):
     body = asked(q.app, "alpha", "j_a")
     spent = fp.film_facts(fp.Ledger(str(q.alpha)).load(), "f01")["spend"]["total"]
     assert body["over"] == round(spent + 1.32 - 1, 2) > 0
-    assert refused(409, q.app.queue_add, {**body, "over": 0}).message == runs.MOVED
+    assert refused(409, q.app.queue_add, {**body, "over": 0}).message == runs_facts.MOVED
     q.app.queue_add(body)
     assert fp.main(["film", str(q.alpha), "set", "f01", "--budget", "0.5"]) in (0, None)
     go(q)
@@ -890,7 +892,7 @@ def test_a_notice_the_dialog_did_not_show_is_never_taken_as_read(q, monkeypatch)
     monkeypatch.setattr(q.app.paid, "check_facts", facts)
     body = asked(q.app, "alpha", "j_a")
     more.append("A picture is out of date.")  # while the dialog was open
-    assert refused(409, q.app.queue_add, body).message == runs.MOVED and q.view()["rows"] == []
+    assert refused(409, q.app.queue_add, body).message == runs_facts.MOVED and q.view()["rows"] == []
     q.add("alpha", "j_a")
     more.append("Its sound is missing.")  # while it waited
     go(q)
@@ -909,7 +911,7 @@ def test_two_failures_in_a_row_pause_the_queue_with_both_reasons(q, monkeypatch)
     time.sleep(0.5)
     assert rows(q)["beta", "j_a"] == ("waits", None) and len(starts(q)) == 2
     why = q.view()["queue"]["why"]
-    assert why == f"Two takes in a row failed: {runs.LOCAL_END['failed']} {run_queue.TO_FETCH} Start Queue when you have looked."
+    assert why == f"Two takes in a row failed: {runs_base.LOCAL_END['failed']} {run_queue.TO_FETCH} Start Queue when you have looked."
 
 
 def test_a_local_take_changed_after_it_was_queued_is_held_and_queued_again_in_its_place(q):

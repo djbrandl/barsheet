@@ -14,6 +14,7 @@ import pytest
 from world_file import picture_of, read_world  # noqa: E402
 from test_film_desk import desk  # noqa: F401  (a fixture)
 from test_film_desk_runs import TOOLS, until, runs, rw, touch  # noqa: F401
+import runs_base  # noqa: E402
 from film_production import fp
 from test_find import NODE, page_code
 
@@ -308,7 +309,7 @@ def test_what_was_sent_is_kept_with_what_came_of_it_and_a_refused_one_was_not_se
     monkeypatch.setenv("STUB_MODE", "error")
     two = w.take()
     st = w.look(2)["films"]["f01"]
-    assert [(x["key"], x["said"]) for x in st["sent"]] == [(two, runs.REVIEW_END["failed"]), (one, None)]
+    assert [(x["key"], x["said"]) for x in st["sent"]] == [(two, runs_base.REVIEW_END["failed"]), (one, None)]
     rec = json.loads((w.p / "takes/runs/arrivals.json").read_text(encoding="utf-8"))
     assert [x["film"] for x in rec["sent"]] == ["f01", "f01"]
     # a run that ended before the tool was started handed nothing over
@@ -341,7 +342,7 @@ def test_a_failure_is_named_and_not_sent_again_and_two_in_a_row_stop_the_rest(w,
     keys = [w.take() for _ in range(3)]
     monkeypatch.setenv("STUB_MODE", "error")
     st = w.look(4)
-    assert len(w.sent()) == 2 and st["stopped"] == runs.REVIEW_END["failed"]
+    assert len(w.sent()) == 2 and st["stopped"] == runs_base.REVIEW_END["failed"]
     assert [x["key"] for x in st["films"]["f01"]["left"]] == keys[:2] and st["films"]["f01"]["waiting"] == keys[2:]
     monkeypatch.setenv("STUB_MODE", "ok")
     w.mgr.arrivals.go_on("proj")
@@ -450,7 +451,7 @@ def test_the_director_stops_the_one_that_goes_and_the_row_waits(w, monkeypatch):
     monkeypatch.setenv("STUB_SLEEP", "0")
     st = w.look(2)
     assert st["stopped"] == "You stopped the last one." and st["films"]["f01"]["waiting"] == [two] and w.items() == []
-    assert st["films"]["f01"]["left"] == [{"key": one, "said": runs.REVIEW_END["stopped"]}]
+    assert st["films"]["f01"]["left"] == [{"key": one, "said": runs_base.REVIEW_END["stopped"]}]
     w.mgr.arrivals.go_on("proj")
     w.look(3)
     assert w.items() == [two] and len(w.sent()) == 1  # the stand-in notes a call when it answers: the stopped one never did

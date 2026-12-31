@@ -21,6 +21,7 @@ import arrivals
 import fp
 import gemini_tool
 import review_run
+import runs_base
 from film_production.core import files as files_
 
 log = logging.getLogger("film_desk.arrivals")
@@ -44,8 +45,8 @@ class Broken(Exception):
 
 
 class Arrivals:
-    def __init__(self, manager, runs):
-        self.m, self.runs = manager, runs  # the manager, and the module it is from (runs.py)
+    def __init__(self, manager):
+        self.m = manager
         self.quotes: dict[str, dict] = {}  # its own: a review the director prepares keeps its quote
         self.turn = lambda world: False  # whether a Claude turn runs in this world (server.py says)
         self._read: dict[str, tuple] = {}  # world -> (the ledger's stamp, {film: what arrived and waits})
@@ -181,7 +182,7 @@ class Arrivals:
                                      "held": held, "tool": self.m.reviewer_kind() != "none"}
 
     def _able(self) -> bool:
-        return not self.runs.in_panel() and self.m.reviewer_kind() != "none"
+        return not runs_base.in_panel() and self.m.reviewer_kind() != "none"
 
     @staticmethod
     def _later_words(rec: dict) -> str | None:
@@ -199,14 +200,14 @@ class Arrivals:
             q = self.m._review_quotes.get(pdir.name)
         if q is not None and time.monotonic() < q["expires"]:
             return "A list of what would go to Gemini is open. This goes on once you send it or close it, or after 10 minutes"
-        if self.runs.read_marker(self.runs.review_marker_path(pdir)) is not None:
+        if runs_base.read_marker(runs_base.review_marker_path(pdir)) is not None:
             return "Another review is going"
         return "An archive of this world is being made" if fp.archiving(pdir) else None
 
     def _send(self, pdir: Path, rec: dict, a: dict) -> None:
         try:
             q = self.m._review_prepare(pdir.name, a["key"], None, "review", self.quotes, [f"--arrival={a['film']}"])
-        except self.runs.RunError as e:
+        except runs_base.RunError as e:
             if not self._later(e):
                 self._tried(pdir, rec, a, (e.lines or [str(e)])[0])
             return
@@ -222,7 +223,7 @@ class Arrivals:
             run = self.m._review_start(pdir.name, q["quote"], self.quotes)["run"]
         except Exception as e:
             rec["going"] = None
-            if isinstance(e, self.runs.RunError) and self._later(e):
+            if isinstance(e, runs_base.RunError) and self._later(e):
                 self._save(pdir, rec)
                 return
             log.exception("review on arrival of %s in %s", a["key"], pdir.name)
@@ -232,10 +233,10 @@ class Arrivals:
         self._save(pdir, rec)
 
     def _later(self, e) -> bool:
-        return e.code in (403, 410) or str(e) in (self.runs.REVIEW_BUSY, fp.ARCHIVING)
+        return e.code in (403, 410) or str(e) in (runs_base.REVIEW_BUSY, fp.ARCHIVING)
 
     def _tried(self, pdir: Path, rec: dict, a: dict, said: str | None) -> None:
-        rec["tried"][a["id"]] = {"said": said, "at": self.runs.utc()}
+        rec["tried"][a["id"]] = {"said": said, "at": runs_base.utc()}
         self._save(pdir, rec)
 
     def _end(self, pdir: Path, rec: dict) -> bool:
@@ -245,7 +246,7 @@ class Arrivals:
         with self.m._guard:
             run = self.m._snapshot(self.m._review_runs.get(pdir.name))
         mine = run is not None and (run["id"] == g["run"] or (g["run"] is None and run.get("key") == g["key"]))
-        marker = self.runs.read_marker(self.runs.review_marker_path(pdir))
+        marker = runs_base.read_marker(runs_base.review_marker_path(pdir))
         if (mine and run["state"] == "running") or (marker is not None and marker.get("key") == g["key"]):
             return False
         state, said = (run["state"], run["outcome"]) if mine else ("lost", LOST)
@@ -257,7 +258,7 @@ class Arrivals:
             said = TURNED  # it goes again by itself: nothing here is for the director to press
         what = self._handed(pdir, g)
         if what is not None:
-            rec["sent"].append({"id": g["id"], "key": g["key"], "film": g.get("film") or "", "at": g.get("at") or self.runs.utc(),
+            rec["sent"].append({"id": g["id"], "key": g["key"], "film": g.get("film") or "", "at": g.get("at") or runs_base.utc(),
                                 "what": what, "said": None if arrivals.reported(self.m._ledger(pdir).data, g) else said})
         # switched off, ruled or moved while it was made ready: nothing went wrong, and it waits no more
         over = state == "refused" and g["id"] not in {a["id"] for xs in self._films(pdir).values() for a in xs}
@@ -266,9 +267,9 @@ class Arrivals:
         rec["turned"] = rec["turned"] + 1 if turned else 0
         rec["failures"] = 0 if state in ENDED else rec["failures"] + (not turned and not over)
         if state in STOPS or state in HALTS or (state == "turned" and not turned) or rec["failures"] >= FAILURES:
-            rec["stopped"] = {"why": state, "said": HALTS.get(state, said), "at": self.runs.utc()}
+            rec["stopped"] = {"why": state, "said": HALTS.get(state, said), "at": runs_base.utc()}
         if kept or not over and state not in (*STOPS, "turned"):  # what met a used-up quota or no sign-in was not read: it goes again after Go on
-            rec["tried"][g["id"]] = {"said": None if kept else said, "at": self.runs.utc()}
+            rec["tried"][g["id"]] = {"said": None if kept else said, "at": runs_base.utc()}
         self._save(pdir, rec)
         return True
 
@@ -292,7 +293,7 @@ class Arrivals:
         while (to := f.with_name(f"arrivals_unread_{k}.json")).exists():
             k += 1
         files_.move_new(f, to)
-        return self._load(pdir) | {"tried": {a["id"]: {"said": UNKNOWN, "at": self.runs.utc()} for xs in films.values() for a in xs}}
+        return self._load(pdir) | {"tried": {a["id"]: {"said": UNKNOWN, "at": runs_base.utc()} for xs in films.values() for a in xs}}
 
     @staticmethod
     def _load(pdir: Path) -> dict:
