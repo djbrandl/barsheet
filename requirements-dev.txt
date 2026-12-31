@@ -2,10 +2,10 @@
 pytest
 pytest-xdist
 pillow
+requests
 
-# Optional: a test that needs one of these is skipped without it, or the feature it is for is off.
+# Optional: the tests that need one of these are skipped without it.
 # numpy
 # opencv-python
 # scikit-image
 # pygltflib
-# requests
