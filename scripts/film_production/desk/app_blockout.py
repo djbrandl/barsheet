@@ -71,22 +71,46 @@ class Blockouts:
         cut_ = blockout3d.cut_of(guide)
         if cut_ is None:
             return {**out, "why": "This blockout has no cut list beside it, so its shots cannot be told apart. Export it again in 3D."}
+        clip, no_clip, at = self.clip_shown(L, name, base, sc, cut_[0])
+        shots = {s["id"]: [self.note_view(n) for n in s.get("notes") or [] if n.get("for")] for s in sc["shots"]}
+        return {**out, "clip": clip, "no_clip": no_clip, "fps": cut_[0],
+                "shots": [{"id": sid, "from": a, "to": b, "clip": at.get(sid) if clip else None, "notes": shots[sid]} for sid, a, b in cut_[1] if sid in shots]}
+
+    @staticmethod
+    def clip_of_scene(base: Path, sc: dict) -> tuple[str | None, dict[str, list[float]]]:
+        """(the clip a scene was laid out from, or its shots came from; {a shot of the scene: its stretch of that clip, in seconds})."""
         rid, at = blockout3d.stretches(base, sc["id"])
         if own := clip_shots.stretch(sc):  # shots that came from a video: those not laid out from it stand beside their own stretch
             rid = rid if at else next(iter(own.values()))[0]
             at = {**{s: x[1:] for s, x in own.items() if x[0] == rid}, **at}
-        at = {s: x for s, x in at.items() if any(s == sid for sid, *_ in cut_[1])}
-        clip, no_clip = None, None
-        if at:
-            first, last = min(a for a, _ in at.values()), max(b for _, b in at.values())
-            try:
-                f = blockout3d.copy_of(base, sc["id"], *clip_layout.clip_of(L, rid), first, last, cut_[0])
-                clip = {"id": rid, "file": self.file_obj(name, base, f"{blockout3d.FOLDER}/{sc['id']}/{f.name}"), "from": first}
-            except (blockout3d.No, clip_layout.No) as exc:
-                no_clip = str(exc)
-        shots = {s["id"]: [self.note_view(n) for n in s.get("notes") or [] if n.get("for")] for s in sc["shots"]}
-        return {**out, "clip": clip, "no_clip": no_clip, "fps": cut_[0],
-                "shots": [{"id": sid, "from": a, "to": b, "clip": at.get(sid) if clip else None, "notes": shots[sid]} for sid, a, b in cut_[1] if sid in shots]}
+        return rid, {s["id"]: at[s["id"]] for s in sc["shots"] if s["id"] in at}
+
+    def clip_shown(self, L: fp.Ledger, name: str, base: Path, sc: dict, fps: float) -> tuple[dict | None, str | None, dict]:
+        """({id, file: a copy of the scene's stretch of its clip, made once, from: where that begins in the clip}, why there is none to show, clip_of_scene's stretches)."""
+        rid, at = self.clip_of_scene(base, sc)
+        if not at:
+            return None, None, at
+        first, last = min(a for a, _ in at.values()), max(b for _, b in at.values())
+        try:
+            f = blockout3d.copy_of(base, sc["id"], *clip_layout.clip_of(L, rid), first, last, fps)
+            return {"id": rid, "file": self.file_obj(name, base, f"{blockout3d.FOLDER}/{sc['id']}/{f.name}"), "from": first}, None, at
+        except (blockout3d.No, clip_layout.No) as exc:
+            return None, str(exc), at
+
+    def shown_rate(self, L: fp.Ledger, sc: dict) -> float:
+        """The rate a scene's clip is copied at: its blockout's, else the film's."""
+        cur = fp.current(fp.slot("scene", sc, "blockout"))
+        own = blockout3d.cut_of(fp.abs_path(L, cur["path"])) if cur else None
+        return own[0] if own else film_format.of_scene(L.data, sc).get("fps") or 24
+
+    def blockout3d_reference(self, name: str, body: dict) -> dict:
+        """The reference video of a scene ready to be watched beside a take: {clip: clip_shown's, why: there is none}."""
+        L, base = self.load(name)
+        sc = next((s for s in L.data["scenes"] if s["id"] == need_id(body, "scene")), None)
+        if sc is None:
+            raise HttpError(404, "no such scene")
+        clip, why, _ = self.clip_shown(L, name, base, sc, self.shown_rate(L, sc))
+        return {"clip": clip, "why": None if clip else why or "No clip was laid out in this scene."}
 
     # ---- a clip as a 3D scene (clip_layout.py)
 
@@ -345,8 +369,8 @@ class Blockouts:
         return self.file_obj(name, base, str(blockout3d.beside(guide, "labeled") or guide)) if guide else None
 
     def layouts_of(self, L: fp.Ledger, name: str, base: Path, sc: dict) -> list[dict]:
-        """The scene's pre-vis and blockout in use as videos a take is watched beside: [{kind, v, file, fps, shots: [{id, from, to}] in seconds, by}]. by: "own", the times are the video's own;
-        "storyboard": it has none beside it, so they are the storyboard's as they stand now."""
+        """The scene's reference video, pre-vis and blockout in use as videos a take is watched beside: [{kind, v, file, fps, shots: [{id, from, to}] in seconds, by}]. by: "own", the times are the
+        video's own; "storyboard": it has none beside it, so they are the storyboard's as they stand now. The reference is the clip itself, with `scene`: what is played is blockout3d_reference's copy of it."""
         ids = {cut.short_id(sc, s["id"]): s["id"] for s in sc["shots"]}  # a pre-vis names its shots without their scene
         planned = [(s["id"], *s["range_s"]) for s in sc["shots"] if s.get("range_s")]
         out = []
@@ -354,9 +378,25 @@ class Blockouts:
             out.append(("previs", anim["v"], anim["file"], blockout3d.previs_cut(self.version_folder(base, fp.current(fp.slot("scene", sc, "previs"))))))
         if cur := fp.current(fp.slot("scene", sc, "blockout")):
             out.append(("blockout", cur["v"], self.guide_shown(L, name, base, sc), blockout3d.cut_of(fp.abs_path(L, cur["path"]))))
-        return [{"kind": kind, "v": v, "file": f, "fps": own[0] if own else film_format.of_scene(L.data, sc).get("fps") or 24, "by": "own" if own else "storyboard",
+        rid, at = self.clip_of_scene(base, sc)
+        entry = next((e for e in fp.library_of(L.data) if at and e.get("id") == rid), None)
+        clip = self.file_obj(name, base, fp.shelf.path(entry)) if entry else None
+        reference = [{"kind": "reference", "v": None, "clip": rid, "scene": sc["id"], "file": clip, "fps": self.shown_rate(L, sc), "by": "own",
+                      "shots": [{"id": s, "from": a, "to": b} for s, (a, b) in at.items()]}] if clip and clip["exists"] and clip["kind"] == "video" else []
+        return reference + [{"kind": kind, "v": v, "file": f, "fps": own[0] if own else film_format.of_scene(L.data, sc).get("fps") or 24, "by": "own" if own else "storyboard",
                  "shots": [{"id": ids[k], "from": a, "to": b} for s, a, b in (own[1] if own else planned) if (k := cut.short_id(sc, s)) in ids]}
                 for kind, v, f, own in out if f and f["exists"] and f["kind"] == "video"]
+
+    def followed(self, name: str, base: Path, follows: dict | None) -> dict | None:
+        """The clip a take follows, as one of layouts_of: the stretch itself also where the take was given its depth, skeleton or motion. It plays from the take's start (`whole`)."""
+        track = follows and follows["track"]
+        path = follows and follows["path"]
+        if track and track["kind"] != "raw":
+            a, n = (round(float(track[k]) * 1000) for k in ("start", "seconds"))
+            path = next((f"{track_runs.FOLDER}/{f.name}" for f in (base / track_runs.FOLDER).glob(f"{track['of']}_*_{a}_{n}_raw.mp4")), None)
+        f = path and self.file_obj(name, base, path)
+        return {"kind": "reference", "v": None, "clip": track["of"] if track else follows["ref"], "file": f, "fps": track_runs.FPS, "by": "own", "shots": [], "whole": True} \
+            if f and f["exists"] and f["kind"] == "video" else None
 
     @staticmethod
     def take_and_guide(L: fp.Ledger, v: dict) -> tuple[dict, dict, dict]:

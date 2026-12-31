@@ -232,6 +232,8 @@ def test_a_track_is_made_watched_and_given_to_a_take(desk):
     jobs = desk.get("/api/projects/alpha/takes")[1]["jobs"]
     j9 = next(j for j in jobs if j["id"] == "j9")
     assert j9["duration_s"] == 4 and j9["follows"]["track"]["kind"] == "depth" and j9["guide"]["name"].endswith("_depth.mp4")
+    assert j9["reference"]["file"]["path"] == it["raw"]["path"] and (j9["reference"]["clip"], j9["reference"]["whole"]) == (desk.clip, True)  # watched beside the clip itself
+    assert all(j["reference"] is None for j in jobs if j["id"] != "j9")
 
 
 def test_what_cannot_be_made_is_said_in_words_and_never_as_the_tool_said_it(desk):

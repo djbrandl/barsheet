@@ -78,6 +78,20 @@ def test_a_page_with_two_videos_opens_when_one_of_them_is_a_version(tmp_path):
 
 
 @NODE
+def test_a_version_opens_beside_the_blockout_and_the_reference_its_take_follows_first(tmp_path):
+    lay = lambda kind, url: {"kind": kind, "file": {"kind": "video", "exists": True, "url": url}}  # noqa: E731
+    scene, own = [lay("reference", "/scene.webm"), lay("previs", "/p.mp4"), lay("blockout", "/b.mp4")], lay("reference", "/own.mp4")
+    given = [[{"scene": "s1"}, scene], [{"scene": "s1", "reference": own}, scene], [{"scene": "s1", "reference": own}, []], [{"scene": "s1"}, scene[:2]], [{"scene": "s1"}, scene[1:]], [{"scene": "s2"}, scene]]
+    code = """
+      const { layoutsOf, firstBeside } = await import('./js/views/compare.js');
+      out(DATA.map(([job, s1]) => { const x = layoutsOf({ layouts: { s1 } }, job); return [x.map((l) => l.file.url), firstBeside(x)]; }));
+    """
+    assert page_code(tmp_path, code, given) == [
+        [["/scene.webm", "/p.mp4", "/b.mp4"], ["reference", "blockout"]], [["/own.mp4", "/p.mp4", "/b.mp4"], ["reference", "blockout"]], [["/own.mp4"], ["reference"]],
+        [["/scene.webm", "/p.mp4"], ["reference", "previs"]], [["/p.mp4", "/b.mp4"], ["blockout"]], [[], []]]
+
+
+@NODE
 def test_each_shot_of_a_version_plays_with_its_own_stretch_of_the_blockout(tmp_path):
     laid = [{"id": "a", "from": 0, "to": 2}, {"id": "b", "from": 2, "to": 5}, {"id": "c", "from": 5, "to": 6}]
     code = """

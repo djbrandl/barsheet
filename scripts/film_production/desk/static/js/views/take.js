@@ -22,7 +22,7 @@ import { isIn, stateWords } from "../kinds.js";
 import { titleOf, inWords, numberOf, nameOf, known, say } from "../names.js";
 import { MODELS } from "../words.js";
 import { removeItem, spentStays } from "../things.js";
-import { compareView, compareHref, layoutsOf, takesOfShots } from "./compare.js";
+import { compareView, compareHref, firstBeside, layoutsOf, takesOfShots } from "./compare.js";
 import { awaitRewrite } from "./run.js";
 import { costWords } from "../takebar.js";
 import { formDirty, promptMoved, loraWords, ROLE_WORDS } from "../takeform.js";
@@ -134,12 +134,12 @@ export function showNoTake(job) {
     made && since.length ? h("div", { class: "tk-since" }, h("h2", {}, `Changed since ${KINDS.take.word} ${made.n}:`), h("ul", {}, since.map((x) => h("li", {}, x)))) : null));
 }
 
-/** The version shown beside its scene's blockout, or its pre-vis when there is no blockout; the page there has both. */
+/** The version shown beside its scene's blockout, or its pre-vis when there is no blockout, and the reference video; the page there has all of them. */
 function sideBySide(job, take) {
   const laid = layoutsOf(S.data, job);
-  const off = !take || take.failed || !playableVideo(take.file) ? "This version has no video on this PC." : laid.length ? "" : "Its scene has no pre-vis and no blockout with a video on this PC.";
-  return button(act("beside_clip"), { small: true, disabled: Boolean(off), title: off || "This version beside the blockout or the pre-vis of its scene, shot by shot",
-    onClick: () => { S.compared.set(job.id, [laid[laid.length - 1].kind, `${job.id}/${take.n}`]); S.ctx.navigate(compareHref(S.ctx, job)); } });
+  const off = !take || take.failed || !playableVideo(take.file) ? "This version has no video on this PC." : laid.length ? "" : "It has no reference video, no pre-vis and no blockout on this PC.";
+  return button(act("beside_clip"), { small: true, disabled: Boolean(off), title: off || "This version beside the reference video and the blockout or the pre-vis of its scene, shot by shot",
+    onClick: () => { S.compared.set(job.id, [...firstBeside(laid), `${job.id}/${take.n}`]); S.ctx.navigate(compareHref(S.ctx, job)); } });
 }
 
 /** The page of the versions side by side, opened on versions: what was last shown there may have been one of them and the blockout. */

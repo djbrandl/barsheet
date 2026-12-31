@@ -203,6 +203,8 @@ export const api = {
   /** The scene's 3D canvas, started where it does not run and in step with its shots: {scene, url, why, left, shots, blockout, watch, takes, laid}. */
   blockout3d: (p, scene) => request("POST", pUrl(p, "/blockout3d/open"), { scene }),
   /** Its blockout beside the clip it was laid out from: {scene, v, video, clip: {id, file, from}|null, no_clip, fps, shots: [{id, from, to, clip: [from, to]|null, notes}], why}. */
+  /** A scene's reference video ready to be watched: {clip: {id, file, from}, why}. */
+  blockout3dReference: (p, scene) => request("POST", pUrl(p, "/blockout3d/reference"), { scene }),
   blockout3dBeside: (p, scene) => request("POST", pUrl(p, "/blockout3d/beside"), { scene }),
   /** The scene as it stands there becomes its next blockout version: {ok, lines, rev, blockout, watch, takes}. */
   blockout3dExport: (p, scene) => request("POST", pUrl(p, "/blockout3d/export"), { scene }),

@@ -70,7 +70,7 @@ POST /api/projects/<p>/cast         {name, sheet?, voice?, height?, colour?}    
 POST /api/projects/<p>/location     {name, plate?}                                   -> fp location add
 GET  /api/projects/<p>/takes        jobs with ledger takes and the merged take log, the scene's continuity (lines), the take a
                                     local job carries on from (carries_on: {take, there}) and what it can (continues: {now,
-                                    open: it is to, and none is chosen, choices: [{take, before}]}; null: no), layouts ({scene: its pre-vis and blockout
+                                    open: it is to, and none is chosen, choices: [{take, before}]}; null: no), layouts ({scene: its reference video, pre-vis and blockout
                                     as videos, with where each shot is in them}), log-only tests, caps (a take's
                                     provider reply is never answered: `error` is one sentence and `failed` true)
 GET  /api/projects/<p>/takes/check-facts?job=  runs.py check_facts: what the paid check would upload, sends, gate
@@ -911,11 +911,11 @@ def make_handler(app: App):
                 self._same_origin("a film is made from the desk's own page only")
                 b = self._body()
                 return self._json(200, app.film_file(name, need_id(b, "film"), "stop" if sub.endswith("stop") else "make", b.get("preview") is True))
-            if sub in ("blockout3d/open", "blockout3d/beside", "blockout3d/export", "blockout3d/undo", "blockout3d/clip", "blockout3d/layout"):
+            if sub in ("blockout3d/open", "blockout3d/beside", "blockout3d/reference", "blockout3d/export", "blockout3d/undo", "blockout3d/clip", "blockout3d/layout"):
                 app.proj_dir(name)
                 self._same_origin("the 3D canvas is run from the desk's own page only")
                 app.refuse_while_archiving(name)
-                does = {"open": app.blockout3d_open, "beside": app.blockout3d_beside, "export": app.blockout3d_export, "undo": app.blockout3d_undo, "clip": app.blockout3d_clip, "layout": app.blockout3d_layout}[sub.partition("/")[2]]
+                does = {"open": app.blockout3d_open, "beside": app.blockout3d_beside, "reference": app.blockout3d_reference, "export": app.blockout3d_export, "undo": app.blockout3d_undo, "clip": app.blockout3d_clip, "layout": app.blockout3d_layout}[sub.partition("/")[2]]
                 return self._json(200, does(name, self._body()))
             if sub == "track":
                 app.proj_dir(name)

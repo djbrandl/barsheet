@@ -1,10 +1,11 @@
 // barsheet desk: the videos of a shot side by side (Shoot, #/p/<world>/f/<film>/shoot/compare:<job>). The versions of the take
 // and of the other takes that cover one of its shots, up to four at once, on one clock: play, pause, a frame, the speed and the bar
 // move all of them. Under each: what Gemini lists and the director's verdict, given here as on
-// its own page. They stand in the takes' and versions' order: nothing here ranks them. The scene's pre-vis and blockout stand there too,
-// before them: each shot of those plays while the takes play the same shot.
+// its own page. They stand in the takes' and versions' order: nothing here ranks them. The reference video, the pre-vis and the blockout stand
+// there too, before them: each shot of those plays while the takes play the same shot.
 
-import { h, add, clear, fmt, button, patch } from "../ui.js";
+import { h, add, clear, fmt, button, patch, errorText } from "../ui.js";
+import { api } from "../api.js";
 import { act, relabel } from "../icons.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
@@ -24,12 +25,14 @@ const playable = (t) => !t.failed && !!t.file && t.file.kind === "video" && t.fi
 const idOf = (x) => `${x.job.id}/${x.take.n}`;
 const nameOf = (x) => titleOf(`take:${idOf(x)}`);
 
-const LAID = { previs: "Pre-vis", blockout: "Blockout" };
-const laidName = (lay) => `${LAID[lay.kind]} ${lay.v}`;
+const LAID = { reference: "Reference", previs: "Pre-vis", blockout: "Blockout" };
+const laidName = (lay) => [LAID[lay.kind], lay.v].filter(Boolean).join(" ");
 const isLaid = (id) => id in LAID;
 
-/** The pre-vis and the blockout of the take's scene that have a video here: [{kind, v, file, fps, shots, by}]. */
-export const layoutsOf = (data, job) => ((data.layouts || {})[job.scene] || []).filter((x) => playable(x));
+/** What a take is watched beside that has a video here: the clip it follows, else its scene's reference video; the pre-vis; the blockout. [{kind, v, file, fps, shots, by}] */
+export const layoutsOf = (data, job) => [job.reference, ...((data.layouts || {})[job.scene] || []).filter((x) => !job.reference || x.kind !== "reference")].filter((x) => x && playable(x));
+/** The videos a version is opened beside: the blockout, or the pre-vis when there is none, and the reference. */
+export const firstBeside = (laid) => { const own = laid.filter((x) => x.kind !== "reference").slice(-1); return laid.filter((x) => x.kind === "reference" || own.includes(x)).map((x) => x.kind); };
 /** Whether there are two videos to lay side by side, one of them a version. */
 export const comparable = (data, job) => { const n = takesOfShots(data.jobs, job).length; return n > 0 && n + layoutsOf(data, job).length > 1; };
 
@@ -82,7 +85,9 @@ export function compareView({ ctx, data, job, fps, chosen = null, onChoose, rule
   let without = everyTake(data.jobs, job).length - list.length; // takes with no video here: said, not shown
   const everyId = () => [...laid.map((x) => x.kind), ...list.map(idOf)];
   const laidOf = (id) => laid.find((x) => x.kind === id);
-  const urlOf = (id) => { const x = isLaid(id) ? laidOf(id) : (list.find((y) => idOf(y) === id) || {}).take; return x ? x.file.url : null; };
+  /** What a column shows: another file, or another stretch of the clip, is another column. */
+  const urlOf = (id) => { const x = laidOf(id); return x && x.scene ? `${fileOf(id)} ${JSON.stringify(x.shots)}` : fileOf(id); };
+  const fileOf = (id) => { const x = isLaid(id) ? laidOf(id) : (list.find((y) => idOf(y) === id) || {}).take; return x ? x.file.url : null; };
   const own = list.filter((x) => x.job.id === job.id);
   const there = new Set(everyId());
   let ids = (chosen || []).filter((id) => there.has(id));
@@ -163,14 +168,16 @@ export function compareView({ ctx, data, job, fps, chosen = null, onChoose, rule
     const rows = c.rows.get(by.id);
     const shot = rows && shotAt(rows, t);
     const last = Math.max(0, lengthOf(c) - 1 / c.lay.fps);
-    const want = rows ? clipTime(rows, t, c.lay.fps) : Math.min(t, last);
-    const run = playing && at >= by.wait && want !== null && (rows ? !holds(rows, t, c.lay.fps) : t < last);
+    const goes = rows ? clipTime(rows, t, c.lay.fps) : t;
+    const want = goes === null || !c.ready ? null : Math.min(goes - c.from, last || Infinity);
+    const run = playing && at >= by.wait && want !== null && want < last && !(rows && holds(rows, t, c.lay.fps));
     const cut = Boolean(shot) && c.shot !== shot.id && want !== null && Math.abs(want - c.video.currentTime) > 2 / c.lay.fps; // a new shot begins on its first frame
     c.shot = shot ? shot.id : null;
     follow(c.video, want, { rate, run, force: force || cut });
     c.video.hidden = want === null;
     c.none.hidden = want !== null;
-    const words = shot ? `${titleOf(`shot:${shot.id}`)}, ${(t - shot.from).toFixed(2)} s into it` : "";
+    if (c.ready) c.none.textContent = "This shot is not in it.";
+    const words = shot && shot.id ? `${titleOf(`shot:${shot.id}`)}, ${(t - shot.from).toFixed(2)} s into it` : "";
     if (c.where.textContent !== words) c.where.textContent = words;
   }
 
@@ -239,10 +246,21 @@ export function compareView({ ctx, data, job, fps, chosen = null, onChoose, rule
     tick();
   }
 
-  /** The pre-vis or the blockout: its video and the shot it is in. Nothing is judged here. */
+  /** A reference is played from a copy of its scene's stretch: a page cannot go to a moment of every clip at once. The first time, that is made. */
+  async function fetchCopy(c) {
+    let got;
+    try { got = await api.blockout3dReference(ctx.project, c.lay.scene); } catch (e) { got = { why: errorText(e) }; }
+    if (destroyed || columns.get(c.id) !== c) return;
+    if (!got.clip) { c.none.textContent = got.why; return; }
+    Object.assign(c, { ready: true, from: got.clip.from });
+    c.video.src = got.clip.file.url;
+    place(true);
+  }
+
+  /** The reference, the pre-vis or the blockout: its video and the shot it is in. Nothing is judged here. from: where its file begins in the clip it is of. */
   function laidColumn(lay) {
-    const c = { id: lay.kind, lay, wait: 0, broken: false, url: lay.file.url, rows: new Map(), shot: null };
-    c.video = h("video", { class: "rev-video", src: c.url, preload: "auto", playsInline: true, muted: lay.kind !== sound, attrs: { "aria-label": laidName(lay) } });
+    const c = { id: lay.kind, lay, wait: 0, broken: false, url: urlOf(lay.kind), rows: new Map(), shot: null, from: 0, ready: !lay.scene };
+    c.video = h("video", { class: "rev-video", ...(c.ready ? { src: lay.file.url } : {}), preload: "auto", playsInline: true, muted: lay.kind !== sound, attrs: { "aria-label": laidName(lay) } });
     c.video.addEventListener("loadedmetadata", () => {
       c.size.textContent = [fmt.tc(lengthOf(c)), c.video.videoWidth ? `${c.video.videoWidth} by ${c.video.videoHeight}` : ""].filter(Boolean).join(", ");
       place(true);
@@ -250,8 +268,9 @@ export function compareView({ ctx, data, job, fps, chosen = null, onChoose, rule
     c.video.addEventListener("error", () => { if (!destroyed && columns.get(c.id) === c) lost(c); });
     c.size = h("span", { class: "small faint" });
     c.where = h("div", { class: "small muted" });
-    c.none = h("div", { class: "thumb placeholder rev-vmissing", hidden: true }, "This shot is not in it.");
-    c.el = h("div", { class: "tc-col" }, h("div", { class: "tc-top" }, h("div", { class: "tc-head" }, h("b", {}, laidName(lay)), c.size)), h("div", {}, c.video, c.none), c.where);
+    c.none = h("div", { class: "thumb placeholder rev-vmissing", hidden: true }, "Getting the clip ready.");
+    if (!c.ready) fetchCopy(c);
+    c.el = h("div", { class: "tc-col" }, h("div", { class: "tc-top" }, h("div", { class: "tc-head" }, h("b", {}, laidName(lay)), lay.clip ? h("span", { class: "small" }, titleOf(`library:${lay.clip}`)) : null, c.size)), h("div", {}, c.video, c.none), c.where);
     return c;
   }
 
@@ -321,7 +340,8 @@ export function compareView({ ctx, data, job, fps, chosen = null, onChoose, rule
 
   /** Which stretch of each layout goes with each shot of the versions shown. */
   function lineUp() {
-    for (const c of cols()) if (c.lay) c.rows = new Map(takeCols().map((x) => [x.id, shotsBeside(x.x.take.shot_at, c.lay.shots)]));
+    for (const c of cols()) if (c.lay) c.rows = new Map(takeCols().map((x) => [x.id,
+      c.lay.whole ? (x.x.job.id === job.id ? [{ id: null, from: 0, to: Infinity, clip: [0, Infinity] }] : null) : shotsBeside(x.x.take.shot_at, c.lay.shots)]));
   }
 
   /** Why a chip does nothing now; "" when it does. */

@@ -641,7 +641,7 @@ class Film:
                     "price_route": job_price_route(jb), "settings": fp.load_targets().settings_view(L, jb), "target": jb.get("target"),
                     "same_failure": fp.same_failure_notices_job(jb), "lock_notices": fp.lock_notices(L, jb),
                     "real_notices": fp.real_notices(L.data, jb), "pictures": fp.job_gaps(L, sc, jb), "locks": fp.locks_for_job(L, jb), "run": self.paid.run_view(base.resolve(), L, jb),
-                    "guide": self.file_obj(name, base, clip or follows and follows["path"]), "follows": follows, "anew": self.take_anew(jb, *in_use), "continuity": continuity, "carries_on": self.carries_on(L, jb),
+                    "guide": self.file_obj(name, base, clip or follows and follows["path"]), "follows": follows, "reference": self.followed(name, base, follows), "anew": self.take_anew(jb, *in_use), "continuity": continuity, "carries_on": self.carries_on(L, jb),
                     "continues": self.continues(L, scenes, sc, jb),
                     "prompt": self.menu_view(name, base, fp.slot("job", jb, "prompt")),
                     "earlier": [] if fp.current(fp.slot("job", jb, "prompt")) else  # none is in use: the ones to go back to

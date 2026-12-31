@@ -12,6 +12,7 @@ from test_find import NODE, page_code
 import blockout3d
 
 BESIDE = "/api/projects/alpha/blockout3d/beside"
+REFERENCE = "/api/projects/alpha/blockout3d/reference"
 
 
 def beside(d) -> dict:
@@ -61,6 +62,25 @@ def test_a_shot_made_from_the_video_plays_beside_its_stretch_until_it_is_laid_ou
     seen = look(clip, cuts=[0.5, 2, 3.5])[1]["read"]["id"]
     assert lay(clip, onto={"1": "sh010"}, report=seen)[0] == 200  # one of them, from elsewhere in it
     assert [s["clip"] for s in beside(clip.d)["shots"]] == [[0, 2], [0.5, 2]]
+
+
+def test_a_take_has_the_clip_its_scene_was_laid_out_from_with_or_without_a_blockout(clip, monkeypatch):  # noqa: F811
+    draws(monkeypatch)
+    laid = lambda: {x["kind"]: x for x in clip.d.get("/api/projects/alpha/takes")[1]["layouts"].get("s01", [])}  # noqa: E731
+    ready = lambda: press(clip.d, REFERENCE, {"scene": "s01"})[:2]  # noqa: E731
+    assert "reference" not in laid() and ready() == (200, {"clip": None, "why": "No clip was laid out in this scene."})
+    clip.read(answer((0.5, 2, 3.5)), bounds=(0.5, 2, 3.5))
+    assert lay(clip, onto={"2": "sh005", "1": "sh010"})[0] == 200
+    ref = laid()["reference"]
+    assert (ref["clip"], ref["scene"], ref["file"]["name"]) == (clip.rid, "s01", "ref clip.mp4") and not list((clip.d.alpha / "blockout3d/s01").glob("clip_*.mp4"))  # a read makes nothing
+    assert ref["shots"] == [{"id": "sh005", "from": 2, "to": 3.5}, {"id": "sh010", "from": 0.5, "to": 2}]
+    status, got = ready()
+    assert status == 200 and got["why"] is None and got["clip"]["from"] == 0.5 and got["clip"]["file"]["name"].startswith("clip_") and got["clip"]["file"]["url"]
+    assert press(clip.d, EXPORT, {"scene": "s01"})[0] == 200
+    assert beside(clip.d)["clip"] == ready()[1]["clip"]  # one copy for both pages
+    (clip.d.alpha / "refs/ref clip.mp4").unlink()
+    assert "reference" not in laid() and "is not a video of the library that is on this PC" in ready()[1]["why"]
+    assert press(clip.d, REFERENCE, {"scene": "s99"})[0] == 404
 
 
 def test_with_no_clip_or_no_blockout_the_page_says_so(clip, monkeypatch):  # noqa: F811
