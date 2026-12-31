@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import prompt_lint as pl  # noqa: E402
 from film_production.core import pace  # noqa: E402
 from test_targets import CHAIN_TEXT, add_chain, add_job, comp, fp, load, proj, save, targets, touch  # noqa: E402,F401
+import patch_fp  # noqa: E402
 
 GOOD_H3 = """integrated_multimodal_description: [Shot 1] A woman in a red wool coat, short black hair, stands at a tiled
 counter at night under one bare bulb. The camera pushes in with small amplitude at slow speed toward her hands as
@@ -268,7 +269,7 @@ def test_an_older_job_with_a_seedance_route_and_no_target_is_held_to_the_grammar
 def test_a_check_that_fails_takes_no_package_down(proj, capsys, monkeypatch):
     add_job(proj, "j1", refs=[("r010", "first")])
     monkeypatch.setattr(targets, "prompt_check", lambda *a: 1 / 0)
-    monkeypatch.setattr(fp, "load_targets", lambda: targets)
+    patch_fp.put(monkeypatch, "load_targets", lambda: targets)
     capsys.readouterr()
     assert fp.main(["package", str(proj), "j1"]) in (0, None)
     out = capsys.readouterr().out

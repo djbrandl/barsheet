@@ -16,6 +16,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from test_film_desk import server  # noqa: E402
+import patch_fp  # noqa: E402
 
 fp = server.fp
 shelf = fp.shelf
@@ -108,7 +109,7 @@ class World:
 @pytest.fixture
 def world(tmp_path, capsys, monkeypatch):
     monkeypatch.delenv(fp.PANEL_MARK, raising=False)
-    monkeypatch.setattr(fp, "now", lambda: "2026-12-27T00:00:00Z")
+    patch_fp.put(monkeypatch, "now", lambda: "2026-12-27T00:00:00Z")
     return World(tmp_path, capsys)
 
 

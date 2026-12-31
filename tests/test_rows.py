@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from test_film_desk import server  # noqa: E402
 import assumed  # noqa: E402
+import patch_fp  # noqa: E402
 
 fp = server.fp
 rows, assumed = fp.rows_, assumed
@@ -127,7 +128,7 @@ class World:
                     else:
                         mp.setenv(fp.PRESS_MARK, "1")
                     raw = f.read_bytes()
-                    mp.setattr(fp, "called_words", lambda: raw.decode("utf-8"))
+                    patch_fp.put(mp, "called_words", lambda: raw.decode("utf-8"))
                     self.fp("plan", self.p, SID, "add", fp.WORDS_FROM_CALL)
                 f.unlink()
             elif what == "use plan":
@@ -194,7 +195,7 @@ class World:
 @pytest.fixture
 def world(tmp_path, capsys, monkeypatch):
     monkeypatch.delenv(fp.PANEL_MARK, raising=False)
-    monkeypatch.setattr(fp, "now", lambda: "2026-12-27T00:00:00Z")
+    patch_fp.put(monkeypatch, "now", lambda: "2026-12-27T00:00:00Z")
     return World(tmp_path, capsys)
 
 

@@ -21,6 +21,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 from world_file import picture_of, read_world  # noqa: E402
 from film_production import fp  # noqa: E402
 from film_production.core import cut as cut_, cuts  # noqa: E402
+import patch_fp  # noqa: E402
 
 
 def cut_of(proj, i=0) -> dict:
@@ -1815,7 +1816,7 @@ def test_package_calls_the_target_compile(capsys, proj, monkeypatch):
         return [L.dir / "jobs" / job["id"] / "package.json"], []
 
     stand_in = types.SimpleNamespace(compile=compile_, write_package=write_package)
-    monkeypatch.setattr(fp, "load_targets", lambda: stand_in)
+    patch_fp.put(monkeypatch, "load_targets", lambda: stand_in)
     init(capsys, proj)
     ok(capsys, "job", proj, "s01", "add", "d1", "--target", "h3", "--duration", "4")
     raw = (proj / "production.json").read_bytes()
@@ -1832,7 +1833,7 @@ def test_package_calls_the_target_compile(capsys, proj, monkeypatch):
     def broken(L, sc, job):
         raise KeyError("refs")
 
-    monkeypatch.setattr(fp, "load_targets", lambda: types.SimpleNamespace(compile=broken, write_package=broken))
+    patch_fp.put(monkeypatch, "load_targets", lambda: types.SimpleNamespace(compile=broken, write_package=broken))
     code, _, err = run(capsys, "package", proj, "d1")
     assert code == 1 and "compile failed inside targets.py" in err and "Traceback" not in err and "refs" not in err
 
@@ -2072,7 +2073,7 @@ def test_a_read_leaves_the_project_folder_untouched(capsys, tmp_path, monkeypatc
     capsys.readouterr()
     before = snapshot(p)
     assert "production.json.lock" not in before
-    monkeypatch.setattr(fp, "load_targets", lambda: (_ for _ in ()).throw(fp.UserError("no targets in this test")))
+    patch_fp.put(monkeypatch, "load_targets", lambda: (_ for _ in ()).throw(fp.UserError("no targets in this test")))
     reads = (["status"], ["status", "--json"], ["verify"], ["next"], ["affected"], ["affected", "--json"],
              ["cast", "list"], ["location", "list"], ["scene", "list"], ["ref", "list"], ["learn", "list"],
              ["flag", "list"], ["flag", "list", "--json"], ["report", "list"], ["audio", "s01", "list"])
@@ -3773,7 +3774,7 @@ def test_a_turn_never_writes_over_a_kept_version(capsys, proj, monkeypatch):
         assert code == 3 and "writing over a version they kept" in err
     code, _, err = run(capsys, "art", proj, "project", "story", "retire", "v1", "--note", "old")
     assert code == 3 and "taking a version they kept out of use" in err
-    monkeypatch.setattr(fp, "stored_verdict", lambda a: "pending")  # kept after the first look
+    patch_fp.put(monkeypatch, "stored_verdict", lambda a: "pending")  # kept after the first look
     code, _, err = run(capsys, "art", proj, "project", "story", "amend", "v1", new)
     assert code == 1 and "a turn does not write over it" in err
     assert (proj / "production.json").read_bytes() == raw
@@ -3872,7 +3873,7 @@ def test_remove_keeps_a_shared_file_and_never_reuses_a_number(capsys, proj):
 
 def test_a_script_is_older_than_an_idea_amended_after_it(capsys, proj, monkeypatch):
     clock = iter(f"2026-01-01T00:00:{i:02d}Z" for i in range(60))
-    monkeypatch.setattr(fp, "now", lambda: next(clock))
+    patch_fp.put(monkeypatch, "now", lambda: next(clock))
     texts(capsys, proj)
     ok(capsys, "art", proj, "project", "script", "add", touch(proj / "story/script_v001.md", "s\n"))
 

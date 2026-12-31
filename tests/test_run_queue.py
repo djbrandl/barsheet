@@ -26,6 +26,7 @@ import runs_facts  # noqa: E402
 import server
 import desk_base  # noqa: E402
 import takes
+import patch_fp  # noqa: E402
 
 
 @pytest.fixture
@@ -191,9 +192,9 @@ def test_a_take_that_is_going_or_sent_counts_once_in_the_budget_of_the_next(q, m
     L = fp.Ledger(str(q.alpha)).load()
     run = {"what": "j_a", "take": 3, "file_n": 3}
     assert run_queue.in_flight(L, run) == ("f01", False)  # pressed, its request not sent yet
-    monkeypatch.setattr(fp, "off_ledger", lambda L: [{"job": "j_a", "take": 3, "film": "f01", "usd": 1.32}])
+    patch_fp.put(monkeypatch, "off_ledger", lambda L: [{"job": "j_a", "take": 3, "film": "f01", "usd": 1.32}])
     assert run_queue.in_flight(L, run) == ("f01", True)
-    monkeypatch.setattr(fp, "off_ledger", was)
+    patch_fp.put(monkeypatch, "off_ledger", was)
     monkeypatch.setenv("FAKE_RUNNER_MODE", "fail")
     monkeypatch.setenv("FAKE_RUNNER_SECONDS", "2")
     pay(q.app)

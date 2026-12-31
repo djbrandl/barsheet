@@ -14,6 +14,7 @@ from test_forks import p, run  # noqa: E402,F401
 from test_targets import fp, load, png, save, touch  # noqa: E402
 
 from film_production.core import cuts  # noqa: E402
+import patch_fp  # noqa: E402
 
 # numbers that only count on, so that nothing is numbered twice
 COUNTS = ("removed_max", "audio_seq", "lines_seq", "films_seq", "scenes_seq", "library_seq", "flags_seq", "reports_seq", "pieces_seq")
@@ -257,7 +258,7 @@ def test_a_new_job_sends_what_was_left_ticked_and_nothing_else(drawn, capsys):
 def test_what_the_model_does_not_take_is_left_out_and_said(drawn, capsys, monkeypatch):
     p = drawn
     limit = fp.picture_limit
-    monkeypatch.setattr(fp, "picture_limit", lambda sc, target: 1 if target == "seedance" else limit(sc, target))
+    patch_fp.put(monkeypatch, "picture_limit", lambda sc, target: 1 if target == "seedance" else limit(sc, target))
     capsys.readouterr()
     run(p, "job", "s01", "add", "j2", "--duration", "5", "--shots", "s01_sh010")
     assert named(p, "j2") == [("refs/ann.png", "character")]

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import fp  # read only: writes go through fp.py run as a subprocess
 from film_production.core import rows as beat_rows
-from film_production.core import cut, film_format, guises
+from film_production.core import cut, film_format, guises, spoken
 from desk_base import GENERIC, HttpError, MAX_KEY, MAX_VALUE, bad, cap_value, compare_rows, hide_replies, log, session_row, targets_package_name
 
 MAX_ACTIVITY = 40        # changes in one answer of an item's history
@@ -384,4 +384,4 @@ class Changes:
         """What the film's script in use has its people say, by scene; {} when it has none or does not read."""
         cur = fp.current(fp.slot("film", film, "script"))
         text = self.read_project_text(base, cur.get("path"))[0] if cur else None
-        return fp.spoken.lines_of(text, data["bible"].get("cast") or {}, fp.NARRATOR) if text else {}
+        return spoken.lines_of(text, data["bible"].get("cast") or {}, fp.NARRATOR) if text else {}

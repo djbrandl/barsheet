@@ -406,7 +406,7 @@ def test_an_internal_error_is_generic_and_leaks_nothing(desk, monkeypatch):
     def boom(data):
         raise RuntimeError("secret detail in C:/private/place")
 
-    monkeypatch.setattr(server.fp, "format_line", boom)
+    patch_fp.put(monkeypatch, "format_line", boom)
     status, body, _ = desk.get("/api/projects/alpha")
     assert status == 500 and body == {"error": server.GENERIC}
     assert "secret" not in json.dumps(body) and "Traceback" not in json.dumps(body)
@@ -3238,7 +3238,7 @@ def test_the_models_of_a_hand_written_final_are_told_from_its_file_without_a_pat
         "duration": 7, "resolution": "480p", "reference_images": [str(alpha / "refs/none.png")]}}))
     targets, given = server.fp.load_targets(), []
     real = targets.fits
-    monkeypatch.setattr(server.fp, "load_targets", lambda: targets)
+    patch_fp.put(monkeypatch, "load_targets", lambda: targets)
     monkeypatch.setattr(targets, "fits", lambda L, sc, jb, package=None: given.append(package) or real(L, sc, jb, package))
     body = desk.get("/api/projects/alpha/job?id=j_a")[1]
     assert given and given[0]["job"] == "j_a" and given[0]["prompt"]["sha1"]  # its files are not read again
@@ -5165,6 +5165,7 @@ import app_turns  # noqa: E402
 import app_writes  # noqa: E402
 import desk_base  # noqa: E402
 import turn_events  # noqa: E402
+import patch_fp  # noqa: E402
 
 
 def test_no_text_version_is_open_to_a_turn_wherever_it_lies(pdesk, monkeypatch):

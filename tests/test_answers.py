@@ -36,8 +36,12 @@ def a_cent_more(L):
 if P.home.name == "writes":
     fp.Ledger.save = saved
 elif P.home.name == "fp":
-    fp.off_ledger = a_cent_more                             # an amount
-    fp.next_step = lambda *a, **k: step(*a, **k) + "."      # an answer
+    import sys
+    for m in [m for n, m in sys.modules.items() if n.startswith("film_production.ledger.") or m is fp]:
+        if hasattr(m, "off_ledger"):
+            m.off_ledger = a_cent_more                      # an amount
+        if hasattr(m, "next_step"):
+            m.next_step = lambda *a, **k: step(*a, **k) + "."  # an answer
 """
 
 

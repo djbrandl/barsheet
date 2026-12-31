@@ -10,6 +10,7 @@ from test_forks import p, run  # noqa: E402,F401
 from test_targets import add_chain, add_job, comp, fp, load, save, targets, touch, wp  # noqa: E402
 
 from film_production.core import cut, standing, versions  # noqa: E402
+import patch_fp  # noqa: E402
 
 
 def things(p, live=None):
@@ -279,7 +280,7 @@ def test_an_archived_take_gains_no_work_but_a_paid_video_comes_in(p, capsys, mon
     assert comfy_hand.main([str(p / "jobs/j1"), "bring", str(f), "--own"]) != 0 and said in "".join(capsys.readouterr())
     assert f.is_file() and len(load(p)["scenes"][0]["jobs"][0]["takes"]) == 1 and len(load(p)["scenes"][0]["jobs"]) == 1
     monkeypatch.setattr(fp.requests_store, "open_of", lambda *a, **k: ["open"])
-    monkeypatch.setattr(fp, "answered_by", lambda *a: None)
+    patch_fp.put(monkeypatch, "answered_by", lambda *a: None)
     run(p, "take", "j1", "add", str(f), "--request-id", "abc")
     assert len(load(p)["scenes"][0]["jobs"][0]["takes"]) == 2
 

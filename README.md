@@ -48,7 +48,7 @@ Everything below is optional, and **Tools and keys** says what is there and what
 
 ## Layout
 
-- `scripts/film_production/` the ledger tool (`fp.py`), the run tools and the desk (`desk/`)
+- `scripts/film_production/` the ledger tool (`fp.py`, its parts in `ledger/`), the run tools and the desk (`desk/`)
 - `scripts/blender/` pre-vis and blockout builders
 - `scripts/blockout/` the canvas of the page 3D Blockout, from [shrimbly/blockout](https://github.com/shrimbly/blockout) (MIT)
 - `pipelines/film/` the method, step by step, and its reference pages

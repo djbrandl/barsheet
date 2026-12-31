@@ -22,6 +22,7 @@ sys.path.insert(0, str(REPO / "tests"))
 from film_production import fp, h3_run, targets  # noqa: E402
 from standin_h3 import offers  # noqa: E402
 from test_targets import add_chain, add_job, build, load, save, touch  # noqa: E402
+import patch_fp  # noqa: E402
 
 STUB = '''import os, sys
 args = sys.argv[1:]
@@ -273,7 +274,7 @@ def test_matching_package_has_no_drift_and_runs(env, capsys):
 
 
 def test_go_refused_when_the_run_gate_fails(env, capsys, monkeypatch):
-    monkeypatch.setattr(fp, "run_gate", lambda job_dir, videos=(), strict=False: (False, "ledger: test gate says no"))
+    patch_fp.put(monkeypatch, "run_gate", lambda job_dir, videos=(), strict=False: (False, "ledger: test gate says no"))
     code, out = run(env, "--go", capsys=capsys)
     assert code == 3 and "refused: ledger: test gate says no" in out and env.calls() == []
 

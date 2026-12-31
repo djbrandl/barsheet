@@ -15,6 +15,7 @@ from test_film_production import REPO, init, ledger, ok, proj, run, touch  # noq
 from test_sessions import CAMPAIGN, NOTES, Desk, add, camp, desk, draft, edited, kept, no, read, said_no, save, shown, world, write  # noqa: F401
 
 from film_production import fp  # noqa: E402
+import patch_fp  # noqa: E402
 
 sessions = fp.sessions
 OLD, THEIRS = CAMPAIGN.encode(), b"# Campaign\n\nsaved by another program just now\n"
@@ -334,7 +335,7 @@ def test_a_world_whose_story_folder_is_a_link_is_written_as_before(capsys, world
     (tmp_path / "elsewhere").mkdir()
     link(world / "story", str(tmp_path / "elsewhere"))
     f = touch(world / "words.md", "A story.\n")
-    monkeypatch.setattr(fp, "called_words", lambda: "A story.\n")
+    patch_fp.put(monkeypatch, "called_words", lambda: "A story.\n")
     ok(capsys, "art", world, "film:f01", "story", "add", "-")
     (made,) = (tmp_path / "elsewhere").rglob("*.md")
     assert made.read_text(encoding="utf-8") == "A story.\n" and not list(made.parent.glob("*.tmp"))

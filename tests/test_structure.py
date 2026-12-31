@@ -111,12 +111,12 @@ HOME = {
     "inside": {FP + "core/files.py"},
     "network": {FP + "core/sends.py", FP + "core/wires.py", FP + "core/comfy.py", FP + "h3_run.py", FP + "desk/comfy_canvas.py", FP + "desk/tool_health.py"},
     "picked": {FP + "core/cut.py"},
-    "takes": {FP + "fp.py", *(f.relative_to(REPO).as_posix() for f in FILES if f.parent.name == "core")},
+    "takes": {f.relative_to(REPO).as_posix() for f in FILES if f.parent.name in ("core", "ledger")},
 }
 CEILING: dict[str, dict[str, int]] = {
     "request": {},
     "write": {RUNNERS + "seedance_http.py": 1, FP + "backups.py": 8, FP + "desk/run_times.py": 1, FP + "desk/runs_paid.py": 1, FP + "desk/runs_tools.py": 1,
-              FP + "desk/app_threads.py": 1, FP + "draft_set.py": 9, FP + "fp.py": 2, FP + "learnings.py": 1,
+              FP + "desk/app_threads.py": 1, FP + "draft_set.py": 9, FP + "ledger/archive.py": 2, FP + "learnings.py": 1,
               FP + "review_site/build_site.py": 3, FP + "review_site/serve.py": 2, FP + "side_by_side.py": 1, FP + "takes.py": 2,
               FP + "track_make.py": 1},
     "network": {},
@@ -124,7 +124,7 @@ CEILING: dict[str, dict[str, int]] = {
     "takes": {FP + "desk/app_film.py": 5, FP + "desk/app_items.py": 4, FP + "desk/app_reads.py": 2, FP + "desk/app_world.py": 6, FP + "desk/app_writes.py": 2,
               FP + "desk/finder.py": 1, FP + "desk/redraft.py": 1, FP + "desk/runs_facts.py": 1, FP + "desk/runs_paid.py": 1, FP + "desk/server.py": 1,
               FP + "edit_list.py": 1},
-    "picked": {FP + "fp.py": 2},
+    "picked": {FP + "ledger/shots.py": 1, FP + "ledger/state.py": 1},
 }
 # fp as the desk loads it and as the runners do, and the paid runner by its path: one core between them.
 BOTH = """

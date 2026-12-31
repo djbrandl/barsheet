@@ -19,6 +19,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 from world_file import read_world  # noqa: E402
 from film_production import fp, targets  # noqa: E402
 from film_production.core.paid import PAID  # noqa: E402
+import patch_fp  # noqa: E402
 
 
 # --------------------------------------------------------------------------- fixtures
@@ -856,7 +857,7 @@ def test_the_cards_read_no_file_the_jobs_package_was_compiled_from(tmp_path, mon
     sc = fp.find_scene(L.data, "s01")
     pkg, _ = targets.compile(L, sc, sc["jobs"][0])
     read, real = [], fp.facts
-    monkeypatch.setattr(fp, "facts", lambda f, *a: read.append(f) or real(f, *a))
+    patch_fp.put(monkeypatch, "facts", lambda f, *a: read.append(f) or real(f, *a))
     got = targets.fits(L, sc, sc["jobs"][0], pkg)
     assert read == []
     plain = targets.fits(L, sc, sc["jobs"][0])

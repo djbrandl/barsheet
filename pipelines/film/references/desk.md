@@ -593,7 +593,8 @@ Five kinds, each started only by the director on the desk: a paid Seedance, Happ
 - What a reply looks like: `scripts/film_production/desk/reply_form.py` holds what every assistant is told of it, the WHY keys and the list of changes.
 - Run times: `scripts/film_production/desk/run_times.py` keeps them and writes the sentence. The money of a world: `fp.spend_facts` and `fp.film_budget`.
 - What is removed: `scripts/film_production/backups.py` is the one store. `Ledger.save` asks it before a save that takes an entry out; a command that deletes files names them in `save(deletes=...)` and deletes them after it; one that writes over a file hands the bytes to `save(writes=...)`, which keeps the old ones, writes the file with the ledger and puts it back when the ledger cannot be saved.
-- A new ledger field: the command in `fp.py`, the field operation in the server, the form, then the forms audit.
+- The ledger tool: `fp.py` is the command and gathers every name of its parts in `scripts/film_production/ledger/`, each built on those before it (`words`, `shotlist`, `store`, `find`, `scenes` and on to `cli`); a file beside it reads them as `fp.<name>`.
+- A new ledger field: the command in its part of `ledger/` and its arguments in `ledger/cli.py`, the field operation in the server, the form, then the forms audit.
 - After a change: run the tests, then use the page that changed on the scratch desk.
 
 ## Not built
