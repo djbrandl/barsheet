@@ -7,8 +7,10 @@ Named procedures the director calls by name in the project conversation ("run st
 | A rough idea to a story file | `pipelines/film/routines/story-from-idea.md` |
 | A reference clip to a story file | `pipelines/film/routines/story-from-reference.md` |
 | A film's story to its script | `pipelines/film/routines/script-from-story.md` |
+| A film's scenes to its script, when they were there first | `pipelines/film/routines/script-from-scenes.md` |
 | A script to scenes | `pipelines/film/routines/script-to-scenes.md` |
 | A scene's script section to its beats | `pipelines/film/routines/beats-from-script.md` |
+| A scene's shots to its beats, when they were there first; one scene or a whole film | `pipelines/film/routines/beats-from-shots.md` |
 | A scene's beats to its plan | `pipelines/film/routines/plan-from-beats.md` |
 | A script to the cast, places and pictures it needs | `pipelines/film/routines/assets-from-script.md` |
 | A film's script to the continuity of its scenes | `pipelines/film/routines/continuity-from-script.md` |
@@ -33,4 +35,4 @@ The desk's Draft buttons on an empty step send `Draft the routine <name> for <id
 - Nothing is settled for the director: a line they did not state is marked `[added]` at its end (what of it was added, when only a part was: `[added: the arms]`), with no line in the text that explains the mark; an open question stays open and is named in the report.
 - What you write is registered and is then the version in use. Never over a version the director kept, never a pick, a render, an upload or a spend.
 - `Have Claude write it all, up to the shots` sends these one after another, one turn each, up to each scene's shots; `Let Claude build the rest` on the film's page goes on to the prompts (`desk/genesis.py` gives the order). A step the director wrote or went past is not in it.
-- With nothing to work from (no story for a script, no beats for a plan), write nothing and say what is missing.
+- With nothing to work from (no story for a script, no beats for a plan, shots that say nothing for beats), write nothing and say what is missing.

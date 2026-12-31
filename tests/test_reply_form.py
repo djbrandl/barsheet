@@ -193,6 +193,12 @@ def test_every_change_makes_a_row_with_its_values_whole(cpdesk, monkeypatch):  #
             assert [(f["before"][-1], f["after"][-1]) for f in rows[item]["fields"]] == [("a", "b")]
 
 
+def test_a_text_that_is_only_said_to_agree_with_another_is_no_row(cpdesk, monkeypatch):  # noqa: F811
+    edit = 'fp.sources.written_from_below(D, "beats", S, {"v": "v9", "sha1": "abc"}); S["name"] = "Renamed"'  # the plan's version keeps another mark
+    done = turn(cpdesk, monkeypatch, [write(cpdesk, edit)], "edit it")
+    assert set(by_item(done)) == {"scene:s01"} and [f["field"] for f in done["changes"][0]["fields"]] == ["name"]
+
+
 def test_the_directors_own_change_meanwhile_is_no_row(cpdesk, monkeypatch):  # noqa: F811
     d = cpdesk
     beta, did = str(d.projects / "beta"), []

@@ -2,9 +2,10 @@
 
     python scripts/film_production/review_run.py <project> <item key>        # dry run: the brief and what would go
     python scripts/film_production/review_run.py <project> <item key> --go   # sends it through Google's `agy` CLI
-    options: --file F (one file of the item), --brief review|arc|layout (arc: a library video read as the start of a
+    options: --file F (one file of the item), --brief review|arc|layout|shots (arc: a library video read as the start of a
              story: events in order, the turn, shots and their lengths, story-carrying words, the ending; layout: a library
-             video read as a 3D set with cameras, with the stills the 3D Blockout page made of it: clip_layout.py),
+             video read as a 3D set with cameras, with the stills the 3D Blockout page made of it: clip_layout.py;
+             shots: a library video read as scenes and shots, with sheets of a picture of each: clip_shots.py),
              --reviewer-tool PATH (env FILM_REVIEW_TOOL; default `agy` on PATH, else %LOCALAPPDATA%/agy/bin/agy.exe),
              --model M, --max-mb 20, --timeout S (600; 1500 for layout), --ffmpeg PATH (env FILM_FFMPEG),
              --ffprobe PATH (env FILM_FFPROBE), --fp PATH (env FILM_FP: the fp used to register), --expect MARK
@@ -64,7 +65,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from film_production import arrivals, clip_layout, cut_reel, fp, gemini_tool, review_flags, targets  # noqa: E402
+from film_production import arrivals, clip_layout, clip_shots, cut_reel, fp, gemini_tool, review_flags, targets  # noqa: E402
 from film_production.core import cut as cut_, files as files_, film_format, guises, idents, shelf  # noqa: E402
 
 EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_SIGNIN, EXIT_QUOTA, EXIT_UNREGISTERED, EXIT_CREDITS, EXIT_TURNED = range(10)
@@ -715,6 +716,15 @@ def stills_of(L, item: Item) -> list[tuple[Path, list[tuple]]]:
             for n, row in enumerate(it["stills"], 1) for k, name in enumerate(row, 1)]
 
 
+def sheets_of(L, item: Item) -> list[tuple[Path, list[tuple]]]:
+    """What goes with a video that is read as scenes and shots: the sheets with a picture of each shot, as the desk made them."""
+    rid = item.ctx["entry"]["id"]
+    it = item.ctx["clip"] = clip_shots.kept(L.dir, rid, fp.facts(item.files[0])[0])
+    if it is None:
+        raise fp.UserError(f"{item.key} is not cut into its shots yet, or its file changed since: choose it under Start from a Video first")
+    return [(clip_shots.folder_of(L.dir, rid) / name, [("stills", name, f"the shots, sheet {k}")]) for k, name in enumerate(it["sheets"], 1)]
+
+
 def add_pictures(sends: list[dict], pictures: list[tuple[Path, list[tuple]]], cap: int, can_proxy: bool, most: int = MAX_PICTURES) -> list[str]:
     """Put the pictures to compare with beside the take in `sends`, as proxies when all of it is over the cap. A picture
     never blocks the review: one that does not fit is left out, named in the sentences returned."""
@@ -1086,6 +1096,11 @@ def brief_layout(L, item: Item, sends) -> list[str]:
     return clip_layout.asks(item.ctx["clip"], names, video=sends[0]["name"])
 
 
+def brief_shots(L, item: Item, sends) -> list[str]:
+    """--brief shots: a library video as the scenes and shots of a film (clip_shots.py)."""
+    return clip_shots.asks(item.ctx["clip"], sends[0]["name"], {s["src"].name: s["name"] for s in sends if s.get("shows")})
+
+
 def describable(item: Item) -> bool:
     return item.kind in (*guises.KINDS, "library") and len(item.files) == 1 and media_kind(item.files[0]) == "image"
 
@@ -1166,12 +1181,13 @@ def fields_of(L, item: Item, brief: str) -> tuple[list[str], bool] | None:
     return ids, item.kind in ("take", "guide", "animatic") and media_kind(item.files[0]) != "image"
 
 
-BRIEFS = ("review", "arc", "describe", "style", "layout")
+BRIEFS = ("review", "arc", "describe", "style", "layout", "shots")
+WHOLE = {"layout": brief_layout, "shots": brief_shots}  # the whole answer is one object, so what it holds is all that is asked for
 
 
 def compile_brief(L, item: Item, sends: list[dict], brief: str = "review") -> str:
-    if brief == "layout":  # the whole answer is one object, so what it holds is all that is asked for
-        return "\n".join([*brief_layout(L, item, sends), "", "Where something cannot be told from the pictures, leave it out. Judge nothing.", "",
+    if brief in WHOLE:
+        return "\n".join([*WHOLE[brief](L, item, sends), "", "Where something cannot be told from the pictures, leave it out. Judge nothing.", "",
                           check_request([s for s in sends if not s.get("shows")]), "Then the object, and nothing after it.", "", file_line([s["name"] for s in sends])]) + "\n"
     build = {"arc": brief_arc, "describe": brief_describe, "style": brief_style}.get(brief) or {
         "take": brief_take, "guide": brief_guide, "animatic": brief_guide, "stills": brief_pictures,
@@ -1271,11 +1287,11 @@ def run(argv=None) -> int:
     ap.add_argument("--file", help="one file of the item")
     ap.add_argument("--brief", choices=BRIEFS, default="review",
                     help="review (default); arc: a library video read as the start of a story; describe: a sheet, a plate or a "
-                         "library picture put into words; layout: a library video read as a 3D set with cameras")
+                         "library picture put into words; layout: a library video read as a 3D set with cameras; shots: one read as scenes and shots")
     ap.add_argument("--reviewer-tool", default=os.environ.get("FILM_REVIEW_TOOL"), help="the agy executable")
     ap.add_argument("--model")
     ap.add_argument("--max-mb", type=float, default=DEFAULT_MAX_MB)
-    ap.add_argument("--timeout", type=float, help=f"seconds the tool may take (default {DEFAULT_TIMEOUT_S}, {LAYOUT_TIMEOUT_S} for the layout brief, more for a long cut)")
+    ap.add_argument("--timeout", type=float, help=f"seconds the tool may take (default {DEFAULT_TIMEOUT_S}, {LAYOUT_TIMEOUT_S} for the layout and shots briefs, more for a long cut)")
     ap.add_argument("--ffmpeg", default=os.environ.get("FILM_FFMPEG"))
     ap.add_argument("--ffprobe", default=os.environ.get("FILM_FFPROBE"))
     ap.add_argument("--fp", default=os.environ.get("FILM_FP") or str(Path(fp.__file__).resolve()))
@@ -1300,7 +1316,7 @@ def run(argv=None) -> int:
     elif not item.files and item.kind == "library" and item.root == L.dir / fp.pictures.FOLDER:
         raise fp.UserError(f"{item.key} has several pictures to choose from: name one with --file")
     held = keep_back(L, item)
-    if a.brief in ("arc", "layout") and (item.kind != "library" or len(item.files) != 1
+    if a.brief in ("arc", *WHOLE) and (item.kind != "library" or len(item.files) != 1
                                          or media_kind(item.files[0]) != "video"):
         raise fp.UserError(f"--brief {a.brief} reads one video from the library (library:<rNNN>); {item.key} is not one")
     if a.brief == "style" and not (item.kind == "library" and describable(item)):
@@ -1318,11 +1334,11 @@ def run(argv=None) -> int:
         sends, blockers = plan_send(item, cap)
         not_sent = held
     if a.timeout is None:  # a clip of nearly nine minutes took the tool eight
-        a.timeout = max(DEFAULT_TIMEOUT_S, 300 + 2 * item.ctx["cut"]["length_s"]) if item.kind == "cut" else DEFAULT_TIMEOUT_S if a.brief != "layout" else LAYOUT_TIMEOUT_S
+        a.timeout = max(DEFAULT_TIMEOUT_S, 300 + 2 * item.ctx["cut"]["length_s"]) if item.kind == "cut" else DEFAULT_TIMEOUT_S if a.brief not in WHOLE else LAYOUT_TIMEOUT_S
     of = item.files[0] if len(item.files) == 1 else item.root
     tool = find_tool(a.reviewer_tool)
-    pictures, none = (stills_of(L, item), []) if a.brief == "layout" else to_compare(L, item)
-    not_sent += none + add_pictures(sends, pictures, cap, bool(ffmpeg), clip_layout.MOST_SHOTS * clip_layout.MOST_PICTURES if a.brief == "layout" else MAX_PICTURES)
+    pictures, none = (stills_of(L, item), []) if a.brief == "layout" else (sheets_of(L, item), []) if a.brief == "shots" else to_compare(L, item)
+    not_sent += none + add_pictures(sends, pictures, cap, bool(ffmpeg), {"layout": clip_layout.MOST_SHOTS * clip_layout.MOST_PICTURES, "shots": clip_shots.MOST_SHEETS}.get(a.brief, MAX_PICTURES))
     for s in (x for x in list(sends) if "sha1" not in x):
         try:
             s["sha1"] = fp.facts(s["src"])[0]

@@ -41,6 +41,7 @@ The v3 core below, plus the v4 fields, plus the v5 fields after them.
         {"id": "s01_sh010", "range_s": [0, 4], "beats": ["b01", "b02"], "size": "wide", "lens": 35, "height": "eye 1.5m",
          "move": "HOLD", "intent": "neutral", "cut_out": "as he plants a boot: hard cut", "beat": null, "angle": null,
          "location": null, "cast": [], "made_by": {"cast": "hand|ai"}, "why": null, "staging": null, "action": null, "want": null, "turn": null, "reaction": null, "pause": null, "keyframe_candidate": false,
+         "from_clip": {"clip": "r022", "from": 3.25, "to": 4.09},  # only on a shot made from a video: its stretch there
          "artifacts": {"board": {"current": null, "versions": []}, "paint": {"current": null, "versions": []}},
          "status": "new"}],
      "jobs": [

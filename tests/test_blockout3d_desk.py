@@ -325,3 +325,126 @@ def test_why_a_take_cannot_have_its_stretch():
     assert why({"shots": ["b", "c"]}, abc) is None and why({"shots": ["c", "b"]}, abc) is None
     assert "names no shots" in why({"shots": []}, abc) and "does not have all" in why({"shots": ["z"]}, abc)
     assert "follow one another" in why({"shots": ["a", "c"]}, abc) and "already" in why({"shots": ["a"], "takes": [{"n": 1}]}, abc)
+
+
+# ----------------------------------------------------------------------------- a new take from one that has a prompt or versions
+def set_(d, body: dict) -> tuple[int, dict]:
+    return d.post("/api/projects/alpha/set", body)[:2]
+
+
+def takes_of(d) -> dict:
+    return {jb["id"]: jb for jb in d.ledger()["scenes"][0]["jobs"]}
+
+
+@pytest.fixture
+def filmed(desk, monkeypatch):
+    """j_a has a prompt, versions, a picture and settings, and its clip of v1; the blockout in use is a later one."""
+    p = str(desk.alpha)
+    rid = next(x["id"] for x in desk.ledger()["library"] if x["path"] == "refs/bronson.png")
+    assert fp.main(["job", p, "s01", "ref", "j_a", "add", rid, "--role", "character"]) in (0, None)
+    f = desk.alpha / "production.json"
+    held = json.loads(f.read_text(encoding="utf-8"))
+    held["scenes"][0]["jobs"][0]["target"] = "seedance"  # it named its route alone
+    f.write_text(json.dumps(held), encoding="utf-8")
+    assert fp.main(["job", p, "s01", "set", "j_a", "--quality", "720p", "--sound", "off", "--name", "The door"]) in (0, None)
+    draws(monkeypatch)
+    assert press(desk, EXPORT, {"scene": "s01"})[0] == 200
+    return desk
+
+
+def test_a_new_take_from_one_has_its_words_and_settings_and_its_clip_of_the_blockout_in_use(filmed):
+    d, was = filmed, filmed.ledger()
+    old = takes_of(d)["j_a"]
+    files = {f for f in d.alpha.rglob("*") if f.is_file()}
+    (row,) = [t for t in press(d, OPEN, {"scene": "s01"})[1]["takes"] if t["id"] == "j_a"]
+    assert row["anew"] and row["why"].startswith("It has a prompt")
+    sound = fp.main(["verify", str(d.alpha)])
+    status, res = set_(d, {"op": "job.anew", "scene": "s01", "id": "j_a"})
+    assert status == 200, res
+    new_id = res["change"]["item"].removeprefix("job:")
+    assert fp.main(["verify", str(d.alpha)]) == sound  # the ledger with it is as good as before
+    now = takes_of(d)
+    new, v = now[new_id], press(d, OPEN, {"scene": "s01"})[1]["blockout"]["v"]
+    assert now["j_a"] == old and new_id != "j_a"  # the old one stays, with its versions and what they cost
+    assert new["takes"] == [] and {k: new.get(k) for k in ("shots", "target", "refs", "duration_s", "route", "quality", "sound")} == {
+        k: old.get(k) for k in ("shots", "target", "refs", "duration_s", "route", "quality", "sound")} and new["refs"] and new["sound"] is False
+    entry = new["prompt"]["versions"][-1]
+    assert (d.alpha / entry["path"]).read_text(encoding="utf-8") == "A door opens.\n" and entry["path"].startswith(f"jobs/{new_id}/")
+    assert new["clip"]["blockout"] == v != "v1" and new["inputs"]["video"] == new["clip"]["path"]
+    assert new["clip"]["path"].startswith(f"jobs/{new_id}/") and blockout3d.slicer().ffprobe(d.alpha / new["clip"]["path"])["nb_read_frames"] == 72
+    assert (d.alpha / new["clip"]["path"]).with_name("jobs.json").is_file()
+    # its shots are the new one's from now on
+    assert [t["id"] for t in press(d, OPEN, {"scene": "s01"})[1]["takes"]].count("j_a") == 0
+    # one Undo takes all of it back, and no file of before is touched
+    assert res["change"]["n"] and fp.main(["revert", str(d.alpha), str(res["change"]["n"])]) in (0, None)
+    assert takes_of(d) == {jb["id"]: jb for jb in was["scenes"][0]["jobs"]} and all(f.is_file() for f in files)
+
+
+def test_a_new_take_says_that_its_prompt_is_from_the_earlier_blockout_until_it_is_written_again(filmed):
+    d = filmed
+    status, res = set_(d, {"op": "job.anew", "scene": "s01", "id": "j_a"})
+    jid = res["change"]["item"].removeprefix("job:")
+    v = takes_of(d)[jid]["clip"]["blockout"]
+    said = f"The prompt was written for blockout v1, and the guide clip is of {v}"
+    late = lambda: [x["text"] for x in d.app.affected_list("alpha", fresh=True) if x["item"] == f"job:{jid}" and x["kind"] == "older-than"]  # noqa: E731
+
+    def before() -> list[str]:
+        L = fp.Ledger(str(d.alpha)).load()
+        sc = L.data["scenes"][0]
+        return [x for x in fp.missing_before(L, sc, next(jb for jb in sc["jobs"] if jb["id"] == jid)) if "was written" in x]
+
+    assert status == 200 and [x for x in res["lines"] if x.startswith(f"notice: {said}")]  # over the bar, after the save
+    assert late() and late()[0].endswith("the blockout") and before()[0].startswith(said)  # and on its page, as long as it holds
+    # a copy of it, and a new take from it, know it too
+    status, again = set_(d, {"op": "job.anew", "scene": "s01", "id": jid})
+    assert status == 200 and [x for x in again["lines"] if x.startswith(f"notice: {said}")]
+    assert set_(d, {"op": "job.remove", "scene": "s01", "id": again["change"]["item"].removeprefix("job:")})[0] == 200
+    assert set_(d, {"op": "text.new", "scope": jid, "kind": "prompt", "text": "A door opens slowly."})[0] == 200
+    assert not late() and not before()
+    # the first words in use again: they are still the earlier blockout's; kept as right on the director's word, they are not
+    assert fp.main(["review", str(d.alpha), jid, "prompt", "v1", "use"]) in (0, None)
+    assert late() and before()
+    assert fp.main(["still-right", str(d.alpha), f"job:{jid}"]) in (0, None)
+    assert not late() and not before()
+
+
+def test_a_new_take_is_not_made_when_its_shots_are_not_in_the_blockout_or_the_clip_cannot_be_cut(filmed, monkeypatch):
+    d = filmed
+    p = str(d.alpha)
+    assert fp.main(["shot", p, "s01", "add", "sh020", "--range", "5", "7"]) in (0, None)
+    assert fp.main(["job", p, "s01", "add", "j7", "--shots", "sh010,sh020", "--duration", "5", "--target", "h3"]) in (0, None)
+    assert set_(d, {"op": "text.new", "scope": "j7", "kind": "prompt", "text": "Two shots."})[0] == 200
+    there = lambda: (d.ledger(), {f for f in (d.alpha / "jobs").rglob("*")})  # noqa: E731
+    was = there()
+    assert set_(d, {"op": "job.anew", "scene": "s01", "id": "j7"}) == (400, {"error": "The blockout does not have all of its shots."})
+    jobs = {jb["id"]: jb["anew"] for jb in d.get("/api/projects/alpha/takes")[1]["jobs"]}
+    assert jobs["j_a"]["why"] == "" and jobs["j7"]["why"] == "The blockout does not have all of its shots."
+    assert there() == was
+
+    def broken(*a, **k):
+        raise OSError("disk gone at C:/secret")
+    with monkeypatch.context() as m:
+        m.setattr(blockout3d.slicer(), "slice_guide", broken)
+        status, res = set_(d, {"op": "job.anew", "scene": "s01", "id": "j_a"})
+    assert status == 400 and "could not be cut" in res["error"] and "secret" not in json.dumps(res) and there() == was
+
+
+def test_a_new_take_that_cannot_be_saved_leaves_no_file(filmed, monkeypatch, capsys):
+    d = filmed
+    cut = touch(d.tmp / "guide_v002/guide_v002_job01.mp4", b"clip")
+    was = {f for f in (d.alpha / "jobs").rglob("*")}
+    monkeypatch.setattr(fp.Ledger, "save", lambda *a, **k: (_ for _ in ()).throw(OSError("full")))
+    assert fp.main(["job", str(d.alpha), "s01", "copy", "j_a", "--clip", str(cut), "--blockout", "v1"]) == 1
+    assert "nothing was copied" in "".join(capsys.readouterr()) and {f for f in (d.alpha / "jobs").rglob("*")} == was
+
+
+def test_a_job_json_written_by_hand_names_the_new_clip(filmed):
+    d = filmed
+    f = d.alpha / "jobs/j_a/job.json"
+    f.write_text(json.dumps({"model": "m", "inputs": {"prompt_file": "prompt.txt", "reference_videos": ["clip.mp4"]}}), encoding="utf-8")
+    status, res = set_(d, {"op": "job.anew", "scene": "s01", "id": "j_a"})
+    assert status == 200, res
+    new = takes_of(d)[res["change"]["item"].removeprefix("job:")]
+    home = d.alpha / "jobs" / new["id"]
+    (named,) = json.loads((home / "job.json").read_text(encoding="utf-8"))["inputs"]["reference_videos"]
+    assert (home / named).resolve() == (d.alpha / new["clip"]["path"]).resolve()

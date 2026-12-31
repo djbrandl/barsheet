@@ -66,6 +66,8 @@ const ROUTINES = {
   "script-from-story": ["Write the script", "writing the script"],
   "script-to-scenes": ["Cut the script into scenes", "cutting the script into scenes"],
   "beats-from-script": ["Write the beats of %", "writing the beats of %"],
+  "beats-from-shots": ["Write the beats of % from its shots", "writing the beats of % from its shots"],
+  "script-from-scenes": ["Write the script from the scenes", "writing the script from the scenes"],
   "plan-from-beats": ["Plan the shots of %", "planning the shots of %"],
   "assets-from-script": ["List the cast and the places", "listing the cast and the places"],
   "scenes-to-prompt": ["Set up the take of %, with its prompt", "setting up the take of % and its prompt"],
@@ -78,7 +80,7 @@ const ROUTINES = {
   "story-from-reference": ["Write an idea from the clip", "writing an idea from the clip"],
 };
 const nameFor = (id) => {
-  const key = [`scene:${id}`, `job:${id}`, `library:${id}`].find((k) => known(k));
+  const key = [`scene:${id}`, `film:${id}`, `job:${id}`, `library:${id}`].find((k) => known(k));
   return key ? inWords(key) : id.replace(/^(cast|location|prop):/, "");
 };
 

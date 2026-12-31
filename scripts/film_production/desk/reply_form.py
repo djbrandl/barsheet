@@ -232,7 +232,7 @@ class Shown:
 MISSING = fp.changes.MISSING
 ORDER = fp.changes.ORDER
 # what goes along with a change and tells the director nothing: shown only where a row has nothing else to say
-ALONG = frozenset("""sha1 bytes text_sha1 of_sha1 sheet_sha1 plate_sha1 made_by drawn_from looked_up sources brief edited edited_by guises_seq beats_seq seats
+ALONG = frozenset("""sha1 bytes text_sha1 of_sha1 sheet_sha1 plate_sha1 made_by drawn_from looked_up sources brief written_for edited edited_by guises_seq beats_seq seats
     was first read beside_plan date created status state_log history by""".split())
 ENTRIES = {"flags": "flag", "learnings": "learning", "reports": "report"}  # told on the row of what they are about
 SAME = {"place": "location", "version": "take"}
@@ -374,6 +374,8 @@ def rows_of(data: dict, saves: list[dict], tell) -> list[dict]:
     rows: dict[str, SimpleNamespace] = {}
     for s in saves:
         for c in s["changes"]:
+            if "sources" in c["path"][5:]:  # what a version is made from: the version is what it was
+                continue
             item, depth, around, along = _place(data, c, s, films)
             r = rows.setdefault(item, SimpleNamespace(saves=[], fields={}, whole=[], names=set(), around=set()))
             r.saves += [s["n"]] if s["n"] not in r.saves else []

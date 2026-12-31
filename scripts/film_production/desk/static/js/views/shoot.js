@@ -240,7 +240,7 @@ export function barFor({ gen, fin, aside = {}, queue = {}, dirty = false, busy =
       { label: act("queue_take"), key: "queue", disabled: Boolean(unsaved || queue.off), title: unsaved || queue.off || queue.title || "", onClick: queue.go },
       { label: act("mark_final"), key: "final", disabled: Boolean(fin.off), title: fin.off || "This version goes into the cut. Key: A", onClick: fin.onClick },
       { label: act("aside"), key: "aside", disabled: Boolean(aside.off), title: aside.off || "This version is not the one: it leaves the cut and For you. The take and its other versions stay. Key: R", onClick: aside.onClick }],
-    more: [x.write, x.length, x.file, x.review, x.rehearse, x.queue, x.own, x.workflow, x.comfy, x.compare, x.wrong, x.back, x.copy, x.archive, x.remove, x.history, x.undo, x.remind].filter(Boolean),
+    more: [x.write, x.length, x.file, x.review, x.rehearse, x.queue, x.own, x.workflow, x.comfy, x.compare, x.wrong, x.back, x.copy, x.anew, x.archive, x.remove, x.history, x.undo, x.remind].filter(Boolean),
   };
 }
 

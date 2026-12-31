@@ -28,14 +28,14 @@ export function timesIn(text) {
 /** Which shot of the scene each shot of the clip goes to before the director says so: one after the other. */
 export const inOrder = (read, shots) => Object.fromEntries(arr(read).map((s, i) => [String(s.n), (shots[i] || {}).id || ""]));
 
-/** openClipLayout(ctx, {scene, laid, onDone}). laid: the clip that was laid out here last (server.py blockout3d_open). */
-export async function openClipLayout(ctx, { scene, laid = null, onDone }) {
+/** openClipLayout(ctx, {scene, laid, clip, onDone}). laid: the clip that was laid out here last; clip: the video its shots came from (server.py blockout3d_open). */
+export async function openClipLayout(ctx, { scene, laid = null, clip = null, onDone }) {
   const { project } = ctx;
   const S = { it: null, busy: "", error: "", panel: null, shown: "", onto: {}, who: {}, typed: null, seq: 0, laying: false };
   const before = h("div", {}), shots = h("div", {}), read = h("div", {}), where = h("div", {});
   const third = h("div", { hidden: true }, h("div", { class: "fm-sub" }, "3. Read as a set with cameras"), read);
   const fourth = h("div", { hidden: true }, h("div", { class: "fm-sub" }, "4. What goes where"), where);
-  const pick = clipPick(ctx, { id: laid && laid.clip, onPick: () => look(null, true) });
+  const pick = clipPick(ctx, { id: (laid && laid.clip) || clip, onPick: () => look(null, true) });
   const go = button(act("lay_out"), { kind: "primary", disabled: true, onClick: lay });
 
   function stopPanel() { if (S.panel) S.panel.stop(); S.panel = null; }
@@ -49,12 +49,12 @@ export async function openClipLayout(ctx, { scene, laid = null, onDone }) {
     if (!id) { stopPanel(); return paint(); }
     if (fresh || cuts) { S.busy = cuts ? "Cutting it at these times..." : "Finding its shots..."; paint(); }
     try {
-      const it = await api.blockout3dClip(project, scene, id, cuts);
+      const it = await api.blockout3dClip(project, scene, id, cuts, fresh);
       if (seq !== S.seq || !m.el.isConnected) return;
       const again = !S.it || !it.read || !S.it.read || S.it.read.id !== it.read.id;
       S.it = it;
       S.typed = null;
-      if (it.read && again) { S.onto = inOrder(it.read.shots, it.shots); S.who = {}; }
+      if (it.read && again) { S.onto = Object.keys(it.onto).length ? { ...it.onto } : inOrder(it.read.shots, it.shots); S.who = {}; }
     } catch (e) {
       if (seq !== S.seq || !m.el.isConnected) return;
       S.error = errorText(e);

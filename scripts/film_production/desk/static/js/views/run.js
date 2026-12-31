@@ -21,7 +21,7 @@ import { askDraft } from "../routines.js";
 import { setBar, afterSave, note, briefMessage, fillMessage, rehearseMessage, catchUp } from "../bar.js";
 import { redraw, props, formOf, madeBy, whoKey, links, plainHead, columns, changedUnder } from "../thing.js";
 import { ref, fieldOf } from "../kinds.js";
-import { copyItem, removeItem, spentStays, rehearseRun } from "../things.js";
+import { copyItem, newTakeFrom, removeItem, spentStays, rehearseRun } from "../things.js";
 import { openByHand } from "../byhand.js";
 import { ownVideo, openOwnVideo } from "../ownvideo.js";
 import { loraStack, sendLoras } from "../looks.js";
@@ -1017,6 +1017,7 @@ export function takeActs(job) {
     workflow: [act("download_workflow"), () => downloadWorkflow(job), notH3],
     comfy: [act("by_hand", "Open in ComfyUI"), () => openByHand(S.ctx, job, () => finishRun()), notH3],
     copy: copyItem(S.ctx, { op: "job.copy", scene: job.scene, id: job.id }, (id) => jobHref(S.ctx, { id })),
+    anew: job.anew ? [act("new_take_from"), () => newTakeFrom(S.ctx, job.scene, job.id, job.anew.v), job.anew.why] : null,
     archive: [act(job.archived ? "unarchive_take" : "archive_take"), () => archive(job, !job.archived)],
     remove: [act("delete_take"), removeItem(S.ctx, "take", key, { op: "job.remove", scene: job.scene, id: job.id }, hrefOf("shoot", `scene:${job.scene}`), spentStays(job.takes))[1]],
     history: activityItem(S.ctx, key, titleOf(key)),

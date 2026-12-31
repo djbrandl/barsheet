@@ -1287,6 +1287,14 @@ export const ACTS = {
   "words": "Draft Script",
   "icon": "claude"
  },
+ "script_from_scenes": {
+  "words": "Write Script from Scenes",
+  "icon": "claude"
+ },
+ "beats_from_shots": {
+  "words": "Write Beats from Shots",
+  "icon": "claude"
+ },
  "start_from_clip": {
   "words": "Start from a Clip",
   "icon": "upload"
@@ -1363,9 +1371,49 @@ export const ACTS = {
   "words": "Attach to a Take",
   "icon": "add"
  },
+ "new_take_from": {
+  "words": "New Take from This One",
+  "icon": "copy"
+ },
  "from_clip": {
   "words": "Lay Out from a Clip",
   "icon": "upload"
+ },
+ "start_from_video": {
+  "words": "Start from a Video",
+  "icon": "upload"
+ },
+ "add_from_video": {
+  "words": "Add Scenes from a Video",
+  "icon": "upload"
+ },
+ "create_scenes": {
+  "words": "Create Scenes and Shots",
+  "icon": "add"
+ },
+ "go_on": {
+  "words": "Go On",
+  "icon": "onward"
+ },
+ "scene_begins": {
+  "words": "New Scene from Here",
+  "icon": "add"
+ },
+ "same_scene": {
+  "words": "Same Scene as Before",
+  "icon": "up"
+ },
+ "join_shot": {
+  "words": "Join with the Shot Before",
+  "icon": "up"
+ },
+ "join_shots": {
+  "words": "Join Them",
+  "icon": "up"
+ },
+ "take_in": {
+  "words": "Take In Again",
+  "icon": "add"
  },
  "beside_clip": {
   "words": "Side by Side",

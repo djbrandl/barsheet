@@ -524,6 +524,24 @@ class Scene(Thing):
         return [*self.around(shots), *(s.part(f"shot:{s.id}", s.told()) for s in shots)]
 
 
+def guide_of(job: dict) -> dict:
+    """Which guide clip a job has, as its prompts say what they were written for."""
+    clip = job.get("clip") or {}
+    return {"blockout": clip.get("blockout"), "sha1": clip.get("sha1")}
+
+
+def other_guide(job: dict) -> str | None:
+    """That the prompt in use was written for another guide clip than the one its job has, as a sentence; None where it was not. Only a new take
+    made from another one has such a prompt (things.copy_job), and only its versions say what they were written for."""
+    slot, now = job.get("prompt") or {}, guide_of(job)
+    was = next((v.get("written_for") for v in slot.get("versions") or [] if v.get("v") == slot.get("current")), None)
+    key = "sha1" if was and was["sha1"] else "blockout"
+    if was is None or not now["blockout"] or was[key] == now[key]:
+        return None
+    of = f"for {'another clip of ' if was['blockout'] == now['blockout'] else ''}blockout {was['blockout']}" if was["blockout"] else "without a blockout"
+    return f"The prompt was written {of}, and the guide clip is of {now['blockout']}: the times and moves it names may be the earlier ones."
+
+
 class Job(Thing):
     """A run of a scene's shots that one model makes in one go."""
     CALLED = ("name",)
@@ -679,4 +697,4 @@ class Job(Thing):
         """What changed since the prompt in use was written, by name; [] when nothing did or it does not say."""
         cur = self.fp.current(self.fp.slot("job", self.row, "prompt"))
         was = (cur or {}).get("brief")
-        return self.to_brief().changed(was) if isinstance(was, dict) else []
+        return [*(self.to_brief().changed(was) if isinstance(was, dict) else []), *(["the blockout"] if other_guide(self.row) else [])]

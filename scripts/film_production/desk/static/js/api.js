@@ -209,8 +209,9 @@ export const api = {
   /** All that one reply changed in the 3D scene goes back: {ok, also: [what had been changed since, by name], scene3d}. */
   blockout3dUndo: (p, scene, reply) => request("POST", pUrl(p, "/blockout3d/undo"), { scene, reply }),
   /** A video of the library made ready for the scene, cut at `cuts` where they are given: {clip, length, bounds, found, most, stills, shots, cast, why, read}. */
-  blockout3dClip: (p, scene, clip, cuts) => request("POST", pUrl(p, "/blockout3d/clip"), { scene, clip, ...(cuts ? { cuts } : {}) }),
+  blockout3dClip: (p, scene, clip, cuts, fresh = false) => request("POST", pUrl(p, "/blockout3d/clip"), { scene, clip, ...(cuts ? { cuts } : fresh ? { fresh } : {}) }),
   /** What was read of a clip goes into the scene: {scene, clip, report, onto, who} -> {ok, laid, same, beside, cameras: [{n, shot, sure, said}]}. */
+  filmShots: (p, clip, cuts = null) => request("POST", pUrl(p, "/film-shots"), { clip, ...(cuts ? { cuts } : {}) }),
   blockout3dLayout: (p, body) => request("POST", pUrl(p, "/blockout3d/layout"), body),
   /** What the film still lacks up to its first prompts: {next: {message, what, step} | null, left, more, cannot}. */
   genesis: (p, film, to) => request("GET", pUrl(p, "/genesis") + filmQuery(film) + (to ? `&to=${to}` : "")),

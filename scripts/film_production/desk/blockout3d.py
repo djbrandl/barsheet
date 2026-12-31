@@ -487,8 +487,20 @@ def beside(guide: Path, kind: str) -> Path | None:
 
 
 # ----------------------------------------------------------------------------- a take's stretch of it
+def begun(job: dict) -> bool:
+    """Whether a take has a prompt or versions, so that it keeps the clip they were made for."""
+    return bool(cut_.numbers(job) or (job.get("prompt") or {}).get("versions"))
+
+
 def why_not_on(job: dict, listed: list[str]) -> str | None:
     """Why a take cannot have its stretch of the guide; listed: the shots of the guide's cut list, in order."""
+    return why_not_in(job, listed) or ("It has a prompt or versions already, and a new guide is a new take." if begun(job) else None)
+
+
+def why_not_in(job: dict, listed: list[str]) -> str | None:
+    """Why the shots of a take are no stretch of the guide."""
+    if not listed:
+        return "The blockout has no cut list beside it."
     shots = job.get("shots") or []
     if not shots:
         return "It names no shots."
@@ -497,8 +509,6 @@ def why_not_on(job: dict, listed: list[str]) -> str | None:
     at = sorted(listed.index(x) for x in shots)
     if at != list(range(at[0], at[0] + len(at))):
         return "Its shots do not follow one another."
-    if cut_.numbers(job) or (job.get("prompt") or {}).get("versions"):
-        return "It has a prompt or versions already, and a new guide is a new take."
     return None
 
 
@@ -520,22 +530,29 @@ def listed(guide: Path) -> list[str]:
     return [s for s, *_ in (cut_of(guide) or (0, []))[1]]
 
 
-def clip(guide: Path, job: dict, home: Path) -> Path:
-    """The stretch of the guide that a take's shots are, in the take's own folder. One that stands there already is used again."""
+def stretch(guide: Path, job: dict, out: Path) -> Path:
+    """The stretch of the guide that a take's shots are, cut into the folder `out`, whatever the take has already."""
     cut = beside(guide, "cutlist")
     if cut is None:
         raise No("The blockout has no cut list beside it, so the shots cannot be found in it.")
-    if why := why_not_on(job, listed(guide)):
+    if why := why_not_in(job, listed(guide)):
         raise No(why)
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise No("ffmpeg is not on this PC, so the clip cannot be cut. Install it, then press again.")
+    try:
+        got = slicer().slice_guide(guide, cut, 24 * 3600, out, min_seconds=0, select=list(job["shots"]))
+    except (slicer().Refused, OSError, ValueError, KeyError, subprocess.SubprocessError):
+        log.error("the clip of %s could not be cut", job["id"], exc_info=True)
+        raise No("The clip could not be cut from the blockout. The server log has the reason.")
+    return out / got["clips"][0]["clip"]
+
+
+def clip(guide: Path, job: dict, home: Path) -> Path:
+    """The stretch of the guide that a take's shots are, in the take's own folder. One that stands there already is used again."""
+    if why := why_not_on(job, listed(guide)):
+        raise No(why)
     with tempfile.TemporaryDirectory(prefix="barsheet-3d-") as tmp:
-        try:
-            got = slicer().slice_guide(guide, cut, 24 * 3600, Path(tmp) / "clip", min_seconds=0, select=list(job["shots"]))
-        except (slicer().Refused, OSError, ValueError, KeyError, subprocess.SubprocessError):
-            log.error("the clip of %s could not be cut", job["id"], exc_info=True)
-            raise No("The clip could not be cut from the blockout. The server log has the reason.")
-        name, n = got["clips"][0]["clip"], 1
+        name, n = stretch(guide, job, Path(tmp) / "clip").name, 1
         while (there := home / (guide.stem + (f"_{n}" if n > 1 else ""))).exists():
             if (there / name).is_file() and (there / name).read_bytes() == (Path(tmp) / "clip" / name).read_bytes():
                 return there / name

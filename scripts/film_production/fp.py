@@ -1399,6 +1399,8 @@ def missing_before(L: Ledger, sc: dict, job: dict) -> list[str]:
         without.append("guide clip")
     if bo and clip and clip.get("blockout") != bo["v"]:
         out.append(f"the guide clip was cut from blockout {clip.get('blockout')}; {bo['v']} is the one in use")
+    if other := model.other_guide(job):
+        out.append(other)
     if without:
         out.append(f"the scene {sc.get('name') or sc['id']} has no {names_.listed(without, 'or')} yet: a video is generated without them too")
     return out
@@ -3341,14 +3343,16 @@ def _script_binds(L: Ledger, sc: dict) -> list[tuple[str, bytes]]:
     return _script_wrote(cur, raw, as_held(L, new, raw))
 
 
-def script_has(L: Ledger, sc: dict) -> list[tuple[str, bytes]]:
-    """A scene came into the ledger: what the script in use has said in it are its rows. Returns the files to write."""
-    film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
+def script_has(L: Ledger, *came: dict) -> list[tuple[str, bytes]]:
+    """Scenes of one film came into the ledger: what the script in use has said in them are their rows. Returns the files to write."""
+    film = next((f for f in L.data.get("films") or [] if f["id"] == came[0].get("film")), None)
     cur = film and said_.in_use(film)
     raw = script_raw(L, film, cur) if cur else None
     if raw is None:
         return []
-    new = said_.scene_comes(L.data, film, sc, raw, _speaks(L))
+    new = raw
+    for sc in came:
+        new = said_.scene_comes(L.data, film, sc, new, _speaks(L))
     return _script_wrote(cur, raw, as_held(L, new, raw)) if new != raw else []
 
 
@@ -3431,6 +3435,8 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     if kind == "prompt":  # what it was written from, so that a later change of any of it is known by name
         entry["brief"] = model.World(sys.modules[__name__], L).job(obj["id"]).to_brief(idents.said_in(raw or _before(L, obj, kind) or b"")).marks()
         entry["for"] = obj.get("target")
+    if getattr(a, "from_below", False):
+        sources.written_from_below(L.data, kind, obj, entry)
     save_or_drop(L, copy, *events, writes=[(entry["path"], raw)] if raw is not None else [])
     print(f"{oid(obj)} {kind} {entry['v']} registered, now in use: {entry['path']}" + (f"; track {tr}" if tr else "")
           + (f"; {ref_line(entry)}" if inputs else ""))
@@ -3512,6 +3518,8 @@ def cmd_art(a):
         raise refusal("The text a version held before is named only when it is edited in place.")
     if a.rows is not None and not (a.op == "add" and a.kind == "beats"):
         raise refusal("Whose each beat is, is said only when a beats list is added.")
+    if a.from_below and not (a.op == "add" and (a.kind == "beats" or a.kind == "script" and kind_type == "film")):
+        raise refusal("Only a script or a beats list that is added is written from what stands below it.")
     if a.expect is not None and a.op != "remove":
         raise refusal("The versions expected are named only when versions are removed.")
     if a.rest is not None and a.op != "show":
@@ -3986,6 +3994,21 @@ def shots_from_plan(L: Ledger, sc: dict, text: str, who: str, beats: str | None 
     if stays:
         print(f"yours, so left as they are: {', '.join(stays)}")
     return [f"{sc['id']}: its {len(rows)} shots are the plan's ({created} new)", *sent]
+
+
+def cmd_from_clip(a):
+    """fp from-clip <p> <film> FILE: the scenes and shots of a video of the library, as the director corrected them on the desk (clip_shots.py), in one save."""
+    from film_production import clip_shots  # it loads ffmpeg's side, which no other command needs
+    L = Ledger(a.project).load()
+    film = find_film(L.data, a.fid)
+    try:
+        plan = json.loads(Path(a.file).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        raise UserError("the list of scenes and shots could not be read") from None
+    try:
+        clip_shots.build(sys.modules[__name__], L, film, plan)
+    except clip_shots.No as exc:
+        raise UserError(str(exc)) from None
 
 
 def cmd_shots(a):
@@ -4762,6 +4785,19 @@ def clip_blockout(L: Ledger, sc: dict, clip: Path) -> str:
                       "--blockout vN")
 
 
+def clip_given(L: Ledger, sc: dict, a) -> tuple[Path, dict] | None:
+    """The guide clip that --clip and --blockout name: (its file, what the ledger says of it); None: no --clip."""
+    if not a.clip:
+        if a.blockout:
+            raise refusal("A blockout version names where a guide clip was cut from; give the clip too.")
+        return None
+    f = no_model(need_file(L, a.clip))
+    v = norm_v(a.blockout) if a.blockout else clip_blockout(L, sc, f)
+    get_version(slot("scene", sc, "blockout"), v)
+    sha, size, _ = facts(f)
+    return f, {"path": store_path(L, f), "blockout": v, "sha1": sha, "bytes": size}
+
+
 JOB_USAGE = ("fp job <p> <sid> add <jid> ... | set <jid> ... | ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | "
              "ref <jid> set <rNNN> [--role R] [--new-role R2] [--at SEC|\"\"] [--pos k] [--by rNNN] | "
              "ref <jid> remove <rNNN> [--role R] | ref <jid> clear | ref <jid> fill | grade <jid> draft|final | "
@@ -4914,7 +4950,9 @@ def cmd_job(a):
             return _rehearse_job(L, sc, job)
         if a.op == "set":
             return _set_job(L, a, sc, job)
-        return (things.copy_job if a.op == "copy" else things.remove_job)(sys.modules[__name__], L, sc, job)
+        if a.op == "copy":
+            return things.copy_job(sys.modules[__name__], L, sc, job, clip_given(L, sc, a))
+        return things.remove_job(sys.modules[__name__], L, sc, job)
     if a.op == "ref":
         return _job_ref(L, a, sc, job)
     if a.op == "segment":
@@ -5049,15 +5087,7 @@ def _add_job(L: Ledger, a, sc: dict):
     if any(getattr(a, k) is not None for k in H3_SET_FLAGS):
         raise refusal("The H3 settings are changed on an existing take, not when it is added.",
                       f"fp job {L.cli} {sc['id']} set {a.jid} --h3-mode M ...")
-    clip = None
-    if a.clip:
-        f = no_model(need_file(L, a.clip))
-        v = norm_v(a.blockout) if a.blockout else clip_blockout(L, sc, f)
-        get_version(slot("scene", sc, "blockout"), v)
-        sha, size, _ = facts(f)
-        clip = {"path": store_path(L, f), "blockout": v, "sha1": sha, "bytes": size}
-    elif a.blockout:
-        raise refusal("A blockout version names where a guide clip was cut from; give the clip too.")
+    _, clip = clip_given(L, sc, a) or (None, None)
     if clip and job is not None and (job.get("clip") or {}).get("sha1") != clip["sha1"]:
         check_clip_change(job, f"fp job {L.cli} {sc['id']} add NEW_JID --clip ...")
     created = job is None
@@ -6719,11 +6749,10 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
                     f"{gone[0]['v']}; the plan in use is {gone[1]['v']}" + (", edited since" if gone[0]["v"] == gone[1]["v"] else ""), "plan")
         for jb in standing_jobs(data, sc):
             prompt = max((c := current(slot("job", jb, "prompt")) or {}).get("date") or "", c.get("edited") or "") or None
-            if isinstance((current(slot("job", jb, "prompt")) or {}).get("brief"), dict):  # it says what it was written from
-                if other := world.job(jb["id"]).behind():
-                    add(f"job:{jb['id']}", "older-than", f"changed since take {jb['id']}'s current prompt was written: {', '.join(other)}",
-                        "brief")
-            elif plan and prompt and prompt < plan:
+            if other := world.job(jb["id"]).behind():  # it says what it was written from
+                add(f"job:{jb['id']}", "older-than", f"changed since take {jb['id']}'s current prompt was written: {', '.join(other)}",
+                    "brief")
+            elif plan and prompt and prompt < plan and not isinstance((current(slot("job", jb, "prompt")) or {}).get("brief"), dict):
                 add(f"job:{jb['id']}", "older-than", f"take {jb['id']}'s current prompt was registered before "
                     f"{sid}'s current plan", "plan")
     for sc, jb in jobs:  # missing: a shot or a library entry the job names, a role with no file
@@ -10021,7 +10050,7 @@ def build_parser() -> Parser:
     s.add_argument("--file", help="add: the report file")
     s.add_argument("--of", help="add: the reviewed file")
     s.add_argument("--model")
-    s.add_argument("--brief", choices=("arc", "describe", "style", "layout"), help="add: what Gemini was asked for, when it was not facts")
+    s.add_argument("--brief", choices=("arc", "describe", "style", "layout", "shots"), help="add: what Gemini was asked for, when it was not facts")
     s.add_argument("--flags", help="add: the facts the review lists (review_run.py's flags file), filed as flags")
     s.add_argument("--json", action="store_true")
 
@@ -10031,6 +10060,10 @@ def build_parser() -> Parser:
     s.add_argument("--to", metavar="FILE", help="print: write it there")
     s.add_argument("--note")
     s.add_argument("--looked-up", metavar="FILE", help="what was looked up online for it; the desk adds this by itself")
+
+    s = sub("from-clip", cmd_from_clip)
+    s.add_argument("fid", metavar="film")
+    s.add_argument("file", help="JSON: {clip, cast, places, scenes: [{name, purpose, place, shots: [{from, to, action, beat, size, move, cast}]}]}")
 
     s = sub("shots", cmd_shots, "sid")
     s.add_argument("op", choices=["import"])
@@ -10085,6 +10118,8 @@ def build_parser() -> Parser:
                                   "changed since, and required of a desk turn")
     s.add_argument("--rows", metavar="IDS", help="add, beats: whose each beat of the text is, by the ids of the list in use, - for a new one (b01,-,b02); "
                                                  "without it the beats that match keep theirs")
+    s.add_argument("--from-below", action="store_true", help="add, script or beats: it was written from the scenes or the shots that are there, which "
+                                                             "agree with it as they are")
     s.add_argument("--looked-up", metavar="FILE", help="add, amend: what was looked up online for it; the desk adds this by itself")
     s.add_argument("--expect", help="remove: the versions that go, v1,v2; refused when they are not exactly these")
     s.add_argument("--note")
@@ -10286,6 +10321,8 @@ def panel_refusal(a) -> str | None:
         return f"archiving take {a.jid}" if a.op == "archive" else f"taking take {a.jid} out of the archive"
     if a.cmd == "revert":  # it can put back a verdict, a lock or a grade as easily as a title
         return f"undoing change {a.n}"
+    if a.cmd == "from-clip":
+        return f"making the scenes of film {a.fid} from a video"
     if a.cmd == "still-right":
         return f"saying that {a.item} is still right as it is"
     if a.cmd == "archive":

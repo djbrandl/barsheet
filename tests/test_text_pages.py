@@ -272,6 +272,24 @@ def test_the_draft_press_and_what_ai_added(pdesk, page):  # noqa: F811
     assert [(b["op"], b["strike"]) for b in got["sent"]] == [("text.settle", [3])]
 
 
+def test_a_film_with_scenes_has_its_script_written_from_them(pdesk, page):  # noqa: F811
+    code = SET + "await show('script'); const was = [foot(), more()]; if (!DATA.quiet) press('Write Script from Scenes', bar); out({ was, drafts });"
+    got = page(code, answers(pdesk))  # beta has scenes and no idea
+    assert words(got["was"][0]) == ["Update Script", "Cancel", "Write Script from Scenes", "Ask AI"] and got["was"][0][2][1] is False
+    assert [r[1] for r in got["was"][1] if r[0] == "Draft Script"] == [True] and got["drafts"][0][2]["text"] == "Draft the routine script-from-scenes for f01."
+    write(pdesk, "story", "A mill.\n")
+    got = page(code, answers(pdesk))  # with an idea too, that is what a script is drafted from first
+    assert words(got["was"][0])[2] == "Draft Script" and [r[1] for r in got["was"][1] if r[0] == "Write Script from Scenes"] == [False]
+    assert got["drafts"][0][2]["text"] == "Draft the routine script-from-scenes for f01."
+    data = {**answers(pdesk), "quiet": True}
+    data["project"]["scenes"] = []
+    (row,) = [r for r in page(code, data)["was"][1] if r[0] == "Write Script from Scenes"]
+    assert row[1:] == [True, "The film has no scenes yet. The script is written from them."]
+    write(pdesk, "script", "# Script\n")
+    foot, menu = page(code, {**answers(pdesk), "quiet": True})["was"]
+    assert foot[2][:2] == ["Draft Script", True] and [r[1] for r in menu if r[0] == "Write Script from Scenes"] == [True]
+
+
 def test_the_song_file_is_attached_and_removed(pdesk, page):  # noqa: F811
     data = answers(pdesk)
     code = SET + """
@@ -346,7 +364,7 @@ def test_a_line_is_a_record_in_its_place(pdesk, page):  # noqa: F811
     assert got["sent"][0] == {"op": "line.set", "scene": sid, "id": line, "text": "It was early.", "voice_id": "vo1", "at": 2.5}
     assert got["sent"][1] == {"op": "line.remove", "scene": sid, "id": line, "with_audio": True}
     assert any(f["label"].endswith(", Words") and f["value"] == "It was early." and f["changed"] for f in got["asked"][0][2]["fields"])
-    assert words(got["foot"]) == ["Update Script", "Cancel", "Draft Script", "Ask AI"]
+    assert words(got["foot"]) == ["Update Script", "Cancel", "Write Script from Scenes", "Ask AI"]
 
 
 def test_a_lines_sound_goes_on_and_off_by_the_same_presses(pdesk, page):  # noqa: F811

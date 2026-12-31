@@ -68,6 +68,10 @@ class Things:
         shown = self.shown(sc)
         return [n for n in self.beats(sc) if n not in shown] if shown or not sc["shots"] else []
 
+    def no_beats(self, sc: dict) -> bool:
+        """Whether it has shots and no beats: begun from a video, a blockout or by hand."""
+        return bool(sc["shots"]) and not self.beats(sc) and not self.fp.in_use(self.fp.slot("scene", sc, "beats"))
+
     def who(self, sc: dict) -> dict:
         return self._once("who", sc["id"], lambda: self.fp.casting.who_in(self.fp, self.L, sc))
 
@@ -236,6 +240,8 @@ class Things:
                 need("beats", "write", key, f"{self.call(key)} has no beats")
             if not has("plan"):
                 need("plan", "add", key, f"{self.call(key)} has no shots")
+        if self.no_beats(sc):  # the film went on without them
+            need("beats", "write", key, f"{self.call(key)} has no beats", passed=True)
         for n in self.loose(sc) if sc["shots"] else ():
             need("plan", "add", f"beat:{sc['id']}/{n}", f"Beat {n} of {self.call(key)} has no shot", passed=bool(self.filmed_by(sc)))
         if sc.get("track") in ("quick", "full"):  # said by the plan or the director: a scene made by hand asks for no guide

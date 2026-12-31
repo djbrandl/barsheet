@@ -1,12 +1,13 @@
 // barsheet: what stands around the strip on a film's home (views/film.js; the strip itself is rehearse.js): the panel beside the picture, which
-// says what the film still needs, or the shot that is chosen; the three ways to begin, shown while no shot has a time; and Tap Tempo.
+// says what the film still needs, or the shot that is chosen; the ways to begin, shown while no shot has a time; and Tap Tempo.
 
 import { roughStillsPress } from "./roughstills.js";
 import { act, sign, face } from "./icons.js";
-import { h, button } from "./ui.js";
+import { h, button, errorText, toast } from "./ui.js";
 import { titleOf } from "./names.js";
 import { isIn, stateWords, whyOf } from "./kinds.js";
 import { openSceneAdd } from "./forms.js";
+import { openClipFilm } from "./clipfilm.js";
 import { addShot, makePicture } from "./newshot.js";
 import { carriesFiles } from "./song.js";
 import { stepHref } from "./nav.js";
@@ -78,7 +79,7 @@ function ofShot(B, sheet, { scene, shot }) {
       pressTo(act("open_storyboard"), `${go("storyboard", scene.id)}/${encodeURIComponent(shot.id)}`, "Its picture, notes and takes"))];
 }
 
-/** The three ways to begin, while no shot has a time. song: songBox() of this page; hasSong; toTempo(): the cursor goes to the tempo; write: the presses
+/** The ways to begin, while no shot has a time. song: songBox() of this page; hasSong; toTempo(): the cursor goes to the tempo; write: the presses
     that have the script laid out as scenes and shots. */
 export function startCards(B, { song, hasSong, toTempo, write }) {
   const card = (title, ...body) => h("section", { class: "bs-card" }, h("h2", {}, title), body);
@@ -90,6 +91,10 @@ export function startCards(B, { song, hasSong, toTempo, write }) {
   first.addEventListener("drop", (e) => { first.classList.remove("over"); if (carriesFiles(e)) { e.preventDefault(); song.take([...e.dataTransfer.files]); } });
   return [first,
     card("Start From a Script", h("p", { class: "muted" }, "Its scenes and shots come from the script, each shot with a length."), h("div", { class: "row wrap" }, pressTo(act("open", "Go to the Script"), stepHref(B.project, B.film, "script")), write)),
+    card("Start From a Video", h("p", { class: "muted" }, "It is cut into its shots. Keep them, as scenes and shots with their lengths, or take only its story."),
+      h("div", { class: "row wrap" }, button(act("start_from_video"), { small: true, onClick: () => openClipFilm(B.ctx).catch((e) => toast(errorText(e), "error")) }))),
+    card("Start From a Blockout", h("p", { class: "muted" }, "Build a scene with blocks and a camera first. Its beats and the script can be written from it later."),
+      h("div", { class: "row wrap" }, pressTo(act("open", "Go to 3D Blockout"), stepHref(B.project, B.film, "blockout")))),
     card("Then Play", h("p", { class: "muted" }, "Play shows each shot for its length, reads the lines out and plays the song under them. A shot shows its video, else its picture, else its words. Nothing is rendered."),
       roughStills(B.ctx, B.film))];
 }

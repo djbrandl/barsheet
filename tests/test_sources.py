@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -60,6 +61,23 @@ def test_going_back_a_version_marks_what_was_written_from_the_newer_one(p):
     assert ("rung:s01/beats", "s01's current beats were written from script v2; the script in use is v1 again") in found(p, "older-than")
     run("review", p, "s01", "beats", "v1", "use")  # written from script v1: they agree again, and so does the plan
     assert found(p, "older-than") == []
+
+
+def test_a_text_written_from_what_is_below_it_leaves_that_in_date_until_it_changes(p):
+    late = lambda: time.sleep(1.1)  # noqa: E731  (a version's date is in whole seconds)
+    run("film", p, "add", "--title", "Second")
+    run("scene", p, "add", "s02", "--name", "Two", "--film", "f02")
+    run("art", p, "s02", "beats", "add", touch(p / "scenes/s02/beats_v001.md", BEATS))
+    late()
+    run("art", p, "film:f02", "script", "add", "--from-below", touch(p / "story/f02/script_v001.md", "# Script\n\n## s02 Two\n"))
+    assert found(p, "older-than") == [] and "sources" in ledger(p).data["scenes"][1]["artifacts"]["beats"]["versions"][0]
+    run("art", p, "film:f02", "script", "add", touch(p / "story/f02/script_v002.md", "# Script\n\n## s02 Three\n"))
+    assert [x for x, _ in found(p, "older-than")] == ["rung:s02/beats"]  # from here on it is judged as any other
+    run("art", p, "s01", "beats", "add", "--from-below", touch(p / "scenes/s01/beats_v002.md", BEATS + "3. It shuts.\n"))
+    assert [x for x, _ in found(p, "older-than")] == ["rung:s02/beats"]  # the plan it was written from agrees with it
+    run("revert", p, last(p))
+    assert [x for x, _ in found(p, "older-than")] == ["rung:s02/beats"] and sources.slot(ledger(p).data["scenes"][0], "beats")["current"] == "v1"
+    assert fp.main(["art", str(p), "film:f02", "story", "add", "--from-below", str(touch(p / "story/f02/story_v001.md", "# A\n"))]) not in (0, None)
 
 
 def test_what_is_still_right_leaves_the_list_and_undo_brings_it_back(p):

@@ -26,6 +26,18 @@ export const copyItem = (ctx, body, open, name = "") => [act("copy"), async () =
   ctx.navigate(open(key.slice(key.indexOf(":") + 1)));
 }];
 
+/** A take once more, with its clip of the blockout in use (v), and it opens. What is said of its prompt comes from the desk. -> whether it was made. */
+export async function newTakeFrom(ctx, scene, id, v) {
+  const res = await attempt(() => api.set(ctx.project, { op: "job.anew", scene, id }));
+  if (!res) return false;
+  const key = String((res.change && res.change.item) || "");
+  await ctx.refreshProject();
+  afterSave(ctx, { ...res, caused: [] }, `This is the new take, with its clip of ${v}: ${titleOf(key)}.`);
+  carryNote();
+  ctx.navigate(jobHref(ctx, { id: key.slice(key.indexOf(":") + 1) }));
+  return true;
+}
+
 /** Locked, a thing keeps its words and its picture until it is unlocked: two rows that always stand there, the one that cannot act now saying why.
     body: the op without the state. none: why it cannot be locked yet. */
 export const lockItems = (ctx, x, key, body, none = "") => {

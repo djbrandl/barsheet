@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from test_film_desk import beta, desk  # noqa: F401  (fixtures)
 from test_find import NODE
+import fp  # noqa: E402  (test_film_desk puts the scripts on the path)
 from test_pictures_page import page  # noqa: F401  (a fixture)
 
 pytestmark = NODE
@@ -112,6 +113,26 @@ def test_a_scene_and_each_of_its_beats_are_saved_by_their_own_press(desk, beta, 
     assert (b["op"], b["n"], b["text"]) == ("beat.set", 2, "The lamps go out.")
     assert s == {"op": "scene.set", "sid": "s01", "name": "The car", "tone": "Cold"}
     assert "Delete Beat" in got["cols"][1] and "Shots" in got["cols"][1]
+
+
+def test_a_scene_with_shots_and_no_beats_has_them_written_from_its_shots(desk, beta, page):  # noqa: F811
+    for args in (["scene", str(beta), "add", "s02", "--name", "Two"], ["shot", str(beta), "s02", "add", "s02_sh010", "--range", "0", "2"]):
+        assert fp.main(args) in (0, None)
+    got = page(SET + """
+      const asked = [];
+      const of = (sid) => ({ ...at(sid), discuss: (...x) => asked.push(x[2].text) });
+      const rows = () => bar.querySelector('.more-list').children.map(text);
+      await view.mount(el, of('s01')); await settle();
+      const s01 = rows();
+      await view.update(of('s02')); await settle();
+      const s02 = rows();
+      find(bar, 'Write Beats from Shots').click();
+      const { askedFor } = await import('./js/work.js');
+      out({ s01, s02, asked, said: [askedFor(asked[0]), askedFor('Draft the routine beats-from-shots for f01.')], cols: cols() });
+    """, answers(desk))
+    assert "Write Beats from Shots" in got["s02"] and "Write Beats from Shots" not in got["s01"] and "No beats yet." in got["cols"][1]
+    assert got["asked"] == ["Draft the routine beats-from-shots for s02."]
+    assert got["said"][0][0].startswith("Write the beats of ") and "f01" not in got["said"][1][0]
 
 
 def test_until_a_new_shot_is_read_the_one_before_it_cannot_be_pressed(desk, beta, page):  # noqa: F811

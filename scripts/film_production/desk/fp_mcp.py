@@ -322,6 +322,8 @@ def director_act(a) -> str | None:
         return f"undoing change {a.n}"  # fp's panel refusal words
     if a.cmd == "archive":
         return "saving an archive of the world"
+    if a.cmd == "from-clip":
+        return f"making the scenes of film {a.fid} from a video"  # fp's panel refusal words
     if a.cmd == "open-archive":
         return "opening an archive as a world"
     if a.cmd == "film" and a.budget is not None:

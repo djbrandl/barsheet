@@ -552,3 +552,21 @@ def test_build_prompt_stands_by_the_prompt_and_asks_only_for_what_is_saved(desk,
     assert len(got["one"]) == 1 and "prompt of take j_b" in got["one"][0]
     assert got["held"] == 1 and got["after"] == 2
 
+
+
+def test_a_new_take_from_this_one_stands_under_more_and_is_off_with_its_reason(desk, beta, page):  # noqa: F811
+    got = page(SHOOT + """
+      const { takeActs } = await import('./js/views/run.js');
+      const real = jobs.map((j) => j.anew);
+      Object.assign(job('j_b'), { anew: { v: 'v2', why: '' } });
+      answer = () => ({ change: { n: 9, item: 'job:j_h' }, names: DATA.project.names, caused: [], lines: ['notice: The prompt was written for blockout v1, and the guide clip is of v2: the times and moves it names may be the earlier ones.'] });
+      await open('j_b');
+      const row = link(bar, act('new_take_from').words);
+      const off = takeActs({ ...job('j_b'), anew: { v: null, why: 'This scene has no blockout yet.' } }).anew[2];
+      const there = !!row && !row.disabled;
+      row.click(); await settle();
+      out({ real, there, off, sent, asked, said: note() });
+    """, takes(desk))
+    assert got["there"] and got["off"] == "This scene has no blockout yet." and all(x["why"] for x in got["real"])
+    assert got["sent"] == [{"op": "job.anew", "scene": "s01", "id": "j_b"}] and got["asked"] == [["go", "#/p/beta/f/f01/shoot/j_h"]]
+    assert "The prompt was written for blockout v1" in got["said"] and "with its clip of v2" in got["said"]

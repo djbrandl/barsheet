@@ -270,7 +270,7 @@ DESK = """
   desk = { '/blockout3d/open': { url: 'http://127.0.0.1:5/', shots: 1, left: [] }, '/set': { change: { n: 3, item: 'library:r013' } } };
   const view = (await import('./js/views/blockout.js')).default;
   const el = new Node('div');
-  view.mount(el, { ...ctx, params: ['s1'], setFocus() {}, navigate() {} });
+  view.mount(el, { ...ctx, params: ['s1'], place: {}, setFocus() {}, navigate() {} });
   await wait(60);
   const frame = el.all().find((x) => x.tag === 'iframe'); const answers = [];
   frame.contentWindow = { postMessage: (m, to) => answers.push([m, to, calls.filter((c) => c[0] === '/blockout3d/open').length]) };
@@ -322,3 +322,41 @@ def test_an_export_says_which_models_were_drawn_as_boxes(tmp_path):
   out([plain, await press_()]);""")
     assert "Blockout v2 is made." in plain and "plain box" not in plain
     assert "Blockout v3 is made. Drawn as a plain box, because its file could not be read: Tree, Car." in boxed
+
+
+@NODE
+def test_a_take_with_a_prompt_or_versions_can_be_chosen_and_becomes_a_new_take(tmp_path):
+    rows, press_, sent, went, said, kept = played(tmp_path, DESK + """
+  const went = [];
+  const { setNames } = await import('./js/names.js');
+  const names = Object.fromEntries([1, 2, 3, 4].map((n) => [`job:j${n}`, { n, name: '', scene: 's1' }]));
+  setNames(names);
+  const begun = 'It has a prompt or versions already, and a new guide is a new take.';
+  desk['/blockout3d/open'] = { url: 'http://127.0.0.1:5/', shots: 1, left: [], blockout: { v: 'v2', versions: [] }, takes: [
+    { id: 'j1', has: 'v1', why: begun, anew: true }, { id: 'j2', has: null, why: null, anew: false }, { id: 'j3', has: null, why: 'Its shots do not follow one another.', anew: false }] };
+  view.update({ ...ctx, params: ['s1'], place: {}, setFocus() {}, navigate: (to) => went.push(to), refreshProject: async () => ({}), refreshAll: async () => {} });
+  await wait(60);
+  const fire = async (el, n) => { for (const f of el.on[n]) f({ currentTarget: el, target: el }); await wait(60); };
+  const open = () => fire(foot.bar.all().find((x) => x.tag === 'button' && x.textContent.includes('Attach')), 'click');
+  await open();
+  const radios = () => overlays.all().filter((x) => x.tag === 'input');
+  const main = () => overlays.all().filter((x) => x.tag === 'button').find((x) => ['Attach', 'New Take from This One'].includes(x.textContent));
+  const rows = radios().map((x) => [x.disabled, x.checked]);
+  const words = [main().textContent];
+  await fire(radios()[0], 'change'); words.push(main().textContent);
+  await fire(radios()[1], 'change'); words.push(main().textContent);
+  await fire(radios()[0], 'change');
+  calls.length = 0;
+  desk['/set'] = { status: 400, error: 'The clip could not be cut from the blockout.' };
+  await fire(main(), 'click');
+  const refused = [went.length, main().disabled, told.length];
+  calls.length = 0;
+  desk['/set'] = { change: { n: 9, item: 'job:j4' }, names, caused: [{ item: 'job:j4', kind: 'older-than', text: 'x' }],
+    lines: ['take j4 added as a copy of j1', 'notice: The prompt was written for blockout v1, and the guide clip is of v2: the times and moves it names may be the earlier ones.'] };
+  await fire(main(), 'click');
+  out([rows, words, calls.filter((c) => c[0] === '/set'), went, note(), refused]);""")
+    assert rows == [[False, False], [False, True], [True, False]]  # the other refusals stay
+    assert press_ == ["Attach", "New Take from This One", "Attach"]
+    assert kept == [0, False, 1]  # refused: said, and the dialog stays
+    assert sent == [["/set", {"op": "job.anew", "scene": "s1", "id": "j1"}]] and went == ["#/p/w/f/f01/shoot/j4"]
+    assert "This is the new take, with its clip of v2: Take 4." in said and "The prompt was written for blockout v1" in said and "Undo" in said

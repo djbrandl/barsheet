@@ -21,6 +21,7 @@ import subprocess
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from functools import lru_cache
 from operator import sub
 from pathlib import Path
@@ -104,6 +105,27 @@ def cuts_in(rows: list[tuple[float, float]]) -> list[float]:
     return out
 
 
+def cut_up(clip: Path) -> tuple[list[float], list[float], float]:
+    """(the second of every frame, where it is cut, how long its picture lasts)."""
+    rows = frames_in(clip)
+    frames = [t for t, _ in rows]
+    length = round(frames[-1] + (sorted(b - a for a, b in zip(frames, frames[1:]))[(len(frames) - 1) // 2] if len(frames) > 1 else 0), 3)
+    if length < SHORTEST:
+        raise No(f"The clip is a single picture or a flash: it is shorter than {SHORTEST} s.")
+    return frames, cuts_in(rows), length
+
+
+def shots_at(found: list[float], length: float) -> list[float]:
+    """Where the shots between these cuts begin, and where the last one ends. A flash belongs to the shot before it."""
+    out = [0.0]
+    for t in [*found, length]:
+        if t - out[-1] >= SHORTEST:
+            out.append(round(t, 3))
+    if length - out[-1] > 0:
+        out[-1] = round(length, 3)
+    return out if len(out) > 1 else [0.0, round(length, 3)]
+
+
 def looks_in(clip: Path) -> list[bytes]:
     """Every frame of its picture, SMALL and without its lowest quarter, in the order of frames_in()."""
     w, h = SMALL
@@ -153,7 +175,7 @@ def moments_in(frames: list[float], looks: list[bytes], a: float, b: float) -> l
     return [[round(t, 3) for t in row] for row in out]
 
 
-def bounds_of(given, length: float) -> list[float]:
+def bounds_of(given, length: float, most: int = MOST_SHOTS) -> list[float]:
     """Where the shots begin and the last one ends, as the director wrote them, or No."""
     try:
         out = [round(min(_number(x, -math.inf, math.inf), length), 3) for x in (given if isinstance(given, list) else [None])]
@@ -161,8 +183,8 @@ def bounds_of(given, length: float) -> list[float]:
         raise No("Write the times in seconds, one after the other: 0, 2.4, 5.1.") from None
     if len(out) < 2 or any(b - a < SHORTEST for a, b in zip(out, out[1:])) or out[0] < 0:
         raise No(f"The times go up, from the start of the first shot to the end of the last, and a shot is at least {SHORTEST} s long. The clip is {length:.2f} s long.")
-    if len(out) > MOST_SHOTS + 1:
-        raise No(f"At most {MOST_SHOTS} shots are read at once: give {MOST_SHOTS + 1} times or fewer.")
+    if len(out) > most + 1:
+        raise No(f"At most {most} shots are read at once: give {most + 1} times or fewer.")
     return out
 
 
@@ -204,6 +226,31 @@ def _grid() -> str:
     return ",".join([lines, *(f"drawtext={look}:text='.{k}':x=w*{k}/10-tw/2:y=4,drawtext={look}:text='.{k}':x=4:y=h*{k}/10-th/2" for k in range(1, 10))])
 
 
+@contextmanager
+def made_anew(folder: Path):
+    """A new folder that takes the place of this one, whole, when what is written into it is done."""
+    new = folder.with_name(f"_{folder.name}-{uuid.uuid4().hex[:8]}")
+    try:
+        new.mkdir(parents=True)
+        yield new
+        old = folder.with_name(f"{new.name}-old")
+        if folder.exists():
+            files_.move_new(folder, old)  # Windows moves no folder while one of its pictures is being read: it is tried for a while
+        files_.move_new(new, folder)
+        shutil.rmtree(old, ignore_errors=True)
+    except OSError:
+        log.error("the stills in %s could not be written", folder, exc_info=True)
+        raise No("The stills of the clip could not be written. The server log has the reason.") from None
+    finally:
+        shutil.rmtree(new, ignore_errors=True)
+
+
+def still_of(clip: Path, t: float, to: Path, look: str) -> None:
+    """The clip's frame at second t, as a picture."""
+    _run([_tool("ffmpeg"), "-v", "error", "-y", "-ss", f"{max(0.0, t - 0.004):.3f}", "-i", clip.resolve(), "-frames:v", "1", "-vf", look, "-q:v", "3", to.resolve()],
+         cwd=FONTS if FONTS.is_dir() else None)
+
+
 def prepared(base: Path, rid: str, clip: Path, sha1: str, bounds: list | None = None) -> dict:
     """kept(), made where it is not there yet or where the director gives other times (bounds)."""
     with _turn:
@@ -216,51 +263,26 @@ def prepared(base: Path, rid: str, clip: Path, sha1: str, bounds: list | None = 
             frames, length, found = was["frames"], was["length"], was["found"]
         else:
             bounds = _typed(base, rid, sha1) if bounds is None else bounds
-            rows = frames_in(clip)
-            frames, found = [t for t, _ in rows], cuts_in(rows)
-            length = round(frames[-1] + (sorted(b - a for a, b in zip(frames, frames[1:]))[(len(frames) - 1) // 2] if len(frames) > 1 else 0), 3)
-        if length < SHORTEST:
-            raise No(f"The clip is a single picture or a flash: it is shorter than {SHORTEST} s.")
+            frames, found, length = cut_up(clip)
         if bounds is None:
-            bounds = [0.0]
-            for t in [*found, length]:
-                if t - bounds[-1] >= SHORTEST:
-                    bounds.append(round(t, 3))
-            if length - bounds[-1] > 0:  # a last flash belongs to the shot before it
-                bounds[-1] = round(length, 3)
-            bounds = bounds[:MOST_SHOTS + 1] if len(bounds) > 1 else [0.0, round(length, 3)]
+            bounds = shots_at(found, length)[:MOST_SHOTS + 1]
         else:
             bounds = _onto_cuts(bounds_of(bounds, length), found)
-        folder = base / FOLDER / rid
-        new = folder.with_name(f"_{rid}-{uuid.uuid4().hex[:8]}")
-        new.mkdir(parents=True)
-        try:
+        with made_anew(base / FOLDER / rid) as new:
             stamp = uuid.uuid4().hex[:6]
             size = f"scale='if(gt(iw*sar,ih),{STILL},-2)':'if(gt(iw*sar,ih),-2,{STILL})',setsar=1"
             looks = looks_in(clip)
             moments = [moments_in(frames, looks, a, b) for a, b in zip(bounds, bounds[1:])]
             stills = [[f"{rid}_{stamp}_shot{i}_{k}.jpg" for k in range(1, len(row) + 1)] for i, row in enumerate(moments, 1)]
             jobs = [(t, name) for row, names in zip(moments, stills) for (t, _, _), name in zip(row, names)]
-            tool = _tool("ffmpeg")
             with ThreadPoolExecutor(4) as pool:
-                list(pool.map(lambda x: _run([tool, "-v", "error", "-y", "-ss", f"{max(0.0, x[0] - 0.004):.3f}", "-i", clip.resolve(), "-frames:v", "1", "-vf", f"scale=iw*sar:ih,{size},{_grid()}", "-q:v", "3",
-                                              (new / x[1]).resolve()], cwd=FONTS if FONTS.is_dir() else None), jobs))
+                list(pool.map(lambda x: still_of(clip, x[0], new / x[1], f"scale=iw*sar:ih,{size},{_grid()}"), jobs))
             if gone := [name for _, name in jobs if not (new / name).is_file()]:
                 log.error("no still of the clip %s: %s", rid, gone)
                 raise No("The clip has no picture at one of these times. Give times inside it.")
             it = {"sha1": sha1, "frames": [round(t, 3) for t in frames], "length": length, "aspect": round(_aspect(new / stills[0][0]), 4), "found": found, "bounds": bounds, "moments": moments, "stills": stills}
             files_.swap_in(new / KEPT, files_.as_json(it))
-            old = folder.with_name(f"{new.name}-old")
-            if folder.exists():
-                files_.move_new(folder, old)  # Windows moves no folder while one of its pictures is being read: it is tried for a while
-            files_.move_new(new, folder)
-            shutil.rmtree(old, ignore_errors=True)
-            return it
-        except OSError:
-            log.error("the stills of the clip %s could not be written", rid, exc_info=True)
-            raise No("The stills of the clip could not be written. The server log has the reason.") from None
-        finally:
-            shutil.rmtree(new, ignore_errors=True)
+        return it
 
 
 # ----------------------------------------------------------------------------- what is asked

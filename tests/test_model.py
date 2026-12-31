@@ -183,6 +183,25 @@ def test_a_scene_with_shots_needs_no_beats_and_one_with_a_prompt_needs_nothing(m
     assert not [r for r, i in left(made) if i == "s09"]
 
 
+def test_a_scene_with_shots_and_no_beats_says_so_and_nothing_waits_for_it(world):
+    run(world, "shot", "s09", "add", "s09_sh010", "--range", "0", "3", "--action", "He threads the needle.")
+    L = fp.Ledger(str(world)).load()
+    film, sc = L.data["films"][0], next(s for s in L.data["scenes"] if s["id"] == "s09")
+    with_, without = standing.Things(fp, L), standing.Things(fp, L)
+    without.no_beats = lambda sc: False
+    (need,) = [n for n in with_.needs_of(sc) if n.rung == "beats"]
+    assert (need.act, need.key, need.passed) == ("write", "scene:s09", True) and need.words.endswith("has no beats")
+    assert with_.next(film) == without.next(film) and with_.steps(film) == without.steps(film) and with_.book() == without.book()
+    assert genesis.steps(with_, film) == genesis.steps(without, film) and "beats-from-script" not in [r for r, i in left(world) if i == "s09"]
+    assert "beats" not in fp.next_work(L, film)[1].split(":")[0]
+
+    run(world, "art", "s09", "beats", "add", str(touch(world / "beats_in.md", b"# Beats\n\n## Beats\n\n1. He threads the needle.\n")))
+    run(world, "shot", "s09", "set", "s09_sh010", "--beats", "1")
+    L = fp.Ledger(str(world)).load()
+    all_, sc = standing.Things(fp, L), next(s for s in L.data["scenes"] if s["id"] == "s09")
+    assert not [n for n in all_.needs_of(sc) if n.rung in ("beats", "plan")] and sc["shots"][0]["beats"] == ["b01"]
+
+
 def test_a_picture_begun_for_one_shot_does_not_stand_for_the_cast_list(tmp_path):
     assert not genesis.asked({"tags": ["storyboard", "shot-s01-sh010"]})
     assert genesis.asked({"tags": ["character"]}) and not genesis.asked({"path": "refs/a.png", "tags": ["character"]})

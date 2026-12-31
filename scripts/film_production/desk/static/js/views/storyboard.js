@@ -17,6 +17,7 @@ import { openSceneAdd, openTextForm, openFlagAdd, openJobAdd, worldMaker } from 
 import { reportsBlock } from "../panels.js";
 import { reviewItem } from "../runs.js";
 import { askDraft, boardPress } from "../routines.js";
+import { openClipFilm } from "../clipfilm.js";
 import { stepHref } from "../nav.js";
 import { continuityBlock } from "../continuity.js";
 import { sceneLooks } from "../guises.js";
@@ -145,11 +146,12 @@ function paintNone(L) {
   const from = f.has_script ? "script" : null;
   L.ctx.setFocus({ view: "story", label: "the storyboard" });
   redraw(L.box, ["none", from], () => columns(h("div", {}, h("h1", { class: "th-name plain" }, "No scenes yet"),
-    h("p", { class: "muted" }, from ? `A scene holds the beats, the shots that show them, and the takes that film them. ${ai()} can cut the script into scenes, or you add one.` : "A scene holds the beats and the shots that show them. Write the script first, or add a scene and begin there."))));
+    h("p", { class: "muted" }, from ? `A scene holds the beats, the shots that show them, and the takes that film them. ${ai()} can cut the script into scenes, or you add one.` : "A scene holds the beats and the shots that show them. Write the script first, add a scene and begin there, or start from a video."))));
   const add = { label: act("add_scene"), onClick: () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(at(L, sid))) };
+  const video = { label: act("start_from_video"), onClick: () => openClipFilm(L.ctx).catch((e) => toast(errorText(e), "error")) };
   const draft = { label: act("write_ai", `Have ${ai()} Draft the Scenes`), onClick: () => askDraft(L.ctx, "script-to-scenes", L.film) };
   const all = boardPress(L.ctx, `Have ${ai()} write the storyboard`);
-  setBar(from || all ? { main: all || draft, others: [add], more: all && from ? [[act("write_ai", "Draft Only the Scenes"), draft.onClick]] : [] } : { main: add, others: [{ label: act("open", "Go to the Script"), href: go(L, "script") }] });
+  setBar(from || all ? { main: all || draft, others: [add, video], more: all && from ? [[act("write_ai", "Draft Only the Scenes"), draft.onClick]] : [] } : { main: add, others: [video, { label: act("open", "Go to the Script"), href: go(L, "script") }] });
 }
 
 // ----------------------------------------------------------------------------- a shot
@@ -500,7 +502,8 @@ function textsOf(L, sc) {
 function paintScene(L, sc) {
   const key = `scene:${sc.id}`;
   const f = filmFacts(L);
-  const jobs = arr((arr(L.ctx.data && L.ctx.data.scenes).find((s) => s.id === sc.id) || {}).jobs).filter((j) => j.on_ladder !== false);
+  const stands = arr(L.ctx.data && L.ctx.data.scenes).find((s) => s.id === sc.id) || {};
+  const jobs = arr(stands.jobs).filter((j) => j.on_ladder !== false);
   const bare = sc.shots.filter((s) => !s.job);
   const x = formFor(L, key, "Scene updated.");
   L.ctx.setFocus({ view: "story", label: `the scene ${sc.id}`, thread: key });
@@ -524,7 +527,8 @@ function paintScene(L, sc) {
   const all = sc.shots.length ? null : boardPress(L.ctx, `Have ${ai()} finish the storyboard`);
   const draft = !sc.beats.length && !sc.shots.length ? [act("write_ai", `Have ${ai()} Write Its Beats`), () => (f.has_script || f.has_story ? askDraft(L.ctx, "beats-from-script", sc.id)
     : L.ctx.discuss(`rung:${sc.id}/beats`, "the beats", { mode: "revise", send: true, text: `Write the purpose card and the beats list for ${sc.id}.` }))]
-    : !sc.shots.length ? [act("write_ai", `Have ${ai()} Write Its Shots`), () => askDraft(L.ctx, "plan-from-beats", sc.id)] : null;
+    : !sc.shots.length ? [act("write_ai", `Have ${ai()} Write Its Shots`), () => askDraft(L.ctx, "plan-from-beats", sc.id)]
+      : arr(stands.needs).some((n) => n.rung === "beats") ? [byAi(act("beats_from_shots")), () => askDraft(L.ctx, "beats-from-shots", sc.id)] : null;
   const place = L.scenes.indexOf(sc);
   const order = (to) => () => write(L, { op: "scene.set", sid: sc.id, order: to.order }, "Moved."); // the tool puts the others behind it
   setFormBar(L, x, "update_scene", {

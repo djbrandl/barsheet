@@ -77,6 +77,7 @@ fp plan <p> <sid> add <plan.md> [--note "..."]   # reads Track:, sets the track 
 fp plan <p> <sid> print [vN] [--to FILE]   # the plan as its shots are now, in the plan's own form; read this, not the version's file. --to: into a file, for a tool
 fp brief <p> <sid|shot|jid|cast:NAME|location:NAME|prop:NAME> [--json]    # all that is known of it and of what it points to; of a take, also what its prompt must hold
 fp made <p> <scene:|shot:|job:|cast:|location:|prop:ID> [<property,...> hand|ai] [--json]   # who made each property; hand is kept as it is, ai may be reworked
+fp from-clip <p> <film> <list.json>   # the desk's press "Create Scenes and Shots": scenes, shots, beats, cast and places of a video of the library, in one save; refused to a turn
 fp shots <p> <sid> import <plan.md | cutlist_vNNN.json | legacy shotlist.md> [--boards-dir D]
     # plan.md shot table (must pass beats_check): shots <sid>_<id>, range_s summed from dur; cutlist json: range_s
     #   and lens from the build; else the legacy table. --boards-dir registers D/<id>_*.png as each shot's board.
@@ -95,6 +96,8 @@ fp art <p> <scope> <kind> add <path-or-dir> [--note "..."] [--parent vN] [--film
     # <path> may be `-` for a text (story, script, song, beats, plan, prompt; `fp plan ... add -` too): the words come
     #   on standard input and fp names and writes the version's file. A desk turn gives them as the fp tool's `text`; its
     #   file tools write notes only
+    # --from-below (add, script or beats): written from the scenes or the shots that were there first: the beats, or the plan, that are
+    #   there agree with it and are not out of date
     # --looked-up FILE (add, amend, `fp plan ... add`): what was looked up online for the text. The desk adds it by itself; a turn cannot
 fp art <p> <scope> <kind> retire <vN> --note "..."         # history; one in use hands over to the newest left
 fp art <p> <scope> <kind> show <vN> [--rest MARK]            # a text version: "base SHA1" of its file, then its words

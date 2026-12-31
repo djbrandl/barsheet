@@ -93,6 +93,15 @@ def keep(data: dict, was: dict | None) -> None:
                 g["drawn_from"] = of_words(data, one, g)
 
 
+def written_from_below(data: dict, kind: str, owner: dict, entry: dict) -> None:
+    """A text that came after what stands below it and was written from that (a script from its film's scenes, beats from their scene's shots):
+    those texts agree with it as they are, so they are kept as made from it."""
+    low = next(k for k, up in ABOVE.items() if up == kind)
+    for x in [sc for sc in data.get("scenes") or [] if sc.get("film") == owner.get("id")] if kind == "script" else [owner]:
+        if cur := base.current(slot(x, low)):
+            cur["sources"] = {**(cur.get("sources") or {}), kind: {"v": entry["v"], "sha1": entry.get("sha1")}}
+
+
 def agreed(data: dict) -> set[tuple]:
     """(whose, kind, what it is made from) of every version in use that was made from the very words in use now."""
     return {(*key, up) for key, (sl, now_) in rows(data).items() for up, x in now_.items() if isinstance(x, dict) and x.get("sha1")
@@ -182,6 +191,8 @@ def still_right(fp, L, item: str) -> str | None:
         if not cur:
             return None
         cur["brief"] = job.to_brief().marks()
+        if "written_for" in cur:
+            cur["written_for"] = model.guide_of(job.row)
         return f"the prompt of {ident}"
     elif kind in guises.KINDS:
         book, word, _ = guises.KINDS[kind]

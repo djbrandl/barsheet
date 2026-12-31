@@ -15,6 +15,7 @@ import { askDraft, boardPress } from "../routines.js";
 import { outOfDateSec } from "../outofdate.js";
 import { loadFilm, lastFilm, plannedOf } from "../filmdata.js";
 import { openSceneAdd } from "../forms.js";
+import { openClipFilm } from "../clipfilm.js";
 import { stepHref, needHref } from "../nav.js";
 import { lastSeen } from "../place.js";
 import { heldKeys } from "../kept.js";
@@ -564,7 +565,7 @@ function filmBar(L, next) {
       { label: act("delete_film"), disabled: Boolean(f.going), title: f.going ? "Something of this film is being made or read now. Delete it when that has ended." : "The film goes with all it holds. Its files stay, and Undo brings it back.",
         onClick: removeItem(L.ctx, "film", key, { op: "film.remove", fid: L.fid }, stepHref(L.project, null), " Its files stay, and what was paid stays in the spend.")[1] }],
     ask: () => L.ctx.askAi(key, f.title || "This film", { fields: x.F.fields(), title: "this film" }), what: "this film",
-    more: [...L.sheet.items(), [act("add_scene"), () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(stepHref(L.project, L.fid, "storyboard", sid)))], [act("make_variant"), () => openVariantAdd(L.ctx, f)],
+    more: [...L.sheet.items(), [act("add_scene"), () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(stepHref(L.project, L.fid, "storyboard", sid)))], [act("add_from_video"), () => openClipFilm(L.ctx).catch((e) => toast(errorText(e), "error"))], [act("make_variant"), () => openVariantAdd(L.ctx, f)],
       undoItem(L.ctx, key, "this film"), activityItem(L.ctx, key, "this film")],
   });
 }

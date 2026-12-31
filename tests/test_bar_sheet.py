@@ -262,7 +262,7 @@ def test_a_shot_is_added_at_the_end_of_its_scene_and_is_then_the_one_chosen(pdes
 
 
 @NODE
-def test_a_film_with_no_timed_shot_shows_three_ways_to_begin_and_taps_fill_its_tempo(pdesk, page):  # noqa: F811
+def test_a_film_with_no_timed_shot_shows_the_ways_to_begin_and_taps_fill_its_tempo(pdesk, page):  # noqa: F811
     data = answers(pdesk)
     data["rehearsal"].update(shots=[], lines=[], sounds=[], reading=[], length_s=0, untimed=[{"id": "s01_sh010", "scene": "s01"}])
     got = page(SHEET + """
@@ -274,7 +274,7 @@ def test_a_film_with_no_timed_shot_shows_three_ways_to_begin_and_taps_fill_its_t
       out({ cards: el.querySelectorAll('.bs-card').map((x) => text(x.querySelector('h2'))), strip: Boolean(el.querySelector('.tl-lanes').hidden), offered: !el.querySelector('.bs-cards').hidden,
         song: el.querySelectorAll('.st-song').length, bpm: field('f:film:f01:bpm').value, update: foot()[0], sent, needs: text(el.querySelector('.bs-needs')) });
     """, data)
-    assert got["cards"] == ["Start From a Song", "Start From a Script", "Then Play"] and got["strip"] and got["offered"] and got["song"] == 1
+    assert got["cards"] == ["Start From a Song", "Start From a Script", "Start From a Video", "Start From a Blockout", "Then Play"] and got["strip"] and got["offered"] and got["song"] == 1
     assert got["bpm"] == "100" and got["update"][:2] == ["Update Film", False] and got["sent"] == []  # Update saves it, not the tap
     assert "1 shot has no length yet" in got["needs"]
 

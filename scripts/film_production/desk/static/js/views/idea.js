@@ -18,6 +18,7 @@ import { isKept, keepPress, useVersion } from "../verdicts.js";
 import { stepHref, STEP_LABELS } from "../nav.js";
 import { askDraft, boardPress } from "../routines.js";
 import { clipLine, openClipIdea } from "../clipidea.js";
+import { openClipFilm } from "../clipfilm.js";
 import { setBar } from "../bar.js";
 import { songBox, carriesFiles } from "../song.js";
 import { redraw, plainHead, props, links, refList, columns, formOf, changedUnder, chooseFirst } from "../thing.js";
@@ -328,6 +329,11 @@ function paintBar(L, x, version, earlier) {
   const noDraft = versions.length ? `${W.name} is written already. Ask AI changes it.`
     : kind === "story" && !hasBasis(L) ? "Nothing is written about the film yet. Its background, on the Bar Sheet page, is what the idea is drafted from."
       : kind === "script" && !blockOf(L, "story").current ? "There is no idea yet. The script is drafted from it." : "";
+  const draft = W.draft ? { label: byAi(act(W.draft)), key: "draft", disabled: Boolean(noDraft), title: noDraft || `${ai()} writes a first draft; what it writes is then the one in use`, onClick: () => askDraft(L.ctx, W.routine, L.data.film) } : null;
+  const scenes = arr(L.ctx.data && L.ctx.data.scenes).length > 0;
+  const noBack = versions.length ? noDraft : scenes ? "" : "The film has no scenes yet. The script is written from them.";
+  const back = kind === "script" ? { label: byAi(act("script_from_scenes")), key: "draft", disabled: Boolean(noBack), title: noBack || `${ai()} writes it from the scenes as they are; what it writes is then the one in use`, onClick: () => askDraft(L.ctx, "script-from-scenes", L.data.film) } : null;
+  const [first, second] = back && !noBack && noDraft ? [back, draft] : [draft, back]; // with an idea and scenes, the script is drafted from the idea first
   const all = boardPress(L.ctx);
   const row = (label, onClick, why) => [label, why ? none : onClick, why];
   const protect = version && keepPress(L.project, at, version, () => after(L));
@@ -343,11 +349,13 @@ function paintBar(L, x, version, earlier) {
       W.next ? [" ", h("a", { href: stepHref(L.project, L.data.film, W.next) }, `Next: ${STEP_LABELS[W.next]}`)] : null],
     others: [{ label: act(W.update), key: "update", kind: "primary", disabled: Boolean(off), title: off, onClick: () => x.F.save() },
       { label: act("cancel"), key: "cancel", disabled: Boolean(noCancel), title: noCancel, onClick: () => x.F.cancel() },
-      W.draft ? { label: byAi(act(W.draft)), key: "draft", disabled: Boolean(noDraft), title: noDraft || `${ai()} writes a first draft; what it writes is then the one in use`, onClick: () => askDraft(L.ctx, W.routine, L.data.film) } : null].filter(Boolean),
+      first].filter(Boolean),
     ask: () => askText(L, x, version, earlier),
     more: [
       kind === "song" ? null : row(byAi(act("write_up_to_shots")), (e) => all.onClick(e), !all ? "No more than one text is left to write." : all.disabled ? "AI is writing it now." : ""),
+      second && row(second.label, second.onClick, second.disabled ? second.title : ""),
       kind === "story" ? row(act("start_from_clip"), () => openClipIdea(L.ctx)) : null,
+      kind === "story" ? row(act("add_from_video"), () => openClipFilm(L.ctx).catch((e) => toast(errorText(e), "error"))) : null,
       row(act("save_version"), () => saveNew(x), off),
       row(act("protect_version"), protect, noVersion || (guarded ? "This version is protected already." : "")),
       row(act("unprotect_version"), protect, noVersion || (guarded ? "" : "This version is not protected.")),

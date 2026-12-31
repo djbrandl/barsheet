@@ -317,7 +317,7 @@ import lookup  # noqa: E402  (what a turn looks up online: who does it, and what
 import model_lists  # noqa: E402  (the models of each of them, as they list them themselves)
 import edit_list  # noqa: E402  (pure)
 import film_file  # noqa: E402
-from film_production import clip_layout  # noqa: E402  (a clip of the library read as a 3D scene)
+from film_production import clip_layout, clip_shots  # noqa: E402  (a clip of the library read as a 3D scene, or as scenes and shots)
 import blockout3d  # noqa: E402  (the 3D canvas beside the desk: its processes, and what they export)
 import compare  # noqa: E402  (pure)
 import assumed  # noqa: E402  (pure)
@@ -1323,7 +1323,7 @@ MAX_LIST = 100
 MAX_ACTIVITY = 40        # changes in one answer of an item's history
 MAX_VERSIONS = 1000  # versions named in one removal
 AFFECTED_TTL = 30.0      # seconds a read route reuses `fp affected` at the same rev (it hashes every registered file)
-SNAP_NOISE = {"made_by", "looked_up", "sources", "drawn_from", "brief", "beats_seq", "sha1", "sheet_sha1", "plate_sha1", "bytes", "date", "files", "notes", "of_sha1"}
+SNAP_NOISE = {"made_by", "looked_up", "sources", "drawn_from", "brief", "written_for", "beats_seq", "sha1", "sheet_sha1", "plate_sha1", "bytes", "date", "files", "notes", "of_sha1"}
 TEXT_KINDS = ("story", "script", "song", "beats", "plan", "prompt")
 PROJECT_TEXT = ("story", "script", "song")
 TEXT_VERSION_GLOBS = ("story/**/*.md", "scenes/*/*.md", "jobs/*/prompt*.txt")  # where those and the prompts are
@@ -1584,6 +1584,10 @@ def check_arg(a, raw):
         if hi < lo:
             raise bad(f"{what} must end at or after its start")
         return [num_arg(lo), num_arg(hi)]
+    if k == "object":  # fp checks what it holds
+        if not isinstance(raw, dict):
+            raise bad(f"{what} must be an object")
+        return raw
     if k == "words_by_name":
         if not isinstance(raw, dict) or not raw or not all(isinstance(x, str) for x in raw.values()):
             raise bad(f"{what} must be names, each with its words")
@@ -1863,6 +1867,7 @@ FIELD_OPS = {
                                                     Arg("review_arrivals", "bool", "--review-arrivals")), _world),
     "film.fork": Op(("film", P, "fork", "{fid}"), (FILM_ARG, _text("title", "--title", 200, required=True)), _world),
     "film.remove": Op(("film", P, "remove", "{fid}"), (FILM_ARG,), _world),
+    "film.from_clip": Op((), (FILM_ARG, Arg("plan", "object", required=True)), _world, run="film_from_clip"),  # clip_shots.build
     "scene.add": Op(("scene", P, "add", "{sid}"), (SCENE_ARG, _text("name", "--name", required=True),
                                                   _text("purpose", "--purpose"), SCENE_FIELDS[0],
                                                   Arg("film", "id", "--film")), _scene_key),
@@ -2006,6 +2011,7 @@ FIELD_OPS = {
     "job.rehearse": _job_op("rehearse", "{id}", item=lambda v, b, a: f"job:{next((jb['id'] for sc in (a or b).data['scenes'] for jb in sc['jobs'] if jb.get('rehearses') == v['id']), v['id'])}"),
     "job.guide": Op((), (JOB_SCENE, JOB_ID), _job_key, run="guide_to_take"),  # its shots' stretch of the blockout in use, as its guide clip
     "job.copy": _job_op("copy", "{id}", item=_added("jobs", "job")),
+    "job.anew": Op((), (JOB_SCENE, JOB_ID), _added("jobs", "job"), run="new_take_from"),  # a copy of it with that stretch as its guide clip
     "job.remove": _job_op("remove", "{id}"),
     "job.archive": Op(("job", P, "{scene}", "{act}", "{id}"), (JOB_SCENE, JOB_ID, Arg("on", "bool", required=True)), _job_key,
                       pick=lambda v, L: {"act": "archive" if v["on"] == "on" else "unarchive"}),
@@ -3501,6 +3507,7 @@ class App:
         for sc in scenes:
             ladder_ids = {jb["id"] for jb in cut.standing(L.data, sc)}
             continuity = self.continuity_view(L, sc)["lines"] if sc["jobs"] else []
+            in_use = self.guide_in_use(L, sc)
             for jb in sc["jobs"]:
                 clip = (jb.get("clip") or {}).get("path") or (jb.get("inputs") or {}).get("video")
                 cap = takes.cap_record(raw, jb["id"])
@@ -3514,7 +3521,7 @@ class App:
                     "price_route": job_price_route(jb), "settings": fp.load_targets().settings_view(L, jb), "target": jb.get("target"),
                     "same_failure": fp.same_failure_notices_job(jb), "lock_notices": fp.lock_notices(L, jb),
                     "real_notices": fp.real_notices(L.data, jb), "pictures": fp.job_gaps(L, sc, jb), "locks": fp.locks_for_job(L, jb), "run": self.paid.run_view(base.resolve(), L, jb),
-                    "guide": self.file_obj(name, base, clip), "continuity": continuity, "carries_on": self.carries_on(L, jb),
+                    "guide": self.file_obj(name, base, clip), "anew": self.take_anew(jb, *in_use), "continuity": continuity, "carries_on": self.carries_on(L, jb),
                     "continues": self.continues(L, scenes, sc, jb),
                     "prompt": self.menu_view(name, base, fp.slot("job", jb, "prompt")),
                     "earlier": [] if fp.current(fp.slot("job", jb, "prompt")) else  # none is in use: the ones to go back to
@@ -3824,9 +3831,9 @@ class App:
         L, base, sc, now, left = self.blockout3d_scene(name, body)
         out = {"scene": sc["id"], "url": None, "why": None, "left": left, "shots": len(now["shots"]) if now else 0,
                "blockout": self.menu_view(name, base, fp.slot("scene", sc, "blockout")), "watch": self.guide_shown(L, name, base, sc), "takes": self.guide_takes(L, sc),
-               "laid": blockout3d.laid(base, sc["id"])}
+               "laid": blockout3d.laid(base, sc["id"]), "from_clip": next((x[0] for x in clip_shots.stretch(sc).values()), None)}
         if now is None:
-            return {**out, "why": "No shot of this scene has a time yet. Give the shots their lengths on Storyboard, and they stand here."}
+            return {**out, "why": "No shot of this scene has a time yet. Add one here, or give the shots their lengths on Storyboard."}
         try:
             return {**out, "url": self.canvases.open(base, sc["id"], now, self.origins).url}
         except blockout3d.No as exc:
@@ -3848,6 +3855,9 @@ class App:
         if cut_ is None:
             return {**out, "why": "This blockout has no cut list beside it, so its shots cannot be told apart. Export it again in 3D."}
         rid, at = blockout3d.stretches(base, sc["id"])
+        if not at and (own := clip_shots.stretch(sc)):  # built by hand, of shots that came from a video
+            rid = next(iter(own.values()))[0]
+            at = {s: x[1:] for s, x in own.items() if x[0] == rid}
         at = {s: x for s, x in at.items() if any(s == sid for sid, *_ in cut_[1])}
         clip, no_clip = None, None
         if at:
@@ -3862,9 +3872,11 @@ class App:
                 "shots": [{"id": sid, "from": a, "to": b, "clip": at.get(sid) if clip else None, "notes": shots[sid]} for sid, a, b in cut_[1] if sid in shots]}
 
     # ---- a clip as a 3D scene (clip_layout.py)
-    def clip_read(self, name: str, rid: str, report: str | None = None) -> tuple[dict | None, str]:
-        """(Gemini's newest reading of a clip as a 3D set that can be used, or the one named: {id, date, read}, why there is none, or none newer)."""
-        rows = [r for r in self.reviews(name, f"library:{rid}")["reports"] if r["brief"] == "layout" and r["by"] == "gemini" and (report is None or r["id"] == report)]
+    def clip_read(self, name: str, rid: str, report: str | None = None, brief: str = "layout", bounds: list | None = None) -> tuple[dict | None, str]:
+        """(Gemini's newest reading of a clip as a 3D set that can be used, or the one named: {id, date, read}, why there is none, or none newer). brief: shots, as scenes and shots.
+        bounds: only one that was read at these times."""
+        said_ = clip_shots.read_report if brief == "shots" else clip_layout.read_report
+        rows = [r for r in self.reviews(name, f"library:{rid}")["reports"] if r["brief"] == brief and r["by"] == "gemini" and (report is None or r["id"] == report)]
         why = ""
         for r in reversed(rows):
             if r["stale"]:
@@ -3874,7 +3886,9 @@ class App:
             else:
                 try:
                     text, _ = self.read_project_text(self.proj_dir(name), r["path"])
-                    return {"id": r["id"], "date": r["date"], "read": clip_layout.read_report(text or "")}, why
+                    read = said_(text or "")
+                    if bounds is None or read["bounds"] == [round(x, 2) for x in bounds]:
+                        return {"id": r["id"], "date": r["date"], "read": read}, why
                 except clip_layout.No as exc:
                     why = why or str(exc)
         return None, why
@@ -3883,20 +3897,55 @@ class App:
         """A video of the library made ready to be laid out in a scene: its shots (`cuts`: the director's own times for them), the stills a reader gets, and what Gemini read of it."""
         L, base, sc, now, _ = self.blockout3d_scene(name, body)
         rid = need_id(body, "clip")
+        own = {sid: x for sid, x in clip_shots.stretch(sc).items() if x[0] == rid}  # the shots that were made from this video: its stretch of it is known
+        cuts = body.get("cuts")
+        if body.get("fresh") is True and own:  # as the dialog opens: the shots that have nothing yet
+            there = blockout3d.stretches(base, sc["id"])
+            todo = [x for sid, x in own.items() if there[0] != rid or sid not in there[1]] or list(own.values())
+            cuts = sorted({t for x in todo[:clip_layout.MOST_SHOTS] for t in x[1:]})[:clip_layout.MOST_SHOTS + 1]
         try:
-            it = clip_layout.prepared(base, rid, *clip_layout.clip_of(L, rid), body.get("cuts"))
+            it = clip_layout.prepared(base, rid, *clip_layout.clip_of(L, rid), cuts)
         except clip_layout.No as exc:
             raise bad(str(exc))
-        got, why = self.clip_read(name, rid)
+        got, why = self.clip_read(name, rid, bounds=it["bounds"] if own else None)
         read = got and got["read"]
         cams = {c["n"]: c for c in clip_layout.cameras(read, it["aspect"])} if read else {}
         at = f"{clip_layout.FOLDER}/{rid}"
         return {"clip": rid, "length": it["length"], "bounds": it["bounds"], "found": it["found"], "most": clip_layout.MOST_SHOTS, "stills": [[self.file_obj(name, base, f"{at}/{x}") for x in pair] for pair in it["stills"]],
                 "shots": [{"id": s["id"], "length": round(s["frames"] / now["fps"], 3)} for s in now["shots"]] if now else [], "cast": [c["name"] for c in now["cast"]] if now else [],
+                "onto": {str(n): sid for n, (a, b) in enumerate(zip(it["bounds"], it["bounds"][1:]), 1) for sid, (_, p, q) in own.items() if abs(a - p) < clip_layout.NEAR and abs(b - q) < clip_layout.NEAR},
                 "why": why, "read": read and {"id": got["id"], "date": got["date"], "same": read["bounds"] == [round(x, 2) for x in it["bounds"]], "things": sum(map(len, read["places"].values())),
                                               "places": len(read["places"]), "left": read["left"], "figures": [{"id": k, "name": f["name"]} for k, f in read["figures"].items()],
                                               "shots": [{"n": s["n"], "from": read["bounds"][s["n"] - 1], "to": read["bounds"][s["n"]], "words": s["words"], "sure": cams[s["n"]]["sure"], "people": bool(s["figures"]),
                                                          "said": clip_layout.said(cams[s["n"]])} for s in read["shots"]]}}
+
+    # ---- a video as the start of a film (clip_shots.py)
+    def film_shots(self, name: str, body: dict) -> dict:
+        """A video of the library cut into its shots (`cuts`: the director's own times for them), a row for each as Gemini read it, or empty where it has not."""
+        L, base = self.load(name)
+        rid = need_id(body, "clip")
+        try:
+            it = clip_shots.found(base, rid, *clip_layout.clip_of(L, rid), body.get("cuts"))
+        except clip_layout.No as exc:
+            raise bad(str(exc))
+        got, why = self.clip_read(name, rid, brief="shots")
+        read, at = got and got["read"], clip_shots.folder_of(base, rid).relative_to(base).as_posix()
+        named = lambda key: [{"id": k, **x} for k, x in read[key].items()] if read else []  # noqa: E731
+        return {"clip": rid, "length": it["length"], "bounds": it["bounds"], "most": clip_shots.MOST, "over": max(0, len(clip_layout.shots_at(it["found"], it["length"])) - 1 - clip_shots.MOST),
+                "why": why, "read": got and {"id": got["id"], "date": got["date"]}, "people": named("people"), "places": named("places"), "joined": clip_shots.joined(it, read),
+                "shots": [{**row, "still": self.file_obj(name, base, f"{at}/{x}")} for row, x in zip(clip_shots.table(it, read), it["stills"])]}
+
+    def film_from_clip(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
+        """What the director left in that list becomes scenes and shots of the film, in one save."""
+        tmp = base / f".desk-{uuid.uuid4().hex}.tmp"
+        try:
+            files_.new(tmp, files_.as_json(v["plan"]))
+            return self.run_checked(name, "fp.py", ["from-clip", str(base), v["fid"], str(tmp)])
+        except OSError:
+            log.exception("could not write the list of shots")
+            raise HttpError(500, GENERIC)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def blockout3d_layout(self, name: str, body: dict) -> dict:
         """What Gemini read of a clip put into the 3D scene. onto: {a shot of the clip, by its number: the scene's shot that gets it}; who: {a figure: the cast member it stands for, or ""}."""
@@ -4024,13 +4073,25 @@ class App:
             raise HttpError(409, got.get("why") or GENERIC)
         return {"ok": True, "also": got["also"], "scene3d": self.scene3d_said(name, {"scene": sid, "reply": reply})}
 
-    def guide_takes(self, L: fp.Ledger, sc: dict) -> list[dict]:
-        """The scene's takes, against the blockout in use: which of them has its clip from it, and why one cannot."""
+    @staticmethod
+    def guide_in_use(L: fp.Ledger, sc: dict) -> tuple[str | None, list[str]]:
+        """(the version of the scene's blockout in use, None without one; the shots of its cut list)."""
         cur = fp.current(fp.slot("scene", sc, "blockout"))
         guide = fp.abs_path(L, cur["path"]) if cur else None
-        listed = blockout3d.listed(guide) if guide and guide.is_file() else []
-        return [{"id": jb["id"], "has": (jb.get("clip") or {}).get("blockout"), "why": blockout3d.why_not_on(jb, listed) if listed else "The blockout has no cut list beside it."}
-                for jb in cut.stands_on(L.data, sc)] if cur else []
+        return cur and cur["v"], blockout3d.listed(guide) if guide and guide.is_file() else []
+
+    def guide_takes(self, L: fp.Ledger, sc: dict) -> list[dict]:
+        """The scene's takes, against the blockout in use: which of them has its clip from it, and why one cannot. anew: only because it is begun, so that
+        a new take can be made from it."""
+        v, listed = self.guide_in_use(L, sc)
+        return [{"id": jb["id"], "has": (jb.get("clip") or {}).get("blockout"), "why": blockout3d.why_not_on(jb, listed),
+                 "anew": blockout3d.begun(jb) and not blockout3d.why_not_in(jb, listed)} for jb in cut.stands_on(L.data, sc)] if v else []
+
+    @staticmethod
+    def take_anew(jb: dict, v: str | None, listed: list[str]) -> dict:
+        """{v: the blockout in use, why: why no new take with its clip of that can be made from this one, "" when it can}."""
+        return {"v": v, "why": "This scene has no blockout yet." if v is None else blockout3d.why_not_in(jb, listed) or (
+            "" if blockout3d.begun(jb) else "It has no prompt and no versions yet: Attach to a Take, on 3D Blockout, gives it the clip.")}
 
     def blockout3d_export(self, name: str, body: dict) -> dict:
         """The scene as it stands in the 3D canvas becomes its next blockout version. boxes: the 3D models drawn as plain boxes, by name."""
@@ -4063,13 +4124,31 @@ class App:
         guide = fp.abs_path(L, cur["path"]) if cur else None
         return self.file_obj(name, base, str(blockout3d.beside(guide, "labeled") or guide)) if guide else None
 
-    def guide_to_take(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
-        """A take's guide clip: the stretch its shots are of the blockout in use."""
+    @staticmethod
+    def take_and_guide(L: fp.Ledger, v: dict) -> tuple[dict, dict, dict]:
+        """(the scene, the take, the scene's blockout in use) that a press names."""
         sc = fp.find_scene(L.data, v["scene"])
         job = next((jb for jb in sc["jobs"] if jb["id"] == v["id"]), None)
         cur = fp.current(fp.slot("scene", sc, "blockout"))
         if job is None or cur is None:
             raise bad("no such take in this scene" if job is None else "This scene has no blockout yet.")
+        return sc, job, cur
+
+    def new_take_from(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
+        """A take once more, with the stretch its shots are of the blockout in use as its guide clip. One save: the clip is cut outside the world, and
+        goes into the new take's folder with it."""
+        sc, job, cur = self.take_and_guide(L, v)
+        guide = fp.abs_path(L, cur["path"])
+        with tempfile.TemporaryDirectory(prefix="barsheet-3d-") as tmp:
+            try:
+                clip = blockout3d.stretch(guide, job, Path(tmp) / guide.stem)
+            except blockout3d.No as exc:
+                raise bad(str(exc))
+            return self.run_checked(name, "fp.py", ["job", str(base), sc["id"], "copy", job["id"], "--clip", str(clip), "--blockout", cur["v"]])
+
+    def guide_to_take(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
+        """A take's guide clip: the stretch its shots are of the blockout in use."""
+        sc, job, cur = self.take_and_guide(L, v)
         try:
             clip = blockout3d.clip(fp.abs_path(L, cur["path"]), job, base / "jobs" / job["id"])
         except blockout3d.No as exc:
@@ -4321,7 +4400,7 @@ class App:
             before_l, _ = self.load(name)
             was_affected = self.affected_before(name)
             # the files it copies; money, like a cap; the switch that starts uploads
-            if op_name in ("film.fork", "scene.copy", "job.copy") or v.get("budget") is not None or v.get("review_arrivals") == "on":
+            if op_name in ("film.fork", "scene.copy", "job.copy", "job.anew") or v.get("budget") is not None or v.get("review_arrivals") == "on":
                 self.refuse_during_turn(name)
             key_before = op.item(v, before_l, None)
             before = self.snapshot(before_l, base, key_before)
@@ -5654,7 +5733,7 @@ class App:
                 what = "the cast member" if kind == "cast" else "the prop" if kind == "prop" else "the place"
             if what is None:
                 raise HttpError(404, "no such film, scene, cast member, place, style or wanted picture")
-            filled = draft_filled(data, routine, what, ident) if draft else None  # from a clip: over the idea there is, as asked
+            filled = draft_filled(L, routine, what, ident) if draft else None  # from a clip: over the idea there is, as asked
             if filled:  # a second press, or a press held until the first draft was written
                 raise HttpError(409, f"There {filled} already, so no first draft was started. Ask for a change in your "
                                      "own words.")
@@ -7530,9 +7609,10 @@ def summary_of(inp) -> str:
     return next((v[:160] for v in inp.values() if isinstance(v, str)), "")
 
 
-def draft_filled(data: dict, routine: str, what: str, ident: str) -> str | None:
+def draft_filled(L: fp.Ledger, routine: str, what: str, ident: str) -> str | None:
     """What a first draft with this routine would write and the film or scene holds already ("is an idea"), else None:
     the same emptiness the page's Draft button stands on. A wanted picture's prompt may be drafted again."""
+    data = L.data
     if what in ("the wanted picture", "the style"):
         return None
     if routine == "cast-designs":
@@ -7542,9 +7622,11 @@ def draft_filled(data: dict, routine: str, what: str, ident: str) -> str | None:
         return "is a set of pictures" if fp.pictures.has_set(fp, data, *ident.split(":", 1)) else None
     if what == "film":
         film = fp.find_film(data, ident)
-        if routine in ("story-from-idea", "script-from-story"):
+        if routine in ("story-from-idea", "script-from-story", "script-from-scenes"):
             kind, words = ("story", "is an idea") if routine == "story-from-idea" else ("script", "is a script")
             return words if fp.slot("film", film, kind)["versions"] else None
+        if routine == "beats-from-shots":
+            return None if any(map(standing.Things(fp, L).no_beats, fp.film_scenes(data, film))) else "are beats in every scene that has shots"
         if routine == "script-to-scenes":
             return "are scenes" if fp.film_scenes(data, film) else None
         if routine == "assets-from-script":
@@ -7553,6 +7635,8 @@ def draft_filled(data: dict, routine: str, what: str, ident: str) -> str | None:
             return "is a list of cast, places, props or pictures" if bible.get("cast") or bible.get("locations") or bible.get("props") or wanted else None
         return None
     sc = fp.find_scene(data, ident)
+    if routine == "beats-from-shots":
+        return "are beats" if standing.Things(fp, L).beats(sc) or fp.in_use(fp.slot("scene", sc, "beats")) else None
     if routine in ("beats-from-script", "plan-from-beats"):
         kind, words = ("beats", "are beats") if routine == "beats-from-script" else ("plan", "is a plan")
         return words if fp.slot("scene", sc, kind)["versions"] else None
@@ -8060,6 +8144,11 @@ def make_handler(app: App):
                 app.refuse_while_archiving(name)
                 does = {"open": app.blockout3d_open, "beside": app.blockout3d_beside, "export": app.blockout3d_export, "undo": app.blockout3d_undo, "clip": app.blockout3d_clip, "layout": app.blockout3d_layout}[sub.partition("/")[2]]
                 return self._json(200, does(name, self._body()))
+            if sub == "film-shots":
+                app.proj_dir(name)
+                self._same_origin("a video is cut into its shots from the desk's own page only")
+                app.refuse_while_archiving(name)
+                return self._json(200, app.film_shots(name, self._body()))
             if sub == "thread/learning":
                 app.proj_dir(name)
                 self._same_origin("a learning is answered from the desk's own page only")

@@ -189,6 +189,13 @@ def test_a_turn_makes_no_variant(world):
     assert (alpha / "production.json").read_bytes() == before
 
 
+def test_a_turn_makes_no_scenes_from_a_video(world):
+    cfg, _, alpha, _, _ = world
+    before = (alpha / "production.json").read_bytes()
+    assert "making the scenes of film f01 from a video" in refused(cfg, "fp", ["from-clip", "alpha", "f01", "list.json"])
+    assert (alpha / "production.json").read_bytes() == before
+
+
 def test_no_new_id_is_one_the_world_has(p):
     """A job named as the variant's shot would be: neither is ambiguous, and the shot keeps the part stills name."""
     add_job(p, "s03_sh010", shots=["s01_sh010"])

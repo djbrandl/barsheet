@@ -73,12 +73,17 @@ export function tellLooking(pose) {
 }
 
 /** Opens a shot, by the ledger's id, and looks through its camera: after a clip was laid out, its set may stand far from what was in view. */
+let due = null; // a shot that is on its way into the scene
 async function show(shot) {
+  due = shot;
   const id = Object.entries(store.doc?.controls.barsheet?.ids || {}).find(([, its]) => its === shot)?.[0];
   if (!id) return;
+  due = null;
   if (id !== store.doc.shot) await store.op({ op: 'shot.use', id }, 'switch shot', { amend: true }).catch(() => null);
   store.set({ playing: false, time: 0, view: 'shot' });
 }
+
+store.on('doc', () => { if (due) show(due); });
 
 addEventListener('message', (e) => {
   if (!desk || e.origin !== desk || e.source !== parent) return;

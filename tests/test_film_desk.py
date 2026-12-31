@@ -1029,7 +1029,7 @@ def test_a_ledger_command_is_said_to_read_only_when_it_writes_nothing(tmp_path, 
               ["board"], ["handoff"], ["package", "j_a", "--write"]]
     sub = next(a for a in fp.build_parser()._actions if isinstance(a.choices, dict))
     worded = {c for c in sub.choices if c in server.FP_READING or c in server.FP_WRITING}
-    assert worded == {c[0] for c in reads + writes} and set(sub.choices) - worded == {"init", "review", "gate", "revert", "archive", "still-right", "names",
+    assert worded == {c[0] for c in reads + writes} and set(sub.choices) - worded == {"init", "review", "gate", "revert", "archive", "still-right", "names", "from-clip",
                                                                               "open-archive"}  # refused to a turn
 
     def tree() -> dict:
@@ -3840,6 +3840,23 @@ def test_a_draft_turn_reads_the_routine_and_does_not_ask(tmp_path):
         assert "first draft with" not in prompt_in(send("Draft the routine beats-from-script for s01.", mode="ask")[1])
     finally:
         d.close()
+
+
+def test_beats_from_shots_and_a_script_from_scenes_are_drafted_only_where_they_are_missing(pdesk):
+    line, p = pdesk.app.routine_line, str(pdesk.projects / "beta")
+    draft = lambda routine, ident: line("beta", f"Draft the routine {routine} for {ident}.")  # noqa: E731
+    with pytest.raises(server.HttpError, match="There are beats already"):
+        draft("beats-from-shots", "s01")
+    assert fp.main(["scene", p, "add", "s02", "--name", "Two"]) in (0, None)  # no shots: nothing to write beats from
+    with pytest.raises(server.HttpError, match="There are beats in every scene that has shots already"):
+        draft("beats-from-shots", "f01")
+    assert fp.main(["shot", p, "s02", "add", "s02_sh010", "--range", "0", "2", "--action", "A door."]) in (0, None)
+    for ident, what in (("s02", "scene"), ("f01", "film")):
+        assert f"for {what} {ident}: read pipelines/film/routines/beats-from-shots.md" in draft("beats-from-shots", ident)
+    assert "read pipelines/film/routines/script-from-scenes.md" in draft("script-from-scenes", "f01")
+    ok(pdesk, {"op": "text.new", "scope": "film:f01", "kind": "script", "text": "# Script\n"})
+    with pytest.raises(server.HttpError, match="There is a script already"):
+        draft("script-from-scenes", "f01")
 
 
 def test_an_idea_from_a_clip_waits_for_geminis_read_of_it(tmp_path, monkeypatch):

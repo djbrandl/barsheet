@@ -9,7 +9,7 @@ from __future__ import annotations
 import copy
 import re
 
-from film_production.core import clock, cut, cuts, rehearsals
+from film_production.core import clock, cut, cuts, model, rehearsals
 
 
 def held_by(L, fp, at: list) -> dict[str, list]:
@@ -93,10 +93,15 @@ def again(name: str | None) -> str | None:
     return f"{name[:70]} (copy)" if name else None
 
 
-def _saved(fp, L, texts, jobs: list[tuple[str, str]], put, said: str, marks: tuple | None = None) -> int:
-    """The files first, then one save; a copy that cannot be saved leaves no file behind."""
-    made, copied = [], {}
+def _saved(fp, L, texts, jobs: list[tuple[str, str]], put, said: str, marks: tuple | None = None, brought=(), copied: dict | None = None) -> int:
+    """The files first, then one save; a copy that cannot be saved leaves no file behind. brought: files from elsewhere that go along,
+    [(from, to)]; copied: {a folder of the copy: {a file: the one that stands for it there}}, beside the texts."""
+    made, copied = [], copied or {}
     try:
+        for src, to in brought:
+            to.parent.mkdir(parents=True, exist_ok=True)
+            made.append(to)
+            fp.files_.copy_new(src, to)
         for entry, folder in texts:
             fp._copy_text(L, entry, folder, copied.setdefault(folder, {}), made, marks)
         for old, new in jobs:
@@ -117,12 +122,29 @@ def _job_texts(jobs: list[dict]):
     return [(v, f"jobs/{jb['id']}") for jb in jobs for v in (jb.get("prompt") or {}).get("versions") or []]
 
 
-def copy_job(fp, L, sc: dict, job: dict) -> int:
+def copy_job(fp, L, sc: dict, job: dict, clip: tuple | None = None) -> int:
+    """clip: (its file, what the ledger says of it): the copy gets this guide clip, in its own folder, in place of the job's, and its
+    prompts say which clip they were written for."""
     ids = [jb["id"] for x in L.data["scenes"] for jb in x["jobs"]]
     new = fp.forks.copy_job(job, fp.free_id(L, ids, "j1", fp._taken_ids(L)), {})
     if job.get("name"):
         new["name"] = again(job["name"])
-    return _saved(fp, L, _job_texts([new]), [(job["id"], new["id"])], lambda: sc["jobs"].append(new), f"job {new['id']} added as a copy of {job['id']}")
+    said, brought, copied = f"job {new['id']} added as a copy of {job['id']}", [], {}
+    if clip:
+        f, facts = clip
+        home = L.dir / "jobs" / new["id"] / f.parent.name
+        brought = [(x, home / x.name) for x in (f.with_name("jobs.json"), f) if x.is_file()]
+        if was := (job.get("clip") or {}).get("path"):  # a job.json written by hand names it
+            copied = {f"jobs/{new['id']}": {fp.abs_path(L, was).resolve(): (home / f.name).resolve()}}
+        for v in (new.get("prompt") or {}).get("versions") or []:
+            v.setdefault("written_for", model.guide_of(job))
+        new["clip"] = {**facts, "path": fp.store_path(L, home / f.name)}
+        new["inputs"] = {**(new.get("inputs") or {}), "video": new["clip"]["path"]}
+        said += f", clip {new['clip']['path']} from blockout {facts['blockout']}"
+    done = _saved(fp, L, _job_texts([new]), [(job["id"], new["id"])], lambda: sc["jobs"].append(new), said, brought=brought, copied=copied)
+    if other := clip and model.other_guide(new):
+        print(f"notice: {other}")
+    return done
 
 
 def copy_shot(fp, L, sc: dict, shot: dict) -> int:
