@@ -4,8 +4,12 @@ import atexit
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
+from types import ModuleType
+
+import pytest
 
 os.environ.pop("CLAUDECODE", None)
 
@@ -26,6 +30,25 @@ os.environ["BARSHEET_LOCAL"] = os.path.join(_home, "barsheet.local.json")
 
 # nor is the real one ever started: a desk with no Claude turns to Gemini, whose program would be found on this PC
 os.environ["FILM_REVIEW_TOOL"] = os.path.join(_home, "no Gemini here")
+
+
+# ----------------------------------------------------------------------------- a name of the ledger tool set to something else
+_set = pytest.MonkeyPatch.setattr
+
+
+def _set_where_it_is(self, target, name, *rest, **more) -> None:
+    """fp.py only gathers the names of its parts (scripts/film_production/ledger/): what a test puts in place of one of them is put into
+    every part that has it, and into each copy of fp that is loaded."""
+    of_fp = isinstance(target, ModuleType) and target.__name__.split(".")[-1] == "fp" and isinstance(name, str) and hasattr(target, name)
+    was = getattr(target, name) if of_fp else None
+    parts = [m for n, m in list(sys.modules.items()) if n in ("fp", "film_production.fp") or n.startswith("film_production.ledger.")] if of_fp else []
+    _set(self, target, name, *rest, **more)
+    for m in parts:
+        if m is not target and vars(m).get(name) is was:
+            _set(self, m, name, *rest, **more)
+
+
+pytest.MonkeyPatch.setattr = _set_where_it_is
 
 
 # ----------------------------------------------------------------------------- the fast tier (tests/run_tests.py)
