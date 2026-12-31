@@ -564,7 +564,7 @@ def test_a_new_take_from_this_one_stands_under_more_and_is_off_with_its_reason(d
       const row = link(bar, act('new_take_from').words);
       const off = takeActs({ ...job('j_b'), anew: { v: null, why: 'This scene has no blockout yet.' } }).anew[2];
       const there = !!row && !row.disabled;
-      row.click(); await settle();
+      row.click(); row.click(); await settle(); // the second press makes no second take
       out({ real, there, off, sent, asked, said: note() });
     """, takes(desk))
     assert got["there"] and got["off"] == "This scene has no blockout yet." and all(x["why"] for x in got["real"])

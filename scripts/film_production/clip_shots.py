@@ -17,10 +17,12 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from film_production.core.spoken import HEAD
 from film_production.clip_layout import FONT, FONTS, FOLDER, NEAR, SHORTEST, No, _onto_cuts, _run, _tool, _turn, _words, bounds_of, cut_up, files_, log, made_anew, shots_at, still_of
 
 SHOTS, KEPT = "_shots", "shots.json"
 MOST = 200  # shots of one video
+SAID_MOST = 600  # characters of what happens in a shot, and of what it tells
 ACROSS, DOWN = 4, 5  # pictures on a sheet
 MOST_SHEETS = MOST // (ACROSS * DOWN)
 SIZES = ("ews", "wide", "full", "mws", "medium", "mcu", "cu", "ecu")
@@ -118,6 +120,11 @@ def _dicts(v, most: int) -> list[dict]:
     return [x for x in v if isinstance(x, dict)][:most] if isinstance(v, list) else []
 
 
+def _of(v, there) -> str:
+    """One of the words that are there, or ""."""
+    return v if isinstance(v, str) and v in there else ""
+
+
 def _object(answer: str) -> dict:
     for raw in [*re.findall(r"```(?:json)?\s*\n(.*?)```", answer, re.S), answer[answer.find("{"):answer.rfind("}") + 1]]:
         try:
@@ -138,12 +145,11 @@ def reading(answer: str, bounds: list[float]) -> dict:
     for s in _dicts(raw["shots"], MOST):
         if (k := whole(s.get("n"))) is None or k in shots:
             continue
-        size, move = s.get("size"), s.get("move")
-        shots[k] = {"action": _line(s.get("what"), 600), "beat": _line(s.get("beat"), 300), "size": size if size in SIZES else "", "move": move if move in MOVES else "",
-                    "goes_on": k > 1 and s.get("goes_on") is True, "cast": [x for x in dict.fromkeys(s["people"] if isinstance(s.get("people"), list) else []) if isinstance(x, str) and x in people]}
+        shots[k] = {"action": _line(s.get("what"), SAID_MOST), "beat": _line(s.get("beat"), 300), "size": _of(s.get("size"), SIZES), "move": _of(s.get("move"), MOVES),
+                    "goes_on": k > 1 and s.get("goes_on") is True, "cast": list(dict.fromkeys(x for x in (s["people"] if isinstance(s.get("people"), list) else []) if _of(x, people)))}
     if not shots:
         raise No("The answer holds no shot of the video. Have it read again.")
-    scenes = [{"from": a, "to": whole(x.get("to")) or a, "name": _line(x.get("name"), 80), "place": x.get("place") if x.get("place") in places else None, "purpose": _line(x.get("purpose"), 300)}
+    scenes = [{"from": a, "to": whole(x.get("to")) or a, "name": _line(x.get("name"), 80), "place": _of(x.get("place"), places) or None, "purpose": _line(x.get("purpose"), 300)}
               for x in _dicts(raw.get("scenes"), MOST) if (a := whole(x.get("from")))]
     return {"bounds": bounds, "people": people, "places": places, "scenes": sorted(scenes, key=lambda x: x["from"]), "shots": shots}
 
@@ -165,10 +171,15 @@ def read_report(text: str) -> dict:
     return reading(answer, [float(rows[0][1]), *(float(b) for *_, b in rows)])
 
 
-def _one(said: list[str]) -> str:
-    """What was said of several shots, as one text."""
-    said = list(dict.fromkeys(x for x in said if x))
-    return " ".join([*(x if x[-1] in ".!?" else f"{x}." for x in said[:-1]), *said[-1:]])
+def _one(said: list[str], most: int) -> str:
+    """What was said of several shots, as one text: as many of them, in their order, as fit."""
+    out = ""
+    for x in dict.fromkeys(x for x in said if x):
+        more = f"{out}{'' if not out or out[-1] in '.!?' else '.'} {x}".strip()
+        if len(more) > most:
+            break
+        out = more
+    return out
 
 
 def table(it: dict, read: dict | None) -> list[dict]:
@@ -182,7 +193,7 @@ def table(it: dict, read: dict | None) -> list[dict]:
             at = [n for n, (p, q) in spans if a <= (p + q) / 2 < b] or [n for n, (p, q) in spans if p <= (a + b) / 2 < q]
             said = [read["shots"][n] for n in at if n in read["shots"]]
             if said:
-                row.update({k: next((x[k] for x in said if x[k]), "") for k in ("size", "move")}, action=_one([x["action"] for x in said]), beat=_one([x["beat"] for x in said]),
+                row.update({k: next((x[k] for x in said if x[k]), "") for k in ("size", "move")}, action=_one([x["action"] for x in said], SAID_MOST), beat=_one([x["beat"] for x in said], SAID_MOST),
                            cast=list(dict.fromkeys(c for x in said for c in x["cast"])))
             k = next((k for k, x in enumerate(read["scenes"]) if at and x["from"] <= at[0] <= x["to"]), last)
             if k is not None and k != last:
@@ -209,7 +220,7 @@ def _name(v, what: str) -> str:
 
 def build(fp, L, film: dict, plan) -> str:
     """fp from-clip: what the table says, in the film, behind the scenes it has. plan: {clip, cast: [{name, about}], places: [the same], scenes: [{name, purpose, place, shots:
-    [{from, to, action, beat, size, move, cast, hand: [what the director wrote themself]}]}]}. A shot stands in its scene as long as in the video. One save."""
+    [{from, to, action, beat, size, move, cast, hand: [what the director wrote themself]}], hand: [the same]}]}. A shot stands in its scene as long as in the video. One save."""
     data, dicts = L.data, lambda v, most: v if isinstance(v, list) and 0 < len(v) <= most and all(isinstance(x, dict) for x in v) else None  # noqa: E731
     if not isinstance(plan, dict) or not (scenes := dicts(plan.get("scenes"), MOST)) or not all(dicts(x.get("shots"), MOST) for x in scenes) or sum(len(x["shots"]) for x in scenes) > MOST:
         raise No(f"There is nothing to make: at least one scene with one shot, and at most {MOST} shots.")
@@ -234,8 +245,17 @@ def build(fp, L, film: dict, plan) -> str:
             raise No(f"{what} {name} is not in this world.")
         return hit
 
+    def whose(row: dict, fields: dict, hand) -> None:
+        """What is there of these, on the row: the director's own words as theirs, the others as read."""
+        own = {x for x in hand if isinstance(x, str)} if isinstance(hand, list) else set()
+        for mine, who in ((True, fp.model.HAND), (False, fp.model.AI)):
+            fp.keep(L, row, {k: v for k, v in fields.items() if v and (k in own) is mine}, who)
+
     taken, made, writes = fp._taken_ids(L), [], []
-    for x in scenes:
+    for f in data["films"]:  # a scene that a script tells of and nobody has made yet keeps its id, and with it what is said in it
+        script = fp.script_raw(L, f, fp.said_.in_use(f)) or b""
+        taken.update(m[1].lower() for x in script.decode("utf-8", "replace").splitlines() if (m := HEAD.match(x.strip())))
+    for n, x in enumerate(scenes, 1):
         name = _name(x.get("name"), "Each scene")
         sid = fp.free_id(L, [sc["id"] for sc in data["scenes"]], "s01", taken)
         shots = [f"{sid}_sh{k * 10:03d}" for k in range(1, len(x["shots"]) + 1)]
@@ -245,11 +265,12 @@ def build(fp, L, film: dict, plan) -> str:
             shots = [f"{sid}_sh{k * 10:03d}" for k in range(1, len(x["shots"]) + 1)]
         sc = fp.new_scene(data, sid, name, "", film["id"])
         taken.update([sid, *shots])
-        fp.keep(L, sc, {"purpose": text(x.get("purpose"), "the purpose"), **({"location": one(x["place"], "places", "The place")} if x.get("place") else {})}, fp.model.AI)
+        whose(sc, {"purpose": text(x.get("purpose"), f"the purpose of scene {n}"), "location": one(x["place"], "places", "The place") if x.get("place") else None}, x.get("hand"))
         at, beats = 0.0, []
-        for shot_id, s in zip(shots, x["shots"]):
+        for k, (shot_id, s) in enumerate(zip(shots, x["shots"]), 1):
+            where = f"in shot {k} of scene {n}"
             try:
-                a, b = (round(float(s[k]), 3) for k in ("from", "to"))
+                a, b = (round(float(s[end]), 3) for end in ("from", "to"))
             except (KeyError, TypeError, ValueError, OverflowError):
                 raise No("Each shot needs the seconds where it begins and ends in the video.") from None
             if not 0 <= a < 1e6 or not SHORTEST - 1e-6 <= b - a < 1e6:
@@ -260,18 +281,15 @@ def build(fp, L, film: dict, plan) -> str:
             end = round(at + b - a, 3)
             fp.keep(L, shot, {"range_s": [fp.num(at), fp.num(end)]}, fp.model.HAND)  # they chose to keep the video's timing
             at = end
-            if beat := text(s.get("beat"), "the beat", 600):
+            if beat := text(s.get("beat"), f"the beat {where}"):
                 beats.append(beat)
             size, move = s.get("size") or None, s.get("move") or None
             if size not in (None, *SIZES) or move not in (None, *MOVES):
                 raise No("The size and the camera move of a shot are chosen from the list.")
             cast = s.get("cast") if isinstance(s.get("cast"), list) else []
-            fields = {"action": text(s.get("action"), "what happens") or None, "size": size, "move": move, "cast": list(dict.fromkeys(one(c, "cast", "The person") for c in cast)),
+            fields = {"action": text(s.get("action"), f"what happens {where}") or None, "size": size, "move": move, "cast": list(dict.fromkeys(one(c, "cast", "The person") for c in cast)),
                       "beats": [f"b{len(beats):02d}"] if beats else None}
-            by_hand = {k for k in s.get("hand") or [] if isinstance(k, str)}
-            fields = {k: v for k, v in fields.items() if v}
-            fp.keep(L, shot, {k: v for k, v in fields.items() if k in by_hand}, fp.model.HAND)
-            fp.keep(L, shot, {k: v for k, v in fields.items() if k not in by_hand}, fp.model.AI)
+            whose(shot, fields, s.get("hand"))
         if beats:
             words = f"# {name}: beats\n\n## Beats\n\n" + "".join(f"{k}. {b}\n" for k, b in enumerate(beats, 1)) + f"\nCount: {len(beats)} {'beat' if len(beats) == 1 else 'beats'}\n"
             raw, n = fp.as_held(L, words.encode("utf-8")), 1
@@ -283,7 +301,6 @@ def build(fp, L, film: dict, plan) -> str:
         made.append(sc)
     count = sum(len(sc["shots"]) for sc in made)
     said = f"{len(made)} {'scene' if len(made) == 1 else 'scenes'} with {count} {'shot' if count == 1 else 'shots'} from {rid} added to film {film['id']}"
-    writes += fp.script_has(L, *made)
     if names is not None:
         data["names"] = names
     L.save(said, writes=writes)

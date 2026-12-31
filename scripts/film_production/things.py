@@ -151,6 +151,7 @@ def copy_shot(fp, L, sc: dict, shot: dict) -> int:
     """After the shot, as long as it; the ones behind it move along. Its pictures stay the first one's."""
     new = copy.deepcopy(shot)
     new.update(id=fp.free_id(L, [x["id"] for x in sc["shots"]], f"{sc['id']}_sh010", fp._taken_ids(L)), status="new", artifacts=fp.new_shot("")["artifacts"])
+    new.pop("from_clip", None)  # the video's stretch is the first one's
     if shot.get("name"):
         new["name"] = again(shot["name"])
     plan = fp.current(fp.slot("scene", sc, "plan"))

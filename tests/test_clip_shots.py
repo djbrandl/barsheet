@@ -11,6 +11,7 @@ from test_blockout3d_chat import desk  # noqa: F401
 from test_blockout3d_desk import press
 from test_clip_layout import film
 from test_film_desk import fp, touch
+from test_pictures_page import NODE, page  # noqa: F401  (page is a fixture)
 from film_production import clip_shots as cs, review_run
 
 pytestmark = pytest.mark.skipif(not all(map(shutil.which, ("ffmpeg", "ffprobe"))), reason="ffmpeg is not on this PC")
@@ -153,3 +154,110 @@ def test_a_scene_from_a_video_is_laid_out_from_its_own_stretch_of_it(video):
     assert it["bounds"] == [0, 2, 3] and it["onto"] == {"1": f"{one}_sh010", "2": f"{one}_sh020"}
     press(video.d, CLIP, {"scene": one, "clip": video.rid, "cuts": [0, 1, 3]})
     assert press(video.d, CLIP, {"scene": one, "clip": video.rid})[1]["bounds"] == [0, 1, 3]  # the director's own times stay while the dialog is open
+
+
+@pytest.mark.parametrize("odd", [{"shots": [{"n": 1, "what": 3, "size": ["wide"], "move": {}, "people": [{"id": "a"}, ["a"], 4]}], "scenes": [{"from": 1, "to": 3, "place": ["gate"], "name": {}}]},
+                                 {"shots": [{"n": [1]}, {"n": True}, {"n": 2, "people": "a", "beat": None}], "people": {"a": 1}, "places": [[], {"id": ["x"]}], "scenes": "none"}])
+def test_an_answer_of_an_odd_shape_leaves_the_video_open(video, odd):
+    video.read({**READ, **odd})
+    code, it = look(video)
+    assert code == 200 and it["read"] and len(it["shots"]) == 3
+
+
+def test_shots_joined_say_no_more_than_a_shot_can_hold(video):
+    long = "{a} " + "walks slowly past the gate " * 14
+    look(video)
+    video.read({**READ, "shots": [{**x, "what": f"{long}{i}"} for i, x in enumerate(READ["shots"][:3])]})
+    said = look(video, cuts=[0, 5])[1]["shots"][0]["action"]
+    assert said == f"{long}0"
+    code, res = make(video, {"clip": video.rid, "scenes": [{"name": "One", "shots": [{"from": 0, "to": 5, "action": said}]}]})
+    assert code == 200, res
+    code, res = make(video, {"clip": video.rid, "scenes": [{"name": "One", "shots": [{"from": 0, "to": 2}, {"from": 2, "to": 5, "action": "x" * 601}]}]})
+    assert code == 400 and "what happens in shot 2 of scene 1 is too long" in res["error"]
+
+
+def test_a_scene_a_script_tells_of_keeps_its_id_and_its_lines(video):
+    d = video.d
+    script = touch(d.alpha / "story/x.md", b"# Script\n\n## s02 Kitchen\n\nDialogue:\n\nZED: Where is the knife?\n\n## s03 Yard\n\nDialogue:\n\nZED: Run!\n")
+    assert fp.main(["art", str(d.alpha), f"film:{video.fid}", "script", "add", str(script)]) in (0, None)
+    was = script.read_bytes()
+    assert make(video, plan(video))[0] == 200
+    new = [sc for sc in ledger(video)["scenes"] if sc["film"] == video.fid]
+    assert not {"s02", "s03"} & {sc["id"] for sc in new} and not any(sc.get("lines") for sc in new) and script.read_bytes() == was
+
+
+def test_what_the_director_wrote_is_theirs_and_a_copied_shot_has_no_stretch(video):
+    p = plan(video)
+    p["scenes"][0]["hand"] = ["purpose"]
+    assert make(video, p)[0] == 200
+    sc = next(x for x in ledger(video)["scenes"] if x["film"] == video.fid)
+    assert sc["made_by"]["purpose"] == "hand" and sc["made_by"]["location"] == "ai"
+    first = sc["shots"][0]["id"]
+    assert fp.main(["shot", str(video.d.alpha), sc["id"], "copy", first]) in (0, None)
+    now = next(x for x in ledger(video)["scenes"] if x["id"] == sc["id"])
+    assert first in cs.stretch(now) and len(cs.stretch(now)) == len(sc["shots"]) == len(now["shots"]) - 1
+    assert press(video.d, CLIP, {"scene": sc["id"], "clip": video.rid, "fresh": True})[1]["onto"]["1"] == first
+
+
+# ----------------------------------------------------------------------------- the list on the page
+def row(a, b, **said):
+    return {"from": a, "to": b, "scene": None, "action": "", "beat": "", "size": "", "move": "", "cast": [], "still": {"url": "/x.jpg"}, **said}
+
+
+SEEN = {"clip": "r3", "length": 6, "bounds": [0, 2, 4, 6], "most": 200, "over": 0, "why": "", "read": {"id": "R1", "date": "2026-12-31T10:00:00Z"}, "joined": None,
+        "people": [{"id": "a", "name": "Woman in red", "looks": "red coat"}], "places": [{"id": "p", "name": "Hall", "looks": "stone"}],
+        "shots": [row(0, 2, scene={"name": "One", "purpose": "", "place": "p"}, action="{a} enters", cast=["a"]), row(2, 4, scene={"name": "Two", "purpose": "{a} leaves", "place": None}, action="{a} sits"),
+                  row(4, 6, action="x")]}
+DIALOG = """
+  for (const id of ['toasts','overlays']) document.body.appendChild(Object.assign(document.createElement('div'), {id}));
+  globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  Object.defineProperty(Object.getPrototypeOf(document.createElement('select')), 'options', { configurable: true, get() { return this.children.filter((x) => x.tagName === 'OPTION'); } });
+  const { openClipFilm } = await import('./js/clipfilm.js');
+  const sent = []; let now = DATA.first;
+  serve([['/set', (b) => { sent.push(b); return { change: { n: 1, item: 'project' }, names: {} }; }], ['/film-shots', () => now],
+    ['/model', () => ({ library: [{ id: 'r3', kind: 'video', path: 'a.mp4' }], cast: [], locations: [], scenes: [] })], ['/', () => ({})]]);
+  await openClipFilm({ project: 'beta', film: 'f01', data: { scenes: [] }, refreshAll: async () => {}, refreshProject: async () => {}, navigate() {}, setFocus() {} }, 'r3');
+  const settle = () => new Promise((r) => setTimeout(r, 60)), O = () => document.getElementById('overlays');
+  const press = async (w, n = 0) => { O().all.filter((x) => x.tagName === 'BUTTON' && text(x).startsWith(w))[n].fire('click'); await settle(); };
+  const box = (l) => O().all.find((x) => x.getAttribute && x.getAttribute('aria-label') === l);
+  const put = (l, v) => { const b = box(l); b.value = v; b.fire(b.tagName === 'SELECT' ? 'change' : 'input'); };
+"""
+
+
+@NODE
+def test_a_new_reading_brings_its_own_people_and_keeps_what_was_typed(page):  # noqa: F811
+    again = {**SEEN, "read": {"id": "R2", "date": "2026-12-31T11:00:00Z"}, "people": [{"id": "a", "name": "Old guard", "looks": "grey uniform"}], "places": [{"id": "p", "name": "Forest", "looks": "trees"}]}
+    sent = page(DIALOG + """
+      put('What happens, shot 2', 'My own words'); put('What Woman in red is called', 'Ada');
+      now = DATA.again; await press('Use These Times'); await press('Create ');
+      out(sent.map((x) => x.plan));""", {"first": SEEN, "again": again})[0]
+    assert sent["cast"] == [{"name": "Old guard", "about": "grey uniform"}] and sent["places"] == [{"name": "Forest", "about": "trees"}]
+    shots = [s for x in sent["scenes"] for s in x["shots"]]
+    assert [s["action"] for s in shots] == ["Old guard enters", "My own words", "x"] and [s["hand"] for s in shots] == [[], ["action"], []] and shots[0]["cast"] == ["Old guard"]
+
+
+@NODE
+def test_a_joined_shot_keeps_what_was_typed_in_it(page):  # noqa: F811
+    joined = {**SEEN, "bounds": [0, 4, 6], "shots": [{**SEEN["shots"][0], "to": 4, "action": "{a} enters. {a} sits"}, SEEN["shots"][2]]}
+    sent = page(DIALOG + """
+      put('What happens, shot 2', 'My own words'); put('Its name, scene 2', 'My Scene');
+      now = DATA.joined; await press('Join with the Shot Before'); await press('Create ');
+      out(sent.map((x) => x.plan));""", {"first": SEEN, "joined": joined})[0]
+    assert [(x["name"], x["purpose"], x["hand"], [s["action"] for s in x["shots"]]) for x in sent["scenes"]] == [
+        ("One", "", [], ["Woman in red enters. My own words"]), ("My Scene", "Woman in red leaves", ["name"], ["x"])]
+    assert sent["scenes"][0]["shots"][0]["hand"] == ["action"]
+
+
+@NODE
+def test_what_was_typed_follows_its_shot_through_other_times(page):  # noqa: F811
+    was = [{**row(0, 5, scene={"name": "One", "purpose": "", "place": None}), "out": True, "typed": {"out": True}}, {**row(5, 8, action="Mine"), "typed": {"action": "Mine"}},
+           {**row(8, 9, scene={"name": "Two", "purpose": "", "place": None}), "typed": {"begins": True}}]
+    got = page("""
+      const { carried, scenesIn, called } = await import('./js/clipfilm.js');
+      const at = (...t) => t.slice(1).map((b, i) => ({ from: t[i], to: b, scene: i ? null : { name: '' } }));
+      const some = scenesIn([{ scene: { name: 'A' }, out: true }, { n: 2 }, { scene: { name: 'B' }, out: true }, { scene: { name: 'C' }, n: 4 }]);
+      out({ moved: carried(DATA, at(0, 5.3, 8, 9)), cut: carried(DATA, at(0, 2, 5, 8, 9)), same: carried(DATA, at(0, 5, 8, 9)), one: carried(DATA, at(0, 9)),
+        some: some.map((x) => [x.name, x.shots.length]), called: called('{a} and {b}', { a: 'Ada' }) });""", was)
+    two = {"begins": True, "head": was[2]["scene"]}
+    assert got["moved"] == [{"out": True}, {"action": "Mine"}, two] == got["same"] and got["cut"] == [{"out": True}, {"out": True}, {"action": "Mine"}, two]
+    assert got["one"] == [{"action": "Mine"}] and got["some"] == [["A", 1], ["C", 1]] and got["called"] == "Ada and {b}"

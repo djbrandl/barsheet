@@ -3343,16 +3343,14 @@ def _script_binds(L: Ledger, sc: dict) -> list[tuple[str, bytes]]:
     return _script_wrote(cur, raw, as_held(L, new, raw))
 
 
-def script_has(L: Ledger, *came: dict) -> list[tuple[str, bytes]]:
-    """Scenes of one film came into the ledger: what the script in use has said in them are their rows. Returns the files to write."""
-    film = next((f for f in L.data.get("films") or [] if f["id"] == came[0].get("film")), None)
+def script_has(L: Ledger, sc: dict) -> list[tuple[str, bytes]]:
+    """A scene came into the ledger: what the script in use has said in it are its rows. Returns the files to write."""
+    film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
     cur = film and said_.in_use(film)
     raw = script_raw(L, film, cur) if cur else None
     if raw is None:
         return []
-    new = raw
-    for sc in came:
-        new = said_.scene_comes(L.data, film, sc, new, _speaks(L))
+    new = said_.scene_comes(L.data, film, sc, raw, _speaks(L))
     return _script_wrote(cur, raw, as_held(L, new, raw)) if new != raw else []
 
 

@@ -3855,9 +3855,9 @@ class App:
         if cut_ is None:
             return {**out, "why": "This blockout has no cut list beside it, so its shots cannot be told apart. Export it again in 3D."}
         rid, at = blockout3d.stretches(base, sc["id"])
-        if not at and (own := clip_shots.stretch(sc)):  # built by hand, of shots that came from a video
-            rid = next(iter(own.values()))[0]
-            at = {s: x[1:] for s, x in own.items() if x[0] == rid}
+        if own := clip_shots.stretch(sc):  # shots that came from a video: those not laid out from it stand beside their own stretch
+            rid = rid if at else next(iter(own.values()))[0]
+            at = {**{s: x[1:] for s, x in own.items() if x[0] == rid}, **at}
         at = {s: x for s, x in at.items() if any(s == sid for sid, *_ in cut_[1])}
         clip, no_clip = None, None
         if at:

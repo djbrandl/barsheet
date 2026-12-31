@@ -28,7 +28,9 @@ export const copyItem = (ctx, body, open, name = "") => [act("copy"), async () =
 
 /** A take once more, with its clip of the blockout in use (v), and it opens. What is said of its prompt comes from the desk. -> whether it was made. */
 export async function newTakeFrom(ctx, scene, id, v) {
-  const res = await attempt(() => api.set(ctx.project, { op: "job.anew", scene, id }));
+  if (anew) return false; // cutting its clip takes a moment, and a second press would make a second take
+  anew = true;
+  const res = await attempt(() => api.set(ctx.project, { op: "job.anew", scene, id })).finally(() => { anew = false; });
   if (!res) return false;
   const key = String((res.change && res.change.item) || "");
   await ctx.refreshProject();
@@ -37,6 +39,8 @@ export async function newTakeFrom(ctx, scene, id, v) {
   ctx.navigate(jobHref(ctx, { id: key.slice(key.indexOf(":") + 1) }));
   return true;
 }
+
+let anew = false;
 
 /** Locked, a thing keeps its words and its picture until it is unlocked: two rows that always stand there, the one that cannot act now saying why.
     body: the op without the state. none: why it cannot be locked yet. */

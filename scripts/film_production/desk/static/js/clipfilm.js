@@ -35,6 +35,31 @@ export function scenesIn(rows) {
   return out;
 }
 
+/** What the director typed, taken along when the video is cut otherwise. was: the rows as they stood, each with what was typed in it (`typed`); shots: the new ones.
+    -> [what is typed in each new one]. A shot that others were joined to has all their words, where any of them was typed; a scene that began inside it begins with the next one. */
+export function carried(was, shots) {
+  let left = null;
+  return shots.map((s, i) => {
+    const olds = was.filter((o) => { const same = shots.find((x) => Math.abs(x.from - o.from) < 0.01), mid = (o.from + o.to) / 2; return same ? same === s : s.from <= mid && mid < s.to; });
+    if (!olds.length) { // a piece cut off a shot
+      const whole = was.find((o) => o.from <= s.from && s.from < o.to);
+      return { ...(whole && whole.out ? { out: true } : {}), ...(i && s.scene && whole && !whole.scene ? { begins: false } : {}) };
+    }
+    const t = {}, any = (k) => olds.some((o) => o.typed[k] !== undefined);
+    for (const k of ["action", "beat"]) if (any(k)) t[k] = [...new Set(olds.map((o) => o[k].trim()).filter(Boolean))].map((x, n, all) => (n < all.length - 1 && !/[.!?]$/.test(x) ? `${x}.` : x)).join(" ");
+    for (const k of ["size", "move"]) if (any(k)) t[k] = olds.find((o) => o.typed[k] !== undefined).typed[k];
+    if (any("cast")) t.cast = [...new Set(olds.flatMap((o) => o.cast))];
+    if (olds.every((o) => o.out)) t.out = true;
+    const first = olds[0].scene ? olds[0] : left;
+    left = olds.slice(1).filter((o) => o.scene).pop() || null;
+    if (first) {
+      if (first.typed.scene) t.scene = first.typed.scene;
+      if (!s.scene) Object.assign(t, { begins: true, head: first.scene });
+    } else if (s.scene && i) t.begins = false;
+    return t;
+  });
+}
+
 /** openClipFilm(ctx, id): a film of the world is open. id: the library video to start with, or none to choose. */
 export async function openClipFilm(ctx, id = null) {
   const { project, film } = ctx;
@@ -54,9 +79,9 @@ export async function openClipFilm(ctx, id = null) {
   function rows() {
     const all = names();
     return arr(S.it && S.it.shots).map((s) => {
-      const t = mine(s.from), told = s.scene || t.scene ? { ...(s.scene || {}), ...(t.scene || {}) } : null;
+      const t = mine(s.from), told = { ...(s.scene || t.head || {}), ...(t.scene || {}) };
       const own = (k) => (t[k] !== undefined ? t[k] : called(s[k], all));
-      return { from: s.from, to: s.to, still: s.still, out: !!t.out, scene: t.begins === false && s.from !== S.it.shots[0].from ? null : t.begins || s.scene ? { name: called((told || {}).name, all), purpose: called((told || {}).purpose, all), place: (told || {}).place || null } : null,
+      return { from: s.from, to: s.to, still: s.still, out: !!t.out, scene: t.begins === false && s.from !== S.it.shots[0].from ? null : t.begins || s.scene ? { name: called(told.name, all), purpose: called(told.purpose, all), place: told.place || null, hand: Object.keys(t.scene || {}) } : null,
         action: own("action"), beat: own("beat"), size: own("size"), move: own("move"), cast: t.cast || s.cast, hand: ["action", "size", "move", "cast"].filter((k) => t[k] !== undefined) };
     });
   }
@@ -75,7 +100,17 @@ export async function openClipFilm(ctx, id = null) {
     try {
       const it = await api.filmShots(project, clip, cuts);
       if (seq !== S.seq || !m.el.isConnected) return;
-      if (S.it && it.read && (!S.it.read || S.it.read.id !== it.read.id)) S.again = false;
+      if (S.it && JSON.stringify(S.it.bounds) !== JSON.stringify(it.bounds)) {
+        const typed = carried(rows().map((r) => ({ ...r, typed: mine(r.from) })), it.shots);
+        S.typed = new Map(it.shots.map((s, i) => [secs(s.from), typed[i]]));
+      }
+      if (S.it && it.read && (!S.it.read || S.it.read.id !== it.read.id)) { // its people and places are others, whatever their ids are
+        Object.assign(S, { again: false, who: {}, where: {} });
+        for (const t of S.typed.values()) {
+          delete t.cast;
+          for (const x of [t.scene, t.head]) if (x) delete x.place;
+        }
+      }
       S.it = it;
     } catch (e) {
       if (seq !== S.seq || !m.el.isConnected) return;
@@ -157,7 +192,7 @@ export async function openClipFilm(ctx, id = null) {
     el.classList.toggle("out", r.out);
     el.classList.toggle("begins", !!r.scene);
     const words = (key, label, lines) => {
-      const box = h(lines > 1 ? "textarea" : "input", { class: lines > 1 ? "textarea" : "input", ...(lines > 1 ? { rows: lines } : { type: "text" }), attrs: { "aria-label": `${label}, shot ${i + 1}`, placeholder: label }, on: { input: () => { t[key] = box.value; } } });
+      const box = h(lines > 1 ? "textarea" : "input", { class: lines > 1 ? "textarea" : "input", ...(lines > 1 ? { rows: lines } : { type: "text" }), attrs: { "aria-label": `${label}, shot ${i + 1}`, placeholder: label, maxlength: "600" }, on: { input: () => { t[key] = box.value; } } });
       box.value = r[key];
       box.defaultValue = box.value;
       return box;
@@ -208,7 +243,7 @@ export async function openClipFilm(ctx, id = null) {
     const who = by(it.people, "who"), where = by(it.places, "where");
     const fresh = (list, which) => arr(list).filter((x) => goes(which, x) && S[which][x.id].to === NEW).map((x) => ({ name: nameOf(which, x).trim(), about: x.looks }));
     const plan = { clip: it.clip, cast: fresh(it.people, "who"), places: fresh(it.places, "where"),
-      scenes: scenes.map((x) => ({ name: sceneName(x), purpose: x.purpose || "", place: (x.place && where[x.place]) || null,
+      scenes: scenes.map((x) => ({ name: sceneName(x), purpose: x.purpose || "", place: (x.place && where[x.place]) || null, hand: arr(x.hand).map((k) => (k === "place" ? "location" : k)),
         shots: x.shots.map((r) => ({ from: r.from, to: r.to, action: r.action, beat: r.beat, size: r.size, move: r.move, cast: r.cast.map((c) => who[c]).filter(Boolean), hand: r.hand })) })) };
     S.making = true;
     state();

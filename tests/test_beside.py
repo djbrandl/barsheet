@@ -6,7 +6,7 @@ import json
 
 import pytest
 from test_blockout3d_desk import EXPORT, desk, draws, press  # noqa: F401
-from test_clip_layout import answer, clip, lay, pytestmark  # noqa: F401
+from test_clip_layout import answer, clip, lay, look, pytestmark  # noqa: F401
 from test_film_desk import fp
 from test_find import NODE, page_code
 import blockout3d
@@ -46,6 +46,21 @@ def test_each_shot_plays_with_its_own_stretch_of_the_clip(clip, monkeypatch):  #
     lay(clip, onto={"1": "sh010"})
     got = beside(clip.d)
     assert got["shots"][1]["clip"] == [0, 1] and [f.name for f in folder.glob("clip_*.mp4")] == [got["clip"]["file"]["name"]]
+
+
+def test_a_shot_made_from_the_video_plays_beside_its_stretch_until_it_is_laid_out(clip, monkeypatch):  # noqa: F811
+    draws(monkeypatch)
+    f = clip.d.alpha / "production.json"
+    data = json.loads(f.read_text(encoding="utf-8"))
+    for sh in data["scenes"][0]["shots"]:
+        sh["from_clip"] = {"clip": clip.rid, "from": 0 if sh["id"] == "sh005" else 2, "to": 2 if sh["id"] == "sh005" else 3.5}
+    f.write_text(json.dumps(data), encoding="utf-8")
+    assert press(clip.d, EXPORT, {"scene": "s01"})[0] == 200
+    assert [s["clip"] for s in beside(clip.d)["shots"]] == [[0, 2], [2, 3.5]]
+    clip.read(answer((0.5, 2, 3.5)), bounds=(0.5, 2, 3.5))
+    seen = look(clip, cuts=[0.5, 2, 3.5])[1]["read"]["id"]
+    assert lay(clip, onto={"1": "sh010"}, report=seen)[0] == 200  # one of them, from elsewhere in it
+    assert [s["clip"] for s in beside(clip.d)["shots"]] == [[0, 2], [0.5, 2]]
 
 
 def test_with_no_clip_or_no_blockout_the_page_says_so(clip, monkeypatch):  # noqa: F811

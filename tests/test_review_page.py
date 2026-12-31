@@ -267,7 +267,7 @@ LAYOUT = """
   const still = (n, w) => ({ name: `${n}_${w}.jpg`, url: `/${n}_${w}.jpg` });
   const shot = (n, sure, said) => ({ n, from: n - 1, to: n, words: 'slow push in', sure, said });
   const got = (read) => ({ clip: 'r002', length: 5, bounds: [0, 1, 2], found: [1], most: 8, stills: [1, 2].map((n) => [still(n, 'first'), still(n, 'last')]),
-    shots: [{ id: 'sh005', length: 2 }, { id: 'sh010', length: 3 }], cast: ['Ana'], why: '', read });
+    shots: [{ id: 'sh005', length: 2 }, { id: 'sh010', length: 3 }], cast: ['Ana'], why: '', onto: {}, read });
   const read = { id: 'R1', date: null, same: true, things: 3, places: 1, left: [], figures: [{ id: 'a', name: 'Woman in red' }, { id: 'b', name: 'Ana' }], shots: [shot(1, 'sure', 'Measured: within about 0.3 m.'), shot(2, 'guess', 'Hardly more than a guess: within about 2.0 m.')] };
   const { openClipLayout, timesIn } = await import('./js/cliplayout.js');
   const done = []; const say = (words) => page().includes(words);
