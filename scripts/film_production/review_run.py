@@ -6,7 +6,7 @@
              story: events in order, the turn, shots and their lengths, story-carrying words, the ending; layout: a library
              video read as a 3D set with cameras, with the stills the 3D Blockout page made of it: clip_layout.py),
              --reviewer-tool PATH (env FILM_REVIEW_TOOL; default `agy` on PATH, else %LOCALAPPDATA%/agy/bin/agy.exe),
-             --model M, --max-mb 20, --timeout S (600), --ffmpeg PATH (env FILM_FFMPEG),
+             --model M, --max-mb 20, --timeout S (600; 1500 for layout), --ffmpeg PATH (env FILM_FFMPEG),
              --ffprobe PATH (env FILM_FFPROBE), --fp PATH (env FILM_FP: the fp used to register), --expect MARK
 
 The reviewer is recorded as `gemini` in the ledger; the tool that reaches it is the Antigravity CLI `agy`, run
@@ -70,6 +70,7 @@ from film_production.core import cut as cut_, files as files_, film_format, guis
 EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_SIGNIN, EXIT_QUOTA, EXIT_UNREGISTERED, EXIT_CREDITS, EXIT_TURNED = range(10)
 DEFAULT_MAX_MB = 20.0
 DEFAULT_TIMEOUT_S = 600
+LAYOUT_TIMEOUT_S = 1500  # a clip read as a 3D set: every person in every picture. 25 pictures took nine minutes
 PROXY_TIMEOUT_S = 900
 FP_TIMEOUT_S = 120
 MAX_PICTURES = 12  # a folder of pictures goes as one request of at most this many; more needs --file
@@ -310,9 +311,19 @@ def probe(ffprobe: list[str] | None, f: Path) -> dict | None:
     try:
         dur = float((obj.get("format") or {}).get("duration"))
     except (TypeError, ValueError):
-        dur = None
+        dur = _packets_end(ffprobe, f) if vid else None
     return {"duration": dur, "sound": any(s.get("codec_type") == "audio" for s in streams),
             "size": (int(vid["width"]), int(vid["height"])) if vid else None}
+
+
+def _packets_end(ffprobe: list[str], f: Path) -> float | None:
+    """The second at which the last packet of a file ends: a screen recording (a .webm) may not say how long it is."""
+    try:
+        r = subprocess.run([*ffprobe, "-v", "error", "-show_entries", "packet=pts_time,duration_time", "-of", "json", str(f)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, creationflags=NO_WINDOW)
+        return max(float(p["pts_time"]) + float(p.get("duration_time") or 0) for p in json.loads(r.stdout or "{}")["packets"] if p.get("pts_time"))
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        return None
 
 
 def misread(s: dict, rest: str | None) -> str | None:
@@ -695,13 +706,13 @@ def left_out(p: Path, refs: list[tuple], why: str) -> str:
 
 
 def stills_of(L, item: Item) -> list[tuple[Path, list[tuple]]]:
-    """What goes with a clip that is read as a 3D set: the first and the last picture of each shot, as the 3D Blockout page made them."""
+    """What goes with a clip that is read as a 3D set: the distinct pictures of each shot, as the 3D Blockout page made them."""
     rid, f = item.ctx["entry"]["id"], item.files[0]
     it = item.ctx["clip"] = clip_layout.kept(L.dir, rid, fp.facts(f)[0])
     if it is None:
         raise fp.UserError(f"the shots of {item.key} are not laid out yet, or its file changed since: choose it on the 3D Blockout page first")
-    return [(L.dir / clip_layout.FOLDER / rid / name, [("stills", name, f"the {which} picture of shot {n}")])
-            for n, pair in enumerate(it["stills"], 1) for which, name in zip(("first", "last"), pair)]
+    return [(L.dir / clip_layout.FOLDER / rid / name, [("stills", name, f"picture {k} of shot {n}")])
+            for n, row in enumerate(it["stills"], 1) for k, name in enumerate(row, 1)]
 
 
 def add_pictures(sends: list[dict], pictures: list[tuple[Path, list[tuple]]], cap: int, can_proxy: bool, most: int = MAX_PICTURES) -> list[str]:
@@ -1264,7 +1275,7 @@ def run(argv=None) -> int:
     ap.add_argument("--reviewer-tool", default=os.environ.get("FILM_REVIEW_TOOL"), help="the agy executable")
     ap.add_argument("--model")
     ap.add_argument("--max-mb", type=float, default=DEFAULT_MAX_MB)
-    ap.add_argument("--timeout", type=float, help=f"seconds the tool may take (default {DEFAULT_TIMEOUT_S}, more for a long cut)")
+    ap.add_argument("--timeout", type=float, help=f"seconds the tool may take (default {DEFAULT_TIMEOUT_S}, {LAYOUT_TIMEOUT_S} for the layout brief, more for a long cut)")
     ap.add_argument("--ffmpeg", default=os.environ.get("FILM_FFMPEG"))
     ap.add_argument("--ffprobe", default=os.environ.get("FILM_FFPROBE"))
     ap.add_argument("--fp", default=os.environ.get("FILM_FP") or str(Path(fp.__file__).resolve()))
@@ -1307,11 +1318,11 @@ def run(argv=None) -> int:
         sends, blockers = plan_send(item, cap)
         not_sent = held
     if a.timeout is None:  # a clip of nearly nine minutes took the tool eight
-        a.timeout = max(DEFAULT_TIMEOUT_S, 300 + 2 * item.ctx["cut"]["length_s"]) if item.kind == "cut" else DEFAULT_TIMEOUT_S
+        a.timeout = max(DEFAULT_TIMEOUT_S, 300 + 2 * item.ctx["cut"]["length_s"]) if item.kind == "cut" else DEFAULT_TIMEOUT_S if a.brief != "layout" else LAYOUT_TIMEOUT_S
     of = item.files[0] if len(item.files) == 1 else item.root
     tool = find_tool(a.reviewer_tool)
     pictures, none = (stills_of(L, item), []) if a.brief == "layout" else to_compare(L, item)
-    not_sent += none + add_pictures(sends, pictures, cap, bool(ffmpeg), 2 * clip_layout.MOST_SHOTS if a.brief == "layout" else MAX_PICTURES)
+    not_sent += none + add_pictures(sends, pictures, cap, bool(ffmpeg), clip_layout.MOST_SHOTS * clip_layout.MOST_PICTURES if a.brief == "layout" else MAX_PICTURES)
     for s in (x for x in list(sends) if "sha1" not in x):
         try:
             s["sha1"] = fp.facts(s["src"])[0]

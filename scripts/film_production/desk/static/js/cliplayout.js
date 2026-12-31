@@ -1,7 +1,7 @@
 // barsheet: a 3D scene laid out from a clip, one dialog opened from the 3D Blockout page. A video of the library is cut into its shots, whose
 // times the director can set; Gemini reads it as a rough set with cameras (the ordinary review panel: its press is what uploads), or Claude
 // reads the stills of it in a conversation; then the director says which shot goes where and who is who, and Lay Out puts it into the scene
-// as one change. Every camera comes with how sure it is. The shots of the scene keep their lengths.
+// as one change. Every shot comes with how closely its cameras and people match its pictures. The shots of the scene keep their lengths.
 
 import { act, byAi } from "./icons.js";
 import { api } from "./api.js";
@@ -95,8 +95,8 @@ export async function openClipLayout(ctx, { scene, laid = null, onDone }) {
       if (!t) return void toast("Write the times in seconds, one after the other: 0, 2.4, 5.1.", "error");
       look(t);
     };
-    add(shots, h("div", { class: "cl-shots" }, it.stills.map((pair, i) => h("figure", { class: "cl-shot" },
-      h("div", { class: "cl-pair" }, pair.map((f, k) => h("button", { type: "button", class: "cl-still", attrs: { "aria-label": `Shot ${i + 1}, its ${k ? "last" : "first"} picture` }, on: { click: () => lightbox(all, 2 * i + k) } }, h("img", { src: f.url, alt: "", loading: "lazy" })))),
+    add(shots, h("div", { class: "cl-shots" }, it.stills.map((row, i) => h("figure", { class: "cl-shot" },
+      h("div", { class: "cl-pair" }, row.map((f, k) => h("button", { type: "button", class: "cl-still", attrs: { "aria-label": `Shot ${i + 1}, picture ${k + 1} of ${row.length}` }, on: { click: () => lightbox(all, all.indexOf(f)) } }, h("img", { src: f.url, alt: "", loading: "lazy" })))),
       h("figcaption", { class: "small" }, `Shot ${i + 1}: `, h("span", { class: "muted" }, `${secs(it.bounds[i])} to ${secs(it.bounds[i + 1])} s`))))),
     h("label", { class: "cl-times" }, h("span", { class: "small muted" }, `Where its shots begin and the last one ends, in seconds. At most ${it.most} shots are read at once; the clip is ${secs(it.length)} s long.`),
       h("div", { class: "row" }, box, button(act("use_times"), { small: true, onClick: use }))));
@@ -105,9 +105,9 @@ export async function openClipLayout(ctx, { scene, laid = null, onDone }) {
   /** Gemini on the director's press, or Claude in the conversation of this page. */
   function paintReaders(it) {
     S.panel = reviewPanel(ctx, { item: `library:${it.clip}`, brief: "layout", label: `the clip ${it.clip}` });
-    add(read, S.panel.el, h("div", { class: "row wrap cl-else" },
+    add(read, h("p", { class: "small muted" }, "Gemini measures every person in every picture and tells the beat of each shot. That takes about ten minutes."), S.panel.el, h("div", { class: "row wrap cl-else" },
       button(byAi(act("read_stills", `Have ${ai()} Read the Stills`)), { small: true, onClick: byClaude }),
-      h("span", { class: "small muted" }, `${ai()} sees the stills alone, not the movement, and lays it out by itself: shot 1 goes to the first shot of the scene, and so on.`)));
+      h("span", { class: "small muted" }, `${ai()} measures the same stills in the conversation but does not see the clip move, and lays it out by itself: shot 1 goes to the first shot of the scene, and so on.`)));
   }
 
   function byClaude() {
@@ -135,7 +135,7 @@ export async function openClipLayout(ctx, { scene, laid = null, onDone }) {
         for (const [k, x] of Object.entries(boxes)) x.value = S.onto[k] || "";
       });
       boxes[s.n] = el;
-      return h("div", { class: "cl-row" }, h("div", {}, h("b", {}, `Shot ${s.n}`), h("span", { class: "muted" }, ` ${secs(s.from)} to ${secs(s.to)} s${s.words ? `, ${s.words}` : ""}`), h("div", { class: `small ${s.sure === "sure" ? "muted" : "warn"}` }, `Its camera: ${s.said.replace(/^./, (c) => c.toLowerCase()).replace(": ", ", ")}`)), el);
+      return h("div", { class: "cl-row" }, h("div", {}, h("b", {}, `Shot ${s.n}`), h("span", { class: "muted" }, ` ${secs(s.from)} to ${secs(s.to)} s${s.words ? `, ${s.words}` : ""}`), h("div", { class: `small ${s.sure === "sure" ? "muted" : "warn"}` }, `${s.people ? "Its camera and people" : "Its camera"}: ${s.said.replace(/^./, (c) => c.toLowerCase()).replace(": ", ", ")}`)), el);
     }), r.figures.map((f) => {
       const el = choose(S.who[f.id] || "", [["", "A plain block"], ...it.cast.map((c) => [c, c])], `Who ${f.name} is`, (v) => {
         for (const k of Object.keys(S.who)) if (v && S.who[k] === v) S.who[k] = ""; // one of the cast is one figure
@@ -145,7 +145,7 @@ export async function openClipLayout(ctx, { scene, laid = null, onDone }) {
       whos[f.id] = el;
       return h("div", { class: "cl-row" }, h("div", {}, h("b", {}, f.name)), el);
     })),
-    h("p", { class: "small muted" }, "Your shots keep their lengths: a move is stretched over the shot it goes to. The camera of a shot that gets one is replaced. What you built yourself stays, and the clip's set then stands beside it."));
+    h("p", { class: "small muted" }, "Your shots keep their lengths: where one is longer than the clip's, what happens is stretched over it. The camera of a shot that gets one is replaced. What you built yourself stays, and the clip's set then stands beside it."));
   }
   const boxes = {}, whos = {};
 

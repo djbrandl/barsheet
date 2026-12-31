@@ -10,7 +10,7 @@
 
 /* laid out from a clip (cliplayout.js) */
 .cl-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-bottom: 10px; }
-.cl-shot { margin: 0; display: grid; gap: 4px; }
+.cl-shot { margin: 0; display: grid; gap: 4px; align-content: start; }
 .cl-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .cl-still { padding: 0; border: 0; background: none; cursor: zoom-in; }
 .cl-still img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: var(--raised); border-radius: 4px; }

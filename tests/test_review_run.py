@@ -982,10 +982,11 @@ def laid_ready(env, sha1=None):
     """What the 3D Blockout page leaves of a clip that was chosen there (clip_layout.prepared)."""
     folder = env.p / "blockout3d/_clips/r003"
     folder.mkdir(parents=True)
-    stills = [[f"r003_x_shot{n}_{which}.jpg" for which in ("first", "last")] for n in range(1, 9)]
+    stills = [[f"r003_x_shot{n}_{k}.jpg" for k in range(1, 7)] for n in range(1, 9)]
     for name in sum(stills, []):
         (folder / name).write_bytes(name.encode())
-    it = {"sha1": sha1 or review_run.fp.facts(env.p / "refs/clip.mp4")[0], "frames": [0.0], "length": 8.0, "aspect": 1.7778, "found": [], "bounds": list(range(9)), "stills": stills}
+    it = {"sha1": sha1 or review_run.fp.facts(env.p / "refs/clip.mp4")[0], "frames": [0.0], "length": 8.0, "aspect": 1.7778, "found": [], "bounds": list(range(9)), "stills": stills,
+          "moments": [[[n + k / 10] * 3 for k in range(6)] for n in range(8)]}
     (folder / "clip.json").write_text(json.dumps(it), encoding="utf-8")
 
 
@@ -994,12 +995,12 @@ def test_layout_sends_the_clip_with_every_still_of_its_shots(env, capsys, monkey
     code, out = run(env, "library:r003", "--brief", "layout", capsys=capsys)
     assert code == 0 and "blocked:" not in out and "not sent:" not in out and env.calls() == [], out
     brief = out.split("brief (layout):")[1].split("would send:")[0]
-    assert "- shot 8: 7.00 to 8.00 s of the video. Its first picture is r003_x_shot8_first.jpg" in brief and "review" not in brief.split("The files to review")[0] and not QUALITY.search(brief)
-    assert out.count("picture of shot") == 16 and "the last picture of shot 8" in out
+    assert "- shot 8: 7.00 to 8.00 s of the video. Its pictures: 1 at 7.000 s, r003_x_shot8_1.jpg; 2 at 7.100 s (it changes into it from 7.100 to 7.100 s), " in brief and "review" not in brief.split("The files to review")[0] and not QUALITY.search(brief)
+    assert len(re.findall(r"picture \d of shot", out)) == 48 and "picture 6 of shot 8" in out
     monkeypatch.setenv("STUB_CHECK", "FILE CHECK: clip.mp4: duration 8.0 s, sound yes\n")
     code, out = run(env, "library:r003", "--brief", "layout", "--go", capsys=capsys)
     assert code == 0, out
-    assert len(env.calls()[0]["files"]) == 17
+    assert len(env.calls()[0]["files"]) == 49
     head = reports(env)[0].read_text(encoding="utf-8").split("## Brief")[0]
     assert "- brief: layout" in head and "- reviewed: refs/clip.mp4" in head and "matches ffprobe" in head
     assert env.fp_calls()[0][-2:] == ["--brief", "layout"]

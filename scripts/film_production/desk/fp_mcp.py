@@ -116,7 +116,7 @@ TOOL_DOCS = {
                "Call it so first, and again when the director may have changed something by hand since. ops: a list of changes, carried out in order, "
                "all of them or none, e.g. [{\"op\": \"add\", \"type\": \"box\", \"name\": \"Table\", \"w\": 2, \"h\": 0.8, \"d\": 1, \"position\": [0, 0, -2]}]. "
                "Give the changes of one ask together. What comes back is how the changed things stand and what the camera sees now. shots: only for reading, ids of the shots to read in full. "
-               "clip: the id of a video of the library, such as r012, when the director asks to lay the scene out from it. With clip alone it answers with stills of the clip's shots and what to read off them; "
+               "clip: the id of a video of the library, such as r012, when the director asks to lay the scene out from it. With clip alone it answers with stills of every picture of the clip's shots and what to measure in them; "
                "with clip and reading it puts that set, its people and its cameras into the scene. into: which shot of the scene each shot of the clip goes to, by its number."),
     LOOK_UP: ("Looks things up online, once in this turn. questions: one to three, all of them now, each a full question of at "
               "most 300 characters. Whoever searches sees the question alone and knows nothing of this conversation or this "

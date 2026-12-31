@@ -3895,7 +3895,7 @@ class App:
                 "shots": [{"id": s["id"], "length": round(s["frames"] / now["fps"], 3)} for s in now["shots"]] if now else [], "cast": [c["name"] for c in now["cast"]] if now else [],
                 "why": why, "read": read and {"id": got["id"], "date": got["date"], "same": read["bounds"] == [round(x, 2) for x in it["bounds"]], "things": sum(map(len, read["places"].values())),
                                               "places": len(read["places"]), "left": read["left"], "figures": [{"id": k, "name": f["name"]} for k, f in read["figures"].items()],
-                                              "shots": [{"n": s["n"], "from": read["bounds"][s["n"] - 1], "to": read["bounds"][s["n"]], "words": s["words"], "sure": cams[s["n"]]["sure"],
+                                              "shots": [{"n": s["n"], "from": read["bounds"][s["n"] - 1], "to": read["bounds"][s["n"]], "words": s["words"], "sure": cams[s["n"]]["sure"], "people": bool(s["figures"]),
                                                          "said": clip_layout.said(cams[s["n"]])} for s in read["shots"]]}}
 
     def blockout3d_layout(self, name: str, body: dict) -> dict:
@@ -3930,18 +3930,18 @@ class App:
         f, sha1 = clip_layout.clip_of(L, rid)
         ready = clip_layout.prepared(base, rid, f, sha1)
         if answer is None:
-            it.asked[rid] = (ready["bounds"], sha1)
+            it.asked[rid] = (ready["bounds"], ready["moments"], sha1)
             at = {x: f"{clip_layout.FOLDER}/{rid}/{x}" for pair in ready["stills"] for x in pair}  # a turn works in the world's folder
             return "\n".join([*clip_layout.asks(ready, at, [c["name"] for c in canvas.told["cast"]]), "", f"Open every one of those pictures first. Then call this tool with clip {json.dumps(rid)} and that object as reading. "
                               f"The shots of the scene are {', '.join(s['id'] for s in canvas.told['shots'])}; shot 1 of the clip goes to the first of them and so on, unless you give into, such as {{\"1\": \"{canvas.told['shots'][-1]['id']}\"}}."])
-        bounds, of = it.asked.get(rid) or (None, None)
+        bounds, moments, of = it.asked.get(rid) or (None, None, None)
         if of != sha1:
             raise blockout3d.No("Call this tool with clip alone first, and read the stills it names: they are cut anew when the director gives other times.")
-        read = clip_layout.reading(answer, bounds)
+        read = clip_layout.reading(answer, bounds, moments)
         given = {int(k): v for k, v in into.items() if re.fullmatch(r"\d{1,2}", str(k)) and isinstance(v, str)} if isinstance(into, dict) and into else clip_layout.by_order(read, canvas.told)
         made = blockout3d.lay(canvas, base, it.scene, rid, read, ready["aspect"], given, {}, it.reply)
         sure = [f"Shot {c['n']} of the clip, in {c['shot']}: {c['said']}" for c in made["cameras"]]
-        return "\n".join([*sure, *(f"Left out: {x}." for x in read["left"][:12]), "Tell the director how sure each camera is, in these words.", "", made["text"]])
+        return "\n".join([*sure, *(f"Left out: {x}." for x in read["left"][:12]), "Tell the director how closely each shot matches, in these words.", "", made["text"]])
 
     # ---- the 3D scene in a conversation
     def scene_given(self, name: str, item: Item, mode: str, focus: dict, turn: Turn) -> SimpleNamespace | None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 import re
 import shutil
 import subprocess
@@ -12,13 +13,15 @@ from types import SimpleNamespace
 import pytest
 from test_blockout3d_chat import ask, by_hand, desk, last, step, things  # noqa: F401
 from test_blockout3d_desk import opened, press, scene
+from test_match_solve import horizon, seen
 from test_film_desk import fp, touch
-from film_production import clip_layout as cl
+from film_production import clip_layout as cl, review_run
 from film_production.core import camera_solve
 
 pytestmark = pytest.mark.skipif(not all(map(shutil.which, ("node", "ffmpeg", "ffprobe"))), reason="node or ffmpeg is not on this PC")
 CLIP, LAYOUT, UNDO = (f"/api/projects/alpha/blockout3d/{x}" for x in ("clip", "layout", "undo"))
 WIDE = 16 / 9
+WALK = (-2, -3), (0, -2)  # where Ann is
 WALL, TABLE = ([0, 0, -5], [8, 3, 0.2]), ([1, 0, -1], [2, 0.75, 1])
 CAMS = {1: [((0, 1.6, 7), (0, 1.1, 0), 35), ((0, 1.6, 5), (0, 1.1, -1), 35)], 2: [((3, 1.7, 5), (0, 1, -1), 28)]}
 
@@ -28,18 +31,26 @@ def corners(at, size):
     return [[x + a * w / 2, y + b * h, z + c * d / 2] for a in (-1, 1) for b in (0, 1) for c in (-1, 1)]
 
 
+def times(bounds=(0, 2, 4)) -> list:
+    """Three pictures of each shot: its first, its middle and its last, one after the other all the way."""
+    return [[[a, a, a], [(a + b) / 2, a, (a + b) / 2], [b, (a + b) / 2, b]] for a, b in zip(bounds, bounds[1:])]
+
+
 def answer(bounds=(0, 2, 4), **shot1) -> dict:
-    """What a reader that reads without a fault says of CAMS over that set; Ann goes from the wall to the table in shot 1 and is not in shot 2."""
+    """What a reader that reads without a fault says of CAMS over that set; Ann goes from the wall to the table in the first half of shot 1 and is not in shot 2."""
     shots = []
     for n, cams in CAMS.items():
         cams = [{"position": list(p), "target": list(t), "lens": f} for p, t, f in cams]
+        middle = {k: [(x + y) / 2 for x, y in zip(cams[0][k], cams[-1][k])] for k in ("position", "target")} | {"lens": cams[0]["lens"]}
+        cams = [cams[0], middle, cams[-1]]
         see = lambda c, p: (lambda uv: [round(uv[0], 3), round(uv[1], 3)] if uv and 0 <= uv[0] <= 1 and 0 <= uv[1] <= 1 else None)(camera_solve.project(c, WIDE, p))  # noqa: E731
-        points = [{"of": f"corner {i}", "world": p, "first": see(cams[0], p), "last": see(cams[-1], p)} for i, p in enumerate(corners(*WALL)[1::2] + corners(*TABLE))]
+        points = [{"of": f"corner {i}", "world": p, "seen": {str(k): see(c, p) for k, c in enumerate(cams, 1)}} for i, p in enumerate(corners(*WALL)[1::2] + corners(*TABLE))]
         a, b = bounds[n - 1], bounds[n]
+        ann = lambda c, at: {"id": "a", **seen(c, *at, 1.7), "head_seen": True, "position": [at[0], 0, at[1]]}  # noqa: E731
         shots.append({"n": n, "place": "hall", "flat": False, "points": points,
                       "camera": {"does": "travels" if n == 1 else "still", "words": "slow push in" if n == 1 else "stands", "from_s": a, "to_s": b, "even": True, "position": [0.5, 1.5, 6.5], "target": [0, 1, 0],
                                  "end_position": [0, 1.5, 5.5], "end_target": [0, 1, 0], "lens": 40, "tilted": 0},
-                      "figures": [{"id": "a", "path": [{"s": a, "position": [-2, 0, -3], "turn": 90}, {"s": (a + b) / 2, "position": [0, 0, -2], "turn": -170}]}] if n == 1 else []})
+                      "pictures": [{"p": k, "horizon": horizon(c), "figures": [ann(c, WALK[min(k, 2) - 1])] if n == 1 else [], "things": []} for k, c in enumerate(cams, 1)]})
     shots[0] |= shot1
     return {"places": [{"id": "hall", "set": [{"name": "Back wall", "shape": "box", "position": WALL[0], "size": WALL[1], "turn": 0}, {"name": "Table", "shape": "box", "position": TABLE[0], "size": TABLE[1]}]}],
             "figures": [{"id": "a", "name": "Woman in red", "height": 1.7}], "shots": shots}
@@ -64,9 +75,9 @@ def clip(desk):  # noqa: F811
     rid = next(e["id"] for e in d.app.load("alpha")[0].data["library"] if "ref clip" in json.dumps(e))
     count = iter(range(1, 99))
 
-    def read(said, check="matches ffprobe for every file", bounds=(0, 2, 4)):
+    def read(said, check="matches ffprobe for every file", bounds=(0, 2, 4), moments=None):
         n = next(count)
-        rows = "".join(cl.SHOT_LINE.format(n=i, a=a, b=b, first="a.jpg", last="b.jpg") + "\n" for i, (a, b) in enumerate(zip(bounds, bounds[1:]), 1))
+        rows = "".join(cl.SHOT_LINE.format(n=i, a=a, b=b, pictures=cl.picture_words(row, ["a.jpg", "b.jpg", "c.jpg"])) + "\n" for i, (a, b, row) in enumerate(zip(bounds, bounds[1:], moments or times(bounds)), 1))
         touch(d.alpha / f"reviews/lay{n}.md", (f"# Gemini review\n\n- brief: layout\n- read check: {check}\n\n## Brief\n\n{rows}\n## Gemini's report\n\n"
               f"FILE CHECK: clip.mp4: duration 4 s, sound no\n```json\n{json.dumps(said)}\n```\n").replace("\n", "\r\n").encode())
         assert fp.main(["report", str(d.alpha), "add", "--item", f"library:{rid}", "--by", "gemini", "--file", f"reviews/lay{n}.md", "--of", "refs/ref clip.mp4", "--brief", "layout"]) == 0
@@ -120,7 +131,7 @@ def test_the_stills_have_the_clips_own_shape(tmp_path, size):
     it = cl.prepared(tmp_path, "r001", film(tmp_path / "c.mp4", (1, 1), size), "x")
     assert it["aspect"] == pytest.approx(eval(size.replace("x", "/")), rel=0.01)
     asked = "\n".join(cl.asks(it, video="c.mp4"))
-    assert f"{it['aspect']:.2f} times as wide" in asked and all(x in asked for pair in it["stills"] for x in pair) and len(cl.SHOT_READ.findall(asked)) == 2
+    assert f"{it['aspect']:.2f} times as wide" in asked and all(x in asked for row in it["stills"] for x in row) and len(cl.SHOT_READ.findall(asked)) == 2
     assert "You do not see the movement" not in asked and "You do not see the movement" in "\n".join(cl.asks(it))
 
 
@@ -137,7 +148,7 @@ def test_the_stills_come_from_the_pictures_own_times(tmp_path, monkeypatch):
     uneven = made(tmp_path / "c.mp4", *test, "-vf", "setpts='if(lt(N,24),N,24+(N-24)*3)/(24*TB)'", "-fps_mode", "vfr", "-pix_fmt", "yuv420p")
     for i, (f, length) in enumerate(((longer, 2), (few, 2), (uneven, 3.875))):
         it = cl.prepared(tmp_path, f"r{i}", f, "x")
-        assert it["bounds"] == [0, pytest.approx(length, abs=0.15)] and len(it["stills"]) == 1
+        assert it["bounds"] == [0, pytest.approx(length, abs=0.15)] and len(it["stills"]) == 1 and len(it["moments"][0]) == 1
     one = made(tmp_path / "d.mp4", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=24:duration=0.04", "-pix_fmt", "yuv420p")
     with pytest.raises(cl.No, match="single picture"):
         cl.prepared(tmp_path, "r9", one, "x")
@@ -153,29 +164,32 @@ def test_the_stills_come_from_the_pictures_own_times(tmp_path, monkeypatch):
 def test_only_what_holds_of_an_answer_is_kept():
     said = answer()
     said["places"][0]["set"] += [{"name": "Nowhere", "size": [1, 1, 1]}, {"name": "Huge", "position": [0, 0, 9e9], "size": [1, 1, 1]}, {"name": "Odd", "shape": "dragon", "position": [0, 0, 0], "size": [1, 1, 1]}, 7]
-    said["shots"][0]["points"] += [{"of": "x", "world": [1, 2], "first": [0.5, 0.5]}, {"of": "y", "world": [1, 2, 3], "first": [5, 0.5]}, None]
+    said["shots"][0]["points"] += [{"of": "x", "world": [1, 2], "seen": {"1": [0.5, 0.5]}}, {"of": "y", "world": [1, 2, 3], "seen": {"1": [5, 0.5]}}, None]
     said["shots"] += [{"n": 9}, {"n": 1}, "no", {"n": True}]
-    got = cl.reading(f"Here it is:\n```json\n{json.dumps(said)}\n```", [0, 2, 4])
+    got = cl.reading(f"Here it is:\n```json\n{json.dumps(said)}\n```", [0, 2, 4], times())
     assert [t["name"] for t in got["places"]["hall"]] == ["Back wall", "Table", "Odd"] and got["places"]["hall"][2]["shape"] == "box"
     assert [s["n"] for s in got["shots"]] == [1, 2] and len(got["shots"][0]["points"]) == 12 and len(got["left"]) == 3
-    assert cl.reading(json.dumps(said), [0, 2, 4]) == got == cl.reading(said, [0, 2, 4])
+    assert cl.reading(json.dumps(said), [0, 2, 4], times()) == got == cl.reading(said, [0, 2, 4], times())
     odd = answer()
     odd["shots"][0]["camera"] |= {"does": ["travels"], "lens": 10 ** 400, "from_s": 10 ** 400}
-    assert cl.reading(odd, [0, 2, 4])["shots"][0]["does"] == "still"
-    bare = cl.reading({"shots": [{"n": 1}]}, [0, 2, 4])
+    assert cl.reading(odd, [0, 2, 4], times())["shots"][0]["does"] == "still"
+    bare = cl.reading({"shots": [{"n": 1}]}, [0, 2, 4], times())
     assert bare["shots"][0]["guesses"][0]["lens"] == 35 and cl.cameras(bare, WIDE)[0]["sure"] == "guess"
     for none in ("", "no idea", "{", "[1]", json.dumps({"shots": []}), json.dumps({"shots": "x"}), json.dumps({"places": []}), "{" * 5000):
         with pytest.raises(cl.No):
-            cl.reading(none, [0, 2, 4])
+            cl.reading(none, [0, 2, 4], times())
 
 
 def test_the_cameras_of_a_faultless_reading_are_the_clips(clip):
-    rows = cl.cameras(cl.reading(answer(), [0, 2, 4]), WIDE)
-    for row in rows:
-        assert row["sure"] == "sure" and "Measured: within about" in cl.said(row)
-        for got, (position, _, lens) in zip(row["cameras"], CAMS[row["n"]], strict=True):
+    rows = cl.cameras(cl.reading(answer(), [0, 2, 4], times()), WIDE)
+    assert "Matched: heads within 1%" in cl.said(rows[0]) and "Measured: within about" in cl.said(rows[1])
+    for row, cams in zip(rows, (rows[0]["cameras"][::2], rows[1]["cameras"])):
+        assert row["sure"] == "sure"
+        for got, (position, _, lens) in zip(cams, CAMS[row["n"]], strict=True):
             assert math.dist(got["position"], position) < 0.25 and abs(got["lens"] - lens) < 2
-    flat = cl.cameras(cl.reading(answer(flat=True), [0, 2, 4]), WIDE)[0]
+    start, there, stays = rows[0]["people"]["a"]
+    assert math.dist(start["position"], (-2, 0, -3)) < 0.6 and math.dist(there["position"], (0, 0, -2)) < 0.6 and math.dist(there["position"], stays["position"]) < 0.2 and there["low"] > 0.95
+    flat = cl.cameras(cl.reading(answer(flat=True, pictures=[]), [0, 2, 4], times()), WIDE)[0]
     assert flat["cameras"] == [cl.FLAT] and "no depth" in cl.said(flat)
 
 
@@ -190,12 +204,12 @@ def test_a_clip_is_laid_out_as_one_change_with_one_undo(clip):
     now = scene(clip.d)
     assert things(clip.d) == ["back-wall", "table", "woman-in-red"] and [s["id"] for s in now["shots"]] == [s["id"] for s in before["shots"]]
     first, second = keys(now, "sh005"), keys(now, "sh010")
-    assert [k["t"] for k in first] == [0, 2] and len(second) == 1 and first[0]["ease"] == "linear"
-    assert math.dist(first[0]["position"], (0, 1.6, 7)) < 0.25 and math.dist(first[1]["position"], (0, 1.6, 5)) < 0.25
-    # she goes from the wall to the table in the first half of shot 1, turned the short way, and is behind the camera of shot 2
+    assert [k["t"] for k in first] == [0, 1, 2] and len(second) == 1 and first[0]["ease"] == "linear"
+    assert math.dist(first[0]["position"], (0, 1.6, 7)) < 0.25 and math.dist(first[2]["position"], (0, 1.6, 5)) < 0.25
+    # she goes from the wall to the table in the first half of shot 1, and is behind the camera of shot 2
     who = next(o for o in now["objects"] if o["id"] == "woman-in-red")
     path = [(k["t"], k["position"], k["rotation"][1]) for k in who["anim"]]
-    assert path[0] == (0, [-2, 0, -3], 90) and any(t == 1 and p == [0, 0, -2] and r == 190 for t, p, r in path) and path[-1][1][2] > 20
+    assert path[0][0] == 0 and math.dist(path[0][1], (-2, 0, -3)) < 0.6 and any(t == 1 and math.dist(p, (0, 0, -2)) < 0.6 for t, p, _ in path) and path[-1][1][2] > 20
     assert opened(clip.d)["laid"]["clip"] == clip.rid
     assert step(clip.d) and scene(clip.d)["objects"] == [] and keys(scene(clip.d), "sh005") == keys(before, "sh005")  # Ctrl+Z in the scene: one step
     assert step(clip.d, "redo") and len(things(clip.d)) == 3
@@ -233,7 +247,8 @@ def test_a_scene_of_many_shots_is_laid_out_from_two_stretches_of_a_clip(clip):
     assert keys(now, "sh005") == keys(before, "sh005") and [k for k in spot(now, zed, "sh005") if k["t"] < 1.9] == began and keys(now, "sh010")[0]["position"][0] > 190
     # the second stretch once more takes its own place, and the first too, while the other stays
     lay(clip, onto={"1": "sh010"}, who={"a": ""})
-    assert things(clip.d) == ["back-wall", "back-wall-2", "table", "table-2", "woman-in-red", zed] and keys(scene(clip.d), "sh010") == keys(now, "sh010")
+    assert things(clip.d) == ["back-wall", "back-wall-2", "table", "table-2", "woman-in-red", zed] and math.dist(keys(scene(clip.d), "sh010")[0]["position"], keys(now, "sh010")[0]["position"]) < 0.2  # a plain block is as high as the reader says, Zed as Zed is
+    now = scene(clip.d)
     clip.read(one, bounds=(0, 1, 2.1))
     lay(clip, onto={"1": "sh005"}, who={"a": ""})
     assert len(things(clip.d)) == 6 and zed not in things(clip.d) and keys(scene(clip.d), "sh010") == keys(now, "sh010")
@@ -250,7 +265,7 @@ def test_what_the_director_has_in_the_scene_stays_where_it_is(clip):
     now = scene(clip.d)
     zed = next(o for o in now["objects"] if o["id"] == "zed")
     assert next(o for o in now["objects"] if o["id"] == "back-wall")["position"][0] == 200  # not in the set that was there, which lies at the left
-    assert [k["position"] for k in zed["anim"] if k["t"] >= 2] == [[1, 0, 1]] and zed["anim"][0]["position"] == [198, 0, -3]  # in the shot that got nothing he stands where he stood
+    assert [k["position"] for k in zed["anim"] if k["t"] >= 2] == [[1, 0, 1]] and math.dist(zed["anim"][0]["position"], [198, 0, -3]) < 0.6  # in the shot that got nothing he stands where he stood
     by_hand(clip.d, {"op": "duplicate", "id": "table", "name": "My table"})
     lay(clip, onto={"1": "sh005"}, who={"a": ""})
     assert {"My table", "Left", "Zed", "Woman in red"} <= {o["name"] for o in scene(clip.d)["objects"]}
@@ -279,20 +294,32 @@ def test_a_figure_can_be_someone_of_the_cast_and_is_there_once(clip):
     assert lay(clip, who={"a": ""})[0] == 200 and "woman-in-red" in things(clip.d)
 
 
+def test_a_cast_member_is_as_tall_as_the_ledger_says_and_still_frames_as_read(clip):
+    """The ledger has a height in words; the scene in metres, and the camera is worked out for that."""
+    clip.read(answer())
+    assert lay(clip, who={"a": "Bronson"})[0] == 200
+    now = scene(clip.d)
+    him = next(o for o in now["objects"] if o.get("note") == "cast:Bronson")
+    assert him["params"]["h"] == 2.03
+    x, y, z = him["anim"][0]["position"]
+    read_at = answer()["shots"][0]["pictures"][0]["figures"][0]["head"]
+    k = keys(now, "sh005")[0]
+    assert camera_solve.project({"position": k["position"], "target": k["target"], "lens": 18 / WIDE / math.tan(math.radians(k["fov"] / 2))}, WIDE, (x, y + 2.03 * him["anim"][0]["scale"][1] * 0.935, z)) == pytest.approx(read_at[:2], abs=0.04)
+
+
 def test_two_places_stand_apart_and_a_move_is_stretched_over_a_longer_shot_onto_its_beats(clip):
     assert fp.main(["film", str(clip.d.alpha), "set", "f01", "--bpm", "100"]) in (0, None)
     said = answer()
     said["places"].append({"id": "street", "set": [{"name": "Kerb", "shape": "plane", "position": [0, 0, 0], "size": [20, 0, 6]}]})
     said["shots"][1]["place"] = "street"
-    said["shots"][0]["figures"][0]["path"][1]["s"] = 1.15  # 1.725 s into the longer shot, which begins at 2 s; the beats are 0.6 s apart
-    clip.read(said)
+    clip.read(said, moments=[[[0, 0, 0], [1.15, 0, 1.15], [2, 1.15, 2]], times()[1]])  # 1.725 s into the longer shot, which begins at 2 s; the beats are 0.6 s apart
     opened(clip.d)
     assert lay(clip, onto={"1": "sh010", "2": "sh005"})[0] == 200
     now = scene(clip.d)
     at = {o["id"]: o["position"][0] for o in now["objects"]}
-    assert at["back-wall"] == 0 and at["kerb"] == 200 and keys(now, "sh005")[0]["position"][0] > 190 and [k["t"] for k in keys(now, "sh010")] == [0, 3]
+    assert at["back-wall"] == 0 and at["kerb"] == 200 and keys(now, "sh005")[0]["position"][0] > 190 and [k["t"] for k in keys(now, "sh010")] == [0, 1.6, 3]
     walk = next(o for o in now["objects"] if o["id"] == "woman-in-red")["anim"]
-    assert any(k["t"] == pytest.approx(3.6, abs=1e-3) and k["position"] == [0, 0, -2] for k in walk), walk
+    assert any(k["t"] == pytest.approx(3.6, abs=1e-3) and math.dist(k["position"], [0, 0, -2]) < 0.6 for k in walk), walk
 
 
 def test_a_place_as_wide_as_a_plain_does_not_reach_into_the_next(clip):
@@ -306,15 +333,110 @@ def test_a_place_as_wide_as_a_plain_does_not_reach_into_the_next(clip):
     assert at["ground"] == 0 and at["kerb"] - 210 >= 210 + cl.CLEAR
 
 
-def test_two_moments_on_one_beat_still_get_her_there(clip):
+def test_a_time_written_a_frame_beside_a_cut_is_that_cut():
+    assert cl._onto_cuts([0, 1.98, 2.5, 4], [2.021, 2.4]) == [0, 2.021, 2.5, 4]
+
+
+def test_a_change_at_once_is_over_before_the_next_frame_and_who_leaves_is_gone(clip):
+    """As a drawn clip has it: a drawing is held, and the next one is there. In a shot as long as the clip's, no beat moves it."""
     assert fp.main(["film", str(clip.d.alpha), "set", "f01", "--bpm", "100"]) in (0, None)
     said = answer()
-    said["shots"][0]["figures"][0]["path"] = [{"s": 1.1, "position": [-2, 0, -3], "turn": 90}, {"s": 1.3, "position": [0, 0, -2], "turn": 90}]
-    clip.read(said)
+    said["shots"][0]["pictures"][2]["figures"] = []
+    clip.read(said, moments=[[[0, 0, 0], [0.75, 0.708, 0.75], [1.5, 1.458, 1.5]], times()[1]])
     opened(clip.d)
     assert lay(clip, onto={"1": "sh005"})[0] == 200
     walk = next(o for o in scene(clip.d)["objects"] if o["id"] == "woman-in-red")["anim"]
-    assert walk[0]["position"] == [-2, 0, -3] and walk[-1]["position"] == [0, 0, -2]
+    row = [(k["t"], k["position"][2]) for k in walk if k["t"] < 1.9]
+    assert [t for t, _ in row] == [0, 0.708, 0.75, 1.466, 1.5] and row[0][1] == row[1][1] and row[2][1] == row[3][1] == pytest.approx(-2, abs=0.35) and row[4][1] > 20
+    held = keys(scene(clip.d), "sh005")
+    assert [k["t"] for k in held] == [0, 0.708, 0.75, 1.458, 1.5] and held[0]["position"] == held[1]["position"] and held[2]["position"] == held[3]["position"]
+
+
+def test_the_pictures_of_a_shot_are_its_drawings_and_no_caption_and_no_flash():
+    w, h = cl.SMALL[0], cl.SMALL[1] * 3 // 4
+    look = lambda x, base=200: bytes(base if abs(i % w - x) > 8 else 90 for i in range(w * h))  # noqa: E731
+    drawn = [look(10)] * 12 + [look(40)] * 12 + [look(0, 5)] * 3 + [look(40)] * 9 + [look(52)] * 12
+    frames = [round(i / 24, 3) for i in range(len(drawn))]
+    got = cl.moments_in(frames, drawn, 0, 2)
+    assert got == [[frames[1]] * 3, [0.5, frames[11], 0.5], [1.5, frames[35], 1.5]]
+    slides = [look(8 + i) for i in range(48)]  # it moves all the while: stages of it, each on its way from the one before
+    got = cl.moments_in(frames, slides, 0, 2)
+    assert 3 <= len(got) <= cl.MOST_PICTURES and got[-1][0] == frames[46] and all(a[0] == b[1] and b[2] == b[0] for a, b in zip(got, got[1:]))
+    assert cl.moments_in(frames, [look(8)] * 48, 0, 2) == [[frames[1]] * 3] and len(cl.moments_in(frames[:1], drawn[:1], 0, 0.04)) == 1
+
+
+def test_a_loose_thing_is_where_the_picture_has_it_and_out_of_it_where_it_is_not(clip):
+    said = answer()
+    said["things"] = [{"id": "s", "name": "Sword", "shape": "box", "size": [1, 0.1, 0.1]}, {"id": "b", "name": "Ball", "shape": "sphere", "size": [0.3, 0.3, 0.3]}]
+    for p in said["shots"][0]["pictures"][:2]:
+        p["things"] = [{"id": "s", "at": [0.7, 0.4], "long": 0.2, "tilt": 30}, {"id": "b", "at": [0.3, 0.6], "long": 0.05}, {"id": "nobody", "at": [0, 0], "long": 0.1}]
+    row = cl.cameras(cl.reading(said, [0, 2, 4], times()), WIDE)[0]
+    sword, ball = row["things"]["s"], row["things"]["b"]
+    a = math.radians(sword[0]["rotation"][2])
+    middle = [sword[0]["position"][0] - 0.05 * math.sin(a), sword[0]["position"][1] + 0.05 * math.cos(a), sword[0]["position"][2]]
+    assert camera_solve.project(row["cameras"][0], WIDE, middle) == pytest.approx((0.7, 0.4), abs=0.01) and sword[0]["rotation"][2] == 30 and sword[2] is None
+    x, y, z = ball[1]["position"]
+    assert camera_solve.project(row["cameras"][1], WIDE, (x, y + 0.15, z)) == pytest.approx((0.3, 0.6), abs=0.01)
+    clip.read(said)
+    assert lay(clip)[0] == 200
+    out = next(o for o in scene(clip.d)["objects"] if o["name"] == "Sword")["anim"]
+    assert out[0]["position"][2] < 7 and out[-1]["position"][2] > 20 and {"sword", "ball"} <= set(things(clip.d))
+
+
+def test_a_still_ball_stays_where_it_is_while_the_camera_travels_past_nobody(clip):
+    said = answer()
+    path = [{"position": [0, 1.6, 7 - z], "target": [0, 1, -5], "lens": 35, "roll": 0} for z in (0, 1, 2)]
+    for p, c in zip(said["shots"][0]["pictures"], path):
+        u, v = camera_solve.project(c, WIDE, (0.5, 0.5, 0))
+        p |= {"figures": [], "things": [{"id": "b", "at": [u, v], "long": 1 / (math.dist(c["position"], (0.5, 0.5, 0)) * 2 * 18 / 35)}]}
+    said["things"] = [{"id": "b", "name": "Ball", "shape": "sphere", "size": [1, 1, 1]}]
+    row = cl.cameras(cl.reading(said, [0, 2, 4], times()), WIDE)[0]
+    assert not row["people"] and len(row["cameras"]) == 2 and all(math.dist(b["position"], (0.5, 0, 0)) < 0.5 for b in row["things"]["b"]), row["things"]
+
+
+@pytest.mark.parametrize("frames", [1, 2, 5])
+def test_a_shot_of_a_few_frames_takes_all_that_happens_in_a_longer_one(frames):
+    """Whoever comes and goes in it does so inside it, one picture after the other."""
+    said = answer()
+    row = said["shots"][0]["pictures"]
+    said["shots"][0]["pictures"] = [{**row[k // 2], "p": k + 1, "figures": row[k // 2]["figures"] if k % 2 else []} for k in range(6)]
+    read = cl.reading(said, [0, 2, 4], [[[0, 0, 0], *([t, t - 0.3, t] for t in (0.4, 0.8, 1.2, 1.6, 1.99))], times()[1]])
+    now = {"fps": 24, "width": 1280, "height": 720, "cast": [], "shots": [{"id": "s", "frames": frames}]}
+    ops = cl.laid({"objects": []}, now, "r1", read, WIDE, {1: "s"}, {})["ops"]
+    moves = [(o["at"], round(o["at"] + o["over"], 3)) for o in ops if o["op"] == "anim.move"]
+    assert len(moves) == 5 and all(0 <= a < b <= frames / 24 for a, b in moves) and all(b <= c + 1e-9 for (_, b), (c, _) in zip(moves, moves[1:]))
+    assert [o["t"] for o in ops if o["op"] == "key.add"] == sorted(o["t"] for o in ops if o["op"] == "key.add")
+
+
+def test_a_camera_read_under_the_ground_comes_up_with_what_it_looks_at():
+    (c,) = cl._plain([{"position": [0, -3, 0], "target": [0, 0.05, 0], "lens": 35, "roll": 0.2}])
+    assert c["position"] == [0, 0.05, 0] and c["target"] == [0, 3.1, 0] and c["roll"] == 0
+
+
+def test_the_pictures_of_a_long_shot_in_motion_are_picked_in_moments():
+    n = 2880  # two minutes in which it never rests
+    looks = [bytes((i * 7 + x * (1 + i % 5)) % 256 for x in range(cl.SMALL[0] * 27)) for i in range(48)]
+    since = time.monotonic()
+    got = cl.moments_in([i / 24 for i in range(n)], [looks[i % 48] for i in range(n)], 0, 120)
+    assert len(got) == cl.MOST_PICTURES and time.monotonic() - since < 8
+
+
+def test_times_the_director_typed_stay_where_the_stills_are_of_an_older_kind(clip):
+    assert look(clip, cuts=[0.5, 1.5, 3])[0] == 200
+    kept = clip.d.alpha / cl.FOLDER / clip.rid / cl.KEPT
+    it = json.loads(kept.read_text(encoding="utf-8"))
+    del it["moments"]
+    kept.write_text(json.dumps(it), encoding="utf-8")
+    assert look(clip)[1]["bounds"] == [0.5, 1.5, 3] and "moments" in json.loads(kept.read_text(encoding="utf-8"))
+    with pytest.raises(cl.No, match="read again"):
+        cl.read_report("- shot 1: 0.00 to 2.00 s of the video. Its first picture is a.jpg, its last b.jpg\n## Gemini's report\n{}")
+
+
+def test_a_picture_that_nothing_is_said_of_is_left_out(clip):
+    said = answer()
+    said["shots"][0]["pictures"].pop()
+    got = cl.reading(said, [0, 2, 4], times())
+    assert len(got["shots"][0]["moments"]) == 2 == len(got["shots"][0]["figures"]["a"]) and all(len(p["seen"]) == 2 for p in got["shots"][0]["points"]) and any("1 of the 3 pictures of shot 1" in x for x in got["left"])
 
 
 def test_what_cannot_be_laid_out_changes_nothing(clip):
@@ -340,10 +462,10 @@ def test_what_cannot_be_laid_out_changes_nothing(clip):
 # ----------------------------------------------------------------------------- in a conversation
 def test_a_reply_reads_the_stills_and_lays_the_clip_out_with_one_undo(clip):
     (_, _, asked, did), done = ask(clip.d, [{"clip": clip.rid}, {"clip": clip.rid, "reading": answer(), "into": {"1": "sh010"}}])
-    for f in re.findall(r"[^\s,]\S*_first\.jpg", asked):
+    for f in re.findall(r"[^\s,]\S*_shot\d_\d\.jpg", asked):
         assert (clip.d.alpha / f).is_file()  # as a turn finds it, which works in the world's folder
-    assert "You do not see the movement" in asked and '"Zed"' in asked and "sh005, sh010" in asked
-    assert did.startswith("Shot 1 of the clip, in sh010: Measured: within about") and "back-wall" in did
+    assert "You do not see the movement" in asked and "no arms or legs" in asked and '"Zed"' in asked and "sh005, sh010" in asked
+    assert did.startswith("Shot 1 of the clip, in sh010: Matched: heads within") and "back-wall" in did
     assert done["scene3d"] and len(things(clip.d)) == 3
     s = last(clip.d)["scene3d"]
     assert press(clip.d, UNDO, {"scene": "s01", "reply": s["reply"]})[0] == 200 and things(clip.d) == []
@@ -351,7 +473,7 @@ def test_a_reply_reads_the_stills_and_lays_the_clip_out_with_one_undo(clip):
 
 def test_a_reading_goes_by_the_times_it_was_read_at(clip, monkeypatch):
     laid, seen = cl.reading, []
-    monkeypatch.setattr(cl, "reading", lambda said, bounds: (seen.append(list(bounds)), laid(said, bounds))[1])
+    monkeypatch.setattr(cl, "reading", lambda said, bounds, moments: (seen.append(list(bounds)), laid(said, bounds, moments))[1])
     real = clip.d.app.scene3d_clip
     def between(it, body):  # the director gives other times while the stills are read
         got = real(it, body)
@@ -368,3 +490,12 @@ def test_a_reply_that_only_reads_or_gives_no_layout_changes_nothing(clip):
                                ("do", [{"reading": answer()}], "go with clip"), ("do", [{"clip": clip.rid, "ops": [{"op": "remove", "id": "x"}]}], "go with clip"), ("do", [{"clip": "../x"}], "is not a video of the library")):
         assert words in " ".join(ask(clip.d, calls, mode)[0]), calls
     assert things(clip.d) == []
+
+
+def test_a_recording_that_does_not_say_how_long_it_is_is_measured(tmp_path):
+    """A screen recording's .webm has no length in its head: Gemini's own word for it is checked against the last picture's end."""
+    f = tmp_path / "reel.webm"
+    with f.open("wb") as out:  # written to a pipe, so that nothing can be put into its head afterwards
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-t", "2", "-i", "testsrc=size=160x90:rate=24", "-f", "webm", "-"], check=True, timeout=60, stdout=out)
+    said = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(f)], capture_output=True, text=True, timeout=60).stdout
+    assert "N/A" in said and review_run.probe(["ffprobe"], f)["duration"] == pytest.approx(2, abs=0.05)
