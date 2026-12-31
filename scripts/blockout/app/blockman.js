@@ -37,6 +37,24 @@ function build({ w, d, head: s }) {
 /** How much of the geometry is the body and the head: two boxes of 36 corners. The face is what comes after. */
 export const FACELESS = 72;
 
+const STOOD = new WeakMap(); // a geometry -> its points as it stands, and how low it is now
+/**
+ * A person who is lower than they stand, crouched or on their knees: only the body gets shorter, the head stays as high as it is.
+ * geometry: a blockman h metres tall; low: how high it is drawn against its width (its scale), 1 for one who stands.
+ */
+export function stoop(geometry, body, h, low) {
+  const at = geometry.attributes.position;
+  if (!STOOD.has(geometry)) STOOD.set(geometry, { whole: at.array.slice(), low: 1 });
+  const was = STOOD.get(geometry), { whole } = was;
+  const { head } = BODIES[body] || BODIES.male, neck = (1 - head) * h, now = Math.max(low - head, 0.02) * h;
+  if (was.low === low) return;
+  was.low = low;
+  for (let i = 0; i < at.count; i++) { const y = whole[3 * i + 1]; at.array[3 * i + 1] = y < neck - 1e-5 ? y : (y - neck + now) / low; }
+  at.needsUpdate = true;
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+}
+
 const CACHE = {};
 /** The low-detail person for a body (male, female or child), one unit tall, feet on y = 0, facing +z. */
 export function blockman(body) {

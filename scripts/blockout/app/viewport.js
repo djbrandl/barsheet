@@ -7,11 +7,11 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { buildGeometry, fitSolid, modelLoader, modelShadow, solidOf } from './geometry.js';
 import { isCut, sampleCamera, sampleObject, fovToLens, lensToFov, fmtFstop, bezier } from '/core/curves.js';
-import { imageOf, aspectOf, modelOf } from '/core/doc.js';
+import { PERSON_HEIGHT, imageOf, aspectOf, modelOf } from '/core/doc.js';
 import { Dof } from './dof.js';
 import { store } from './store.js';
 import { toast } from './ui/kit.js';
-import { FACELESS } from './blockman.js';
+import { FACELESS, stoop } from './blockman.js';
 
 const DEG = Math.PI / 180;
 const r3 = (v) => Math.round(v * 1000) / 1000;
@@ -625,7 +625,7 @@ export class Viewport {
       if (!(this.dragging && this.gizmo.object === mesh)) {
         mesh.position.fromArray(o.position);
         mesh.rotation.set(o.rotation[0] * DEG, o.rotation[1] * DEG, o.rotation[2] * DEG, 'XYZ');
-        mesh.scale.fromArray(o.scale);
+        this._sized(m, o, o.scale);
       }
     }
     for (const [id, m] of this.meshes) {
@@ -789,6 +789,12 @@ export class Viewport {
     if (u >= 1 || a.orbit !== this.activeOrbit) this.aim = null;
   }
 
+  /** An object's scale. A block person made lower keeps the height of their head. */
+  _sized(m, o, scale) {
+    m.mesh.scale.fromArray(scale);
+    if (o.type === 'person' && m.mesh.geometry.attributes.color && scale[0] && scale[1] > 0) stoop(m.mesh.geometry, o.params.body, o.params.h ?? PERSON_HEIGHT[o.params.body] ?? PERSON_HEIGHT.male, scale[1] / Math.abs(scale[0]));
+  }
+
   // ---------- per frame ----------
   /** Put animated objects where they are at time t (the one being dragged stays under the pointer). */
   poseObjects(t, timeline = store.doc.timeline) {
@@ -799,7 +805,7 @@ export class Viewport {
       const s = sampleObject(o, timeline, t);
       m.mesh.position.fromArray(s.position);
       m.mesh.rotation.set(s.rotation[0] * DEG, s.rotation[1] * DEG, s.rotation[2] * DEG, 'XYZ');
-      m.mesh.scale.fromArray(s.scale);
+      this._sized(m, o, s.scale);
     }
   }
 

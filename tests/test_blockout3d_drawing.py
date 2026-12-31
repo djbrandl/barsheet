@@ -109,6 +109,20 @@ def test_a_figures_head_and_shoulders_are_as_large_as_real_ones():
     assert all(0.45 < x[3] < 0.52 for x in got)  # the shoulders
 
 
+def test_who_crouches_gets_a_shorter_body_and_keeps_their_head():
+    got = say("[stood, low, up, other]", """
+const { FACELESS } = await import('CANVAS/app/blockman.js');
+const person = (id, y, more = {}) => ({ id, name: id, type: 'person', params: { h: 2, body: 'male' }, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, y, 1], color: '#3366cc', ...more });
+const key = (t, y) => ({ t, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, y, 1], ease: 'linear' });
+const levels = (id) => { const { mesh } = view.meshes.get(id); mesh.updateMatrixWorld(true); const g = mesh.geometry.toNonIndexed().attributes.position, ys = new Set();
+  for (let i = 0; i < FACELESS; i++) ys.add((g.getY(i) * mesh.scale.y).toFixed(3)); return [...ys].map(Number).sort((a, b) => a - b); };
+show(person('ann', 1, { anim: [key(0, 1), key(2, 0.6)] }), person('bo', 1));
+const at = (t) => { view.poseObjects(t, { ...store.doc.timeline, speed: 'linear', start: 0 }); return levels('ann'); };
+const stood = at(0), low = at(2), up = at(0), other = levels('bo');""".replace("CANVAS", CANVAS.as_uri()))
+    assert got[0] == got[2] == got[3] == [0, 1.74, 2]  # feet, chin and crown of one who stands; the one beside them stays as they are
+    assert got[1] == [0, 0.94, 1.2]  # six tenths as high, with the same head
+
+
 def test_only_the_shapes_of_a_file_are_kept_and_stand_where_they_stood():
     got = say("{ kinds, at: span(s.scene), light: spot.children.length }", """
 const root = new THREE.Group(), spot = new THREE.SpotLight(), cam = new THREE.PerspectiveCamera(), stand = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());

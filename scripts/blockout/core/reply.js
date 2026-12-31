@@ -10,7 +10,7 @@ const clone = (v) => JSON.parse(JSON.stringify(v));
 const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => [k, sorted(v[k])])) : v);
 /** Whether two things of a scene are the same: in whatever order a file has their fields, and whether or not a key says again what the ones beside it say. */
 const eq = (a, b) => { const [x, y] = [a, b].map((v) => JSON.stringify(sorted(v?.anim ? { ...v, anim: lean(v.anim) } : v))); return x === y; };
-const n2 = (v) => +(+v).toFixed(2);
+const n2 = (v) => +(+v).toFixed(2), n3 = (v) => +(+v).toFixed(3);
 const at3 = (v) => `[${v.map(n2).join(', ')}]`;
 const GREY = '#c9c4b8'; // a thing nobody gave a colour (app/controls/add.js)
 const castName = (o) => (o.note?.startsWith('cast:') ? o.note.slice(5) : null);
@@ -19,8 +19,8 @@ const castName = (o) => (o.note?.startsWith('cast:') ? o.note.slice(5) : null);
 // each change and what it takes; those of TIMED are in the seconds of one shot
 const LOOKS = ['id', 'name', 'type', 'position', 'rotation', 'facing', 'scale', 'color', 'note'], VIEW = ['t', 'position', 'target', 'lens', 'fov', 'roll', 'ease', 'fstop'];
 const TAKES = { add: ['cast', 'model', ...LOOKS], update: ['model', ...LOOKS, 'move'], remove: ['id', 'ids'], duplicate: ['id', 'name', 'offset'],
-  'anim.place': ['id', 'position', 'rotation', 'facing'], 'anim.move': ['id', 'at', 'over', 'to', 'by', 'rotation', 'turn', 'facing', 'ease'],
-  'anim.key': ['id', 't', 'position', 'rotation', 'facing', 'ease'], 'anim.remove': ['id', 't'],
+  'anim.place': ['id', 'position', 'rotation', 'facing', 'low'], 'anim.move': ['id', 'at', 'over', 'to', 'by', 'rotation', 'turn', 'facing', 'low', 'ease'],
+  'anim.key': ['id', 't', 'position', 'rotation', 'facing', 'low', 'ease'], 'anim.remove': ['id', 't'],
   'key.add': VIEW, 'key.update': ['id', ...VIEW], 'key.remove': ['id'], 'key.clear': [], 'key.easeAll': ['ease'],
   'cam.move': ['t', 'over', 'move', 'by', 'angle', 'around', 'rise', 'lens', 'fov', 'ease'] };
 const ALLOWED = Object.keys(TAKES), TIMED = ALLOWED.filter((k) => k.includes('.'));
@@ -40,13 +40,14 @@ export const HOW = `Changes are given as ops, a list carried out in order, all o
 {"op":"anim.key","id":"ann","shot":"sh010","t":1,"position":[x,y,z]}   {"op":"anim.remove","id":"ann","shot":"sh010","t":1}  without t it stands still in that shot
   These three change that shot. The shots before it stay as they are; after it, it stays where the shot leaves it, until a shot in which it does something else.
 "facing":"zed" or [x,y,z] in place of "rotation", wherever a thing is put or goes: it ends up turned to that, and turns on the way there. "facing":"ahead" in anim.move: the way it goes. An anim.move with "facing" and no "to" turns it on the spot.
+"low" in those three, for a person: how high they are against their own height, 0.3 to 1 (on their feet). About 0.65 crouched or on their knees, 0.55 sitting. The body gets shorter, the head stays as it is. It holds until a change says "low":1.
 {"op":"key.add","shot":"sh010","t":0,"position":[x,y,z],"target":"ann" or [x,y,z],"lens":35,"roll":0,"ease":"easeInOut"}  a camera key; what is left out stays as the camera has it then
 {"op":"key.update","shot":"sh010","id":"k1", ...}   {"op":"key.remove","shot":"sh010","id":"k2"}   {"op":"key.clear","shot":"sh010"}
 {"op":"cam.move","shot":"sh010","t":0,"over":2,"move":"push","by":1.5}  one camera move from the framing at t; its keys take the place of those inside it
 {"op":"key.easeAll","shot":"sh010","ease":"linear"}
   moves: ${Object.values(MOVES).map((m) => `${m.name} ${m.params}`).join('; ')}
 Eases: linear, easeIn, easeOut, easeInOut, hold (a cut). at, over and t are seconds from the start of that shot, and nothing runs past its end.
-A figure is a block: it cannot sit, reach, bend or turn its head. Put it where it would be and say that the rest belongs to the take's prompt; do not shrink or sink it.`;
+A figure is a block: it cannot reach, bend or turn its head. Someone who leans or lies is the whole block turned by "rotation", and one who crouches, kneels or sits is "low". A block turns round the middle of its underside: lying on its back, [-90, y, 0], it needs half its depth, about 0.15 m, as y to lie on the ground. The rest belongs to the take's prompt; do not sink it.`;
 
 const find = (doc, said) => doc.objects.find((o) => o.id === said || o.name === said);
 /** A shot's id in the canvas, from its id in the ledger or here, or its name. */
@@ -136,6 +137,12 @@ function meant(doc, given) {
     op.rotation = facing(doc, op, its);
     delete op.facing;
   }
+  if (op.low != null) {
+    if (its?.type !== 'person') throw new Error('"low" is for a person: it is how high they are against their own height');
+    if (!(op.low >= 0.3 && op.low <= 1)) throw new Error('low is 0.3 to 1, and 1 is on their feet');
+    op.scale = [its.scale[0], n3(op.low * Math.abs(its.scale[0])), its.scale[2]];
+    delete op.low;
+  }
   if (op.op === 'key.add' || op.op === 'key.update') {
     if (op.lens != null) {
       if (!(op.lens >= 4 && op.lens <= 800)) throw new Error('lens is in mm, 4 to 800');
@@ -166,7 +173,7 @@ export function carryOut(doc, ops, most = MOST_OPS) {
       if (moves && !now.shots.some((s) => s.id === one.shot)) throw new Error(`there is no shot "${one.shot}"`);
       let next, did = { id: one.id };
       if (one.op === 'anim.place' || (one.op === 'anim.remove' && one.t == null)) { // it stands for the whole shot
-        const at = sampleObject(its, { ...shotTimeline(now, one.shot), speed: 'linear' }, 0), { doc: { objects: [put] } } = applyOps({ ...now, objects: [{ ...its, ...at, anim: undefined }] }, { op: 'update', id: one.id, position: one.position, rotation: one.rotation });
+        const at = sampleObject(its, { ...shotTimeline(now, one.shot), speed: 'linear' }, 0), { doc: { objects: [put] } } = applyOps({ ...now, objects: [{ ...its, ...at, anim: undefined }] }, { op: 'update', id: one.id, position: one.position, rotation: one.rotation, scale: one.scale });
         next = onlyIn(now, one.id, one.shot, { stand: put });
       } else ({ doc: next, results: [did] } = applyOps(now, one));
       if (moves) check(now, next);
@@ -281,7 +288,7 @@ function pathOf(doc, o) {
   if (!o.anim?.length) return 'stands still';
   const rows = [];
   for (const k of o.anim) {
-    const p = placeOf(doc, k.t, k.ease === 'hold'), at = `${at3(k.position)}${k.rotation.some(Boolean) ? ` turned ${at3(k.rotation)}` : ''}`;
+    const p = placeOf(doc, k.t, k.ease === 'hold'), at = `${at3(k.position)}${k.rotation.some(Boolean) ? ` turned ${at3(k.rotation)}` : ''}${o.type === 'person' && k.scale[0] && Math.abs(k.scale[1] / k.scale[0] - 1) > 0.005 ? ` low ${n2(k.scale[1] / Math.abs(k.scale[0]))}` : ''}`;
     if (rows.at(-1)?.shot !== p.shot) rows.push({ shot: p.shot, keys: [] });
     rows.at(-1).keys.push([p.t, at]);
   }

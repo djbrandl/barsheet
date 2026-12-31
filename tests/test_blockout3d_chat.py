@@ -206,6 +206,14 @@ def test_the_beats_of_a_shot_are_counted_from_its_own_start():
     assert re.sub(r"\s+", " ", got) == "beats of this shot: 1 at 0.25 s, 2 at 1 s (bar 2), 3 at 1.75 s, 4 at 2.5 s"
 
 
+def test_a_reply_makes_someone_lower_and_up_again():
+    scales, told, why = say("""[go(d0, ...down).objects.find((o) => o.id === 'zed').anim.map((k) => [k.t, k.scale[1]]), sceneText(go(d0, ...down)).includes('low 0.6'),
+      [no(d0, { op: 'anim.place', id: 'table', shot: 'sh1', low: 0.6 }), no(d0, { op: 'anim.place', id: 'zed', shot: 'sh1', low: 0.1 })]]""",
+                            SET + "const down = [{ op: 'anim.place', id: 'zed', shot: 'sh1', low: 0.6 }, { op: 'anim.move', id: 'zed', shot: 'sh2', at: 0, over: 1, by: [1, 0, 0], low: 1 }];")
+    assert scales[0] == [0, 0.6] and scales[-1][1] == 1 and told is True
+    assert "is for a person" in why[0] and "0.3 to 1" in why[1]
+
+
 def test_a_move_stays_in_its_shot_and_the_thing_stays_where_it_leaves_it():
     in_second, in_first, placed, there_and_on, out = say("""[
       path(go(d0, { op: 'anim.move', id: 'zed', shot: 'sh2', at: 1, over: 1, to: [1, 0, 0] }), 'zed'),
