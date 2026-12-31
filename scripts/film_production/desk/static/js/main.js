@@ -34,6 +34,7 @@ import script from "./views/script.js";
 import storyboard from "./views/storyboard.js";
 import assets from "./views/assets.js";
 import blockout from "./views/blockout.js";
+import { besideHref } from "./views/beside.js";
 import shoot from "./views/shoot.js";
 import cut from "./views/cut.js";
 import { mountPanel, PLATFORM_SPACE } from "./claude.js";
@@ -875,7 +876,7 @@ function buildScene(F) {
   return sceneView({
     scenes: board, scene: scene, jobs, at, take: state.take, rows: !OWN_CLOCK.includes(tab), earlier: state.earlier || keep, keep,
     // another scene opens on the same step; the one that is open opens as itself
-    onScene: (sid) => (OWN_CLOCK.includes(tab) ? go(tab, sid) : sid === scene.id || tab === "storyboard" ? go("storyboard", sid) : go(tab, `scene:${sid}`)),
+    onScene: (sid) => (tab === "blockout" && state.params[1] === "beside" ? navigate(besideHref(ctx(), sid)) : OWN_CLOCK.includes(tab) ? go(tab, sid) : sid === scene.id || tab === "storyboard" ? go("storyboard", sid) : go(tab, `scene:${sid}`)),
     onShot: (s) => {
       const jb = carrierOf(jobs, s.id);
       stand(name, fid, { scene: scene.id, shot: s.id, job: jb && jb.id });

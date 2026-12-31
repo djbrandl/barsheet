@@ -432,7 +432,7 @@ def _another(was: dict, bounds: list[float], shots: set[str]) -> bool:
 
 def laid(doc: dict, now: dict, clip: str, read: dict, aspect: float, onto: dict[int, str], who: dict[str, str], before: list[dict] = ()) -> dict:
     """{ops, beside: whether it stands beside what was there, added: what this clip has there then, by layout, cameras}: what puts a reading into the scene `doc`. now: the ledger's side of it (desk/blockout3d.py facts). onto: which shot of the scene gets which shot of the clip, by its number.
-    who: a figure's id and the cast member it stands for. before: the layouts of this clip that are there: [{from, to: its stretch of the clip, shots, set, cast: ids it added}]. They go out, but for those of another stretch,
+    who: a figure's id and the cast member it stands for. before: the layouts of this clip that are there: [{from, to: its stretch of the clip, shots, at: {a shot: its own stretch}, set, cast: ids it added}]. They go out, but for those of another stretch,
     by which a scene of many shots is laid out in parts; anything else stays, and then the clip's set stands beside it."""
     fps, ids, starts, t = now["fps"], {}, {}, 0.0
     for s in now["shots"]:
@@ -546,7 +546,8 @@ def laid(doc: dict, now: dict, clip: str, read: dict, aspect: float, onto: dict[
         for i, sid in enumerate(ids):
             if sid not in got and any(x in got for x in list(ids)[:i]) and (pose := _stands(o, starts[sid], starts[sid] + ids[sid])):
                 ops.append({"op": "anim.place", "id": ident, "shot": sid, "position": pose[0], "rotation": pose[1]})
-    added = [*parts, {"from": read["bounds"][0], "to": read["bounds"][-1], "shots": sorted(got), "set": set_ids, "cast": own}]
+    added = [*parts, {"from": read["bounds"][0], "to": read["bounds"][-1], "shots": sorted(got), "set": set_ids, "cast": own,
+                         "at": {sid: [read["bounds"][n - 1], read["bounds"][n]] for n, sid in pairs}}]
     return {"ops": ops, "beside": beside, "added": added, "cameras": [{**rows[n], "shot": sid, "said": said(rows[n])} for n, sid in pairs]}
 
 

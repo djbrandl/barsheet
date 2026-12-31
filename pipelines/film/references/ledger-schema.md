@@ -201,7 +201,8 @@ A text's or picture's `verdict` is a mark: `approved` means kept (several may be
 rejected`: `used` once a cut plays it or did; a rejected one plays in no cut; whether it plays now is what the pieces say. The commands and the pages say `approved` for a version the cut in use holds and `superseded` for one it held before. `retired` is history: set by `fp art ... retire vN --note`, the previous mark kept in
 `retired_from`, still verified; retiring the version in use hands `current` to the newest one left, or to none. `use` on a
 retired version brings it back. `notes[].t` is the time in seconds inside the artifact; the frame
-is `round(t x fps)`, derived, not stored.
+is `round(t x fps)`, derived, not stored. A shot's note that says what it is for has `id` ("n1"; the shot's `notes_seq` counts, no number is given twice),
+`for` (`blockout | prompt | story`), `t` in seconds into the shot, `on` (the blockout version it was written over) and `done`, absent while it is open.
 
 ## Beats (`rows`, since 2026-12-27, no schema bump)
 Pure functions: `scripts/film_production/core/rows.py`.

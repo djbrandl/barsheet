@@ -322,12 +322,43 @@ def lay(it: Canvas, base: Path, sid: str, clip: str, read: dict, aspect: float, 
     return {"reply": reply, "same": same, "beside": got["beside"], "cameras": got["cameras"], "text": said["text"]}
 
 
+def stretches(base: Path, sid: str) -> tuple[str | None, dict[str, list[float]]]:
+    """(the clip that was laid out here last, None: there is none; {a shot: its stretch of that clip, in seconds})."""
+    clip = (laid(base, sid) or {}).get("clip")
+    rows = _added(base, sid).get(clip) or []
+    return (clip if rows else None), {k: v for row in rows for k, v in row["at"].items()}
+
+
+_copying = threading.Lock()
+
+
+def copy_of(base: Path, sid: str, clip: Path, sha1: str, a: float, b: float, fps: float) -> Path:
+    """Seconds a to b of a clip as a small video in the scene's folder, made once: every frame at its time and a whole picture every few, so that a page goes to any of them
+    at once. Many a clip (a screen recording, a .webm) has neither."""
+    f = base / FOLDER / sid / f"clip_{sha1[:8]}_{round(a * 1000)}_{round(b * 1000)}_{round(fps * 1000)}.mp4"
+    with _copying:
+        if not f.is_file():
+            with tempfile.TemporaryDirectory(prefix="barsheet-3d-") as tmp:
+                made = Path(tmp).resolve() / f.name
+                _ffmpeg(["-ss", f"{a:.3f}", "-i", clip.resolve(), "-t", f"{b - a:.3f}", "-map", "0:v:0", "-map", "0:a?", "-vf", f"fps={fps:g},scale='min(1280,iw)':-2,setsar=1", "-c:v", "libx264",
+                         "-preset", "veryfast", "-crf", "20", "-g", "6", "-bf", "0", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", made])
+                files_.copy_new(made, f)
+            for old in f.parent.glob("clip_*.mp4"):
+                if old != f:
+                    try:
+                        old.unlink()
+                    except OSError:  # a page still reads it: it goes the next time
+                        log.info("an earlier copy of a clip is still open: %s", old.name)
+    return f
+
+
 def _added(base: Path, sid: str) -> dict[str, list[dict]]:
     """The layouts that are in the scene, by the clip, as clip_layout.laid gives them: which things came with which stretch of it."""
     try:
         was = json.loads((base / FOLDER / sid / LAID).read_text(encoding="utf-8"))
         back = (replied(base, sid, was["reply"]) or {}).get("undone")
-        return {k: [{**{x: float(row[x]) for x in ("from", "to")}, **{x: [str(i) for i in row[x]] for x in ("shots", "set", "cast")}} for row in v] for k, v in was["before" if back else "added"].items()}
+        return {k: [{**{x: float(row[x]) for x in ("from", "to")}, **{x: [str(i) for i in row[x]] for x in ("shots", "set", "cast")},
+                      "at": {str(s): [float(a), float(b)] for s, (a, b) in row["at"].items()}} for row in v] for k, v in was["before" if back else "added"].items()}
     except FileNotFoundError:
         return {}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -471,14 +502,22 @@ def why_not_on(job: dict, listed: list[str]) -> str | None:
     return None
 
 
-def listed(guide: Path) -> list[str]:
-    """The shots of a guide's cut list, in order; none where it has no cut list that can be read."""
+def cut_of(guide: Path) -> tuple[float, list[tuple[str, float, float]]] | None:
+    """(its frames a second, [(a shot, where it starts and ends in the guide, in seconds)], in order); None: it has no cut list that can be read."""
     f = beside(guide, "cutlist")
     try:
-        return [s["id"] for s in slicer().read_cutlist(f)[1]] if f else []
+        cut = json.loads(f.read_text(encoding="utf-8")) if f else {"fps": 0, "shots": []}
+        fps, rows = cut["fps"], cut["shots"]  # the rate as it is: slice_jobs rounds it to a whole one
+        first = rows[0]["frames"][0] if rows else 0
+        return (fps, [(s["id"], round((s["frames"][0] - first) / fps, 4), round((s["frames"][1] - first + 1) / fps, 4)) for s in rows]) if rows else None
     except (OSError, ValueError, KeyError, TypeError):
         log.warning("the cut list of %s cannot be read", guide.name)
-        return []
+        return None
+
+
+def listed(guide: Path) -> list[str]:
+    """The shots of a guide's cut list, in order; none where it has no cut list that can be read."""
+    return [s for s, *_ in (cut_of(guide) or (0, []))[1]]
 
 
 def clip(guide: Path, job: dict, home: Path) -> Path:

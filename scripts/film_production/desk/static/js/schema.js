@@ -202,6 +202,11 @@ export const MARKS = {
  "none": "Not there yet",
  "off": "Set aside, or not in use"
 };
+export const NOTE_FOR = {
+ "blockout": "Blockout",
+ "prompt": "Video prompt",
+ "story": "Story"
+};
 export const STATES = {
  "film": {
   "open": {
@@ -1367,6 +1372,18 @@ export const ACTS = {
  "from_clip": {
   "words": "Lay Out from a Clip",
   "icon": "upload"
+ },
+ "beside_clip": {
+  "words": "Side by Side",
+  "icon": "compare"
+ },
+ "delete_note": {
+  "words": "Delete Note",
+  "icon": "remove"
+ },
+ "do_notes": {
+  "words": "Do These Notes",
+  "icon": "claude"
  },
  "lay_out": {
   "words": "Lay Out",

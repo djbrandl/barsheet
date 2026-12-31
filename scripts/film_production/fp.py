@@ -1172,8 +1172,8 @@ def looked_up(a, entry: dict) -> None:
         entry["looked_up"] = rows
 
 
-def add_note(target: dict, text: str, t=None, by: str = "director", date: str | None = None) -> None:
-    note = {"t": num(t)} if t is not None else {}
+def add_note(target: dict, text: str, t=None, by: str = "director", date: str | None = None, **more) -> None:
+    note = {**more, **({"t": num(t)} if t is not None else {})}
     note.update({"text": text, "by": by, "date": date or now()})
     target.setdefault("notes", []).append(note)
 
@@ -4275,10 +4275,65 @@ def cmd_review(a):
     print(f"{oid(obj)} {a.kind} {v} {said}")
 
 
+def shot_note(a, L: Ledger, kind_type: str, obj: dict) -> None:
+    """A note at a moment of a shot, t seconds into it, that says what it is for (kinds.NOTE_FOR): add, change nN, remove nN. on: the blockout version it was
+    written over."""
+    if kind_type != "shot":
+        raise refusal("A note for the blockout, the prompt or the story stands on a shot.", f"fp note {L.cli} SHOT --for {'|'.join(kinds.NOTE_FOR)} --t SEC --text ...")
+    notes, (op, nid) = obj.setdefault("notes", []), a.target or ("add", None)
+    note = next((n for n in notes if nid and n.get("id") == nid), None)
+    if op != "add" and note is None:
+        raise refusal("That note is not there any more.", f"fp note {L.cli} {obj['id']} list")
+    text = None if a.text is None else free_text(a.text, "the note", ABOUT_MAX)
+    if text == "" or op == "add" and text is None:
+        raise refusal("The note is empty.")
+    if op == "remove":
+        notes.remove(note)
+        said = f"removed: {note['text']}"
+    elif op == "add":
+        n = obj["notes_seq"] = obj.get("notes_seq", 0) + 1
+        add_note(obj, text, a.t, a.by, id=f"n{n}", **{"for": a.about}, **({"on": norm_v(a.on)} if a.on else {}))
+        nid, said = f"n{n}", f"by {a.by}: {text}"
+    else:
+        note.update({k: v for k, v in (("text", text), ("t", None if a.t is None else num(a.t)), ("for", a.about)) if v is not None})
+        if a.done is not None:
+            note.update(done=True) if a.done else note.pop("done", None)
+        said = f"changed: {note['text']}" + ("" if a.done is None else ", done" if a.done else ", open again")
+    L.save(f"note {nid} on {oid(obj)} {said}")
+    print(f"note {nid} on {oid(obj)} {said}")
+
+
+def list_notes(a, L: Ledger, kind_type: str, obj: dict) -> None:
+    """The open notes of a scene's shots, or of one shot, in their order."""
+    shots = obj["shots"] if kind_type == "scene" else [obj] if kind_type == "shot" else None
+    if shots is None:
+        raise refusal("Name a scene or a shot to list its notes.")
+    rows = [(s, n) for s in shots for n in timed_notes(s) if a.about in (None, n["for"])]
+    for s, n in rows:
+        print(f"{s['id']} {n['id']}" + (f" at {num(n['t'])} s into it" if "t" in n else "") + f" [{n['for']}]: {n['text']}")
+    if not rows:
+        print(f"no open notes on {oid(obj)}")
+
+
+def timed_notes(shot: dict, about: str | None = None) -> list[dict]:
+    """A shot's open notes that say what they are for, in the order of their moments."""
+    return sorted((n for n in shot.get("notes") or [] if n.get("for") and not n.get("done") and about in (None, n["for"])), key=lambda n: n.get("t") or 0)
+
+
 def cmd_note(a):
+    """fp note <p> SCOPE [KIND vN | take N] --text ... | SHOT --for blockout|prompt|story [--t SEC] [--on vN] --text ... | SHOT change nN [...] [--done | --open] |
+    SHOT remove nN | SCENE|SHOT list [--for ...]"""
     L = Ledger(a.project).load()
     kind_type, obj, _ = resolve_scope(L.data, a.scope)
     rest = a.target
+    if rest == ["list"]:
+        return list_notes(a, L, kind_type, obj)
+    if len(rest) == 2 and rest[0] in ("change", "remove") or a.about and not rest:
+        return shot_note(a, L, kind_type, obj)
+    if a.about or a.on or a.done is not None:
+        raise refusal("What a note is for goes with a note on a shot.")
+    if a.text is None:
+        raise refusal("The note is empty.")
     kind_type, obj = scope_owner(L.data, a, kind_type, obj, rest[0] if len(rest) == 2 else None)
     if not rest:
         target, what, said = obj, oid(obj), oid(obj)
@@ -10044,9 +10099,14 @@ def build_parser() -> Parser:
     s.add_argument("--film", **film_flag_)
 
     s = sub("note", cmd_note, "scope")
-    s.add_argument("target", nargs="*", help="<kind> <vN> | take <N> (omit for a note on the scope itself)")
-    s.add_argument("--text", required=True)
-    s.add_argument("--t", type=seconds)
+    s.add_argument("target", nargs="*", help="<kind> <vN> | take <N> (omit for a note on the scope itself) | of a shot: change <nN> | remove <nN> | list")
+    s.add_argument("--text")
+    s.add_argument("--t", type=seconds, help="of a shot's note: seconds into the shot")
+    s.add_argument("--for", dest="about", choices=list(kinds.NOTE_FOR), help="a shot's note: what it is to change")
+    s.add_argument("--on", help="a shot's note: the blockout version it was written over")
+    state = s.add_mutually_exclusive_group()
+    state.add_argument("--done", action="store_const", const=True)
+    state.add_argument("--open", dest="done", action="store_const", const=False)
     s.add_argument("--by", choices=["director", *assistants.ASSISTANTS], default="director")
     s.add_argument("--film", **film_flag_)
 

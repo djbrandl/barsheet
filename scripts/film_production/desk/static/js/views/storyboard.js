@@ -4,7 +4,7 @@
 // presses in the bar are the same ones, in the same words, whatever state the thing is in. The film's home shows a shot's form and its bar
 // too (formFor, shotProps, shotBar), so what is typed there and not saved stands here as well.
 
-import { LINKS } from "../schema.js";
+import { LINKS, NOTE_FOR } from "../schema.js";
 import { held, hold, letGo } from "../kept.js";
 import { act, sign, byAi } from "../icons.js";
 import { lookedUp } from "../lookedup.js";
@@ -231,7 +231,7 @@ function notesOf(L, shot) {
   sync();
   const list = arr(shot.notes).filter(Boolean).map((n, i) => ({ ...n, i })).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || b.i - a.i);
   return [h("h2", {}, "Notes"), area, h("div", { class: "row st-note-add" }, addIt),
-    list.map((n) => h("div", { class: "st-note" }, h("div", {}, n.text || ""), h("div", { class: "small faint" }, [n.by === "director" ? "You" : n.by || "", n.date ? fmt.datetime(n.date) : ""].filter(Boolean).join(", "))))];
+    list.map((n) => h("div", { class: "st-note" }, h("div", {}, n.text || ""), h("div", { class: "small faint" }, [n.for ? NOTE_FOR[n.for] : "", typeof n.t === "number" ? `${num(n.t)} s into it` : "", n.done ? "Done" : "", n.by === "director" ? "You" : n.by || "", n.date ? fmt.datetime(n.date) : ""].filter(Boolean).join(", "))))];
 }
 
 const rowOf = (sc, shot) => (key, kind, more = {}) => ({ key, kind, value: shot[key], by: (shot.made || {})[key], body: (v) => ({ op: "shot.set", scene: sc.id, id: shot.id, [key]: v }), ...more });

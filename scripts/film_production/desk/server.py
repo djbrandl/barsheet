@@ -1667,6 +1667,7 @@ SCENE_FIELDS = (Arg("order", "int", "--order", lo=-100000, hi=100000),
                 Arg("track", "choice", "--track", choices=fp.TRACKS), Arg("motion", "choice", "--motion", choices=fp.MOTIONS),
                 _text("motion_note", "--motion-note"), _text("value", "--value"), _text("driver", "--driver"), _text("tone", "--tone"),
                 _text("blocking", "--blocking"), Arg("location", "name", "--location", clear=True))
+NOTE_SHOT = Arg("shot", "id", required=True)
 SHOT_LENGTH = Arg("length", "num", "--length", above=True)
 NAME_FIELD = _text("name", "--name", 80)
 SHOT_FIELDS = (NAME_FIELD, Arg("range", "range", "--range"), _text("beats", "--beats"), _text("beat", "--beat"),
@@ -1795,6 +1796,10 @@ def _line_key(v, b, a):
     return f"line:{v['scene']}/{v['id']}"
 
 
+def _note_shot(v, b, a):
+    return f"shot:{v['shot']}"
+
+
 def _added_line(v, b, a):
     if a is None:
         return None
@@ -1884,6 +1889,12 @@ FIELD_OPS = {
                    lambda v, b, a: f"shot:{v['id']}"),
     "shot.set": Op(("shot", P, "{scene}", "set", "{id}"), (JOB_SCENE, JOB_ID, SHOT_LENGTH, Arg("step", "choice", "--step", choices=("earlier", "later")), *SHOT_FIELDS),
                    lambda v, b, a: f"shot:{v['id']}"),
+    # a note at a moment of a shot, and what it is to change (kinds.NOTE_FOR)
+    "note.add": Op(("note", P, "{shot}"), (NOTE_SHOT, Arg("for", "choice", "--for", required=True, choices=tuple(fp.kinds.NOTE_FOR)), Arg("t", "num", "--t", required=True),
+                                           _text("text", "--text", required=True), Arg("on", "id", "--on")), _note_shot),
+    "note.set": Op(("note", P, "{shot}", "change", "{id}"), (NOTE_SHOT, JOB_ID, Arg("for", "choice", "--for", choices=tuple(fp.kinds.NOTE_FOR)), _text("text", "--text"),
+                                                             Arg("done", "switch", "--done"), Arg("open", "switch", "--open")), _note_shot),
+    "note.remove": Op(("note", P, "{shot}", "remove", "{id}"), (NOTE_SHOT, JOB_ID), _note_shot),
     "shot.copy": Op(("shot", P, "{scene}", "copy", "{id}"), (JOB_SCENE, JOB_ID), _added("shots", "shot")),
     "shot.remove": Op(("shot", P, "{scene}", "remove", "{id}"), (JOB_SCENE, JOB_ID),
                       lambda v, b, a: f"shot:{v['id']}"),
@@ -3139,8 +3150,12 @@ class App:
                              "previs": [obj(x) for x in seen.previs(sh)], "board": board}
         if board and board.get("rough") and self.shot_face(p) is board["file"]:
             p["rough"] = True  # what shows it is a quick one of its own
-        f["notes"] = [{"text": n.get("text"), "by": n.get("by"), "date": n.get("date"), "t": n.get("t")}
+        f["notes"] = [self.note_view(n)
                       for n in (led or {}).get("notes") or [] if isinstance(n, dict)]
+
+    @staticmethod
+    def note_view(n: dict) -> dict:
+        return {k: n.get(k) for k in ("id", "text", "by", "date", "t", "for", "on", "done")}
 
     @staticmethod
     def in_scene(L: fp.Ledger, sc: dict) -> list[tuple[str, str]]:
@@ -3816,6 +3831,35 @@ class App:
             return {**out, "url": self.canvases.open(base, sc["id"], now, self.origins).url}
         except blockout3d.No as exc:
             return {**out, "why": str(exc)}
+
+    def blockout3d_beside(self, name: str, body: dict) -> dict:
+        """The blockout in use beside the clip its scene was laid out from: both videos, and each shot's stretch of the one and of the other, in seconds, with its notes. clip: {id, file: a copy of the stretch
+        that is seen here, from: where that begins in the clip}; None where none was laid out, or it cannot be shown (`no_clip`). A shot that got none of it has `clip` None."""
+        L, base = self.load(name)
+        sc = next((s for s in L.data["scenes"] if s["id"] == need_id(body, "scene")), None)
+        if sc is None:
+            raise HttpError(404, "no such scene")
+        cur = fp.current(fp.slot("scene", sc, "blockout"))
+        guide = fp.abs_path(L, cur["path"]) if cur else None
+        out = {"scene": sc["id"], "v": cur and cur["v"], "video": self.guide_shown(L, name, base, sc), "clip": None, "shots": [], "why": None}
+        if cur is None:
+            return {**out, "why": "This scene has no blockout yet. Export one in 3D, and it stands here."}
+        cut_ = blockout3d.cut_of(guide)
+        if cut_ is None:
+            return {**out, "why": "This blockout has no cut list beside it, so its shots cannot be told apart. Export it again in 3D."}
+        rid, at = blockout3d.stretches(base, sc["id"])
+        at = {s: x for s, x in at.items() if any(s == sid for sid, *_ in cut_[1])}
+        clip, no_clip = None, None
+        if at:
+            first, last = min(a for a, _ in at.values()), max(b for _, b in at.values())
+            try:
+                f = blockout3d.copy_of(base, sc["id"], *clip_layout.clip_of(L, rid), first, last, cut_[0])
+                clip = {"id": rid, "file": self.file_obj(name, base, f"{blockout3d.FOLDER}/{sc['id']}/{f.name}"), "from": first}
+            except (blockout3d.No, clip_layout.No) as exc:
+                no_clip = str(exc)
+        shots = {s["id"]: [self.note_view(n) for n in s.get("notes") or [] if n.get("for")] for s in sc["shots"]}
+        return {**out, "clip": clip, "no_clip": no_clip, "fps": cut_[0],
+                "shots": [{"id": sid, "from": a, "to": b, "clip": at.get(sid) if clip else None, "notes": shots[sid]} for sid, a, b in cut_[1] if sid in shots]}
 
     # ---- a clip as a 3D scene (clip_layout.py)
     def clip_read(self, name: str, rid: str, report: str | None = None) -> tuple[dict | None, str]:
@@ -8010,11 +8054,11 @@ def make_handler(app: App):
                 self._same_origin("a film is made from the desk's own page only")
                 b = self._body()
                 return self._json(200, app.film_file(name, need_id(b, "film"), "stop" if sub.endswith("stop") else "make", b.get("preview") is True))
-            if sub in ("blockout3d/open", "blockout3d/export", "blockout3d/undo", "blockout3d/clip", "blockout3d/layout"):
+            if sub in ("blockout3d/open", "blockout3d/beside", "blockout3d/export", "blockout3d/undo", "blockout3d/clip", "blockout3d/layout"):
                 app.proj_dir(name)
                 self._same_origin("the 3D canvas is run from the desk's own page only")
                 app.refuse_while_archiving(name)
-                does = {"open": app.blockout3d_open, "export": app.blockout3d_export, "undo": app.blockout3d_undo, "clip": app.blockout3d_clip, "layout": app.blockout3d_layout}[sub.partition("/")[2]]
+                does = {"open": app.blockout3d_open, "beside": app.blockout3d_beside, "export": app.blockout3d_export, "undo": app.blockout3d_undo, "clip": app.blockout3d_clip, "layout": app.blockout3d_layout}[sub.partition("/")[2]]
                 return self._json(200, does(name, self._body()))
             if sub == "thread/learning":
                 app.proj_dir(name)

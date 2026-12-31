@@ -13,9 +13,10 @@ import { stepHref } from "../nav.js";
 import { versionMenu } from "../verdicts.js";
 import { openJobAdd } from "../forms.js";
 import { openClipLayout } from "../cliplayout.js";
+import { besideView, besideHref } from "./beside.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
-let live = null; // {el, ctx, scene, D, frame, at, asking, again}
+let live = null; // {el, ctx, scene, D, frame, at, asking, again, beside: the view of the video beside its clip, when that is open}
 const making = new Set(); // the scenes whose video is being made: a scene opened meanwhile has its own Export
 
 const sceneOf = (ctx) => arr(ctx.params)[0] || placeIn(ctx.project, ctx.film).scene || (arr(ctx.data && ctx.data.scenes)[0] || {}).id || null;
@@ -39,6 +40,7 @@ async function look(L) {
 }
 
 function draw(L) {
+  if (L.beside) return;
   const { D } = L;
   if (!D.url) {
     L.frame = L.at = null;
@@ -59,6 +61,7 @@ function draw(L) {
 }
 
 function bar(L) {
+  if (L.beside) return;
   const { D } = L;
   const b = D.blockout;
   const busy = making.has(keyOf(L));
@@ -71,6 +74,7 @@ function bar(L) {
       ...(D.url ? [{ label: act("from_clip"), key: "clip", disabled: busy, title: "The set, the people and the cameras of a video, put into this scene as blocks", onClick: () => fromClip(L) }] : []),
       ...(b ? [
       ...(D.watch && D.watch.exists ? [{ label: act("watch"), key: "watch", title: `Plays ${b.v}`, onClick: () => openFile(D.watch, L.ctx.project) }] : []),
+      { label: act("beside_clip"), key: "beside", title: `${b.v} beside the clip it was laid out from, with your notes at their moments`, href: besideHref(L.ctx, L.scene) },
       { label: act("guide_take"), key: "attach", title: `A take gets the stretch of ${b.v} that its shots are, as its guide clip`, onClick: () => attach(L) },
       ] : []),
     ],
@@ -194,8 +198,17 @@ function focusOn(L, looking = null) {
 
 function stand(L, ctx) {
   L.ctx = ctx;
-  const scene = sceneOf(ctx);
+  const scene = sceneOf(ctx), beside = arr(ctx.params)[1] === "beside";
+  if (L.beside && (!beside || scene !== L.scene)) { L.beside.destroy(); L.beside = null; L.scene = null; }
+  L.el.classList.toggle("framed", !beside);
   if (!scene) return void (setBar(null), clear(L.el).appendChild(emptyState("No scenes yet.")));
+  if (beside && !L.beside) {
+    Object.assign(L, { scene, D: null, frame: null, at: null, beside: besideView(ctx, scene) });
+    setBar(null);
+    clear(L.el).appendChild(L.beside.el);
+    focusOn(L);
+  }
+  if (beside) return void L.beside.update(ctx);
   if (scene !== L.scene) {
     Object.assign(L, { scene, D: null, frame: null, at: null });
     setBar(null);
@@ -207,7 +220,6 @@ function stand(L, ctx) {
 
 export default {
   mount(el, ctx) {
-    el.classList.add("framed");
     live = { el, ctx, scene: null, D: null, frame: null, at: null };
     addEventListener("message", heard);
     stand(live, ctx);
@@ -217,6 +229,7 @@ export default {
   },
   unmount() {
     removeEventListener("message", heard);
+    if (live && live.beside) live.beside.destroy();
     if (live) live.el.classList.remove("framed");
     live = null;
   },

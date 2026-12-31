@@ -20,3 +20,25 @@
 .cl-rows { display: grid; }
 .cl-row { display: grid; grid-template-columns: 1fr minmax(160px, 240px); gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
 @media (max-width: 640px) { .cl-row { grid-template-columns: 1fr; gap: 6px; } }
+
+/* the blockout beside its clip, and the notes at their moments (views/beside.js) */
+.sb-cap { font-variant-numeric: tabular-nums; margin-bottom: 6px; }
+.sb .rev-video { display: block; aspect-ratio: 16 / 9; max-height: 46vh; cursor: pointer; }
+.sb .rev-vmissing { aspect-ratio: 16 / 9; }
+.sb-line { position: relative; padding-top: 16px; }
+.sb-line .rev-scrub { width: 100%; margin: 0; display: block; }
+.sb-pins { position: absolute; top: 0; left: 8px; right: 8px; height: 14px; }
+.sb-pin { position: absolute; top: 0; width: 12px; height: 12px; margin-left: -6px; padding: 0; border: 2px solid var(--text); border-radius: 50%; background: var(--text); cursor: pointer; }
+.sb-pin.prompt { background: transparent; }
+.sb-pin.story { border-radius: 2px; }
+.sb-strip { display: flex; gap: 2px; margin: 6px 8px 0; }
+.sb-shot { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 5px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--raised); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.sb-shot:hover, .sb-shot[aria-current="true"] { background: var(--hover); color: var(--text); }
+.sb-shot[aria-current="true"] { border-color: var(--text); }
+.sb-new { display: grid; gap: 8px; margin-top: 16px; }
+.sb-new .row:first-child { align-items: baseline; }
+.sb .rev-scrubrow { flex-wrap: wrap; }
+.sb-new h2, .sb-list h2 { margin: 0; }
+.sb-list section { margin-top: 20px; }
+.sb-note { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; gap: 4px 12px; align-items: start; padding: 9px 0; border-top: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+@media (max-width: 760px) { .sb-note { grid-template-columns: auto minmax(0, 1fr) auto; } }

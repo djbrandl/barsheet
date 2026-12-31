@@ -117,6 +117,9 @@ fp art <p> <scope> <kind> remove <vN>|older|all [--expect v1,v2] [--film F]
 fp review <p> <scope> <kind> <vN> keep|unkeep|use [--note "..."] [--t SEC]   # the director's, each optional
     # keep: a mark for a version they like; use: go back to an earlier version (or forward again)
 fp note <p> <scope> [<kind> <vN> | take <N>] --text "..." [--t SEC] [--by director|claude]
+fp note <p> <shot> --for blockout|prompt|story --text "..." [--t SEC] [--on vN]   # what is to change at a moment of a shot, SEC into it; --on: the blockout version it was written over
+fp note <p> <shot> change nN [--text "..."] [--for F] [--t SEC] [--done | --open]  |  <shot> remove nN  |  <scene|shot> list [--for F]   # list: the open ones
+    # the open ones for the prompt are in fp brief of every take that holds the shot
 fp job <p> <sid> add <jid> --duration S [--name "..."] [--shots a,b] [--target seedance|happywan|magi|h3] [--route R] [--quality Q] [--grade draft|final] [--clip <job clip>] [--blockout vN] [--video P] [--images N] [--audio N] [--pictures JSON]   # a new take sends the sheets and plates of its shots' cast and places and the style's example pictures; --pictures '[{"cast": NAME}, {"location": NAME}]': only those
     # a draft unless --grade final; --route defaults from the target (h3-local, else
     #   fal-seedance, happywan or fal-magi); --clip: the slice_jobs clip, blockout version from jobs.json beside it, --blockout overrides

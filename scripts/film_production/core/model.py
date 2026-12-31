@@ -607,6 +607,9 @@ class Job(Thing):
         for s in shots:
             at = [Fact("at", "Starts in this take at (s)", f"{times[s.short]:g}")] if s.short in times else []
             out.append(s.part(f"shot:{s.id}", [*at, *s.told()]))
+        if notes := [(s, n) for s in shots for n in self.fp.timed_notes(s.row, "prompt")]:
+            out.append(Part("notes", "What the director noted for this prompt, each at its moment", tuple(
+                Fact(f"{s.id}/{n['id']}", f"Shot {s.short}" + (f", {n['t']:g} s into it" if "t" in n else ""), n["text"], HAND) for s, n in notes), counts=False))
         if locks := self.fp.locks_for_job(self.L, self.row):
             held = {k["id"]: k for k in self.L.data.get("locks") or []}
             out.append(Part("locks", "Words that go in exactly as they are", tuple(
@@ -626,6 +629,7 @@ class Job(Thing):
             "the light and the wording are yours; these must be in it:",
             "- every shot, in this order, each at its own time;", "- every picture by its label, and what it is for;",
             "- every spoken word, exactly;",
+            *(["- what the director noted for this prompt, each at its moment;"] if any(self.fp.timed_notes(s.row, "prompt") for s in self.shots) else []),
             *(["- every recording of a line by its label: who says it and when, that the words are heard as they are recorded, once, and that the lips follow them;"]
               if any(x.get("clip") in {r.get("ref") for r in self.row.get("refs") or []} - {None} for x in self.scene.row.get("lines") or []) else []),
             *(["- what each shot says of its acting (want, what changes, reaction), as what the face, eyes, hands and body do and when, never as a feeling;"]

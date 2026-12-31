@@ -202,6 +202,8 @@ export const api = {
   /** {films: [{id, title, steps, held, settle, press: {message, n, of, limit_s}|null}], world}: what is out of date and what follows. */
   /** The scene's 3D canvas, started where it does not run and in step with its shots: {scene, url, why, left, shots, blockout, watch, takes, laid}. */
   blockout3d: (p, scene) => request("POST", pUrl(p, "/blockout3d/open"), { scene }),
+  /** Its blockout beside the clip it was laid out from: {scene, v, video, clip: {id, file, from}|null, no_clip, fps, shots: [{id, from, to, clip: [from, to]|null, notes}], why}. */
+  blockout3dBeside: (p, scene) => request("POST", pUrl(p, "/blockout3d/beside"), { scene }),
   /** The scene as it stands there becomes its next blockout version: {ok, lines, rev, blockout, watch, takes}. */
   blockout3dExport: (p, scene) => request("POST", pUrl(p, "/blockout3d/export"), { scene }),
   /** All that one reply changed in the 3D scene goes back: {ok, also: [what had been changed since, by name], scene3d}. */

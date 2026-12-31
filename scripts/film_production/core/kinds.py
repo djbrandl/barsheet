@@ -262,6 +262,9 @@ ACTS = {  # key: (words, icon). A menu has its rows in this order; "remove" is t
     "export_blockout": ("Export Blockout", "download"),
     "guide_take": ("Attach to a Take", "add"),
     "from_clip": ("Lay Out from a Clip", "upload"),
+    "beside_clip": ("Side by Side", "compare"),
+    "delete_note": ("Delete Note", "remove"),
+    "do_notes": ("Do These Notes", "claude"),
     "lay_out": ("Lay Out", "blockout"),
     "use_times": ("Use These Times", "check"),
     "read_stills": ("Read the Stills", "claude"),
@@ -581,6 +584,8 @@ PLANNED = {  # what a shot plan says of its scene and of each of its shots: the 
              "keyframe_candidate", "cast", "location"),
 }
 
+NOTE_FOR = {"blockout": "Blockout", "prompt": "Video prompt", "story": "Story"}  # what a note at a moment of a shot is to change
+
 SAID = ("who", "text")  # what a script says of a spoken line; all else of the line is said on its own page
 
 
@@ -598,6 +603,7 @@ def schema() -> dict:
     return {
         "KINDS": {k: {"word": w, "plural": p, "icon": i, "of": of} for k, (w, p, i, of) in KINDS.items()},
         "MARKS": MARKS,
+        "NOTE_FOR": NOTE_FOR,
         "STATES": {k: {s: {"words": w, "mark": m, **({"icon": i} if (i := DRAWN.get(k, {}).get(s)) else {})} for s, (w, m) in v.items()} for k, v in STATES.items()},
         "LINKS": LINKS,
         "PAGES": dict(PAGES),
