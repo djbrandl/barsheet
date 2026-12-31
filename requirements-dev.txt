@@ -1,0 +1,11 @@
+# For the tests only; the desk itself needs nothing but Python.
+pytest
+pytest-xdist
+pillow
+
+# Optional: a test that needs one of these is skipped without it, or the feature it is for is off.
+# numpy
+# opencv-python
+# scikit-image
+# pygltflib
+# requests

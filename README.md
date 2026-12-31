@@ -56,7 +56,7 @@ Everything below is optional, and **Tools and keys** says what is there and what
 - `.claude/skills/` the specialist skills an agent session loads
 - `projects/` your films (not in the repository)
 - `backups/` your worlds as archives, and the ledger as it was before each removal (not in the repository)
-- `tests/` run with `python -m pytest tests -q`; `python tests/scratch_desk.py --port 8791` serves the desk over a throwaway world with stand-in tools
+- `tests/` need `python -m pip install -r requirements-dev.txt`, then run with `python tests/run_tests.py fast`; `python tests/scratch_desk.py --port 8791` serves the desk over a throwaway world with stand-in tools
 
 Agents start at `AGENTS.md`.
 

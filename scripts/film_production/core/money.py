@@ -145,9 +145,9 @@ def unread(rows: list[dict]) -> list[str]:
 
 
 def against_cap(data, at: Beside, job: str) -> list[dict]:
-    """Every generation of a job as its cap counts it, each once: [{take, where: log | ledger | asked | sent | here | unread,
-    usd}]. The take of a request is the number of its file, so it can be that of another take of the ledger: both count. For a
-    take in both the take log's charge stands, as the cap was always held to; cost entries are no takes."""
+    """All that a job's cap counts, each once: [{take, where: log | ledger | asked | sent | here | unread | cost, usd}]. The take of a
+    request is the number of its file, so it can be that of another take of the ledger: both count. For a take in both the higher
+    charge stands. A cost entry of the job is a row with no take."""
     logged = {e["take"]: base.dollars(e.get("usd")) for e in at.log.takes if e.get("job") == job and e.get("take") is not None}
     held = [{"take": t.get("n"), "where": "ledger", "usd": base.dollars(t.get("usd"), HAND)}
             for _, jb, t in _takes(data) if jb["id"] == job and t]
@@ -155,8 +155,8 @@ def against_cap(data, at: Beside, job: str) -> list[dict]:
     of_ledger = {r["take"] for r in held}  # the log goes by these numbers
     for r in [*held, *(r for r in beside if r["take"] not in of_ledger)]:
         if r["take"] in logged:
-            r |= {"where": "log"} if logged[r["take"]] is None else {"where": "log", "usd": logged[r["take"]]}
-    return held + beside
+            r |= {"where": "log", "usd": max((x for x in (logged[r["take"]], r["usd"]) if x is not None), default=None)}
+    return held + beside + [{"take": None, "where": "cost", "usd": base.dollars(c.get("usd"), HAND)} for c in data.get("costs") or [] if c.get("job") == job]
 
 
 def cap_total(rows: list[dict]) -> float:

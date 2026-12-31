@@ -94,12 +94,15 @@ SHEET = FILM + r"""
 def test_the_home_of_a_film_is_its_strip_and_a_shot_chosen_there_has_its_form_at_the_left(pdesk, page):  # noqa: F811
     ok(pdesk, {"op": "film.set", "fid": "f01", "bpm": 120, "meter": "4/4"})
     got = page(SHEET + """
-      await settled(view.mount(el, ctx()));
+      const picked = [], C = Object.assign(ctx(), { chose: (id) => picked.push(id) });
+      await settled(view.mount(el, C));
       const first = { lanes: lanes(), head: head(), bar: words(), says: says(), shots: shots().length, table: el.querySelectorAll('.fl-table').length };
       const act = 'f:shot:s01_sh020:action';
       const second = shots().find((x) => x.dataset.id === 's01_sh020');
       second.click();
       const chosen = { head: head(), bar: words(), says: says(), needs: words(presses(el.querySelector('.bs-needs')).map((x) => [text(x)])), pressed: shots().map((x) => x.getAttribute('aria-pressed')) };
+      const in3d = presses(el.querySelector('.bs-needs')).find((x) => text(x) === 'Open in 3D');
+      in3d.fire('click');
       put(act, 'She turns.');
       key('Escape');
       const let_go = [head(), words()];
@@ -107,7 +110,7 @@ def test_the_home_of_a_film_is_its_strip_and_a_shot_chosen_there_has_its_form_at
       const kept = [field(act).value, foot()[0][1]];
       hit('Update Shot');
       await settle();
-      out({ first, chosen, let_go, kept, sent });
+      out({ first, chosen, let_go, kept, sent, in3d: [in3d.getAttribute('href'), picked] });
     """, answers(pdesk))
     assert got["first"]["lanes"][:3] == ["Bars", "Scenes", "Shots"] and "Lines" in got["first"]["lanes"] and got["first"]["shots"] == 2
     assert got["first"]["bar"] == FILM_BAR and got["first"]["says"].startswith("Bar 1 \u00b7 Beat 1 \u00b7 00:00.0") and got["first"]["table"] == 0
@@ -115,6 +118,7 @@ def test_the_home_of_a_film_is_its_strip_and_a_shot_chosen_there_has_its_form_at
     assert not got["chosen"]["says"].startswith("Bar 1 \u00b7 Beat 1")  # the clock went to its start
     assert "Generate Rough Still" in got["chosen"]["needs"] and "Add New Shot" in got["chosen"]["needs"]
     assert {"Open Take", "Add New Take"} & set(got["chosen"]["needs"])
+    assert got["in3d"] == ["#/p/beta/f/f01/blockout/s01", ["s01_sh020"]]  # the scene, opened on that shot
     assert got["let_go"][1] == FILM_BAR and got["let_go"][0] == got["first"]["head"]
     assert got["kept"] == ["She turns.", False]  # what was typed waited for its shot
     assert got["sent"] == [{"op": "shot.set", "scene": "s01", "id": "s01_sh020", "action": "She turns."}]

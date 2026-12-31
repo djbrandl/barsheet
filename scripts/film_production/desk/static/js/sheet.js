@@ -24,7 +24,7 @@ function roughStills(ctx, film) {
 
 const shotsOf = (B) => B.scenes.flatMap((scene) => scene.shots.map((shot) => ({ scene, shot })));
 const bareOf = (B) => shotsOf(B).filter(({ shot }) => !filesOf(shot).length);
-const pressTo = (label, href, title) => h("a", { class: "btn small", href, title }, face(label));
+const pressTo = (label, href, title, click = null) => h("a", { class: "btn small", href, title, on: click ? { click } : {} }, face(label));
 
 /** A shot at the end of a scene, chosen on the strip once it is there. */
 export const addAtEnd = (B, sheet, scene) => addShot(B.ctx, scene, {}, null, sheet.choose);
@@ -76,7 +76,8 @@ function ofShot(B, sheet, { scene, shot }) {
       job ? pressTo(act("open_take"), `${go("shoot", job)}${n ? `/${n}` : ""}`, "The take that films it, on Shoot") : addTake(B, scene, [shot]),
       button(act("generate_picture", "Generate Rough Still"), { small: true, title: "Opens its prompt first. Nothing starts yet.", onClick: () => makePicture(B.ctx, scene, shot) }),
       button(act("add_shot"), { small: true, title: "Adds a shot after this one", onClick: () => addShot(B.ctx, scene, { after: shot.id }, null, sheet.choose) }),
-      pressTo(act("open_storyboard"), `${go("storyboard", scene.id)}/${encodeURIComponent(shot.id)}`, "Its picture, notes and takes"))];
+      pressTo(act("open_storyboard"), `${go("storyboard", scene.id)}/${encodeURIComponent(shot.id)}`, "Its picture, notes and takes"),
+      pressTo(act("open_3d"), go("blockout", scene.id), "Its scene in blocks, with this shot's camera", () => B.ctx.chose(shot.id)))];
 }
 
 /** The ways to begin, while no shot has a time. song: songBox() of this page; hasSong; toTempo(): the cursor goes to the tempo; write: the presses

@@ -93,10 +93,34 @@ def test_the_spend_page_and_the_cap_check_say_the_same_of_a_job(world, jd, lock)
     put(jd, lock, store.REGISTERED)
     add_log(world, {"job": "j", "take": 1, "usd": 3}, {"job": "j", "take": 2, "usd": 1})
     touch(jd / "take_3.json", json.dumps({"prediction_id": "req-3", "price_estimate_usd": 0.5}))
-    touch(jd / "take_2.json", json.dumps({"prediction_id": "req-2", "price_estimate_usd": 0.1}))  # the log's charge stands
+    touch(jd / "take_2.json", json.dumps({"prediction_id": "req-2", "price_estimate_usd": 0.1}))  # the higher charge stands
     L = fp.Ledger(str(world)).load()
     [jb] = fp.spend_facts(L)["films"][0]["jobs"]
     assert jb["cap_spent"] == 4.5 == money.cap_total(money.against_cap(L.data, L.outside, "j"))
+
+
+@pytest.mark.parametrize("logged, counts", [(0, 2.5), (1, 2.5), (None, 2.5), (4, 4)])
+def test_the_higher_charge_of_a_take_counts_against_its_cap(world, jd, lock, logged, counts):  # noqa: F811
+    put(jd, lock, store.REGISTERED)
+    add_log(world, {"job": "j", "take": 1, "usd": logged})
+    L = fp.Ledger(str(world)).load()
+    assert money.against_cap(L.data, money.read(L.data, world), "j") == [{"take": 1, "where": "log", "usd": counts}]
+
+
+def test_a_cost_of_the_take_counts_against_its_cap_and_is_no_version(world, jd, lock, capsys):  # noqa: F811
+    put(jd, lock, store.REGISTERED)
+    for argv in (["--usd", "2", "--what", "upscale", "--job", "j"], ["--usd", "9", "--what", "a plugin"], ["--usd", "9", "--what", "other", "--job", "k"]):
+        assert fp.main(["cost", str(world), "add", *argv]) in (0, None)
+    L = fp.Ledger(str(world)).load()
+    [jb] = [x for x in fp.spend_facts(L)["films"][0]["jobs"] if x["cap_spent"]]
+    was = money.cap_total([r for r in money.against_cap(L.data, money.read(L.data, world), "j") if r["where"] != "cost"])
+    assert jb["cap_spent"] == was + 2
+    check = ["check", str(world), "--job", "j", "--seconds", "5", "--price-usd", "1", "--cap-usd"]
+    capsys.readouterr()
+    assert takes.main([*check, str(was + 2.5)]) == 1
+    said = capsys.readouterr().out
+    assert "1 version(s) on record" in said and f"${was + 2:.2f} spent with 1 other cost;" in said
+    assert takes.main([*check, str(was + 3)]) == 0
 
 
 @pytest.mark.parametrize("line", ['{"job": ["a"], "take": 1, "usd": 1}', '{"job": "j", "take": {"a": 1}, "usd": 1}',

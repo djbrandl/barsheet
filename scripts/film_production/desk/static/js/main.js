@@ -860,12 +860,14 @@ function shown({ job, take }) {
   if (at) moveTo(at);
 }
 
-/** A page with a clock of its own (3D Blockout, Cut) says which shot is open on it: the other pages of the scene open on that one. */
+/** A page with a clock of its own (3D Blockout, Cut) says which shot is open on it: the other pages of the scene open on that one. The Bar Sheet, which stands
+    in no scene, says it of the shot it sends them to. */
 function chose(shot) {
   const was = here();
-  if (!shot || was.shot === shot || !IN_SCENE.includes(state.tab)) return;
+  if (!shot || was.shot === shot) return;
   const at = onShot(sceneRows(), shot, was);
-  if (at && at.scene === was.scene) moveTo(at);
+  if (at && !IN_SCENE.includes(state.tab)) stand(state.project, state.film, at);
+  else if (at && at.scene === was.scene) moveTo(at);
 }
 
 /** The scene view on top of the steps that look at one scene; null when the film has no scene. */

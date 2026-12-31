@@ -511,21 +511,25 @@ def cmd_check(a) -> int:
                   "--price-usd X.")
             return 1
     ledger = ledger_of(proj)
-    rows = money_.against_cap(ledger, money_.read(ledger, proj), a.job)  # what was asked for and never arrived costs too
+    counted = money_.against_cap(ledger, money_.read(ledger, proj), a.job)  # what was asked for and never arrived costs too
+    rows, costs = [r for r in counted if r["where"] != "cost"], [r for r in counted if r["where"] == "cost"]
     sent = [r for r in rows if r["where"] not in ("log", "ledger")]
     count = len(rows) - len([r for r in sent if r["where"] != "here"])  # the takes in hand
-    done = money_.cap_total(rows)
+    done = money_.cap_total(counted)
     unpriced = sorted((r["take"] for r in rows if r["usd"] is None), key=lambda n: (not isinstance(n, int), str(n).zfill(6)))
     only_ledger = sum(r["where"] == "ledger" for r in rows)
     where = (f"{sum(r['where'] == 'log' for r in rows)} logged" + (f", {only_ledger} in the ledger only" if only_ledger else "")
              + (f", {len(sent)} paid for and not in the ledger" if sent else ""))
+    beside = f" with {len(costs)} other {'cost' if len(costs) == 1 else 'costs'}" if costs else ""
     nxt_text = "not priced here" if unrated else money(nxt)
-    print(f"{a.job}: {count} version(s) on record ({where}), {money(done)} spent; the next version is {nxt_text} "
+    print(f"{a.job}: {count} version(s) on record ({where}), {money(done)} spent{beside}; the next version is {nxt_text} "
           f"({a.seconds:g} s {a.res}" + (f", {a.guide:g} s guide" if a.guide else "")
           + (", the runner's figure" if quoted else "") + f"); cap {money(cap)}")
     if unpriced:
         notes.append(f"version(s) {', '.join(map(str, unpriced))} have no charge on record: the true spend is higher "
                      f"than {money(done)}.")
+    if blank := money_.paid(costs)[1]:
+        notes.append(f"{blank} other {'cost has' if blank == 1 else 'costs have'} no figure on record: the true spend is higher than {money(done)}.")
     if unrated:
         notes.append("cap and spend only: the next version is not priced here; check again with the runner's figure "
                      "(--price-usd) before the go.")
