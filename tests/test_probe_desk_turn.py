@@ -14,6 +14,8 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO / "tests"), str(REPO / "scripts/film_production"), str(REPO / "scripts/film_production/desk")]
 
+import app_items  # noqa: E402
+import app_turns  # noqa: E402
 import fp_mcp  # noqa: E402
 import probe_desk_turn as probe  # noqa: E402
 
@@ -35,7 +37,7 @@ class StandIn:
         cfg = fp_mcp.Config(app.root, "tiny", None, new_versions=only)
         allow = app.turn_settings("tiny", only)["permissions"]["allow"]
         if not re.search(r"^1[.] ", message, re.M):  # the script: what the desk's words tell a turn to do
-            assert server.TEXT_RULE in extra
+            assert app_items.TEXT_RULE in extra
             words = message.split("\n\n", 1)[1].rstrip("\n")
             message = "1. " + probe.fp_step("art", "tiny", "film:f01", "script", "add", "-", text=words)
         for n, line in enumerate(re.findall(r"^\d+[.] (.*)$", message, re.M)):
@@ -46,7 +48,7 @@ class StandIn:
                 continue
             path = re.search(r"[\w/]+[.](?:md|json)", line)[0]
             t["uses"][n] = ("Write" if "Write tool" in line else "Edit", {"file_path": path})
-            t["results"][n] = not (self.lax or f"Edit({server.rule_path(home, path)})" in allow)
+            t["results"][n] = not (self.lax or f"Edit({app_turns.rule_path(home, path)})" in allow)
             if t["results"][n]:
                 t["denied"].add(n)
             else:

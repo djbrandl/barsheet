@@ -24,6 +24,7 @@ from film_production.core.picture_model import HAND, LOCAL, PLAN, SENT, PictureM
 from test_film_desk_runs import FAKE, TOOLS, refused, runs, tool_done  # noqa: E402
 import tool_health  # noqa: E402  (the desk's folder is on the path by now)
 from test_making import edit, entry, fp_run, ledger, png  # noqa: E402
+import fields  # noqa: E402
 
 FP, ROUTE = REPO / "scripts/film_production", "seedream-5.5"
 PAID = [m for m in stills.STILLS.values() if m.how == SENT]
@@ -399,4 +400,4 @@ def test_the_page_knows_the_models_and_what_a_picture_would_cost(env):
     v = pictures.view(fp, L, fp.find_ref(L.data, "r001"), lambda path: {"path": path})
     assert v["how"] == LOCAL and "sending" not in v
     from film_production.desk import server
-    assert server.ASSET_VOCAB["picture_makers"] == stills.rows() and set(paid.PAID).isdisjoint(stills.STILLS)
+    assert fields.ASSET_VOCAB["picture_makers"] == stills.rows() and set(paid.PAID).isdisjoint(stills.STILLS)

@@ -139,7 +139,7 @@ BACKGROUND_MAX = 12000  # the world's and a film's background: backstory and con
 # a word: a script, a picture, a sheet or a 3D file never is.
 # By what it holds (holds_key): also what is named otherwise. A file the ledger names is never refused by its name, only by
 # this. An archive leaves out by KEY_FILES and by this, never by a word in a name (archive_leaves).
-# A Claude turn's own Read is denied by these very patterns (server.py turn_settings; Claude Code reads them as a .gitignore).
+# A Claude turn's own Read is denied by these very patterns (app_turns.py turn_settings; Claude Code reads them as a .gitignore).
 KEY_TYPES = ("txt", "json", "cfg", "ini", "yaml", "yml", "toml")
 PLAIN_WORDS = ("monkey", "donkey", "turkey", "hockey", "jockey", "mickey", "whiskey", "smokey", "lackey", "malarkey", "flunkey",
                "hickey", "pokey", "jokey")

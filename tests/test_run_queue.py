@@ -22,6 +22,7 @@ import fp
 import run_queue
 import runs
 import server
+import desk_base  # noqa: E402
 import takes
 
 
@@ -752,7 +753,7 @@ def test_only_the_desks_own_page_queues_a_take_or_starts_the_queue(q, monkeypatc
     q.app.runs["alpha"] = SimpleNamespace(proc=None)
     with pytest.raises(server.HttpError) as e:  # what is confirmed is not a text that is being written now
         q.add("alpha", "j_a")
-    assert e.value.message == server.TURN_RUNNING
+    assert e.value.message == desk_base.TURN_RUNNING
     q.app.runs.clear()
     q.app.archiving.add("alpha")
     with pytest.raises(server.HttpError) as e:

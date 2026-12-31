@@ -167,7 +167,7 @@ def lines_of(cmd: list[str], cwd: Path, env: dict, given: bytes, line, notices: 
                 break
     finally:
         timer.cancel()
-        proc.kill()  # what it started besides dies with the turn (server.attach_job)
+        proc.kill()  # what it started besides dies with the turn (turn_process.attach_job)
         proc.wait(10)
         reader.join(2)
     if late.is_set():

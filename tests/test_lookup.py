@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from test_film_desk import server, touch
+import app_threads  # noqa: E402
+import desk_base  # noqa: E402
 from test_find import NODE
 from test_gemini_turn import FAKE_GEMINI, ask, desk, said, thread  # noqa: F401  (a fixture)
 from test_pictures_page import page  # noqa: F401  (a fixture)
@@ -109,12 +111,12 @@ def test_without_the_switch_there_is_no_such_tool_and_nothing_is_sent(desk):  # 
     assert not searches(desk) and "looked_up" not in events[-1] and "looked_up" not in thread(desk)["turns"][-1]
 
 
-@pytest.mark.parametrize("online,line", [(True, server.ONLINE_LINE), (False, server.OFFLINE_LINE)])
+@pytest.mark.parametrize("online,line", [(True, app_threads.ONLINE_LINE), (False, app_threads.OFFLINE_LINE)])
 def test_the_assistant_is_told_whether_it_can_look_things_up(desk, online, line):  # noqa: F811
     info = json.loads(said(ask(desk, "what is this film about?", model="opus", online=online)[1]).split("Hello ", 1)[1])
     assert line in info["stdin"] + " ".join(info["argv"])
     allow = json.loads(info["settings"])["permissions"]["allow"]
-    assert (server.LOOK_UP_TOOL in allow) is online
+    assert (desk_base.LOOK_UP_TOOL in allow) is online
 
 
 def test_a_message_that_looked_nothing_up_says_so(desk):  # noqa: F811
@@ -156,7 +158,7 @@ def test_a_change_carried_out_later_keeps_what_the_proposal_rests_on(desk):  # n
 def test_a_model_with_no_tools_and_a_pc_with_no_searcher_are_refused_before_anything_starts(desk, monkeypatch):  # noqa: F811
     monkeypatch.setattr(lookup, "way", lambda *a, **k: None)
     status, (answer,) = ask(desk, model="opus", online=True)
-    assert status == 409 and answer["error"] == server.NOBODY_LOOKS_UP
+    assert status == 409 and answer["error"] == app_threads.NOBODY_LOOKS_UP
     assert ask(desk, model="opus")[0] == 200
 
 

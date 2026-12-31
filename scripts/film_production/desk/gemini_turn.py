@@ -1,5 +1,5 @@
 """A turn through Google's own program, the Antigravity CLI (`agy`, the reviewer's tool), on the plan's login: by Gemini, or by one of
-the Claude models that the plan has too (Assistant.agy, core/assistants.py). The only code that starts one is server.py's start_claude, on the director's press.
+the Claude models that the plan has too (Assistant.agy, core/assistants.py). The only code that starts one is app_turns.py's start_claude, on the director's press.
 
 It works with what every other assistant has: the prompt a Claude turn gets, and the tools of desk/agent_turn.py (the world's files,
 the ledger), which that module serves to it (--serve). A reading of a whole world for contradictions is given its text and no tool.

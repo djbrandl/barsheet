@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 
 from test_film_desk import ok, pdesk, refused, touch  # noqa: F401  (pdesk is a fixture)
+import fields  # noqa: E402
 from test_find import NODE
 from test_pictures_page import answers, page, wanted  # noqa: F401  (page is a fixture)
 
@@ -491,7 +492,7 @@ def test_a_wanted_entry_can_be_a_text(pdesk, page):  # noqa: F811
       out(kind.children.map((x) => x.value));
     """, answers(pdesk))
     from test_film_desk import server
-    assert got == server.ASSET_VOCAB["ref_kinds"]
+    assert got == fields.ASSET_VOCAB["ref_kinds"]
 
 
 def test_the_job_that_ran_with_a_picture_is_another_fact_than_why_it_cannot_be_deleted(pdesk, monkeypatch):  # noqa: F811

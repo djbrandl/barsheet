@@ -15,6 +15,7 @@ from made_glb import glb
 from test_blockout3d_core import CANVAS, say
 from test_blockout3d_desk import opened, press, scene
 from test_film_desk import FAKE_CLAUDE, Desk, fp, server, touch
+import desk_base  # noqa: E402
 import blockout3d
 import fp_mcp
 
@@ -182,7 +183,7 @@ def test_every_kind_of_assistant_has_the_tool(desk):
     names = lambda scene: [t[0] for t in agent_turn.tools_for(agent_turn.ALL, True, False, bool(scene))]  # noqa: E731
     assert "scene3d" in names(got) and "scene3d" not in names(None) and "scene3d" not in [t[0] for t in agent_turn.tools_for("read", True, False, True)]
     assert fp_mcp.scene_words(json.dumps(got)) == got and fp_mcp.scene_words("") is None is fp_mcp.scene_words("{}")
-    assert server.SCENE_TOOL in desk.app.turn_settings("alpha", scene=got)["permissions"]["allow"] and server.SCENE_TOOL not in desk.app.turn_settings("alpha")["permissions"]["allow"]
+    assert desk_base.SCENE_TOOL in desk.app.turn_settings("alpha", scene=got)["permissions"]["allow"] and desk_base.SCENE_TOOL not in desk.app.turn_settings("alpha")["permissions"]["allow"]
     (*_, read), done = ask(desk, [{"ops": []}])  # an empty list asks for nothing: it reads
     assert "In the scene: nothing yet" in read and "scene3d" not in done
     (tools, _, did), done = ask(desk, [{"ops": json.dumps([TABLE])}])  # the list as one text

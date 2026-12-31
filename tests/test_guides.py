@@ -12,6 +12,7 @@ from test_film_desk import server  # noqa: E402
 from film_production.core import guides  # noqa: E402
 from film_production.core.stills import STILLS  # noqa: E402
 from test_film_desk import pdesk  # noqa: E402,F401
+import app_turns  # noqa: E402
 from test_picture_prompts import hand  # noqa: E402,F401
 from test_targets import fp  # noqa: E402
 
@@ -21,7 +22,7 @@ ROUTINES = ROOT / "pipelines/film/routines"
 
 def test_every_guide_is_there_and_in_a_folder_a_turn_may_read():
     for g in guides.every():
-        assert any(g.startswith(d + "/") for d in server.DOC_DIRS), g
+        assert any(g.startswith(d + "/") for d in app_turns.DOC_DIRS), g
         assert (ROOT / g).is_file(), g
 
 

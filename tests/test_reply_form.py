@@ -10,6 +10,7 @@ import time
 import pytest
 
 from test_film_desk import FP_PY, cpdesk, ok, prompt_in, server, thread_file, thread_lines  # noqa: F401  (cpdesk is a fixture; it finds the desk's modules)
+import desk_base  # noqa: E402
 from test_find import NODE
 from test_gemini_turn import desk  # noqa: F401  (a fixture house stands on)
 from test_pictures_page import page  # noqa: F401  (a fixture)
@@ -21,7 +22,7 @@ import reply_form as R
 
 # --------------------------------------------------------------------------- what an assistant is told
 def test_every_kind_of_turn_is_told_to_answer_first_in_the_same_words(cpdesk):  # noqa: F811
-    assert server.safe_words(R.WHY_RULE, 4000) == R.WHY_RULE  # survives the panel prompt's filter
+    assert desk_base.safe_words(R.WHY_RULE, 4000) == R.WHY_RULE  # survives the panel prompt's filter
     told = {}
     for mode in ("do", "ask", "review", "revise"):
         told[mode] = prompt_in(cpdesk.sse({"project": "beta", "message": "x", "mode": mode})[1])
@@ -76,7 +77,7 @@ def test_no_form_takes_in_another():
     left, whys = R.split(text)
     assert whys == [("cast:Ann", "x")]
     assert server.question_of(left) == {"text": "WHY story: should he leave?", "answers": ["yes", "no"]}
-    assert server.proposed_learning({"text": left, "ended": "done", "mode": "do"}) == "Doors open inward."
+    assert desk_base.proposed_learning({"text": left, "ended": "done", "mode": "do"}) == "Doors open inward."
     assert server.question_of("QUESTION\nREADY local job:j_b") is None
 
 
@@ -282,7 +283,7 @@ def test_a_turn_that_was_not_told_to_give_reasons_keeps_such_a_line_as_text(cpde
 
 @pytest.mark.parametrize("mode, watched, whys", [("do", True, 1), ("revise", True, 1), ("ask", True, 0), ("ramify", True, 0), ("do", False, 0)])
 def test_only_a_turn_that_can_change_the_ledger_is_read_for_reasons(mode, watched, whys):
-    t = server.Turn(server.Item("project", "project", "", "The world"), mode)  # a second opinion, and the platform's conversation, watch no ledger
+    t = server.Turn(desk_base.Item("project", "project", "", "The world"), mode)  # a second opinion, and the platform's conversation, watch no ledger
     t.watch = object() if watched else None
     out = [*t.hear([{"type": "text", "delta": "So.\nWHY story: he leaves"}]), *t.close()]
     assert len(t.whys) == whys and t.text == ("So." if whys else "So.\nWHY story: he leaves")

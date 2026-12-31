@@ -18,6 +18,7 @@ import pytest
 
 from test_changes import last, refused, undo  # noqa: F401
 from test_film_desk import FAKE_CLAUDE, Desk, one_waits, server
+import turn_events  # noqa: E402
 from test_film_production import init, ledger, ok, proj, run, touch  # noqa: F401
 
 from film_production import fp  # noqa: E402  (test_film_production puts scripts/ on the path)
@@ -651,5 +652,5 @@ def test_a_turn_may_write_its_drafts_and_neither_the_notes_nor_the_copy(desk):
     rules = desk.app.turn_settings("alpha")["permissions"]
     edits = [x for x in rules["allow"] if x.startswith("Edit(") and "/sessions/" in x]
     assert sorted(x.rsplit("/", 1)[1] for x in edits) == ["campaign_*.md)"]
-    assert "session notes" in server.fp_words(["session", "alpha", "list"]) and server.fp_words(
+    assert "session notes" in turn_events.fp_words(["session", "alpha", "list"]) and turn_events.fp_words(
         ["session", "alpha", "propose", "n001"]) == "Updating the session notes"

@@ -28,7 +28,7 @@ export function timesIn(text) {
 /** Which shot of the scene each shot of the clip goes to before the director says so: one after the other. */
 export const inOrder = (read, shots) => Object.fromEntries(arr(read).map((s, i) => [String(s.n), (shots[i] || {}).id || ""]));
 
-/** openClipLayout(ctx, {scene, laid, clip, onDone}). laid: the clip that was laid out here last; clip: the video its shots came from (server.py blockout3d_open). */
+/** openClipLayout(ctx, {scene, laid, clip, onDone}). laid: the clip that was laid out here last; clip: the video its shots came from (app_blockout.py blockout3d_open). */
 export async function openClipLayout(ctx, { scene, laid = null, clip = null, onDone }) {
   const { project } = ctx;
   const S = { it: null, busy: "", error: "", panel: null, shown: "", onto: {}, who: {}, typed: null, seq: 0, laying: false };

@@ -7,6 +7,8 @@ import json
 import pytest
 
 from test_film_desk import claude_desk, desk, server, thread_lines, touch  # noqa: F401  (fixtures)
+import desk_base  # noqa: E402
+import film_snapshot  # noqa: E402
 from test_service_turn import house, words  # noqa: F401  (a fixture)
 from world_file import read_world
 
@@ -268,7 +270,7 @@ def test_an_assistant_with_little_room_gets_no_more_than_half_of_it(house, monke
     full(house.alpha)
     given, handed = [], S.handed
     monkeypatch.setattr(server.service_turn, "room", lambda turn: 4_000)
-    monkeypatch.setattr(server.film_snapshot, "handed", lambda *a: given.append(handed(*a)) or given[-1])
+    monkeypatch.setattr(film_snapshot, "handed", lambda *a: given.append(handed(*a)) or given[-1])
     house.service.answers = [words("One.")]
     turn(house, "first", {**ASKED, "fields": [{**FIELDS[1], "value": "x " * 2000}] * 20})
     assert len(given[0][0]) <= 6_000 and S.OFF in given[0][1][0][1] and S.REST in given[0][1][1][1]
@@ -278,7 +280,7 @@ def test_the_owed_page_is_told_from_the_thread_alone():
     page = {"film": "f01", "fields": []}
     line = lambda role, **x: {"type": "turn", "role": role, "mode": "ask", "text": "x", "at": "t", **x}  # noqa: E731
     sid = "0b0f5b0e-0000-4000-8000-000000000000"
-    state = lambda *rows: (lambda st: (st.loaded, st.owed))(server.thread_state(iter([{"type": "thread"}, *rows])))  # noqa: E731
+    state = lambda *rows: (lambda st: (st.loaded, st.owed))(desk_base.thread_state(iter([{"type": "thread"}, *rows])))  # noqa: E731
     asked = line("director", loaded=page)
     assert state(asked) == (page, page)
     assert state(asked, line("claude", session=sid)) == (page, None)

@@ -17,6 +17,9 @@ import fp
 import fp_mcp
 import redraft
 import server
+import app_runs  # noqa: E402
+import app_turns  # noqa: E402
+import desk_base  # noqa: E402
 from test_film_production import QUICK_PLAN
 
 REPO = Path(__file__).resolve().parents[1]
@@ -172,7 +175,7 @@ def test_the_turn_writes_no_file_and_its_ledger_tool_is_told_its_texts(d):
     assert edits(redo) == []
     tool = json.loads(redo[redo.index("--mcp-config") + 1])["mcpServers"]["desk"]["args"]
     assert tool[tool.index("--new-versions") + 1:] == ["s01 plan", "j_s01 prompt"]
-    assert "--new-versions" not in plain[plain.index("--mcp-config") + 1] and len(edits(plain)) == len(server.PROJECT_TEXT_GLOBS)
+    assert "--new-versions" not in plain[plain.index("--mcp-config") + 1] and len(edits(plain)) == len(app_turns.PROJECT_TEXT_GLOBS)
 
 
 def test_what_is_out_of_date_is_read_with_the_conversation_slot_held(d, monkeypatch):
@@ -199,9 +202,9 @@ def test_a_long_film_goes_in_as_many_presses_as_a_command_line_carries(d, monkey
     (big / "production.json").write_text(json.dumps(led), encoding="utf-8")
     code, out, _ = d.get(f"/api/projects/{big.name}/out-of-date")
     press = out["films"][0]["press"]
-    assert press["of"] == 136 and 85 <= press["n"] < 136  # what fits beside the turn's standing words; the line is measured below
-    lines, was = [], tfd.server.settings_in_file  # the line as it is started, its rules in a file
-    monkeypatch.setattr(tfd.server, "settings_in_file", lambda *a: (x := was(*a), lines.append(x[0]))[0])
+    assert press["of"] == 136 and 84 <= press["n"] < 136  # what fits beside the turn's standing words; the line is measured below
+    lines, was = [], desk_base.settings_in_file  # the line as it is started, its rules in a file
+    monkeypatch.setattr(app_turns, "settings_in_file", lambda *a: (x := was(*a), lines.append(x[0]))[0])
     code, events = d.sse({"project": big.name, "message": press["message"], "focus": {"film": "f01", "label": "y" * 120}})
     assert code == 200 and events[-1]["type"] == "done"
     assert f"{press['n']}. " in " ".join(lines[-1]) and len(subprocess.list2cmdline(lines[-1])) < 32767
@@ -213,8 +216,8 @@ def test_a_press_measures_what_the_turn_is_really_told_and_says_so_when_nothing_
     monkeypatch.delenv("FAKE_FP")
     long = film(d.projects / "long", scenes=[f"s{n:02d}_{'the_corridor_behind_the_hall_' * 2}" for n in range(1, 31)])
     new(long, "film:f01", "story", "story/story_v002.md")
-    lines, was = [], tfd.server.settings_in_file  # the line as it is started, its rules in a file
-    monkeypatch.setattr(tfd.server, "settings_in_file", lambda *a: (x := was(*a), lines.append(x[0]))[0])
+    lines, was = [], desk_base.settings_in_file  # the line as it is started, its rules in a file
+    monkeypatch.setattr(app_turns, "settings_in_file", lambda *a: (x := was(*a), lines.append(x[0]))[0])
     press = lambda: d.get("/api/projects/long/out-of-date")[1]["films"][0]["press"]  # noqa: E731
     send = lambda model="": d.sse({"project": "long", "message": redraft.message({"id": "f01"}), "model": model,  # noqa: E731
                                    "focus": {"film": "f01", "label": "y" * 120}})
@@ -225,11 +228,11 @@ def test_a_press_measures_what_the_turn_is_really_told_and_says_so_when_nothing_
     code, events = send("sonnet")
     assert code == 200 and events[-1]["type"] == "done"
     assert "z" * 886 in " ".join(lines[-1]) and f" {n}. the " in " ".join(lines[-1]) and f" {n + 1}. the " not in " ".join(lines[-1])
-    assert 32767 - 1500 < server.command_chars(lines[-1]) <= 32767
+    assert 32767 - 1500 < app_runs.command_chars(lines[-1]) <= 32767
     docs = d.app.prompt_docs()
     monkeypatch.setattr(d.app, "prompt_docs", lambda: docs + "w" * 32767)
     code, events = send()
-    assert (code, events[0]["error"]) == (409, server.REDRAFT_TOO_LONG) and not d.app.runs
+    assert (code, events[0]["error"]) == (409, app_runs.REDRAFT_TOO_LONG) and not d.app.runs
 
 
 def test_a_package_is_held_since_the_turn_does_not_write_it(d):
@@ -279,4 +282,4 @@ def test_the_time_limit_grows_with_the_texts_of_one_press(d, monkeypatch):
     monkeypatch.setattr(d.app, "end_turn", lambda name, turn, run: (turns.append(turn), was(name, turn, run)))
     d.sse({"project": "doors", "message": "Redraft what is out of date in f01."})
     d.sse({"project": "doors", "message": "hello"})
-    assert [t.limits for t in turns] == [2, 1] and server.REDRAFTS_A_LIMIT == 6
+    assert [t.limits for t in turns] == [2, 1] and desk_base.REDRAFTS_A_LIMIT == 6

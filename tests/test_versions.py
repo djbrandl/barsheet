@@ -5,6 +5,7 @@ import json
 import pytest
 
 from test_film_desk import ok, pdesk, refused  # noqa: E402,F401
+import app_film  # noqa: E402
 from test_forks import p, run  # noqa: E402,F401
 from test_targets import add_chain, add_job, comp, fp, load, save, targets, touch, wp  # noqa: E402
 
@@ -471,9 +472,9 @@ def test_the_desk_takes_a_version_back_to_draft_and_a_shots_picture_off(pdesk, m
 def test_a_version_says_what_it_was_sent_and_nothing_it_did_not_record(made):
     from film_production.desk import server
     t = load(made)["scenes"][0]["jobs"][0]["takes"][0]
-    view = server.made_with_view(t)
+    view = app_film.made_with_view(t)
     assert set(view["settings"]) == {"h3_mode", "h3_size", "steps", "h3_final"} and view["target"] == "h3"  # no seed was set, no LoRA was sent
     assert view["prompt"] == "v1" and view["refs"][0]["role"] == "first" and "guide" not in view and "parts" not in view
     old = {"target": "seedance", "made_with": {"prompt": {"v": "v1"}, "refs": [], "guide_sha1": "ab", "duration_s": 5, "resolution": "720p", "draft": True}}
-    assert server.made_with_view(old)["settings"] == {"quality": "720p draft"} and server.made_with_view(old)["guide"] == "ab"
-    assert "settings" not in server.made_with_view({"made_with": {"prompt": {"v": "v1"}}}) and server.made_with_view({}) is None
+    assert app_film.made_with_view(old)["settings"] == {"quality": "720p draft"} and app_film.made_with_view(old)["guide"] == "ab"
+    assert "settings" not in app_film.made_with_view({"made_with": {"prompt": {"v": "v1"}}}) and app_film.made_with_view({}) is None

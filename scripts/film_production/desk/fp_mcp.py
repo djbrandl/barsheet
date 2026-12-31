@@ -21,7 +21,7 @@ act (picking a take, keeping a version or going back to one, removing a version,
 addressed or ignored, setting a gate, speaking as the director, locking an asset or a lock, changing the state of one
 that is locked), writes anything but its own new versions, one of each (a redraft turn: --new-versions), names another project (a project turn), names a path
 outside the project (outside the projects folder for the platform turn), or is not one of the program's own commands.
-scene3d alone runs no program: it asks the desk (server.py scene3d_call), at an address and with a key that hold for this turn and this scene.
+scene3d alone runs no program: it asks the desk (app_blockout.py scene3d_call), at an address and with a key that hold for this turn and this scene.
 Nothing here starts a render, an upload, a review, a voice run or a spend, and there is no generic run tool.
 
   python fp_mcp.py --projects <dir> (--project <name> | --platform) [--inbox <learnings.jsonl>]
@@ -741,7 +741,7 @@ def main(argv=None) -> int:
     ap.add_argument("--new-versions", nargs="*", metavar="'SCOPE KIND'",
                     help="a redraft turn: reads, and registers one new version of each of these only; none given: it only reads")
     ap.add_argument("--look-up", metavar="FOLDER", help="the turn's folder of what is looked up online (lookup.py)")
-    ap.add_argument("--scene3d", metavar="JSON", help="the 3D scene the turn was asked from: {url, key} (server.py scene3d_call)")
+    ap.add_argument("--scene3d", metavar="JSON", help="the 3D scene the turn was asked from: {url, key} (app_blockout.py scene3d_call)")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="fp-mcp %(levelname)s %(message)s", stream=sys.stderr)
     if a.project is not None and not fp.ID_RE.fullmatch(a.project):

@@ -31,7 +31,7 @@ export function readTrouble(reports) {
 
 const titleOf = (ctx) => (arr(ctx.data && ctx.data.films).find((f) => f.id === ctx.film) || {}).title || ctx.film;
 
-/** The message that starts the draft turn (server.py CLIP_DRAFT reads it). */
+/** The message that starts the draft turn (app_runs.py CLIP_DRAFT reads it). */
 export const clipMessage = (title, film, id) => `Write a new idea for ${String(title).replace(/\s+/g, " ").slice(0, 200)} (${film}) from the clip ${id}, the way Gemini read it.`;
 
 // ----------------------------------------------------------------------------- an idea on its way

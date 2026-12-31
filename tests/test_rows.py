@@ -15,9 +15,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from test_film_desk import server  # noqa: E402
+import assumed  # noqa: E402
 
 fp = server.fp
-rows, assumed = fp.rows_, server.assumed
+rows, assumed = fp.rows_, assumed
 said = fp.said_
 SCRIPT = ("script", "edit")
 SID, SHOTS = "s01", ("s01_a", "s01_b", "s01_c")

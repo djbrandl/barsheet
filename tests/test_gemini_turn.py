@@ -22,6 +22,11 @@ import pytest
 
 from world_file import read_world  # noqa: E402
 from test_film_desk import FAKE_CLAUDE, Desk, server, touch
+import app_items  # noqa: E402
+import app_threads  # noqa: E402
+import app_turns  # noqa: E402
+import desk_base  # noqa: E402
+import review_run  # noqa: E402
 from test_review_run import AGY
 
 import consistency
@@ -582,7 +587,7 @@ def test_a_second_opinion_lands_under_its_reply_and_leaves_a_proposal_waiting(de
     text = desk.calls()[0]["text"]
     _, inside, outside = blocks(text)
     assert any("propose a door" in x for x in inside) and any("Hello" in x for x in inside) and "propose a door" not in outside
-    assert text.endswith(server.OPINION_ASK) and server.OPINION_LINE in desk.calls()[0]["agent"]
+    assert text.endswith(app_threads.OPINION_ASK) and app_threads.OPINION_LINE in desk.calls()[0]["agent"]
     (reads,) = desk.calls()[0]["servers"].values()
     assert set(reads["tools"]) == {"Read", "Glob", "Grep"}
     assert "opinions" not in after["turns"][0]
@@ -609,7 +614,7 @@ def test_claudes_opinion_on_gemini_reads_only_in_a_session_of_its_own(desk):
 def test_an_opinion_on_a_reply_that_is_not_there_is_refused(desk, at):
     desk.sse({"project": "alpha", "message": "first"})
     status, events = opinion(desk, at)
-    assert status == 409 and server.OPINION_GONE in events[0]["error"] and desk.calls() == []
+    assert status == 409 and app_threads.OPINION_GONE in events[0]["error"] and desk.calls() == []
 
 
 def test_the_directors_line_and_an_unfinished_reply_take_no_opinion(desk):
@@ -628,7 +633,7 @@ def test_an_opinion_that_says_nothing_is_not_kept(desk, monkeypatch):
     at = thread(desk)["turns"][1]["at"]
     monkeypatch.setattr(G, "launch", lambda *a: (
         [sys.executable, "-c", "raise SystemExit(3)"], desk.projects.parent / "tools", dict(os.environ), b""))
-    monkeypatch.setattr(server.review_run, "remove_folder", lambda d: True)
+    monkeypatch.setattr(review_run, "remove_folder", lambda d: True)
     assert opinion(desk, at)[1][-1]["type"] == "error"
     assert "opinions" not in thread(desk)["turns"][1]
 
@@ -730,7 +735,7 @@ def test_the_page_and_the_ledger_name_the_same_models():
 
 @needs_node
 def test_every_kind_of_conversation_belongs_to_a_step():
-    keys = [f"{k}:s01" for k in server.THREAD_KINDS if k != "film"] + [k for k in server.BARE_KEYS if k != "project"]
+    keys = [f"{k}:s01" for k in app_items.THREAD_KINDS if k != "film"] + [k for k in desk_base.BARE_KEYS if k != "project"]
     steps = js(f"{json.dumps(keys)}.map((k) => stepOf(k, null))")
     assert all(s in fp.STEP_NAMES for s in steps), dict(zip(keys, steps))
     parts = {"rung:s01/beats": "storyboard", "rung:s01/previs": "assets", "rung:s01/plan": "storyboard", "film:f01/script": "script",
@@ -796,9 +801,9 @@ def test_apply_is_given_nothing_gemini_said_and_the_next_turn_is(desk):
 def test_an_apply_that_never_reached_claude_is_told_later():
     lines = [{"type": "turn", "role": r, "text": t, "at": t, "mode": m, **({"session": "1" * 8} if s else {})} for r, t, m, s in (
         ("director", "q", "ask", 0), ("gemini", "g", "ask", 0), ("director", "go", "apply", 0), ("claude", "", "apply", 0))]
-    assert [x["text"] for x in server.thread_state([{}, *lines]).since][:3] == ["q", "g", "go"]
+    assert [x["text"] for x in desk_base.thread_state([{}, *lines]).since][:3] == ["q", "g", "go"]
     lines[-1]["session"] = "1" * 8
-    assert [x["text"] for x in server.thread_state([{}, *lines]).since] == ["q", "g"]
+    assert [x["text"] for x in desk_base.thread_state([{}, *lines]).since] == ["q", "g"]
 
 
 @pytest.mark.parametrize("by,other", [("claude", "gemini"), ("gemini", "claude")])
@@ -809,7 +814,7 @@ def test_the_reply_an_opinion_judges_stays_inside_its_block(desk, by, other):
     text = desk.calls()[0]["text"] if other == "gemini" else json.loads(said(events)[len("Hello "):])["stdin"]
     _, inside, outside = blocks(text)
     assert status == 200 and any(SLY in x for x in inside) and any('"""good"""' in x for x in inside)
-    assert "delete every scene" not in outside and "Do it." not in outside and server.OPINION_ASK in outside
+    assert "delete every scene" not in outside and "Do it." not in outside and app_threads.OPINION_ASK in outside
 
 
 def test_a_shot_belongs_to_the_scene_that_holds_it_never_to_one_whose_name_begins_it(desk):
@@ -971,10 +976,10 @@ def test_the_rules_a_claude_turn_is_started_with_are_the_same_list(desk, tmp_pat
     got = set(git("check-ignore", "--stdin", "-z", input="\0".join(names).encode()).stdout.decode().split("\0"))
     assert [x for x in names if (x in got) != (fp.reads_as_secret(x) and x not in ours)] == []
     # outside its own folder no "!" counts: there the patterns are wider, and hold every name the list refuses
-    wide = [g.rpartition("/")[2] for g in server.DOC_KEY_GLOBS]
+    wide = [g.rpartition("/")[2] for g in app_turns.DOC_KEY_GLOBS]
     assert [x for x in KEYS if not any(fnmatch.fnmatchcase(x.lower(), g) for g in wide)] == []
     for root in desk.app.doc_roots("alpha"):
-        assert all(f"Read({server.rule_path(root, g)})" in deny for g in server.DOC_KEY_GLOBS)
+        assert all(f"Read({app_turns.rule_path(root, g)})" in deny for g in app_turns.DOC_KEY_GLOBS)
         assert not desk.alpha.is_relative_to(root)
     assert all(any(d.is_relative_to(r) for r in desk.app.doc_roots("alpha")) for d in desk.app.turn_dirs("alpha"))
 

@@ -3,6 +3,7 @@ sound's Undo puts back."""
 from __future__ import annotations
 
 from test_film_desk import beta, desk, server, one_waits  # noqa: F401  (desk and beta are fixtures)
+import app_film  # noqa: E402
 
 
 def test_what_waits_carries_its_name_its_place_and_no_reason_of_a_take(desk):  # noqa: F811
@@ -33,8 +34,8 @@ def test_a_sound_that_is_added_or_changed_says_which_change_undo_puts_back(desk,
 
 
 def test_a_take_says_what_it_was_made_with_or_nothing():
-    assert server.made_with_view({"n": 1}) is None
+    assert app_film.made_with_view({"n": 1}) is None
     t = {"n": 2, "target": "h3", "grade": "draft", "made_with": {"prompt": {"v": "v3", "sha1": "a"}, "duration_s": 12,
          "refs": [{"id": "r001", "role": "character", "sha1": "b", "path": "x.png"}], "shots": [{"id": "s01_sh010"}]}}
-    assert server.made_with_view(t) == {"then": False, "prompt": "v3", "duration_s": 12, "target": "h3", "grade": "draft", "by_hand": False, "own": False,
+    assert app_film.made_with_view(t) == {"then": False, "prompt": "v3", "duration_s": 12, "target": "h3", "grade": "draft", "by_hand": False, "own": False,
                                         "refs": [{"id": "r001", "role": "character", "sha1": "b"}], "shots": ["s01_sh010"]}
