@@ -95,17 +95,18 @@ def test_the_plain_box_stands_on_the_ground_and_a_side_may_be_nothing():
     assert got[1]["box"] == [[-1, 0.003, -2], [1, 0.003, 2]]  # as flat as a sheet: just clear of the ground it lies on, as the plane is
 
 
-def test_a_figures_head_is_as_high_as_a_real_one():
+def test_a_figures_head_and_shoulders_are_as_large_as_real_ones():
     got = run("""
   const { FACELESS } = await import('CANVAS/app/blockman.js');
   console.log(JSON.stringify(['male', 'female', 'child'].map((body) => {
-    const p = buildGeometry("person", { h: 1.9, body, detail: "low" }).toNonIndexed().attributes.position, ys = [];
-    for (let i = 0; i < FACELESS; i++) ys.push(p.getY(i));
+    const p = buildGeometry("person", { h: 1.9, body, detail: "low" }).toNonIndexed().attributes.position, ys = [], xs = [];
+    for (let i = 0; i < FACELESS; i++) ys.push(p.getY(i)), xs.push(p.getX(i));
     const levels = [...new Set(ys.map((y) => y.toFixed(3)))].map(Number).sort((a, b) => a - b);
-    return [levels[0], levels.at(-1), +(levels.at(-1) - levels.at(-2)).toFixed(3)];
+    return [levels[0], levels.at(-1), +(levels.at(-1) - levels.at(-2)).toFixed(3), +(Math.max(...xs) - Math.min(...xs)).toFixed(3)];
   })));""".replace("CANVAS", CANVAS.as_uri()))
     assert [x[:2] for x in got] == [[0, 1.9]] * 3  # as tall as they are said to be
     assert got[0][2] == got[1][2] == pytest.approx(0.247, abs=0.005) and got[2][2] > got[0][2]  # the crown to the chin; a child's is larger for its height
+    assert all(0.45 < x[3] < 0.52 for x in got)  # the shoulders
 
 
 def test_only_the_shapes_of_a_file_are_kept_and_stand_where_they_stood():

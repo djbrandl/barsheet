@@ -8,7 +8,7 @@ commit of this folder holds it as it came, without its examples, tests and comma
 - `core/barsheet.js`, `core/reply.js`, `server/barsheet.mjs`, `app/desk.js`, `app/barsheet.css` and `app/controls/` are barsheet's own.
 - Which shots there are, their order and lengths, the frame, its rate and the song come from barsheet's ledger. The canvas refuses
   to change them; a length dragged there is saved by the desk.
-- Figures are blocks: no poses or joints. Their heads are as high as real ones (`app/blockman.js`); they were twice that.
+- Figures are blocks: no poses or joints. Their heads are as high and their shoulders as wide as real ones (`app/blockman.js`); the heads were twice that, the bodies half as wide again.
 - A 3D model is one of barsheet's library, served from where it lies: one rigid thing in one flat colour, in the box `w h d` it is said to fill
   (`core/doc.js`). Its own materials, animation, lights and cameras are left out; `offset`, `speed` and `length` are gone, and so is the upload.
   It is measured as it is drawn: repeated parts, bones and shape keys at rest, and only the points a face uses (`server/index.mjs` `glbInfo`).
