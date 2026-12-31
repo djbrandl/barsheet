@@ -106,25 +106,37 @@ def _saved(fp, L, texts, jobs: list[tuple[str, str]], put, said: str, marks: tup
             fp._copy_text(L, entry, folder, copied.setdefault(folder, {}), made, marks)
         for old, new in jobs:
             fp._copy_job_json(L, old, new, copied.setdefault(f"jobs/{new}", {}), made, marks)
-        put()
-        L.save(said)
+        writes = put()
+        L.save(said() if callable(said) else said, writes=writes or [])
     except BaseException as e:
         fp.drop_made(L, made)
         if isinstance(e, OSError):
             raise fp.refusal("The copy's files could not be written, so nothing was copied. The disk may be full, or a file may "
                              "be open in another program.")
         raise
-    print(fp.desk_event(said))
+    print(fp.desk_event(said() if callable(said) else said))
     return 0
+
+
+def follow_no_more(fp, L, jb: dict) -> int | None:
+    """The clip or track a take follows (core/tracks.py) goes: another one or a blockout comes. Where it stood among the references; None: it followed none."""
+    made = {e["id"] for e in fp.library_of(L.data) if e.get("track")}
+    refs, row = jb.get("refs") or [], fp.casting.seated(jb)
+    mine = [i for i, r in enumerate(refs) if r.get("role") == "guide" and r.get("ref") in made]
+    if not mine:
+        return None
+    jb["refs"] = [r for i, r in enumerate(refs) if i not in mine]
+    fp.casting.reseat(jb, row)
+    return mine[0]
 
 
 def _job_texts(jobs: list[dict]):
     return [(v, f"jobs/{jb['id']}") for jb in jobs for v in (jb.get("prompt") or {}).get("versions") or []]
 
 
-def copy_job(fp, L, sc: dict, job: dict, clip: tuple | None = None) -> int:
+def copy_job(fp, L, sc: dict, job: dict, clip: tuple | None = None, change=None) -> int:
     """clip: (its file, what the ledger says of it): the copy gets this guide clip, in its own folder, in place of the job's, and its
-    prompts say which clip they were written for."""
+    prompts say which clip they were written for. change(the copy) -> (what it did, the files to write): it is made in the same save."""
     ids = [jb["id"] for x in L.data["scenes"] for jb in x["jobs"]]
     new = fp.forks.copy_job(job, fp.free_id(L, ids, "j1", fp._taken_ids(L)), {})
     if job.get("name"):
@@ -136,12 +148,21 @@ def copy_job(fp, L, sc: dict, job: dict, clip: tuple | None = None) -> int:
         brought = [(x, home / x.name) for x in (f.with_name("jobs.json"), f) if x.is_file()]
         if was := (job.get("clip") or {}).get("path"):  # a job.json written by hand names it
             copied = {f"jobs/{new['id']}": {fp.abs_path(L, was).resolve(): (home / f.name).resolve()}}
+        followed = follow_no_more(fp, L, new) is not None
         for v in (new.get("prompt") or {}).get("versions") or []:
-            v.setdefault("written_for", model.guide_of(job))
+            v.setdefault("written_for", {**model.guide_of(job), **({"follows": True} if followed else {})})
         new["clip"] = {**facts, "path": fp.store_path(L, home / f.name)}
         new["inputs"] = {**(new.get("inputs") or {}), "video": new["clip"]["path"]}
         said += f", clip {new['clip']['path']} from blockout {facts['blockout']}"
-    done = _saved(fp, L, _job_texts([new]), [(job["id"], new["id"])], lambda: sc["jobs"].append(new), said, brought=brought, copied=copied)
+    saying = [said]
+
+    def put():
+        sc["jobs"].append(new)
+        if change:
+            did, writes = change(new)
+            saying.append(did)
+            return writes
+    done = _saved(fp, L, _job_texts([new]), [(job["id"], new["id"])], put, lambda: "; ".join(saying), brought=brought, copied=copied)
     if other := clip and model.other_guide(new):
         print(f"notice: {other}")
     return done

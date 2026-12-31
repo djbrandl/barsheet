@@ -166,14 +166,16 @@ def pose_fails(lines, first=1):
     return out
 
 
-def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None):
+def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None, track=None):
     """Return {"ok", "failures": [str], "checks": [(name, ok, [str])], "words", "chars"}. conceit: {shot: the tagged
     move} from the hand-off sheet (conceit_from_sheet / job_conceit); each one must be stated in Action. A text: why the
-    sheet could not be read, which fails."""
+    sheet could not be read, which fails. track: what the video is of a clip (kinds.TRACKS), when it is no blockout: then the
+    prompt has no word of one."""
     text = text.replace("\r\n", "\n")
     lines = text.split("\n")
     counts = {"image": images, "video": videos, "audio": audios}
-    clock = GROUPS[0] if videos else TIMING  # with no guide clip there is no blockout to be faithful to
+    blockout = videos and not track
+    clock = GROUPS[0] if blockout else TIMING  # with no guide clip there is no blockout to be faithful to
     attached = [(k, n) for k in KINDS for n in range(1, counts[k] + 1)]
     asked_groups = [clock, *GROUPS[1:]]
     checks = []
@@ -237,7 +239,7 @@ def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None):
                 fails.append(_at(f"{k} definition entries are not in attachment order "
                                  f"({', '.join(f'{k}_{n}' for n in order)})", s0 + 2 + at))
         video_idx = found.get(("video", 1))
-        if videos and video_idx:
+        if blockout and video_idx:
             m = re.search(r"(\d+(?:\.\d+)?)-second 3D blockout video", body[video_idx[0]])
             at = s0 + 2 + video_idx[0]
             if not m:
@@ -364,7 +366,7 @@ def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None):
             neg_text = " ".join(l.strip() for l in neg[1] if l.strip()).lower()
             miss = [i for i in NEGATIVE_ITEMS if i not in neg_text]
             if not re.search(r"no changes to the .{0,40}timing", neg_text):
-                miss.append(f"no changes to the {'blockout' if videos else 'shot'} timing")
+                miss.append(f"no changes to the {'blockout' if blockout else 'shot'} timing")
             if miss:
                 fails_neg.append(_at("'Negative prompts' lacks: " + ", ".join(miss), neg[2]))
     no_c = None if "Constraints" in sec else "'## Constraints' is missing"
@@ -397,8 +399,8 @@ def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None):
                 fails.append(_at(f"Action phase heading must open with its timestamp (00:00.000): '{h.strip()[:60]}'", n))
     if "Camera" in sec and videos and not re.search(r"\bvideo_1\b", "\n".join(sec["Camera"][1])):
         fails.append(_at("Camera must delegate to video_1", sec["Camera"][0] + 1))
-    if not videos:
-        fails += [_at(f"this take sends no guide clip, so its prompt cannot name one: '{m.group(0)}'", ln)
+    if not blockout:
+        fails += [_at(f"{'the video of this take is no blockout' if track else 'this take sends no guide clip, so its prompt cannot name one'}: '{m.group(0)}'", ln)
                   for ln, m in _scan(r"\b(?:3D )?blockout\b", lines, re.I)]
     add("Action and Camera delegate to the video" if videos else "Action and Camera give the shots themselves", fails,
         None if "Action" in sec and "Camera" in sec else "'## Action' or '## Camera' is missing")
@@ -522,6 +524,16 @@ def conceit_from_sheet(sheet_path, shots):
         shot, tag, perf = cells
         out[shot] = tag if perf in ("", "-") else perf
     return out
+
+
+def job_track(job_dir):
+    """What the video of a job folder is of a clip, as its job.json says: depth, skeleton, motion or raw; None: a blockout, or no video."""
+    import json
+    try:
+        said = json.loads((Path(job_dir) / "job.json").read_text(encoding="utf-8")).get("track")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return said if isinstance(said, str) else None
 
 
 def job_conceit(job_dir):

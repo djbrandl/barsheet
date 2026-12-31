@@ -65,3 +65,9 @@
 .sb-list section { margin-top: 20px; }
 .sb-note { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; gap: 4px 12px; align-items: start; padding: 9px 0; border-top: 1px solid var(--line-soft); overflow-wrap: anywhere; }
 @media (max-width: 760px) { .sb-note { grid-template-columns: auto minmax(0, 1fr) auto; } }
+
+/* a take that follows a clip (followclip.js) */
+.fc-video { display: block; width: 100%; max-height: 44vh; margin: 8px 0; object-fit: contain; background: #000; border-radius: var(--radius-m); }
+.fc-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 8px; }
+.fc-row .field { width: 150px; }
+.fc-made { margin: 10px 0 14px; }

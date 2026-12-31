@@ -131,7 +131,7 @@ def preflight(world, job_dir, job, prompt, media, origin, args):
         problems.append(f"prompt is {words} words; job.json word_cap is {cap}")
     lint_mod = http.load_lint()
     lint = lint_mod.lint(prompt, len(images), len(videos), len(audios), job["duration"],
-                         conceit=lint_mod.job_conceit(job_dir))  # job.json `handoff` + jobs.json shots
+                         conceit=lint_mod.job_conceit(job_dir), track=lint_mod.job_track(job_dir))  # job.json `handoff` + jobs.json shots
     print(*lint_mod.summary_lines(lint), sep="\n")  # the dry run prints it with the price line; --go is gated on it
     gate_ok, gate_line = http.ledger_gate(job_dir)
     print("  " + gate_line + ("" if gate_ok or args.go else " (--go will be refused)"))  # informational on a dry run

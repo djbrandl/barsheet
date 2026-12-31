@@ -12,7 +12,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field, replace
 
-from . import film_format, guises, idents, kinds, pace, rows
+from . import film_format, guises, idents, kinds, pace, rows, tracks
 from .paid import PAID
 
 HAND, AI = "hand", "ai"
@@ -538,6 +538,8 @@ def other_guide(job: dict) -> str | None:
     key = "sha1" if was and was["sha1"] else "blockout"
     if was is None or not now["blockout"] or was[key] == now[key]:
         return None
+    if was.get("follows"):
+        return f"The prompt was written for a clip that the take followed, and the guide clip is of {now['blockout']}: what it says of the video is the clip's."
     of = f"for {'another clip of ' if was['blockout'] == now['blockout'] else ''}blockout {was['blockout']}" if was["blockout"] else "without a blockout"
     return f"The prompt was written {of}, and the guide clip is of {now['blockout']}: the times and moves it names may be the earlier ones."
 
@@ -587,12 +589,26 @@ class Job(Thing):
                 out.append(Fact(str(r.get("ref")), self.fp.casting.HEARS[self.row["target"]].file_name("audio", heard), self.sound_words(r, e)))
                 continue
             of = ", ".join([*self.fp.links(e, "cast"), *self.fp.links(e, "locations"), *self.fp.links(e, "props")])
+            if r.get("role") == "guide" and e.get("track") and self.row.get("target") in PAID:
+                words = self.follows(e)
+                out.append(Fact(str(r.get("ref")), PAID[self.row["target"]].file_name("video", words["n"]), f"{r['role']} | the {tracks.said(e['track'])} | in the prompt, word for word: {words['said']}"))
+                continue
             if r.get("role") in self.fp.casting.PICTURES:
                 n += 1
             name = self.picture(n) if r.get("role") in self.fp.casting.PICTURES else str(r.get("role"))
             out.append(Fact(str(r.get("ref")), name, " | ".join(x for x in (of, str(r.get("role")), str(e.get("about") or "")) if x)))
         return Part("pictures", "The pictures it sends, in this order", tuple(out), () if out else ("which pictures it sends",),
                     f"fp job {self.L.cli} {self.scene.id} ref {self.id} fill")
+
+    def follows(self, entry: dict) -> dict:
+        """{n: which of the videos it sends a clip or its track is, said: what its prompt says of it (core/tracks.py)}."""
+        refs, lib, m = self.row.get("refs") or [], {e["id"]: e for e in self.fp.library_of(self.L.data)}, PAID[self.row["target"]]
+        guides = [r for r in refs if r.get("role") == "guide"]
+        i = next(i for i, r in enumerate(guides) if r.get("ref") == entry["id"])
+        first = bool((self.row.get("clip") or {}).get("path") or (self.row.get("inputs") or {}).get("video"))
+        who, pics = guides[i].get("who"), [r for r in refs if r.get("role") in self.fp.casting.PICTURES]
+        shown = next((k for k, r in enumerate(pics, 1) if who and r.get("role") == "character" and who in self.fp.links(lib.get(r.get("ref")) or {}, "cast")), None)
+        return {"n": i + 1 + first, "said": tracks.lines(entry["track"]["kind"], m, i + 1 + first, who, shown)}
 
     def sound_words(self, r: dict, e: dict, held: bool = False) -> str:
         """What a sound it sends is, for its brief: a line's own recording with whose it is and its words. held: without the
@@ -646,6 +662,8 @@ class Job(Thing):
             + (f" ({contract})" if contract else "") + ", from this brief alone. The performance, "
             "the light and the wording are yours; these must be in it:",
             "- every shot, in this order, each at its own time;", "- every picture by its label, and what it is for;",
+            *(["- what the video it follows is, in the words given with it: the motion is the video's, so do not tell the moves again;"]
+              if any(r.get("role") == "guide" and r.get("ref") in {e["id"] for e in self.fp.library_of(self.L.data) if e.get("track")} for r in self.row.get("refs") or []) else []),
             "- every spoken word, exactly;",
             *(["- what the director noted for this prompt, each at its moment;"] if any(self.fp.timed_notes(s.row, "prompt") for s in self.shots) else []),
             *(["- every recording of a line by its label: who says it and when, that the words are heard as they are recorded, once, and that the lips follow them;"]

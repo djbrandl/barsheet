@@ -132,6 +132,7 @@ fp job <p> <sid> set <jid> [--shots a,b] [--duration S] [--target T] [--route R]
     # --context-from: the version it continues from; it sets --continuity context, and none sets it back (a chain stays one)
 fp job <p> <sid> ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | remove <rNNN> [--role R] | clear | fill   # --at: anchors only; fill: the pictures of its shots' cast, places and style it does not send yet
 fp job <p> <sid> ref <jid> set <rNNN> [--role R] [--new-role R2] [--at SEC|""] [--pos k]   # one entry; --role when it has several
+fp job <p> <sid> track <jid> FILE --track depth|skeleton|motion|raw --of rNNN --start S --duration N [--who NAME]   # the take follows that stretch of a clip; the desk makes FILE (Follow a Clip); the director's
 fp job <p> <sid> copy <jid> | remove <jid>                  # a copy is a draft with its settings, references and prompt, and no versions
 fp job <p> <sid> rehearse <jid>                       # the small free H3 take that shows a paid take's shots first, made or brought up to it; its prompt is written after
 fp job <p> <sid> grade <jid> draft|final              # a label: what its videos are meant for

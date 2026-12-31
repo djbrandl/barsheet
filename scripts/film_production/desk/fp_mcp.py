@@ -306,6 +306,8 @@ def director_act(a) -> str | None:
             return f"making final take {a.jid} a draft"
         if a.op == "grade" or a.grade == "final":
             return f"making take {a.jid} final"
+        if a.op == "track":  # fp's panel refusal words
+            return f"having take {a.jid} follow a clip"
         if a.op in ("archive", "unarchive"):  # fp's panel refusal words
             return f"archiving take {a.jid}" if a.op == "archive" else f"taking take {a.jid} out of the archive"
     if a.cmd == "learn" and a.op == "set" and a.state is not None:

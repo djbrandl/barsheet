@@ -73,6 +73,7 @@ class PaidModel(ABC):
     prompt_note: str = ""
     limits: Limits
     guide_is_length: bool = True  # a video that is sent is as long as the take, and its seconds are charged too
+    follows_clip: bool = False  # it was tried with a clip and its depth, skeleton and motion track, and followed them (core/tracks.py)
     by_hand: bool = False  # a job.json written by hand is run as it is
     refuses_prompt: bool = False  # the runner refuses a take whose prompt breaks its grammar
     uploads_on_check: bool = False  # the free check uploads the files, so that a press can use them again

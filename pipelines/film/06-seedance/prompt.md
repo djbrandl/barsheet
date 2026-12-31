@@ -96,6 +96,10 @@ Full rules, wording templates and a fill-in skeleton: `pipelines/film/06-seedanc
    blockout timing). Then one paragraph, *Highest-priority instruction:*, restating the whole piece: video = motion,
    camera and timing blueprint, each image's role, the key order of events, the ending.
 
+## With a clip the take follows
+
+Not tried yet with Seedance (HappyWan and MAGI-2 follow such a video). `video_1` is no blockout then but a clip the director gave, or its depth, skeleton or motion track. The brief gives the words of its entry in the definitions; put them in as they stand. *Action* and *Camera* delegate to `video_1` as above, and the moves are not told again. The first group of *Constraints* is headed *Timing*, *Negative prompts* ends on "no changes to the shot timing", and the prompt has no word of a blockout. The lint asks for this form when the take follows a clip.
+
 ## With no guide clip
 
 A take on the direct track, or a draft: no `video_1`, so the pictures give look and identity and the words give all the rest. The five sections and rules 1, 2, 4, 5 and 6 hold; what is said above of the video does not. Never name a blockout or a clip that is not sent. The lint asks for this form when no video goes along. It is taken from a published multi-shot prompt that was made with pictures only (inbox P0001) and from `pipelines/film/references/craft/shot-block-grammar.md`; no take of ours has been made with it yet.

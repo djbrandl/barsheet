@@ -30,6 +30,7 @@ Inside a shot: who, where, what they do, the light, the camera, then what is hea
 1. **Files by type and number, in the order the take sends them:** `Image 1`, `Video 1`, `Audio 1`. Every file that is sent is named; none that is not.
 2. **One job for each file, and what not to take from it.** Who it is, or the place, a prop, the look, the camera's path, a voice, the score. Several pictures of one person show the same clothes in a similar light.
    - The guide clip (our blockout: plain moving blocks and a moving camera): "The green block in Video 1 is the Baker. Follow its path, the camera and the timing. Take nothing of how Video 1 looks."
+   - A clip the take follows, as it is or as its depth, skeleton or motion track ("Follow a Clip" on the take): what the video is, whose motion it is, what to follow, what not to copy. The brief gives these words; put them in as they stand (`scripts/film_production/core/tracks.py`). The motion is the video's: do not tell the moves again. The picture of who moves ends on "Ignore the pose in it."
    - A recording of one line: "Audio 1 is the Baker saying 'We are closed.' in shot 2: this voice, these words, this timing, once. Her lips follow it. Take no room noise from it."
    - A score that is sent: "Audio 1 is the only music", so that no other is added.
    - A label or lettering that has to be read: its exact words, and that it stays sharp and in its place.
@@ -81,7 +82,7 @@ One block changes, the one that caused it.
 | How a file is named | Sand AI's own page `@Image1`; fal's example `Image 1` | `Image 1`. The runner turns `@Image1`, `@image_1`, `image_1` and `[Image1]` into it |
 | Let the model rewrite the prompt | On unless one says no; Sand AI: turn it off to keep an exact shot plan | Off, always: the prompt is the version the director sees |
 | First try | Higgsfield: a short clip | There is no smaller picture: 4 to 6 seconds of what is unsure |
-| A clip of a person as motion reference | Offered | Not used here: the guide stops at blocks and a camera |
+| A clip of a person as motion reference | Offered | Followed (one take each of a clip, its depth, skeleton and motion track, 1080p, one dancer, a camera that stands, 2026-12-31). The figure came out larger and further to the side than in the clip. Only a clip the director gives |
 
 ## Not built here
 

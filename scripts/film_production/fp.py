@@ -31,7 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import assistants, base, clock, cut, cuts, files as files_, film_format, glb, guises, idents, kinds, model, names as names_, paid, rehearsals, requests_store, settings, shelf, shelf_undo, sources, spoken, standing, stills, versions  # noqa: E402
+from film_production.core import assistants, base, clock, cut, cuts, files as files_, film_format, glb, guises, idents, kinds, model, names as names_, paid, rehearsals, requests_store, settings, shelf, shelf_undo, sources, spoken, standing, stills, tracks, versions  # noqa: E402
 from film_production.core import money as money_, plan as plan_, rows as rows_, said as said_  # noqa: E402  (`money` is a figure in words here, `rows` and `said` any list)
 from film_production.desk import assumed  # noqa: E402  (pure: how a text's beats are told apart)
 
@@ -4953,6 +4953,8 @@ def cmd_job(a):
         return things.remove_job(sys.modules[__name__], L, sc, job)
     if a.op == "ref":
         return _job_ref(L, a, sc, job)
+    if a.op == "track":
+        return _job_track(L, a, sc, job)
     if a.op == "segment":
         return _job_segment(L, a, sc, job)
     return _grade_job(L, a, sc, job)
@@ -5118,6 +5120,7 @@ def _add_job(L: Ledger, a, sc: dict):
     set_sent(L, a, job, f"fp job {L.cli} {sc['id']} set {a.jid} --target {'|'.join(paid.PAID)}")
     inputs = job.setdefault("inputs", {})
     if clip:
+        things.follow_no_more(sys.modules[__name__], L, job)  # a take has one guide
         job["clip"] = clip
         inputs["video"] = clip["path"]  # the job clip is the guide video the runner sends; --video overrides
     if a.video:
@@ -5313,6 +5316,81 @@ def filled_ref(data, rid: str, how: str | None = None) -> dict:
     if entry.get("kind") == "model":
         raise refusal(f"Library {rid} is a 3D model. It is used on the 3D Blockout page, and no take is sent one.")
     return entry
+
+
+def _job_track(L: Ledger, a, sc: dict, job: dict) -> int:
+    """fp job track <jid> FILE --track KIND --of rNNN --start S --duration N [--who NAME]: the take follows a stretch of a clip, sent as it is or as a track of it (core/tracks.py).
+    The file is a library video that knows its clip, and the one guide the take has; its prompt says what it is. A take with a prompt or versions made for a
+    blockout stays as it is, and a copy of it follows the clip."""
+    how = f"fp job {L.cli} {sc['id']} track {job['id']} FILE --track {'|'.join(kinds.TRACKS)} --of rNNN --start S --duration N [--who NAME]"
+    if len(a.rest) != 1 or a.track is None or a.of is None or a.start is None or a.duration is None or a.start < 0 or a.duration <= 0:
+        raise refusal("Name the video, what it is, the clip it is made of, and where its stretch begins and how long it is.", how)
+    m = paid.PAID.get(job.get("target"))
+    if m is None or not m.most.get("video"):
+        raise refusal(f"The model of take {job['id']} follows no video. Choose {' or '.join(x.name for x in paid.PAID.values() if x.most.get('video'))} for it first.")
+    lo, hi = m.limits.clip_s
+    if not lo <= a.duration <= hi:
+        raise refusal(f"{m.name} follows a video of {num(lo)} to {num(hi)} seconds.")
+    if m.guide_is_length and not (float(a.duration).is_integer() and int(a.duration) in m.durations):
+        raise refusal(f"{m.name} makes a take as long as the video it follows, in whole seconds from {m.durations[0]} to {m.durations[-1]}.")
+    if find_ref(L.data, a.of).get("kind") != "video":
+        raise refusal(f"Library {a.of} is not a video.")
+    if a.who:
+        check_named(L.data, "cast", [a.who])
+    f = need_file(L, a.rest[0])
+    if ref_kind(f) != "video":
+        raise refusal(f"{f.name} is not a video.")
+    text, _ = prompt_text(L, job)
+    old, track = _before(L, job, "prompt"), {"kind": a.track, "of": a.of, "start": num(a.start), "seconds": num(a.duration)}
+
+    def follow(jb: dict) -> tuple[str, list]:
+        me, lib = sys.modules[__name__], L.data["library"]
+        entry = next((e for e in lib if shelf.path(e) == store_path(L, f)), None)
+        if entry is None:
+            entry = library_add(L, f)
+            entry["about"] = (said := tracks.said(track))[0].upper() + said[1:]
+        entry["track"] = track
+        blocks = jb.pop("clip", None) or (jb.get("inputs") or {}).get("video")
+        jb["inputs"] = {**(jb.get("inputs") or {}), "video": None}
+        at = things.follow_no_more(me, L, jb)
+        if at is None and blocks:  # the blockout went before the other videos
+            at = next((i for i, r in enumerate(jb.get("refs") or []) if r.get("role") == "guide"), None)
+        item = {"ref": entry["id"], "role": "guide", "at_s": None, **({"who": a.who} if a.who else {})}
+        casting.put_in(me, L, sc, jb, item)
+        if at is not None:  # in the place of the one before it, so that every other video keeps the number its prompt says
+            row, jb["refs"] = casting.seated(jb), [r for r in jb["refs"] if r is not item]
+            jb["refs"].insert(at, item)
+            casting.reseat(jb, row)
+        did = [f"job {jb['id']} follows the {tracks.said(track)} ({entry['id']})" + (f", as {a.who}" if a.who else "")]
+        if m.guide_is_length and jb.get("duration_s") != track["seconds"]:
+            jb["duration_s"] = track["seconds"]
+            own(L, jb, ["duration_s"])
+            did.append(f"{track['seconds']} s long")
+        if text is None:
+            return ", ".join(did), []
+        words = model.World(me, L).job(jb["id"]).follows(entry)
+        new, too = tracks.put(text, words["said"], m, words["n"])
+        if too:
+            print(f"notice: the prompt says something of {m.file_name('video', words['n'])} in another place too. Read it once more.")
+        if not m.follows_clip:
+            print(f"notice: no clip or track was tried with {m.name} yet, and the other sections of its prompt still speak of what was sent before. {m.name}'s prompt is best built again.")
+        if new == text:
+            return ", ".join(did), []
+        raw, sl = _prompt_held(L, jb, new.encode("utf-8"), old), slot("job", jb, "prompt")
+        n = next_vnum(sl)
+        while (at := L.dir.resolve() / words_path("prompt", n, jb["id"])).exists():
+            n += 1
+        v = new_version(L, sl, at, raw=raw)
+        v["brief"] = model.World(me, L).job(jb["id"]).to_brief(idents.said_in(raw)).marks()
+        v["for"] = jb.get("target")
+        return ", ".join([*did, f"prompt {v['v']} says so"]), [(v["path"], raw)]
+
+    if ((job.get("clip") or {}).get("path") or (job.get("inputs") or {}).get("video")) and (job["takes"] or (job.get("prompt") or {}).get("versions")):
+        return things.copy_job(sys.modules[__name__], L, sc, job, change=follow)
+    did, writes = follow(job)
+    L.save(did, writes=writes)
+    print(desk_event(did))
+    return 0
 
 
 def _job_ref(L: Ledger, a, sc: dict, job: dict):
@@ -10175,7 +10253,7 @@ def build_parser() -> Parser:
     s.add_argument("--json", action="store_true")
 
     s = sub("job", cmd_job, "sid")
-    s.add_argument("op", choices=["add", "set", "copy", "remove", "ref", "grade", "segment", "rehearse", "archive", "unarchive"])
+    s.add_argument("op", choices=["add", "set", "copy", "remove", "ref", "grade", "segment", "rehearse", "archive", "unarchive", "track"])
     s.add_argument("jid")
     s.add_argument("rest", nargs="*", help="ref: add <rNNN> | remove <rNNN> | clear; grade: draft | final; "
                                            "segment: add | set <k> | remove <k> | clear")
@@ -10193,6 +10271,10 @@ def build_parser() -> Parser:
     s.add_argument("--video")
     s.add_argument("--clip", help="the blockout slice (slice_jobs.py) this take sends as its guide video")
     s.add_argument("--blockout", help="the blockout version the clip was cut from (inferred from jobs.json)")
+    s.add_argument("--track", choices=kinds.TRACKS, help="track: what FILE is of the clip")
+    s.add_argument("--of", help="track: the clip in the library, rNNN")
+    s.add_argument("--start", type=finite, help="track: where its stretch begins in that clip, in seconds; --duration is how long it is")
+    s.add_argument("--who", help="track: whose the motion is, by name")
     s.add_argument("--images", type=int)
     s.add_argument("--audio", type=int)
     s.add_argument("--h3-mode", choices=(*H3_MODES, ""))
@@ -10319,6 +10401,8 @@ def panel_refusal(a) -> str | None:
         return f"archiving take {a.jid}" if a.op == "archive" else f"taking take {a.jid} out of the archive"
     if a.cmd == "revert":  # it can put back a verdict, a lock or a grade as easily as a title
         return f"undoing change {a.n}"
+    if a.cmd == "job" and a.op == "track":
+        return f"having take {a.jid} follow a clip"
     if a.cmd == "from-clip":
         return f"making the scenes of film {a.fid} from a video"
     if a.cmd == "still-right":

@@ -15,6 +15,7 @@ class HappyWan(PaidModel):
     qualities = {**{r: Quality("happywan", r) for r in SIZES}, **{f"prime-{r}": Quality("happywan-prime", r) for r in SIZES}}
     quality, rates_date = "480p", "2026-12-23"
     durations = range(2, 46)
+    follows_clip = True
     most = {"image": 50, "video": 10, "audio": 10}
     aspects = ("16:9", "9:16", "1:1", "21:9", "4:3", "3:4")
     prompt_max = 25000

@@ -31,6 +31,7 @@ A single short shot needs only the files, one paragraph and the Sound line.
    - Name the few things to keep. Do not describe the picture again: a second description pulls away from the picture.
    - A look: "match the colour and brushwork of Image 4; do not copy what is in it."
    - The guide clip (our blockout: plain moving blocks and a moving camera): "The green block in Video 1 is the Baker. Follow its path, the camera and the timing. Take nothing of how Video 1 looks."
+   - A clip the take follows, as it is or as its depth, skeleton or motion track ("Follow a Clip" on the take): what the video is, whose motion it is, what to follow, what not to copy. The brief gives these words; put them in as they stand (`scripts/film_production/core/tracks.py`). The motion is the video's: do not tell the moves again. The picture of who moves ends on "Ignore the pose in it."
    - A voice: "Audio 1 is the Baker's voice, for every line she says."
    - A recording of one line: "Audio 1 is the Baker saying 'We are closed.' in shot 2: this voice, these words, this timing, once. Her lips follow it." The words stand in the prompt exactly as in the recording, and the shot is long enough for them.
 3. **A time range before every shot,** `0-4s:`. The first begins at 0, each begins where the last one ended, and the last ends at the take's length: a shorter last shot is stretched. Over 15 seconds this is a must; with cuts, always.
@@ -77,7 +78,7 @@ One block changes, the one that caused it.
 | How a file is named | Higgsfield `@image1`; Pika `@Image 1`; Replicate `Image 1` | `Image 1`. The runner turns `@Image 1`, `@image_1`, `image_1` and `[Image1]` into it |
 | Describe the reference? | Higgsfield: no. Pika and Replicate: name what to keep | Name what to keep, in a few nouns |
 | First try | Higgsfield 720p; Pika 480p or 720p; Replicate 480p, short | 480p unless the take says otherwise |
-| A clip of a dancer or actor as motion reference | Pika offers it | Not used here: the guide stops at blocks and a camera |
+| A clip of a dancer or actor as motion reference | Pika offers it | Followed (one take each of a clip, its depth, skeleton and motion track, 480p, one dancer, a camera that stands, 2026-12-31). Only a clip the director gives |
 | 4K and HDR | Higgsfield, on Prime | Not on Replicate |
 
 ## Not built here

@@ -207,6 +207,24 @@ export const NOTE_FOR = {
  "prompt": "Video prompt",
  "story": "Story"
 };
+export const TRACKS = {
+ "depth": {
+  "label": "Depth",
+  "help": "How near everything is. No faces, clothes or colours."
+ },
+ "skeleton": {
+  "label": "Skeleton",
+  "help": "Each person's limbs as lines. No hands or feet, no set."
+ },
+ "motion": {
+  "label": "Motion Track",
+  "help": "Dots that follow what moves, each with a short tail."
+ },
+ "raw": {
+  "label": "The Clip Itself",
+  "help": "The model sees everything in it."
+ }
+};
 export const STATES = {
  "film": {
   "open": {
@@ -1370,6 +1388,14 @@ export const ACTS = {
  "guide_take": {
   "words": "Attach to a Take",
   "icon": "add"
+ },
+ "follow_clip": {
+  "words": "Follow a Clip",
+  "icon": "upload"
+ },
+ "make_track": {
+  "words": "Make Track",
+  "icon": "start"
  },
  "new_take_from": {
   "words": "New Take from This One",

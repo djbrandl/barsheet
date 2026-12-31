@@ -77,6 +77,13 @@ def comfy_home() -> Path | None:
     return Path(given).resolve() if given else None
 
 
+def comfy_python() -> Path | None:
+    """The Python that ComfyUI runs on: its own environment, or the one beside a portable ComfyUI."""
+    home = comfy_home()
+    return next((f for x in (".venv/Scripts/python.exe", "venv/Scripts/python.exe", "../python_embeded/python.exe", ".venv/bin/python", "venv/bin/python")
+                 if (f := home / x).is_file()), None) if home else None
+
+
 def comfy_url() -> str:
     return os.environ.get(COMFY_URL) or _said("comfy_url") or USUAL_COMFY
 

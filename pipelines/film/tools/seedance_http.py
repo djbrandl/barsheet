@@ -437,7 +437,7 @@ def preflight(route, job, inp, prompt, media, job_dir, origin=None):
     if route.lint:  # the Seedance grammar; Kling prompts use another layout
         lint_mod = load_lint()
         lint_res = lint_mod.lint(prompt, len(images), len(videos), len(audios), inp["duration"],
-                                 conceit=lint_mod.job_conceit(job_dir))  # job.json `handoff` + jobs.json shots
+                                 conceit=lint_mod.job_conceit(job_dir), track=lint_mod.job_track(job_dir))  # job.json `handoff` + jobs.json shots
         print(*lint_mod.summary_lines(lint_res), sep="\n")  # advisory: the director sees it with the price line
     note = route.extra_cost(job_dir, audios, usd) if route.extra_cost and usd is not None else ""
     print(f"  Billed {inp['duration']} s out + {ref_s} s ref = {secs} s x ${rate} = "

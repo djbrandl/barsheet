@@ -283,7 +283,7 @@ def ref_entries(L, job: dict, problems: list[str]) -> list[dict]:
         kind = e.get("kind") or EXT_KIND.get(f.suffix.lower())
         ent = {"id": rid, "path": e.get("path"), "role": role, "tags": list(e.get("tags") or []),
                "about": e.get("about") or "", "label": None, "at_s": r.get("at_s"), "sha1": None,
-               "kind": kind, "file": f}
+               "kind": kind, "file": f, **({"track": e["track"]["kind"]} if e.get("track") else {})}
         if not f.is_file():
             problems.append(f"{rid} is missing on disk: {e.get('path')}")
         else:
@@ -427,6 +427,7 @@ def compile_paid(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: 
               "reference_audios": [rel_to(jdir, e["file"]) for e in audios]}
     spec = {"name": f"{L.data.get('project')} {sc['id']} {jid}", "route": q.route, "model": m.ways[q.route].model, **m.extra, "inputs": inputs,
             "price": m.price(q.route, q.res, int(d), int(d) if videos and m.guide_is_length else 0) if timed else None,  # the runner holds such a guide to the length
+            **next(({"track": v["track"]} for v in videos if v.get("track")), {}),  # the prompt check asks for no blockout then
             "written_by": WRITTEN_BY, "package": PACKAGE}
     pkg["job_json"] = {"path": path, "by": "model", "spec": spec, "note": "model-driven: written from the ledger"}
 
@@ -936,7 +937,7 @@ def prompt_check(L, job: dict, pkg: dict | None, words: str | None = None) -> di
         checks = [(grammar, None, ["not checked: what the take sends could not be read"])]
         if isinstance(inputs, dict):
             checks = prompt_lint.lint(text, *sent, number(seconds),
-                                      conceit=prompt_lint.job_conceit(job_dir(L, job)))["checks"]
+                                      conceit=prompt_lint.job_conceit(job_dir(L, job)), track=((pkg.get("job_json") or {}).get("spec") or {}).get("track"))["checks"]
         for i, (name, ok, said) in enumerate(checks):
             rows.append({"id": f"grammar-{i}", "law": name[:1].upper() + name[1:], "gate": True, "read": None,
                          "state": "other" if ok is None else "ok" if ok else "broken",

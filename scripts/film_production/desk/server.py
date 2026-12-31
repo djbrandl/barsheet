@@ -193,6 +193,8 @@ GET  /api/projects/<p>/activity/preview?n=N|last[&item=KEY]  {n, at, by, events,
                                     newest that can, and named: passed {n, events, why}; the press is the field op
                                     change.revert {n, seen}
 GET  /api/projects/<p>/reviews?key= {reports: [{id, by, model, date, path, stale, verified, brief, file}]}
+POST /api/projects/<p>/track        {clip, kind, start, seconds, caption?, act?: make|stop}: a stretch of a clip for a take to follow, as it is or as its depth,
+                                    skeleton or motion (desk/track_runs.py): {can, length, state, share, why, file, raw, busy}; same-origin
 GET  /api/platform                  {inbox (learnings.py list), capabilities (pipelines/film-platform/capabilities.md)}
 POST /api/platform/rule             {id, ruling: accept|decline, words} -> learnings.py rule (Sec-Fetch-Site: same-origin)
 GET  /api/projects/<p>/threads      {threads: [{key, kind, id, label, turns, last_at, last_role, proposal, learning}]}
@@ -317,6 +319,7 @@ import lookup  # noqa: E402  (what a turn looks up online: who does it, and what
 import model_lists  # noqa: E402  (the models of each of them, as they list them themselves)
 import edit_list  # noqa: E402  (pure)
 import film_file  # noqa: E402
+import track_runs  # noqa: E402  (a stretch of a clip, or its depth, skeleton or motion, for a take to follow)
 from film_production import clip_layout, clip_shots  # noqa: E402  (a clip of the library read as a 3D scene, or as scenes and shots)
 import blockout3d  # noqa: E402  (the 3D canvas beside the desk: its processes, and what they export)
 import compare  # noqa: E402  (pure)
@@ -1672,6 +1675,9 @@ SCENE_FIELDS = (Arg("order", "int", "--order", lo=-100000, hi=100000),
                 _text("motion_note", "--motion-note"), _text("value", "--value"), _text("driver", "--driver"), _text("tone", "--tone"),
                 _text("blocking", "--blocking"), Arg("location", "name", "--location", clear=True))
 NOTE_SHOT = Arg("shot", "id", required=True)
+TRACK_FIELDS = (Arg("clip", "id", required=True), Arg("kind", "choice", required=True, choices=track_runs.KINDS), Arg("start", "num", required=True),
+                Arg("seconds", "num", required=True, hi=60, above=True), _text("caption", None, 20))
+CAPTION = re.compile(r"\s*(\d{1,2}|100)\s*(?:%?\s*[-–]|%?\s*to|\s)\s*(\d{1,2}|100)\s*%?\s*")
 SHOT_LENGTH = Arg("length", "num", "--length", above=True)
 NAME_FIELD = _text("name", "--name", 80)
 SHOT_FIELDS = (NAME_FIELD, Arg("range", "range", "--range"), _text("beats", "--beats"), _text("beat", "--beat"),
@@ -2010,6 +2016,8 @@ FIELD_OPS = {
     "job.set": _job_op("set", "{id}", args=(*JOB_FIELDS, *H3_FIELDS)),
     "job.rehearse": _job_op("rehearse", "{id}", item=lambda v, b, a: f"job:{next((jb['id'] for sc in (a or b).data['scenes'] for jb in sc['jobs'] if jb.get('rehearses') == v['id']), v['id'])}"),
     "job.guide": Op((), (JOB_SCENE, JOB_ID), _job_key, run="guide_to_take"),  # its shots' stretch of the blockout in use, as its guide clip
+    "job.track": Op((), (JOB_SCENE, JOB_ID, *TRACK_FIELDS, Arg("who", "name")), lambda v, b, a: _added("jobs", "job")(v, b, a) or _job_key(v, b, a),
+                    run="track_to_take"),  # it follows a stretch of a clip, or a track of it, that was made ready (track_runs.py)
     "job.copy": _job_op("copy", "{id}", item=_added("jobs", "job")),
     "job.anew": Op((), (JOB_SCENE, JOB_ID), _added("jobs", "job"), run="new_take_from"),  # a copy of it with that stretch as its guide clip
     "job.remove": _job_op("remove", "{id}"),
@@ -2232,6 +2240,7 @@ class App:
                  run_options: dict | None = None, routines_dir: Path | None = None, workspace: Path | None = None):
         self.root = Path(projects_root).resolve()
         self.film_files = film_file.FilmFiles()
+        self.tracks = track_runs.Tracks()
         self.canvases = blockout3d.Canvases()
         self.scene_turns: dict[str, SimpleNamespace] = {}  # the key of a turn that runs -> the 3D scene it was asked from
         # the workspace a turn's documentation folders are taken from (the real one; a probe's decoy copy in tests)
@@ -2301,6 +2310,7 @@ class App:
             run.stopped = True
             kill_run(run)
         self.film_files.stop()
+        self.tracks.stop(over=True)
         self.canvases.stop()
         self.runner.close()  # before the runs: it starts no other
         self.paid.shutdown()  # stops its reader threads; a paid runner is never killed
@@ -3496,6 +3506,14 @@ class App:
         mode = (jb.get("h3") or {}).get("continuity") or fp.motion(sc)["mode"]
         return {"now": now_, "open": mode == "context" and not now_, "choices": fp.carry_choices(L, scenes, sc, jb)}
 
+    @staticmethod
+    def follows(L: fp.Ledger, jb: dict) -> dict | None:
+        """The guide video among what a take sends: {ref, path, track: what it is of a clip, or null, said: that in words, who}."""
+        lib = {e["id"]: e for e in fp.library_of(L.data)}
+        r = next((r for r in jb.get("refs") or [] if r.get("role") == "guide" and r.get("ref") in lib), None)
+        e = r and lib[r["ref"]]
+        return {"ref": e["id"], "path": fp.shelf.path(e), "track": e.get("track"), "said": fp.tracks.said(e["track"]) if e.get("track") else None, "who": r.get("who")} if r else None
+
     def takes(self, name: str, fid: str | None = None) -> dict:
         L, base = self.load(name)
         film = self.film_of(L, name, fid)
@@ -3510,6 +3528,7 @@ class App:
             in_use = self.guide_in_use(L, sc)
             for jb in sc["jobs"]:
                 clip = (jb.get("clip") or {}).get("path") or (jb.get("inputs") or {}).get("video")
+                follows = None if clip else self.follows(L, jb)
                 cap = takes.cap_record(raw, jb["id"])
                 usd, unpriced = money_.paid(jb["takes"])
                 logs = {e.get("take"): e for e in merged if e.get("job") == jb["id"]}
@@ -3521,7 +3540,7 @@ class App:
                     "price_route": job_price_route(jb), "settings": fp.load_targets().settings_view(L, jb), "target": jb.get("target"),
                     "same_failure": fp.same_failure_notices_job(jb), "lock_notices": fp.lock_notices(L, jb),
                     "real_notices": fp.real_notices(L.data, jb), "pictures": fp.job_gaps(L, sc, jb), "locks": fp.locks_for_job(L, jb), "run": self.paid.run_view(base.resolve(), L, jb),
-                    "guide": self.file_obj(name, base, clip), "anew": self.take_anew(jb, *in_use), "continuity": continuity, "carries_on": self.carries_on(L, jb),
+                    "guide": self.file_obj(name, base, clip or follows and follows["path"]), "follows": follows, "anew": self.take_anew(jb, *in_use), "continuity": continuity, "carries_on": self.carries_on(L, jb),
                     "continues": self.continues(L, scenes, sc, jb),
                     "prompt": self.menu_view(name, base, fp.slot("job", jb, "prompt")),
                     "earlier": [] if fp.current(fp.slot("job", jb, "prompt")) else  # none is in use: the ones to go back to
@@ -4155,6 +4174,49 @@ class App:
             raise bad(str(exc))
         return self.run_checked(name, "fp.py", ["job", str(base), sc["id"], "add", job["id"], "--clip", str(clip), "--blockout", cur["v"]])
 
+    def stretch_of(self, L: fp.Ledger, v: dict) -> tuple[track_runs.Stretch, float]:
+        """(the stretch of a clip that a press names, the clip's length)."""
+        try:
+            clip, sha1 = clip_layout.clip_of(L, v["clip"])
+        except clip_layout.No as exc:
+            raise bad(str(exc))
+        length = track_runs.length_of(clip, sha1)
+        a, n = float(v["start"]), float(v["seconds"])
+        if length and a + n > length + 0.1:
+            raise bad(f"The clip is {length:.1f} s long, so {n:g} s from {a:g} s on are not in it.")
+        cap = str(v.get("caption") or "").strip()
+        if cap and not ((m := CAPTION.fullmatch(cap)) and int(m[1]) < int(m[2])):
+            raise bad("Where the caption stands is two numbers, the smaller one first, like 8-16.")
+        return track_runs.Stretch(v["clip"], clip, sha1, a, n, v["kind"], tuple(int(x) / 100 for x in m.groups()) if cap else None), length
+
+    def track(self, name: str, body: dict) -> dict:
+        """A stretch of a clip as a take could follow it: how it stands, or {act: make | stop}. {can: {kind: why it cannot be made, or null}, length: the clip's, state, share, why,
+        file, raw: the stretch itself, busy}."""
+        L, base = self.load(name)
+        v = {a.key: check_arg(a, body[a.key]) for a in TRACK_FIELDS if body.get(a.key) not in (None, "")}
+        if lost := [a.key for a in TRACK_FIELDS if a.required and a.key not in v]:
+            raise bad(f"{lost[0]} is required")
+        s, length = self.stretch_of(L, v)
+        try:
+            if body.get("act") == "make":
+                self.tracks.make(base, s)
+            elif body.get("act") == "stop":
+                self.tracks.stop()
+        except track_runs.No as exc:
+            raise bad(str(exc))
+        out = self.tracks.view(base, s)
+        return {**out, "can": {k: track_runs.why_not(k) for k in track_runs.KINDS}, "length": length, "file": out["path"] and self.file_obj(name, base, out["path"]),
+                "raw": out["raw"] and self.file_obj(name, base, out["raw"])}
+
+    def track_to_take(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
+        """A take follows a stretch of a clip that was made ready and watched."""
+        s, _ = self.stretch_of(L, v)
+        ready = self.tracks.view(base, s)["path"]
+        if not ready:
+            raise bad("It is not made yet.")
+        return self.run_checked(name, "fp.py", ["job", str(base), v["scene"], "track", v["id"], str(base / ready), "--track", s.kind, "--of", s.rid, f"--start={s.start}", f"--duration={s.seconds}",
+                                                *([f"--who={v['who']}"] if v.get("who") else [])])
+
     def cut_times(self, name: str, fid) -> dict:
         """Each shot's planned time against what Gemini's newest watch of the whole cut saw (the list kept beside its report)."""
         L, base = self.load(name)
@@ -4400,7 +4462,7 @@ class App:
             before_l, _ = self.load(name)
             was_affected = self.affected_before(name)
             # the files it copies; money, like a cap; the switch that starts uploads
-            if op_name in ("film.fork", "scene.copy", "job.copy", "job.anew") or v.get("budget") is not None or v.get("review_arrivals") == "on":
+            if op_name in ("film.fork", "scene.copy", "job.copy", "job.anew", "job.track") or v.get("budget") is not None or v.get("review_arrivals") == "on":
                 self.refuse_during_turn(name)
             key_before = op.item(v, before_l, None)
             before = self.snapshot(before_l, base, key_before)
@@ -5053,7 +5115,7 @@ class App:
         roles = {k: list(t.get("roles") or []) for k, t in reg.TARGETS.items()}
         h3_modes = list(reg.H3_MODES)
         vocab = {"tracks": list(fp.TRACKS), "motion_modes": list(fp.MOTIONS), "targets": list(fp.JOB_TARGETS),
-                 "target_labels": labels, "target_roles": roles, "grades": list(fp.GRADES), "roles": list(fp.REF_ROLES),
+                 "target_labels": labels, "target_roles": roles, "follows": {m.id: {"as_long": m.guide_is_length, "tried": m.follows_clip, "name": m.name, "least": m.limits.clip_s[0], "most": m.limits.clip_s[1]} for m in paid.PAID.values() if m.most.get("video")}, "grades": list(fp.GRADES), "roles": list(fp.REF_ROLES),
                  "h3_modes": h3_modes, "continuity": list(fp.MOTIONS), "flag_states": list(fp.FLAG_STATES),
                  "learning_states": list(LEARN_STATES), "text_kinds": list(TEXT_KINDS), "audio_kinds": list(fp.AUDIO_KINDS),
                  **ASSET_VOCAB}
@@ -5090,7 +5152,7 @@ class App:
                 "cast": x.get("cast") or [], "locations": x.get("locations") or [], "props": x.get("props") or [],
                 "scenes": x.get("scenes") or [], "used_by": used.get(x.get("id"), []), "kept_by": fp.why_not(fp.check_ref_free, L, x), "closed": fp.why_not(fp.pictures.check_choice, fp, L, x),
                 "to_make": fp.shelf.to_make(x), "take": x.get("take"), "route": x.get("route"), "surface": x.get("surface"),
-                "prompt": x.get("prompt"), "uses": x.get("uses"), **fp.real_designs.view(x), "state": fp.state_of(x),
+                "prompt": x.get("prompt"), "uses": x.get("uses"), "track": x.get("track"), **fp.real_designs.view(x), "state": fp.state_of(x),
                 "state_log": x.get("state_log") or [], **self.picture_facts(data, x),
                 **fp.pictures.view(fp, L, x, lambda path: self.file_obj(name, base, path))}
 
@@ -8144,6 +8206,11 @@ def make_handler(app: App):
                 app.refuse_while_archiving(name)
                 does = {"open": app.blockout3d_open, "beside": app.blockout3d_beside, "export": app.blockout3d_export, "undo": app.blockout3d_undo, "clip": app.blockout3d_clip, "layout": app.blockout3d_layout}[sub.partition("/")[2]]
                 return self._json(200, does(name, self._body()))
+            if sub == "track":
+                app.proj_dir(name)
+                self._same_origin("a track is made from the desk's own page only")
+                app.refuse_while_archiving(name)
+                return self._json(200, app.track(name, self._body()))
             if sub == "film-shots":
                 app.proj_dir(name)
                 self._same_origin("a video is cut into its shots from the desk's own page only")

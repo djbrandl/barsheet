@@ -211,6 +211,8 @@ export const api = {
   /** A video of the library made ready for the scene, cut at `cuts` where they are given: {clip, length, bounds, found, most, stills, shots, cast, why, read}. */
   blockout3dClip: (p, scene, clip, cuts, fresh = false) => request("POST", pUrl(p, "/blockout3d/clip"), { scene, clip, ...(cuts ? { cuts } : fresh ? { fresh } : {}) }),
   /** What was read of a clip goes into the scene: {scene, clip, report, onto, who} -> {ok, laid, same, beside, cameras: [{n, shot, sure, said}]}. */
+  /** A stretch of a clip for a take to follow: {clip, kind, start, seconds, caption, act: make|stop} -> {can, length, state, share, why, file, raw, busy}. */
+  track: (p, body) => request("POST", pUrl(p, "/track"), body),
   filmShots: (p, clip, cuts = null) => request("POST", pUrl(p, "/film-shots"), { clip, ...(cuts ? { cuts } : {}) }),
   blockout3dLayout: (p, body) => request("POST", pUrl(p, "/blockout3d/layout"), body),
   /** What the film still lacks up to its first prompts: {next: {message, what, step} | null, left, more, cannot}. */

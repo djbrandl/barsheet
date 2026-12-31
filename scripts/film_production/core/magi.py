@@ -18,6 +18,7 @@ class Magi(PaidModel):
     prompt_max = 15000
     limits = Limits(clip_s=(2, 30), clips_s=30, sound_s=(2, 30), sounds_s=30, image_px=(16, 10000), image_mp=16)
     guide_is_length = False  # a video that is sent has its own length, and only the seconds made are charged
+    follows_clip = True
 
     def logged_as(self, route):
         return "magi-2"

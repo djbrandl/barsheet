@@ -30,6 +30,7 @@ import { lookedUp } from "../lookedup.js";
 import { titleOf, numberOf, shortTitle, inWords, known, say, nameOf } from "../names.js";
 import { MODELS } from "../words.js";
 import { ai } from "../models.js";
+import { follows, followsWords, openFollowClip } from "../followclip.js";
 
 const RESOLUTIONS = ["480p", "720p", "1080p"];
 const PRICE_DEBOUNCE_MS = 400;
@@ -227,7 +228,7 @@ export function showRun(job) {
   paintPrompt(job);
   paintTips();
   redraw(P.money, [P.kind, job.cap, job.spend], () => (P.kind === "paid" ? moneyView(job, P) : null));
-  redraw(P.attached, [job.target, job.pictures, m && m.refs, m && m.held, arr(m && m.refs).map((r) => [entryOf(r.ref), pictureName(r.ref)])], () => attachedView(job, m));
+  redraw(P.attached, [job.target, job.pictures, m && m.refs, m && m.held, job.follows, job.guide && job.guide.name, arr(m && m.refs).map((r) => [entryOf(r.ref), pictureName(r.ref)])], () => attachedView(job, m));
   patch(P.locks, JSON.stringify([job.locks || [], job.continuity]), () => locksView(job));
   if (P.cap) patch(P.cap, JSON.stringify([job.cap, job.spend]), () => capView(job));
   patch(P.count, JSON.stringify([job.takes.length, S.data.caps]), () => countLine(job, S.data.caps));
@@ -359,7 +360,7 @@ function paintSettings(job) {
   const P = S.pane;
   const next = chosenModel(job, P);
   const byHand = Boolean((modelJob(job) || {}).sends_hand);
-  redraw(P.settings, [next !== null, byHand, job.target, job.settings, job.duration_s, job.made, job.guide && [job.guide.name, job.guide.exists], job.carries_on, job.continues, arr(job.continues && job.continues.choices).map((x) => inWords(`take:${x.take}`))], () => {
+  redraw(P.settings, [next !== null, byHand, job.target, job.settings, job.duration_s, job.made, job.guide && [job.guide.name, job.guide.exists], job.follows, job.carries_on, job.continues, arr(job.continues && job.continues.choices).map((x) => inWords(`take:${x.take}`))], () => {
     if (next !== null) return h("p", { class: "muted small tk-next", attrs: { role: "status" } }, `Its own prompt and settings show after ${act("update_take").words}.`);
     const made = job.made || {};
     const set = setter(job);
@@ -367,7 +368,7 @@ function paintSettings(job) {
       { key: "duration", kind: "text", value: seconds(job.duration_s), by: made.duration_s, made: "duration_s", body: set("duration"),
         parse: (v) => { const n = Number(String(v).replace(/\s*s$/i, "").replace(",", ".")); if (!(n > 0)) throw new Error("The length is a number of seconds above 0."); return n; } },
       ...settingRows(job, set, made),
-      job.guide && job.target !== "own" ? { key: "guide", node: h("div", { class: "props-say" }, h("button", { type: "button", class: "linkish", on: { click: () => openFile(job.guide, S.project) } }, job.guide.name), job.guide.exists ? null : " (not on disk)") } : null,
+      job.guide && job.target !== "own" ? { key: "guide", node: h("div", { class: "props-say" }, h("button", { type: "button", class: "linkish", on: { click: () => openFile(job.guide, S.project) } }, followsWords(job.follows) || job.guide.name), job.guide.exists ? null : " (not on disk)") } : null,
     ], P.F), whoKey(Object.values(made).includes("ai")));
   });
 }
@@ -402,7 +403,7 @@ function attachedView(job, m) {
     if (res) afterSave(S.ctx, res, "Removed from this take. It stays in Assets.");
     if (S) await afterWrite(S.project);
   };
-  const count = {};
+  const count = { video: job.guide && !job.follows ? 1 : 0 }; // its blockout goes before them
   const unsent = arr(job.pictures && job.pictures.unsent).length;
   const mend = unsent ? mendOf(job) : null;
   return h("div", {}, h("h2", { title: fieldOf("job", "refs").help }, "Attached"),
@@ -423,6 +424,7 @@ function attachedView(job, m) {
     })) : h("p", { class: "muted" }, "Nothing is attached: only the words are sent."),
     unsent ? h("p", { class: "small muted" }, `${unsent === 1 ? "One thing its shots have is" : `${unsent} things its shots have are`} not attached.`) : null,
     h("div", { class: "row wrap" }, button(act("attach"), { small: true, onClick: () => addPicture(job, refs) }),
+      follows(S.model, job.target) ? button(act("follow_clip"), { small: true, title: "The take moves as a clip does: its depth, its skeleton, its motion or the clip itself", onClick: () => openFollowClip(S.ctx, { job: { ...job, refs }, model: S.model, onDone: () => S && afterWrite(S.project) }) }) : null,
       mend ? button(mend.label, { small: true, kind: "ghost", onClick: mend.onClick }) : null),
     people.length ? links([LINKS.job.cast, people.map((k) => ref(k.replace(/^place:/, "location:"), hrefOf("assets", k)))]) : null);
 }
@@ -793,7 +795,7 @@ export function queueBar(job, gen) {
   const no = neverMade(job, gen);
   const elsewhere = paid && !gen.going && f && goingOf(job.id).elsewhere;
   const off = gen.going ? gen.off : no ? no.off : row && row.state === "waits" ? "It is in the queue already."
-    : !paid ? (S.pane.local.now().phase === "refused" ? gen.off : "")
+    : !paid ? (!S.pane.local || S.pane.local.now().phase === "refused" ? gen.off : "")
       : !elsewhere || (f.gate && !f.gate.ok) || !job.cap ? gen.off
         : f.usd === null && !S.tk.quote ? "No price is on file. It can be asked for when nothing else is being made." : "";
   return { off, go: goQueue, title: `${held}${paid ? "Asks you to confirm the price first. Nothing is charged until its turn comes." : "It is made on this PC when its turn comes, free."}` };

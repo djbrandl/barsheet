@@ -52,7 +52,7 @@ version) -> seedance-prompt-writing -> take -> side-by-side review. Steps: film-
 2. **Every placement event the audience must see is keyed and visible; no performance is keyed.** Keyed: a figure's
    location and heading over time (a path, a jump, a rise into the air, a drop to the floor), a swap (one figure
    hidden, another shown), a light change (emission or energy keyed), a cut. Never keyed: limbs, head turns, reaches,
-   poses, dance steps, a bow. There is no exception (director, 2026-12-07: the guide stops at blockout; body
+   poses, dance steps, a bow. There is no exception in a blockout (director, 2026-12-07: the guide stops at blockout; body
    animation is not an option, a fallback or a test). Those go on the hand-off sheet as **Performance (text only)** lines, registered with
    `L.performance`, and the prompt carries them. When the plan has a Conceit line, the Performance line of every shot
    whose intent cell carries `[<key>: ...]` carries the tag too, in its text (`L.performance(a, b, "... [dance: the

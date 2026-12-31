@@ -263,6 +263,8 @@ ACTS = {  # key: (words, icon). A menu has its rows in this order; "remove" is t
     "open_3d": ("Open in 3D", "blockout"),
     "export_blockout": ("Export Blockout", "download"),
     "guide_take": ("Attach to a Take", "add"),
+    "follow_clip": ("Follow a Clip", "upload"),
+    "make_track": ("Make Track", "start"),
     "new_take_from": ("New Take from This One", "copy"),
     "from_clip": ("Lay Out from a Clip", "upload"),
     "start_from_video": ("Start from a Video", "upload"),
@@ -597,6 +599,13 @@ PLANNED = {  # what a shot plan says of its scene and of each of its shots: the 
              "keyframe_candidate", "cast", "location"),
 }
 
+TRACKS = {  # what a take can follow of a clip, the first one chosen until the director says another
+    "depth": ("Depth", "How near everything is. No faces, clothes or colours."),
+    "skeleton": ("Skeleton", "Each person's limbs as lines. No hands or feet, no set."),
+    "motion": ("Motion Track", "Dots that follow what moves, each with a short tail."),
+    "raw": ("The Clip Itself", "The model sees everything in it."),
+}
+
 NOTE_FOR = {"blockout": "Blockout", "prompt": "Video prompt", "story": "Story"}  # what a note at a moment of a shot is to change
 
 SAID = ("who", "text")  # what a script says of a spoken line; all else of the line is said on its own page
@@ -617,6 +626,7 @@ def schema() -> dict:
         "KINDS": {k: {"word": w, "plural": p, "icon": i, "of": of} for k, (w, p, i, of) in KINDS.items()},
         "MARKS": MARKS,
         "NOTE_FOR": NOTE_FOR,
+        "TRACKS": {k: {"label": a, "help": b} for k, (a, b) in TRACKS.items()},
         "STATES": {k: {s: {"words": w, "mark": m, **({"icon": i} if (i := DRAWN.get(k, {}).get(s)) else {})} for s, (w, m) in v.items()} for k, v in STATES.items()},
         "LINKS": LINKS,
         "PAGES": dict(PAGES),
