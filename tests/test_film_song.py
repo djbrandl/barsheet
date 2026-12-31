@@ -122,7 +122,7 @@ def test_replace_song_stands_where_the_song_is_seen():
     read = lambda name: (js / name).read_text(encoding="utf-8")
     assert '"replace_song": {' in read("schema.js") and "Replace Song" in read("schema.js")
     assert 'act(song ? "replace_song" : "attach")' in read("song.js") and "return { el, paint, take, attach };" in read("song.js")
-    assert 'beside("replace_song", () => filmSong(mine, a).attach()' in read("views/cut.js")
+    assert 'beside("replace_song", () => filmSong(mine, a).attach()' in read("cutfacts.js")
     assert "onSong: () => L.songBox.attach()" in read("views/film.js") and "host.onSong" in read("rehearse.js")
 
 

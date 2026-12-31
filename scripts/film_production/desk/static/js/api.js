@@ -71,7 +71,7 @@ export const api = {
   queue: () => request("GET", "/api/queue"),
   /** What a local render would replace: {reachable, running, pending, holds, id, lines}. */
   canvas: () => request("GET", "/api/queue/canvas"),
-  /** shown: what the page said of it when it was pressed: {mark}, and of a paid take {confirm_usd, notices, over} (run.js askPaid). */
+  /** shown: what the page said of it when it was pressed: {mark}, and of a paid take {confirm_usd, notices, over} (takebar.js askPaid). */
   queueAdd: (project, job, shown) => request("POST", "/api/queue/add", { project, job, ...shown }),
   queueStart: () => request("POST", "/api/queue/start", {}),
   queuePause: () => request("POST", "/api/queue/pause", {}),

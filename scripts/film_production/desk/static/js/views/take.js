@@ -23,7 +23,9 @@ import { titleOf, inWords, numberOf, nameOf, known, say } from "../names.js";
 import { MODELS } from "../words.js";
 import { removeItem, spentStays } from "../things.js";
 import { compareView, compareHref, takesOfShots } from "./compare.js";
-import { awaitRewrite, costWords, formDirty, promptMoved, loraWords, ROLE_WORDS } from "./run.js";
+import { awaitRewrite } from "./run.js";
+import { costWords } from "../takebar.js";
+import { formDirty, promptMoved, loraWords, ROLE_WORDS } from "../takeform.js";
 import { ai, isWriter, writerOf } from "../models.js";
 
 const SPEEDS = [0.25, 0.5, 1];

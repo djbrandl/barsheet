@@ -12,7 +12,10 @@ import { columns, chooseFirst } from "../thing.js";
 import { isIn } from "../kinds.js";
 import { numberOf, titleOf } from "../names.js";
 import { sceneOfShot, parseItem, jobAt, jobHref, listedJobs } from "../place.js";
-import { runState, openRunPart, closeRunPart, showRun, showNoRun, genBar, queueBar, paintStop, takeActs, formDirty, formBusy, formStands, updateTake, cancelTake, loadRun, loadQueue } from "./run.js";
+import { runState, openRunPart, closeRunPart } from "./run.js";
+import { showRun, showNoRun, formDirty, formBusy, formStands, updateTake, cancelTake } from "../takeform.js";
+import { genBar, queueBar, paintStop, takeActs, loadQueue } from "../takebar.js";
+import { loadRun } from "../takerun.js";
 import { takeState, closeTakePart, showTake, showNoTake, showTest, showCompare, paintVersions, finalPress, asidePress, asksWords, versionActs, takeUp, rule, onKeyDown, onKeyUp } from "./take.js";
 import { takesOfShots } from "./compare.js";
 

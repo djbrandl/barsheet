@@ -53,7 +53,7 @@ def q(tmp_path, monkeypatch):
 
 
 def asked(app, world: str, job: str) -> dict:
-    """What the page sends: a paid take with everything its dialog showed (static/js/views/run.js askPaid)."""
+    """What the page sends: a paid take with everything its dialog showed (static/js/takebar.js askPaid)."""
     body = {"project": world, "job": job}
     try:
         f = app.check_facts(world, job)
@@ -1025,7 +1025,7 @@ def test_the_queue_page_has_one_toggle_and_a_fixed_word_for_each_row(page):  # n
 def test_the_dialog_sends_back_exactly_what_it_showed_and_says_true_things(page):  # noqa: F811
     got = page("""
       for (const id of ['toasts', 'overlays']) document.body.appendChild(Object.assign(document.createElement('div'), { id }));
-      const { askPaid } = await import('./js/views/run.js');
+      const { askPaid } = await import('./js/takebar.js');
       const over = document.getElementById('overlays');
       const job = { id: 'j', target: 'seedance', duration_s: 5, settings: {}, cap: { usd: 9 }, spend: { usd: 0 } };
       const facts = { usd: 1.32, route: 'fal-seedance', seconds: 5, mark: { a: 'b' }, notices: ['One.'], lock_notices: ['Two.'], upload_count: 2, queue_ahead: 3,

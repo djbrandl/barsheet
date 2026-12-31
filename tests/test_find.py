@@ -294,7 +294,7 @@ def test_the_over_budget_line_stands_beside_the_paid_button(tmp_path):
     """)
     assert out["over"] == ["This take goes $1.50 over the budget of The Hall.", "Start"]
     assert out["under"] == out["none"] == ["Start"] and "over the budget" not in out["folded"]
-    shots = (REPO / "scripts/film_production/desk/static/js/views/run.js").read_text(encoding="utf-8")
+    shots = "".join((REPO / "scripts/film_production/desk/static/js" / f).read_text(encoding="utf-8") for f in ("takebar.js", "takerun.js"))
     assert re.search(r"paidRow\([^;]*\.budget, notMadeButton\(", shots)
     assert "over(q.budget)" in shots and "over(f.budget)" in shots  # said in the bar beside Start, before and after the price is asked
     assert re.search(r"if \(over\.length\) return h\([^;]*over\[0\]", shots)  # and never folded behind a press

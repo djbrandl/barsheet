@@ -9,7 +9,7 @@ import { told, titleOf } from "../names.js";
 import { openRun, budgetOver, routeWords } from "../runs.js";
 import { sec } from "./film.js";
 import { ai } from "../models.js";
-import { askPaid } from "./run.js";
+import { askPaid } from "../takebar.js";
 
 const POLL_MS = 3000;
 const arr = (x) => (Array.isArray(x) ? x : []);

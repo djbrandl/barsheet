@@ -234,7 +234,7 @@ Both pages stand under the same picture of the scene chosen: three rows on one c
 - **Rows come as they are needed.** The Takes row is there once the scene has a shot or a take; Storyboard holds the beats and shots rows open, Shoot the takes row. A replacement stands under the take it is for; takes a newer one took over from are behind "N earlier takes", and archived ones behind "Show Archived Takes".
 - Tab goes from row to row, Left and Right along one.
 - Addresses: `.../shoot/<job>`, `.../shoot/<job>/<n>` for a version, also `.../shoot/shot:<id>`, `.../shoot/scene:<id>` and `.../shoot/compare:<job>`. An address of `.../shots/...` or `.../pick/...` opens the same thing.
-- One home: `sceneview.js` (the rows), `place.js` (where the director stands), `views/shoot.js` (the page of the take; `views/run.js` is its left half, `views/take.js` its right, `shootstate.js` what both know).
+- One home: `sceneview.js` (the rows), `place.js` (where the director stands), `views/shoot.js` (the page of the take; `views/run.js` is its left half, with `takeform.js` its form, `takebar.js` its bar and `takerun.js` a paid video being made, `views/take.js` its right, `shootstate.js` what both know).
 
 ## Storyboard: a shot, a scene, its beats
 

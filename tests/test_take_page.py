@@ -452,7 +452,7 @@ def test_the_confirm_says_the_model_and_what_is_really_sent(desk, beta, page):  
 def test_what_a_version_cannot_do_now_stays_in_its_place_with_the_reason(desk, beta, page):  # noqa: F811
     got = page(SHOOT + """
       const { versionActs } = await import('./js/views/take.js');
-      const { takeActs } = await import('./js/views/run.js');
+      const { takeActs } = await import('./js/takebar.js');
       const said = (x) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, v && [v[0].words, v[2] || '']]));
       const menus = () => el.all.filter((x) => x.tagName === 'BUTTON' && ['Check with Gemini', 'Save the File', 'Remove This Version'].includes(text(x))).map((x) => [text(x), x.disabled, x.title || '']);
       await open('j_b', 2);
@@ -556,7 +556,7 @@ def test_build_prompt_stands_by_the_prompt_and_asks_only_for_what_is_saved(desk,
 
 def test_a_new_take_from_this_one_stands_under_more_and_is_off_with_its_reason(desk, beta, page):  # noqa: F811
     got = page(SHOOT + """
-      const { takeActs } = await import('./js/views/run.js');
+      const { takeActs } = await import('./js/takebar.js');
       const real = jobs.map((j) => j.anew);
       Object.assign(job('j_b'), { anew: { v: 'v2', why: '' } });
       answer = () => ({ change: { n: 9, item: 'job:j_h' }, names: DATA.project.names, caused: [], lines: ['notice: The prompt was written for blockout v1, and the guide clip is of v2: the times and moves it names may be the earlier ones.'] });
