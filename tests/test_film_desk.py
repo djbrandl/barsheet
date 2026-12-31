@@ -2441,6 +2441,16 @@ def test_a_turn_holds_back_only_money_and_uploads_of_its_own_world(claude_desk):
         d.app.stop_claude("other")
 
 
+def test_a_take_without_a_prompt_is_not_said_to_have_one_that_is_behind(desk):
+    """What a save brought about names a prompt to write again only where there is one (bar.js sort)."""
+    f = desk.projects / "alpha/production.json"
+    led = json.loads(f.read_text(encoding="utf-8"))
+    led["scenes"][0]["shots"] = [{"id": "sh005", "range_s": [0, 2]}]
+    f.write_text(json.dumps(led), encoding="utf-8")
+    out = desk.post("/api/projects/alpha/set", {"op": "job.set", "scene": "s01", "id": "j_old", "duration": 9})[1]
+    assert [x.get("no_prompt") for x in out["caused"] if (x["item"], x["kind"]) == ("job:j_old", "length")] == [True]
+
+
 def test_a_field_op_missing_what_fp_needs_is_refused_in_one_plain_sentence(desk):
     def refused(body):
         status, out, _ = desk.post("/api/projects/alpha/set", body)

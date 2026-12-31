@@ -66,7 +66,7 @@ function sort(caused) {
   for (const x of arr(caused)) {
     const kind = String(x.item || "").split(":")[0];
     if (["stale-take", "stale-package"].includes(x.kind)) continue;
-    if (kind === "job" && (x.kind === "length" || x.kind === "older-than")) {
+    if (kind === "job" && !x.no_prompt && (x.kind === "length" || x.kind === "older-than")) {
       const was = runs.get(x.item) || { key: x.item, seconds: null };
       const span = x.kind === "length" && /shots span ([\d.]+) s/.exec(x.text || "");
       runs.set(x.item, { ...was, seconds: span ? Number(span[1]) : was.seconds });

@@ -519,7 +519,9 @@ class Writes:
                 affected = None
         first, first_now = fp.idents.in_first(before_l.data), fp.idents.in_first(after_l.data)
         seen = {self.affected_sig(x, first) for x in was_affected or ()}
-        caused = None if affected is None or was_affected is None else [x for x in affected if self.affected_sig(x, first_now) not in seen]
+        bare = {f"job:{jb['id']}" for sc in after_l.data["scenes"] for jb in sc["jobs"] if not fp.current(fp.slot("job", jb, "prompt"))}
+        caused = None if affected is None or was_affected is None else [
+            {**x, **({"no_prompt": True} if x.get("item") in bare else {})} for x in affected if self.affected_sig(x, first_now) not in seen]
         fields = [{"field": k, "before": before.get(k, ""), "after": after.get(k, "")}
                   for k in dict.fromkeys([*before, *after]) if before.get(k, "") != after.get(k, "")]
         change = {"id": "c" + uuid.uuid4().hex[:12], "item": key, "fields": fields}
