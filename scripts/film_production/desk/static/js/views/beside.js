@@ -25,6 +25,19 @@ export function clipTime(shots, t, fps) {
   const s = shotAt(shots, t);
   return s && s.clip ? Math.min(s.clip[0] + Math.max(0, t - s.from), Math.max(s.clip[0], s.clip[1] - 1 / fps)) + INTO / fps : null;
 }
+/** Whether the clip has run out in the shot that plays at t, so that it holds its last frame. */
+export function holds(shots, t, fps) {
+  const s = shotAt(shots, t);
+  return Boolean(s && s.clip && t - s.from >= s.clip[1] - s.clip[0] - 1 / fps);
+}
+/** One video where the clock says, at `rate`: exactly (force), or only when it has drifted. want: null, it has nothing to show. run: it plays on; else it stands. */
+export function follow(v, want, { rate, run, force }) {
+  const off = want === null ? 0 : want - v.currentTime;
+  if (Math.abs(off) > (force || !run ? 0.005 : DRIFT_S)) v.currentTime = want;
+  const pace = rate * (run && !force && Math.abs(off) > 0.01 && Math.abs(off) <= DRIFT_S ? 1 + Math.sign(off) * Math.min(0.1, Math.abs(off)) : 1);
+  if (Math.abs(v.playbackRate - pace) > 0.005) v.playbackRate = pace;
+  if (run && want !== null && v.src) { if (v.paused) v.play().catch(() => {}); } else if (!v.paused) v.pause();
+}
 /** What an assistant is asked to do with the notes for one thing. */
 export function asked(about, notes) {
   const rows = notes.map((n) => `- ${n.shot}, ${secs(n.t)} into it: ${n.text}`).join("\n");
@@ -61,18 +74,10 @@ export function besideView(first, scene) {
     clip.muted = sound !== "clip";
     block.muted = sound !== "block";
   }
-  /** One video where the clock says: exactly (force), or only when it has drifted. */
-  function follow(v, want, force) {
-    const off = want === null ? 0 : want - v.currentTime;
-    if (Math.abs(off) > (force ? 0.005 : DRIFT_S)) v.currentTime = want;
-    const pace = rate * (playing && !force && Math.abs(off) > 0.01 && Math.abs(off) <= DRIFT_S ? 1 + Math.sign(off) * Math.min(0.1, Math.abs(off)) : 1);
-    if (Math.abs(v.playbackRate - pace) > 0.005) v.playbackRate = pace;
-    if (playing && want !== null && v.src) { if (v.paused) v.play().catch(() => {}); } else if (!v.paused) v.pause();
-  }
   function place(force) {
     const s = shotAt(shots(), at), c = D ? clipTime(shots(), at, D.fps) : null;
-    follow(block, D ? Math.min(at, Math.max(0, end() - 1 / D.fps)) + INTO / D.fps : null, force);
-    follow(clip, c === null ? null : c - D.clip.from, force);
+    follow(block, D ? Math.min(at, Math.max(0, end() - 1 / D.fps)) + INTO / D.fps : null, { rate, run: playing, force });
+    follow(clip, c === null ? null : c - D.clip.from, { rate, run: playing && !holds(shots(), at, D.fps), force });
     clip.hidden = c === null;
     none.hidden = c !== null;
     none.textContent = D && D.clip ? "Nothing of the clip was laid out for this shot." : (D && D.no_clip) || "No clip was laid out in this scene.";

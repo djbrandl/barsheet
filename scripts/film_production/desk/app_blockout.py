@@ -14,7 +14,7 @@ import fp  # read only: writes go through fp.py run as a subprocess
 import track_runs  # a stretch of a clip, or its depth, skeleton or motion, for a take to follow
 from film_production import clip_layout, clip_shots  # a clip of the library read as a 3D scene, or as scenes and shots
 import blockout3d  # the 3D canvas beside the desk: its processes, and what they export
-from film_production.core import cut, files as files_
+from film_production.core import cut, film_format, files as files_
 from desk_base import GENERIC, HttpError, Item, MAX_LABEL, PLATFORM, REPLY_ID, TURN_EXTRAS, Turn, bad, check_arg, log, need_id, q, safe_words, thread_state
 from fields import CAPTION, TRACK_FIELDS
 
@@ -343,6 +343,20 @@ class Blockouts:
         cur = fp.current(fp.slot("scene", sc, "blockout"))
         guide = fp.abs_path(L, cur["path"]) if cur else None
         return self.file_obj(name, base, str(blockout3d.beside(guide, "labeled") or guide)) if guide else None
+
+    def layouts_of(self, L: fp.Ledger, name: str, base: Path, sc: dict) -> list[dict]:
+        """The scene's pre-vis and blockout in use as videos a take is watched beside: [{kind, v, file, fps, shots: [{id, from, to}] in seconds, by}]. by: "own", the times are the video's own;
+        "storyboard": it has none beside it, so they are the storyboard's as they stand now."""
+        ids = {cut.short_id(sc, s["id"]): s["id"] for s in sc["shots"]}  # a pre-vis names its shots without their scene
+        planned = [(s["id"], *s["range_s"]) for s in sc["shots"] if s.get("range_s")]
+        out = []
+        if anim := self.animatic_of(name, base, sc):
+            out.append(("previs", anim["v"], anim["file"], blockout3d.previs_cut(self.version_folder(base, fp.current(fp.slot("scene", sc, "previs"))))))
+        if cur := fp.current(fp.slot("scene", sc, "blockout")):
+            out.append(("blockout", cur["v"], self.guide_shown(L, name, base, sc), blockout3d.cut_of(fp.abs_path(L, cur["path"]))))
+        return [{"kind": kind, "v": v, "file": f, "fps": own[0] if own else film_format.of_scene(L.data, sc).get("fps") or 24, "by": "own" if own else "storyboard",
+                 "shots": [{"id": ids[k], "from": a, "to": b} for s, a, b in (own[1] if own else planned) if (k := cut.short_id(sc, s)) in ids]}
+                for kind, v, f, own in out if f and f["exists"] and f["kind"] == "video"]
 
     @staticmethod
     def take_and_guide(L: fp.Ledger, v: dict) -> tuple[dict, dict, dict]:

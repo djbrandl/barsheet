@@ -305,7 +305,7 @@ del.old { color: var(--faint); }
 /* takes side by side: on one clock, each with its words and its two presses under it */
 .tc > * + * { margin-top: 14px; }
 .tc-grid { display: grid; gap: 14px 20px; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); }
-.tc-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; border-radius: var(--radius-s); }
+.tc-col { display: grid; grid-row: span 4; grid-template-rows: subgrid; gap: 10px; align-items: start; min-width: 0; border-radius: var(--radius-s); }
 .tc-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .tc-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .tc-head .you { color: var(--you); }

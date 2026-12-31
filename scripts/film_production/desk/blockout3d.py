@@ -525,6 +525,18 @@ def cut_of(guide: Path) -> tuple[float, list[tuple[str, float, float]]] | None:
         return None
 
 
+def previs_cut(folder: Path) -> tuple[float, list[tuple[str, float, float]]] | None:
+    """cut_of, for the video of a pre-vis version: from the shots its own run wrote down beside it."""
+    try:
+        said = json.loads((folder / "shots.json").read_text(encoding="utf-8"))
+        return (float(said["fps"]), [(str(s["id"]), float(s["start_s"]), float(s["end_s"])) for s in said["shots"]]) if said["shots"] and said["fps"] else None
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        log.warning("the shots of the pre-vis in %s cannot be read", folder.name)
+        return None
+
+
 def listed(guide: Path) -> list[str]:
     """The shots of a guide's cut list, in order; none where it has no cut list that can be read."""
     return [s for s, *_ in (cut_of(guide) or (0, []))[1]]

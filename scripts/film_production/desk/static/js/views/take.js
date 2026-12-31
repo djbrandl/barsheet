@@ -22,7 +22,7 @@ import { isIn, stateWords } from "../kinds.js";
 import { titleOf, inWords, numberOf, nameOf, known, say } from "../names.js";
 import { MODELS } from "../words.js";
 import { removeItem, spentStays } from "../things.js";
-import { compareView, compareHref, takesOfShots } from "./compare.js";
+import { compareView, compareHref, layoutsOf, takesOfShots } from "./compare.js";
 import { awaitRewrite } from "./run.js";
 import { costWords } from "../takebar.js";
 import { formDirty, promptMoved, loraWords, ROLE_WORDS } from "../takeform.js";
@@ -114,12 +114,12 @@ function versionWords(job, v) {
 export function paintVersions(job, take) {
   const rows = [...arr(job.versions)].reverse();
   const now = take ? take.n : null;
-  redraw(S.versionHost, [job.id, now, rows, take && known(takeKey(job, take)), take && take.file && take.file.exists], () => {
+  redraw(S.versionHost, [job.id, now, rows, take && known(takeKey(job, take)), take && take.file && take.file.exists, layoutsOf(S.data, job).map((x) => x.file.url)], () => {
     const sel = h("select", { class: "select", dataset: { key: "version" }, attrs: { "aria-label": KINDS.take.word } },
       rows.map((v) => h("option", { value: v.take === null ? "" : String(v.take) }, `${KINDS.take.word} ${v.n}, ${versionWords(job, v)}`)));
     sel.value = now === null ? "" : String(now);
     sel.addEventListener("change", () => S.ctx.navigate(jobHref(S.ctx, job, sel.value === "" ? rows.find((v) => v.take === null).n : Number(sel.value))));
-    return h("div", { class: "tk-version" }, h("label", {}, KINDS.take.word, sel), moreMenu("this version", versionMore(job, take)));
+    return h("div", { class: "tk-version" }, h("label", {}, KINDS.take.word, sel), sideBySide(job, take), moreMenu("this version", versionMore(job, take)));
   });
 }
 
@@ -134,13 +134,27 @@ export function showNoTake(job) {
     made && since.length ? h("div", { class: "tk-since" }, h("h2", {}, `Changed since ${KINDS.take.word} ${made.n}:`), h("ul", {}, since.map((x) => h("li", {}, x)))) : null));
 }
 
+/** The version shown beside its scene's blockout, or its pre-vis when there is no blockout; the page there has both. */
+function sideBySide(job, take) {
+  const laid = layoutsOf(S.data, job);
+  const off = !take || take.failed || !playableVideo(take.file) ? "This version has no video on this PC." : laid.length ? "" : "Its scene has no pre-vis and no blockout with a video on this PC.";
+  return button(act("beside_clip"), { small: true, disabled: Boolean(off), title: off || "This version beside the blockout or the pre-vis of its scene, shot by shot",
+    onClick: () => { S.compared.set(job.id, [laid[laid.length - 1].kind, `${job.id}/${take.n}`]); S.ctx.navigate(compareHref(S.ctx, job)); } });
+}
+
+/** The page of the versions side by side, opened on versions: what was last shown there may have been one of them and the blockout. */
+function compareVersions(job) {
+  if (arr(S.compared.get(job.id)).filter((id) => id.includes("/")).length < 2) S.compared.delete(job.id);
+  S.ctx.navigate(compareHref(S.ctx, job));
+}
+
 /** The versions of these shots side by side, over the whole page. */
 export function showCompare(job) {
   setBar({ state: "Space plays them together.", main: { label: act("open", "One Version at a Time"), href: jobHref(S.ctx, job) } });
-  if (S.compare && S.compare.key === job.id) return S.compare.view.update(S.data.jobs, job);
+  if (S.compare && S.compare.key === job.id) return S.compare.view.update(S.data, job);
   closeTakePart();
   const view = compareView({
-    ctx: S.ctx, jobs: S.data.jobs, job, fps: S.fps,
+    ctx: S.ctx, data: S.data, job, fps: S.fps,
     chosen: S.compared.get(job.id) || (S.cameFrom && S.cameFrom.job === job.id ? [`${job.id}/${S.cameFrom.n}`] : null),
     onChoose: (ids) => S.compared.set(job.id, ids),
     rule: (verdict, j, take, note) => (verdict === "approve" ? approve(j, take, note) : decide(j, take, (project) => setTakeAside(project, j.id, take.n, note), `is ${ASIDE()}`)),
@@ -438,7 +452,7 @@ export const asksWords = (job, take) => (take && isIn(takeKey(job, take), "waits
 export function versionActs(job, take) {
   const off = notMade(take);
   return {
-    compare: [act("compare", "Compare Versions"), () => S.ctx.navigate(compareHref(S.ctx, job)), takesOfShots(S.data.jobs, job).length > 1 ? "" : "There are no two videos of these shots to compare yet."],
+    compare: [act("compare", "Compare Versions"), () => compareVersions(job), takesOfShots(S.data.jobs, job).length > 1 ? "" : "There are no two videos of these shots to compare yet."],
     wrong: [act("write_ai", "Say What Is Wrong"), () => turnDown(S.sel.job, S.sel.take), off],
     back: [act("back_to_draft"), () => decide(job, take, (project) => attempt(() => api.set(project, { op: "take.draft", job: job.id, n: take.n })), "is back to draft"), off || (isIn(takeKey(job, take), "in_cut", "not_shown", "was_in_cut", "aside") ? "" : "Nothing was said of this version yet: it is a draft.")],
   };

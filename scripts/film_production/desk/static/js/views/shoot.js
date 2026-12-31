@@ -17,7 +17,7 @@ import { showRun, showNoRun, formDirty, formBusy, formStands, updateTake, cancel
 import { genBar, queueBar, paintStop, takeActs, loadQueue } from "../takebar.js";
 import { loadRun } from "../takerun.js";
 import { takeState, closeTakePart, showTake, showNoTake, showTest, showCompare, paintVersions, finalPress, asidePress, asksWords, versionActs, takeUp, rule, onKeyDown, onKeyUp } from "./take.js";
-import { takesOfShots } from "./compare.js";
+import { comparable } from "./compare.js";
 
 const DEFAULT_FPS = 24;
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -145,8 +145,8 @@ function select() {
     if (log) return { kind: "test", log };
   }
   const side = raw.startsWith("compare:") ? jobs.find((j) => j.id === raw.slice(8)) : null;
-  if (side && takesOfShots(jobs, side).length > 1) return { kind: "compare", job: side };
-  const want = side ? { job: side.id } : parseItem(S.ctx); // fewer than two versions with a video: the take itself
+  if (side && comparable(S.data, side)) return { kind: "compare", job: side };
+  const want = side ? { job: side.id } : parseItem(S.ctx); // no two videos to lay side by side: the take itself
   const at = jobAt(jobs, want, waiting);
   if (at === null) return { kind: "none", shot: want.shot || null, scene: want.scene || (sceneOfShot((S.ctx.data || {}).scenes, want.shot) || {}).id || null };
   const live = jobs.filter((j) => j.on_ladder && !j.archived);

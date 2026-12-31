@@ -359,6 +359,14 @@ class Film:
         page, left = film_snapshot.shared(shown["fields"], min(film_snapshot.CAP, room * 3 // 2) if room else film_snapshot.CAP)
         return film_snapshot.handed(page, self.film_text(name, fid, item.key, left)["text"])
 
+    def animatic_of(self, name: str, base: Path, sc: dict) -> dict | None:
+        """The video of the pre-vis in use: {v, file}; None where it has none."""
+        cur = fp.current(fp.slot("scene", sc, "previs"))
+        folder = self.version_folder(base, cur)
+        found = [p for p in self.walk(folder, base) if re.fullmatch(r"animatic_v.*\.mp4", p.name, re.I)
+                 and not re.search(r"_(burnin|env)_", p.name, re.I)] if folder else []
+        return {"v": cur.get("v"), "file": self.file_obj(name, base, str(max(found, key=lambda p: p.name.lower())))} if found else None
+
     def timeline(self, name: str, scene: str | None, fid: str | None = None) -> dict:
         L, base = self.load(name)
         film = self.film_of(L, name, fid)
@@ -432,14 +440,7 @@ class Film:
             f = self.file_obj(name, base, cur.get("path"))
             if f and f["exists"] and f["kind"] == "video":
                 guide = {"v": cur.get("v"), "file": f}
-        animatic = None
-        cur = fp.current(fp.slot("scene", sc, "previs"))
-        folder = self.version_folder(base, cur)
-        if folder is not None:
-            found = [p for p in self.walk(folder, base) if re.fullmatch(r"animatic_v.*\.mp4", p.name, re.I)
-                     and not re.search(r"_(burnin|env)_", p.name, re.I)]
-            if found:
-                animatic = {"v": cur.get("v"), "file": self.file_obj(name, base, str(max(found, key=lambda p: p.name.lower())))}
+        animatic = self.animatic_of(name, base, sc)
         audio = [{"id": x.get("id"), "kind": x.get("kind"), "label": x.get("label"), "at_s": x.get("at_s") or 0,
                   "in_s": x.get("in_s") or 0, "gain_db": x.get("gain_db") or 0, "mute": bool(x.get("mute")),
                   "made_from": self.made_from_view(L.data, sc, x), "film_song": bool(x.get("film_song")),
@@ -658,7 +659,7 @@ class Film:
                                "log": self.log_view(logs[t.get("n")]) if t.get("n") in logs else None}
                               for t in jb["takes"]]})
         return {"caps": {"takes": takes.CAP_TAKES, "note_at": takes.NOTE_AT_TAKES}, "film": film["id"] if film else None,
-                "symptoms": self.symptoms()["symptoms"], "jobs": jobs,
+                "symptoms": self.symptoms()["symptoms"], "jobs": jobs, "layouts": {sc["id"]: x for sc in scenes if sc["jobs"] and (x := self.layouts_of(L, name, base, sc))},
                 "tests": [self.log_view(e) for e in merged if e.get("job") not in ledger_jobs],
                 "totals": {"takes": total_takes, "usd": round(total_usd, 2)}}
 

@@ -70,7 +70,8 @@ POST /api/projects/<p>/cast         {name, sheet?, voice?, height?, colour?}    
 POST /api/projects/<p>/location     {name, plate?}                                   -> fp location add
 GET  /api/projects/<p>/takes        jobs with ledger takes and the merged take log, the scene's continuity (lines), the take a
                                     local job carries on from (carries_on: {take, there}) and what it can (continues: {now,
-                                    open: it is to, and none is chosen, choices: [{take, before}]}; null: no), log-only tests, caps (a take's
+                                    open: it is to, and none is chosen, choices: [{take, before}]}; null: no), layouts ({scene: its pre-vis and blockout
+                                    as videos, with where each shot is in them}), log-only tests, caps (a take's
                                     provider reply is never answered: `error` is one sentence and `failed` true)
 GET  /api/projects/<p>/takes/check-facts?job=  runs.py check_facts: what the paid check would upload, sends, gate
                                     ({ok, line}: whether the run can be what it says), notices (offline: nothing runs)
