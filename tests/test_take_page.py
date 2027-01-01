@@ -614,3 +614,29 @@ def test_a_new_take_from_this_one_stands_under_more_and_is_off_with_its_reason(d
     assert got["there"] and got["off"] == "This scene has no blockout yet." and all(x["why"] for x in got["real"])
     assert got["sent"] == [{"op": "job.anew", "scene": "s01", "id": "j_b"}] and got["asked"] == [["go", "#/p/beta/f/f01/shoot/j_h"]]
     assert "The prompt was written for blockout v1" in got["said"] and "with its clip of v2" in got["said"]
+
+
+def test_what_is_said_of_a_take_leads_to_no_other_one_by_itself(desk, beta, page):  # noqa: F811
+    got = page(SHOOT + """
+      const shown = () => field(NAME) ? 'j_b' : 'another';
+      await open(`scene:${job('j_b').scene}`);
+      const was = shown();
+      for (const j of jobs) if (j.id === (was === 'j_b' ? 'j_b' : 'j_h')) j.on_ladder = false; // the scene's address alone would lead to another take now
+      rev += 1;
+      await view.update(at(...now)); await settle();
+      const after = shown();
+      await go('j_h'); await go(`scene:${job('j_b').scene}`);
+      out({ was, after, anew: shown() });
+    """, takes(desk))
+    assert got["after"] == got["was"] != got["anew"]  # gone to anew, the address says which
+
+
+def test_a_page_opens_after_a_save_only_where_it_was_pressed(page):
+    got = page("""
+      const { stayer } = await import('./js/nav.js');
+      location.hash = '#/p/w/f/f01/shoot/a';
+      const stayed = stayer(), here = stayed();
+      location.hash = '#/p/w/f/f01/cut';
+      out([here, stayed()]);
+    """)
+    assert got == [True, False]

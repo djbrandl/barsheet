@@ -3,6 +3,7 @@
 // (scripts/film_production/pictures.py); assets.js and views/pictures.js show these blocks in their rows.
 
 import { inWords, told } from "./names.js";
+import { stayer } from "./nav.js";
 import { act } from "./icons.js";
 import { flag, fieldOf } from "./kinds.js";
 import { KINDS } from "./schema.js";
@@ -329,11 +330,13 @@ export async function openNewLook(ctx, of, label, file, { href }) {
     return async () => {
       const id = madeOf(res.lines) || itemOf(res);
       const to = href("assets", `library:${id}`);
+      const stayed = stayer();
       await ctx.refreshAll().catch(() => {});
       const now = await api.model(ctx.project).catch(() => null);
       const e = arr(now && now.library).find((x) => x.id === id);
       const mine = !!e && !!e.parent && e.parent.change === said; // still the change that was typed here
       if ((makerOf(model, by) || {}).how !== "hand") return void start(ctx, id, `a new version of ${label}`, mine ? e.mark : "", { closed: thenTo(ctx, to) });
+      if (!stayed()) return;
       ctx.navigate(to);
       if (mine) await openByHand(ctx, id, e.sent || "");
     };

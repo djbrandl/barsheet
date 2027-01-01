@@ -2,6 +2,7 @@
 // that opens an archive as a new world (from there and from the list of worlds).
 
 import { act, sign } from "./icons.js";
+import { stayer } from "./nav.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, button, field, modal, spinner, emptyState, errorText, toast } from "./ui.js";
 import { refusalView } from "./form.js";
@@ -171,6 +172,7 @@ export async function openArchive(ctx, chosen = null) {
       return void name.focus();
     }
     busy = true;
+    const stayed = stayer();
     add(clear(out), h("div", { class: "small muted" }, spinner(), " Opening..."));
     try {
       await api.openBackup({ file: good[Number(pick.value)].file, name: nm });
@@ -182,7 +184,7 @@ export async function openArchive(ctx, chosen = null) {
     m.close();
     toast(`Opened as ${nm}.`, "ok");
     await ctx.refreshProjects().catch(() => {});
-    ctx.navigate(`#/p/${encodeURIComponent(nm)}`);
+    if (stayed()) ctx.navigate(`#/p/${encodeURIComponent(nm)}`);
   };
   const m = modal({
     title: "Open an archive",

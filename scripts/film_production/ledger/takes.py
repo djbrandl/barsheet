@@ -180,7 +180,7 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
         if ji is not None and job.get("target") != "h3" and not spec.get("written_by") else None
 
     def leaves_out(path) -> bool:
-        return by_hand is not None and abs_path(L, path or "").resolve() not in by_hand
+        return by_hand is not None and files_.real(abs_path(L, path or "")) not in by_hand
 
     files = []
     lib = {x["id"]: shelf.flat(x) for x in library_of(data)}
@@ -244,10 +244,10 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
     by_path = {}
     for x in lib.values():
         try:
-            by_path[abs_path(L, shelf.path(x) or "").resolve()] = shelf.flat(x)
+            by_path[files_.real(abs_path(L, shelf.path(x) or ""))] = shelf.flat(x)
         except OSError:
             pass
-    sent = {abs_path(L, x["path"]).resolve() for x in files if x.get("path")}
+    sent = {files_.real(abs_path(L, x["path"])) for x in files if x.get("path")}
     for name, x in listed.items():
         if x.file in sent:
             continue

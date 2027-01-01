@@ -327,3 +327,24 @@ def test_the_ledger_lock_of_another_thread_is_not_held_here(tmp_path):
         t.join()
         assert base.is_held(lock.path, mine=True)
     assert seen == [(True, False)] and not base.is_held(lock.path)
+
+
+# --------------------------------------------------------------------------- one read for a page
+def test_one_read_looks_at_a_file_once_and_a_press_looks_again(world, read):
+    f = touch(world / "a.png", "one")  # just written: nothing of it is kept for the next read
+    with files.for_show(world):
+        was = files.sha1(f)
+        assert files.sha1(f) == was and read == ["a.png"]
+    touch(f, "two")
+    assert files.sha1(f) != was and shown(world, f) == files.sha1(f)
+
+
+def test_where_a_path_leads_is_followed_once_for_what_is_shown_and_each_time_elsewhere(world, monkeypatch):
+    f, asked, real = touch(world / "a.png", "one"), [], Path.resolve
+    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: (asked.append(self), real(self, strict))[1])
+    with files.for_show(world):
+        first = [files.real(f) for _ in range(3)]
+    with files.for_show(world):
+        assert files.real(f) == first[0] and asked == [f]
+    files.real(f), files.real(f)
+    assert len(asked) == 3

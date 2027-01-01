@@ -7,6 +7,7 @@ import { api } from "./api.js";
 import { h, add, clear, button, errorText, field, modal, spinner } from "./ui.js";
 import { titleOf, nameOf } from "./names.js";
 import { jobHref } from "./place.js";
+import { stayer } from "./nav.js";
 import { afterSave } from "./bar.js";
 import { clipPick } from "./clippick.js";
 
@@ -131,12 +132,13 @@ export async function openFollowClip(ctx, { job, model, onDone }) {
     if (S.saving) return;
     S.saving = true;
     paint();
+    const stayed = stayer();
     try {
       const res = await api.set(project, { op: "job.track", scene: job.scene, id: job.id, ...body(), ...(who.value ? { who: who.value } : {}) });
       const key = String((res.change && res.change.item) || `job:${job.id}`), id = key.slice(key.indexOf(":") + 1);
       close();
       afterSave(ctx, res, id === job.id ? "The take follows the clip now." : `This is the new take, which follows the clip: ${titleOf(key)}.`);
-      if (id !== job.id) { await ctx.refreshProject(); ctx.navigate(jobHref(ctx, { id })); } else if (onDone) await onDone();
+      if (id !== job.id) { await ctx.refreshProject(); if (stayed()) ctx.navigate(jobHref(ctx, { id })); } else if (onDone) await onDone();
     } catch (e) {
       S.error = errorText(e);
       S.saving = false;

@@ -243,10 +243,19 @@ def raw_names(text: str) -> dict:
 
 def ledger(text: str, names: dict | None = None) -> dict:
     """The ledger that a file holds, with the names in it. names: tell it in these instead of its own (its `names` stay its own)."""
+    return json.loads(_spelled(text) if names is None else _in_names(text, names))
+
+
+@functools.lru_cache(maxsize=4)  # a desk reads the same file many times between two changes of it
+def _spelled(text: str) -> str:
+    return _in_names(text, {})
+
+
+def _in_names(text: str, names: dict) -> str:
     if "{{" not in text:
-        return json.loads(text)
-    b = Book({**raw_names(text), **(names or {})})
-    return json.loads(MARK.sub(lambda m: json.dumps(said(b.says[m[1]], m[2].split("|")[1:]), ensure_ascii=False)[1:-1] if b.says.get(m[1]) else m[0], text))
+        return text
+    b = Book({**raw_names(text), **names})
+    return MARK.sub(lambda m: json.dumps(said(b.says[m[1]], m[2].split("|")[1:]), ensure_ascii=False)[1:-1] if b.says.get(m[1]) else m[0], text)
 
 
 class _Out:

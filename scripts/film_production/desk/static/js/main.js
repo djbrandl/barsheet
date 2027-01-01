@@ -887,8 +887,8 @@ function buildScene(F) {
   const keep = jobs.some((j) => (j.on_ladder ? !(j.takes || []).length : !j.rehearses && j.id === at.job));
   return sceneView({
     scenes: board, scene: scene, jobs, at, take: state.take, rows: !OWN_CLOCK.includes(tab), earlier: state.earlier || keep, keep,
-    // another scene opens on the same step; the one that is open opens as itself
-    onScene: (sid) => (tab === "blockout" && state.params[1] === "beside" ? navigate(besideHref(ctx(), sid)) : OWN_CLOCK.includes(tab) ? go(tab, sid) : sid === scene.id || tab === "storyboard" ? go("storyboard", sid) : go(tab, `scene:${sid}`)),
+    // a scene opens on the page that is open, also the one that is open already: a second press never leads to another page
+    onScene: (sid) => (tab === "blockout" && state.params[1] === "beside" ? navigate(besideHref(ctx(), sid)) : OWN_CLOCK.includes(tab) || tab === "storyboard" ? go(tab, sid) : go(tab, `scene:${sid}`)),
     onShot: (s) => {
       const jb = carrierOf(jobs, s.id);
       stand(name, fid, { scene: scene.id, shot: s.id, job: jb && jb.id });
@@ -915,6 +915,7 @@ function buildScene(F) {
 
 // ----------------------------------------------------------------------------- the scene's rows under the top bar
 let headSeq = 0;
+let headRead = null; // {name, fid, F}: what the rows were last drawn from
 
 /** Storyboard and Shoot stand under the open scene's rows. Cut and the 3D Blockout draw those
     themselves, on their own clock, and have the scenes to choose from when there are more than one. The steps that look at the whole film have nothing here. */
@@ -923,6 +924,7 @@ async function renderHead(fresh = false) {
   const fid = state.film;
   const mine = ++headSeq;
   if (!name || !fid || !state.data || !IN_SCENE.includes(state.tab)) return void clear(els.head);
+  if (headRead && headRead.name === name && headRead.fid === fid && ((headRead.F.board || {}).scenes || []).some((s) => s.id === here().scene)) paintHead(headRead.F); // the scene that was pressed stands out at once; what changed meanwhile follows
   let F;
   try {
     const reads = readFilm(name, state.data, { fresh, film: fid });
@@ -931,6 +933,11 @@ async function renderHead(fresh = false) {
     return;
   }
   if (mine !== headSeq || name !== state.project || fid !== state.film) return;
+  headRead = { name, fid, F };
+  paintHead(F);
+}
+
+function paintHead(F) {
   const el = OWN_CLOCK.includes(state.tab) && sceneRows().length < 2 ? null : buildScene(F);
   const old = els.head.querySelector(".sv");
   if (el && old && el.outerHTML === old.outerHTML) return; // nothing in it changed: its pictures stay as they are

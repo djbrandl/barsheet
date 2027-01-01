@@ -331,7 +331,8 @@ class Runs:
     def redraft_line(self, name: str, model: str, focus: dict, extra):
         """fn(what the turn is told, the versions it may register) -> its whole command line. extra: turn_words' answer."""
         folder = Path(tempfile.gettempdir()) / f"{SETTINGS_FOLDER}{'x' * 8}"  # what mkdtemp adds
-        return lambda told, only: settings_in_file(self.claude_command(name, "x" * 36, model, focus, extra(told), only=only), folder)[0]
+        closed = self.closed_files(name)
+        return lambda told, only: settings_in_file(self.claude_command(name, "x" * 36, model, focus, extra(told), only=only, closed=closed), folder)[0]
 
     def redraft_take(self, L: fp.Ledger, film: dict, steps: list[dict], line) -> tuple[str, list[tuple[str, str]]]:
         """(what the turn is told, the versions it may register) for as many of the steps, in order, as its real command

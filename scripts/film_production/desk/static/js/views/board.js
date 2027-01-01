@@ -7,7 +7,7 @@ import { api } from "../api.js";
 import { openArchive } from "../backups.js";
 import { h, add, clear, fmt, field, modal, errorText, toast } from "../ui.js";
 import { setBar } from "../bar.js";
-import { stepHref } from "../nav.js";
+import { stepHref, stayer } from "../nav.js";
 
 let live = null; // {el, ctx, others: open state of the "other folders" fold}
 
@@ -92,6 +92,7 @@ export function newProject(ctx) {
     }
     busy = true;
     problem.textContent = "";
+    const stayed = stayer();
     try {
       const all = await api.projects();
       const taken = new Set([...(all.projects || []), ...(all.others || [])].map((p) => String(p.name).toLowerCase()));
@@ -99,7 +100,7 @@ export function newProject(ctx) {
       m.close();
       await ctx.refreshProjects().catch(() => {}); // the world is there; the list catches up
       const film = ((await api.project(res.name)).films || [])[0];
-      ctx.navigate(film ? stepHref(res.name, film.id, "idea") : projectHref(res.name));
+      if (stayed()) ctx.navigate(film ? stepHref(res.name, film.id, "idea") : projectHref(res.name));
     } catch (e) {
       problem.textContent = errorText(e);
     } finally {

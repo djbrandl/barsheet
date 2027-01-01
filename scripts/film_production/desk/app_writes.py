@@ -182,7 +182,7 @@ class Writes:
             raise bad("film is required")
         scenes, off = [], []
         for sc in fp.film_scenes(L.data, film):
-            t = self.timeline(name, sc["id"], film["id"])
+            t = self.timeline(name, sc["id"], film["id"], (L, base))
             off += self.takes_off_the_cut(name, base, L.data, sc, t["cut"])
             full = lambda f: posix(fp.abs_path(L, f["path"]).resolve()) if f and f["exists"] else None
             apart = {i for x in t["heard"] for i in x["of"]}

@@ -277,6 +277,7 @@ import os
 import queue
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -320,9 +321,10 @@ import film_file  # noqa: E402
 import track_runs  # a stretch of a clip, or its depth, skeleton or motion, for a take to follow
 import blockout3d  # the 3D canvas beside the desk: its processes, and what they export
 import run_queue  # the takes that are lined up, and what starts them while the director has it on
-from film_production.core import assistants, money as money_, paid, sends as sends_  # noqa: E402
+from film_production.core import assistants, files as files_, money as money_, paid, sends as sends_  # noqa: E402
 
 STATIC = HERE / "static"
+LOOKS_AGAIN = ("run", "takes/check-facts", "film-file")  # these take in what a run left, or lead to a press: every file is read as it is
 
 
 STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -772,6 +774,12 @@ def make_handler(app: App):
             if not m:
                 raise HttpError(404, "no such endpoint")
             name, sub = m[1], m[2] or ""
+            if sub in LOOKS_AGAIN:
+                return self._world_get(name, sub, q)
+            with files_.for_show(app.proj_dir(name)):  # one page's read looks at each file once
+                return self._world_get(name, sub, q)
+
+        def _world_get(self, name: str, sub: str, q: dict) -> None:
             film = (q.get("film") or [None])[0]  # every read that lists scenes: only that film's, else the world's
             if sub == "":
                 return self._json(200, app.project(name, film))
@@ -1228,6 +1236,12 @@ class _CountingReader:
 
 class DeskServer(ThreadingHTTPServer):
     request_queue_size = 128  # the standard 5 turns files of one page load away when the PC is busy
+    allow_reuse_address = os.name != "nt"  # on Windows it lets a second desk listen on the port of one that runs, and each page load goes to either
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 def make_server(app: App) -> ThreadingHTTPServer:
@@ -1267,12 +1281,12 @@ def main(argv=None) -> int:
     run_options = {k: getattr(a, k) for k in ("h3_render", "comfy", "comfy_output", "picture_runner", "reviewer_tool", "voice_api",
                                                "voice_key_file", "voices_file") if getattr(a, k)}
     app = App(projects, a.port, [a.claude] if a.claude else None, runner_cmd=runner_cmd, run_options=run_options)
-    killed = app.sweep_turns()  # an earlier desk's leftover turn children, before anything can reach this one
     try:
         httpd = make_server(app)
     except OSError as exc:
         print(f"server: cannot listen on 127.0.0.1:{a.port} ({exc.strerror or exc}); pass --port with a free port")
         return 2
+    killed = app.sweep_turns()  # an earlier desk's leftover turn children: once the port says no desk runs, before anything can reach this one
     app.hold_names()
     app.paid.arrivals.watch()  # once this desk has its port: reviews on arrival, for the films the director switched on
     threading.Thread(target=app.lists.refresh, args=(True,), daemon=True).start()  # the models of each assistant: no message, no cost

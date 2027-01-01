@@ -18,7 +18,7 @@ import { madeBlock, lookToSave, recipeRow, recipeFacts, recipeSays, promptCheck,
 import { recipeForm, useBlock } from "../looks.js";
 import { askDraft } from "../routines.js";
 import { stylesSection, openAddStyle, styleRow, styleForm, styleMeant, onlyStyle, pictureRefs, ROUTINE as STYLE_WORDS } from "../styles.js";
-import { stepHref } from "../nav.js";
+import { stepHref, stayer } from "../nav.js";
 import { allFacts, makeAll, makeWanted, makerRows, sendingFacts, prepareByHand, copyWords, newLooks, ownWords, madeFor, choices, openNewLook, openAddPicture } from "../making.js";
 import { linesPart } from "./lines.js";
 import { recordingView, recordingsOf, choosePiece } from "./recordings.js";
@@ -932,13 +932,15 @@ function listView(d, now) {
 /** A sound file of somebody speaking, then its own page, where lines are cut from it. */
 function addRecording(file) {
   const L = live;
-  fillWith(file, (path) => ({ op: "recording.add", file: path }), "The recording is here. Choose a line on it.", L.out || h("div", {}), (res) => { setNames(res.names); L.ctx.navigate(href("assets", `recording:${res.change.item.slice(8)}`)); return true; });
+  const stayed = stayer();
+  fillWith(file, (path) => ({ op: "recording.add", file: path }), "The recording is here. Choose a line on it.", L.out || h("div", {}), (res) => { setNames(res.names); if (!stayed()) return false; L.ctx.navigate(href("assets", `recording:${res.change.item.slice(8)}`)); return true; });
 }
 
 /** A 3D model from this PC, then its own page. */
 function addModel(file) {
   const L = live;
-  fillWith(file, (path) => ({ op: "ref.add", file: path }), "", L.out || h("div", {}), (res) => { setNames(res.names); L.ctx.navigate(href("assets", res.change.item)); return true; });
+  const stayed = stayer();
+  fillWith(file, (path) => ({ op: "ref.add", file: path }), "The 3D model is here.", L.out || h("div", {}), (res) => { setNames(res.names); if (!stayed()) return false; L.ctx.navigate(href("assets", res.change.item)); return true; });
 }
 
 function recordingPage(e) {

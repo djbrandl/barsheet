@@ -367,8 +367,9 @@ class Film:
                  and not re.search(r"_(burnin|env)_", p.name, re.I)] if folder else []
         return {"v": cur.get("v"), "file": self.file_obj(name, base, str(max(found, key=lambda p: p.name.lower())))} if found else None
 
-    def timeline(self, name: str, scene: str | None, fid: str | None = None) -> dict:
-        L, base = self.load(name)
+    def timeline(self, name: str, scene: str | None, fid: str | None = None, held: tuple | None = None) -> dict:
+        """held: the world as load() read it, for a caller that asks for many scenes."""
+        L, base = held or self.load(name)
         film = self.film_of(L, name, fid)
         scenes = self.scenes_of(L, film)
         if scene is None:

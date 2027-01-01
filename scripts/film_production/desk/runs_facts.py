@@ -362,7 +362,7 @@ class Facts:
             raise RunError(409, f"take {job}'s prompt file is outside the project")
         files = {"job.json": jf, **{name: x.file for name, x in named.items()}}
         return {**at, "spec": spec, "route": route, "seconds": secs, "res": res, "guide": guide, "prompt": files["prompt"],
-                "files": files, "file_max": max(store.numbers(jdir), default=0), "runner_max": store.next_take(jdir) - 1}
+                "files": files, "file_max": max(store.numbers(jdir), default=0), "runner_max": store.next_take(jdir, store.ledgered(at["L"].data, pdir)) - 1}
 
     # ------------------------------------------------------------------ the job's send facts
 

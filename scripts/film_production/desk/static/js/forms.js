@@ -15,7 +15,7 @@ import { toastUndo } from "./activity.js";
 import { unsavedIn } from "./shootstate.js";
 import { titleOf, shortTitle, nameOf, inWords, say } from "./names.js";
 import { pressed } from "./models.js";
-import { stepHref } from "./nav.js";
+import { stepHref, stayer } from "./nav.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 
@@ -134,6 +134,7 @@ const sceneOf = (data, sid) => arr(data.model.scenes).find((s) => s.sid === sid)
 // ----------------------------------------------------------------------------- scene
 /** Add a scene: what it is called, and what it is for. `onAdded(sid)` after the save. */
 export function openSceneAdd(ctx, onAdded) {
+  const stayed = stayer();
   const name = h("input", { class: "input", type: "text", attrs: { maxlength: "120" } });
   const purpose = h("textarea", { class: "textarea", rows: 2 });
   smallForm({ title: "New scene", body: [field(fieldOf("scene", "name").label, name), field(fieldOf("scene", "purpose").label, purpose)], first: name, needs: "Say what the scene is called.", label: act("new", "Add the Scene"), send: async () => {
@@ -142,7 +143,7 @@ export function openSceneAdd(ctx, onAdded) {
     afterSave(ctx, res, `${name.value.trim()} is added.`);
     await refreshAll(ctx).catch(() => {});
     carryNote();
-    if (onAdded) onAdded(next.scene);
+    if (onAdded && stayed()) onAdded(next.scene);
   } });
 }
 
@@ -265,6 +266,7 @@ export async function openLineAdd(ctx, scene, onAdded, who = "") {
 
 /** Add a character or a place (kind: cast | location | prop): its name, a picture if there is one, and what it looks like. */
 export function openSubjectAdd(ctx, kind, onAdded) {
+  const stayed = stayer();
   const K = KINDS[kind];
   const name = h("input", { class: "input", type: "text", attrs: { maxlength: "80" } });
   const file = h("input", { class: "input", type: "file", accept: "image/*" });
@@ -279,7 +281,7 @@ export function openSubjectAdd(ctx, kind, onAdded) {
     afterSave(ctx, got || res, `${called} is added${up ? ", with its picture" : ""}.`);
     await refreshAll(ctx).catch(() => {});
     carryNote();
-    if (onAdded) onAdded(called);
+    if (onAdded && stayed()) onAdded(called);
   } });
 }
 
@@ -386,9 +388,10 @@ export function openLibraryAdd(ctx, file, onAdded) {
 
 /** A new thing is there: said over the bar, then its page where the caller opens it. */
 async function landed(ctx, res, said, onAdded) {
+  const stayed = stayer();
   afterSave(ctx, { ...res, affected: [] }, said);
   await refreshAll(ctx).catch(() => {});
-  if (!onAdded || !res.change) return;
+  if (!onAdded || !res.change || !stayed()) return;
   carryNote();
   onAdded(res.change.item);
 }
@@ -770,6 +773,7 @@ function picturesOf(data, sc, shots) {
  */
 /** only: the shots it begins with; without it, every shot of the scene no job makes yet, or every shot if all have one. */
 export function openJobAdd(ctx, scene, onAdded, only, first) {
+  const stayed = stayer();
   return formDialog(ctx, act("add_take").words, {
     build: (data, again, close, added) => {
       const at = { scene: scene || (arr(data.model.scenes)[0] || {}).sid || "", target: "", shots: [], out: new Set() };
@@ -830,7 +834,7 @@ export function openJobAdd(ctx, scene, onAdded, only, first) {
         onSaved: async (res) => {
           const jid = res.change && typeof res.change.item === "string" ? res.change.item.replace(/^job:/, "") : null;
           const then = jid && first ? await first(jid) : null;
-          added(then ? { ...res, undo: [res.change.n, then.change.n] } : res, { said: "The take is added.", ...(jid && onAdded ? { go: () => onAdded(jid) } : {}) });
+          added(then ? { ...res, undo: [res.change.n, then.change.n] } : res, { said: "The take is added.", ...(jid && onAdded && stayed() ? { go: () => onAdded(jid) } : {}) });
           await refreshAll(ctx).catch(() => {});
           if (jid && (then || !first) && fill.checked && at.target !== "own") {
             pressed(by.value(), () => ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: fillMessage(jid, at.target) }));

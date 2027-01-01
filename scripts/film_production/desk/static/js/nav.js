@@ -30,6 +30,13 @@ export function stepHref(world, film, step, item) {
   return h;
 }
 
+/** Asked at a press that saves and then opens a page: stayed() says, once it is saved, whether the director is still where they pressed.
+ *  Who went elsewhere meanwhile is not taken from there. */
+export function stayer() {
+  const at = location.hash;
+  return () => location.hash === at;
+}
+
 /** The page of one piece of a film by its key: a job on Shoot, a scene on Storyboard. */
 export const pieceHref = (world, film, key) => stepHref(world, film, String(key).startsWith("job:") ? "shoot" : "storyboard", String(key).slice(String(key).indexOf(":") + 1));
 

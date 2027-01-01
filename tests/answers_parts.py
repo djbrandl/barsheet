@@ -137,10 +137,10 @@ def settle(folder: Path, at: float) -> None:
 
 # --------------------------------------------------------------------------- the routes, from the desk's own code
 def routes(source: str) -> dict:
-    """{"read": {path: [the words it takes after ?]}, "write": [path]}: what do_GET, _api_get and _api_post compare a request
+    """{"read": {path: [the words it takes after ?]}, "write": [path]}: what do_GET, _api_get, _world_get and _api_post compare a request
     with. A world's routes start with */."""
     tree = ast.parse(source)
-    fns = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name in ("do_GET", "_api_get", "_api_post")}
+    fns = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name in ("do_GET", "_api_get", "_world_get", "_api_post")}
 
     def words(node) -> set[str]:
         out = set()
@@ -169,13 +169,13 @@ def routes(source: str) -> dict:
                 found[n.test.args[0].value] = set()
             elif isinstance(n, ast.Dict) and n.keys and all(isinstance(k, ast.Constant) and isinstance(k.value, str) for k in n.keys):
                 parent = "" if n.keys[0].value[:1] == "/" else "*/"
-                calls = ast.Lambda if fn.name == "_api_get" else (ast.Attribute, ast.Tuple)
+                calls = ast.Lambda if fn.name in ("_api_get", "_world_get") else (ast.Attribute, ast.Tuple)
                 if all(isinstance(v, calls) for v in n.values):
                     found.update({parent + k.value: words(v) for k, v in zip(n.keys, n.values)})
         return found
 
     read = {}
-    for name in ("do_GET", "_api_get"):
+    for name in ("do_GET", "_api_get", "_world_get"):
         read.update(named(fns[name]) if name in fns else {})
     return {"read": {k: sorted(v) for k, v in sorted(read.items()) if k != "/api/"},
             "write": sorted(named(fns["_api_post"])) if "_api_post" in fns else []}

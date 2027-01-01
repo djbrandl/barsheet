@@ -18,7 +18,10 @@ const quiet = (p) => p.catch(() => null);
 export function readFilm(project, d, { fresh = false, film = null } = {}) {
   const key = `${project}\n${film || ""}`;
   if (!fresh && cache.reads && cache.key === key && cache.rev === revOf(d)) return cache.reads;
-  const reads = { board: api.storyboard(project, film), model: api.model(project, film), takes: api.takes(project, film), run: api.run(project), aff: api.affected(project) };
+  const reads = { board: api.storyboard(project, film), model: api.model(project, film), takes: api.takes(project, film) };
+  const after = Promise.all([reads.takes, reads.board].map(quiet)); // what a page shows first is asked for first: the desk answers one thing at a time
+  reads.run = after.then(() => api.run(project));
+  reads.aff = after.then(() => api.affected(project));
   Object.assign(cache, { key, rev: revOf(d), film: null, reads });
   for (const p of Object.values(reads)) p.catch(() => { if (cache.reads === reads) cache.reads = null; });
   return reads;

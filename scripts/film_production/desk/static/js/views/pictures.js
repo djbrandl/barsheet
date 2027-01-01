@@ -2,6 +2,7 @@
 // pictures made on this PC. assets.js shows these on a picture's page and under All pictures.
 
 import { titleOf } from "../names.js";
+import { stayer } from "../nav.js";
 import { api } from "../api.js";
 import { h, add, clear, button, field, emptyState, errorText, Told } from "../ui.js";
 import { act, sign, face } from "../icons.js";
@@ -118,11 +119,12 @@ export function recipeFacts(e, { href }) {
 // ----------------------------------------------------------------------------- recipes
 /** Add a recipe (look.add with `from`) and go to it; a refusal goes to `out`. */
 export async function saveLook(ctx, from, { href, model, out }) {
+  const stayed = stayer();
   const res = await runOp(ctx.project, { op: "look.add", ...from }, { host: out, model });
   if (!res) return;
   await ctx.refreshAll().catch(() => {});
   const id = (/^look (LK\d+) added/.exec(arr(res.lines)[0]) || [])[1];
-  if (id) ctx.navigate(href("assets", `look:${id}`));
+  if (id && stayed()) ctx.navigate(href("assets", `look:${id}`));
 }
 
 function recipeCard(k, { href }) {
@@ -191,12 +193,14 @@ export function openAddRecipe(ctx, { href }) {
   const m = addForm(ctx, { title: label.words, label, wide: true, body: [field(fieldOf("look", "title").label, name), h("fieldset", { class: "made-withs" }, h("legend", {}, "Start from"), guide, words, list)],
     send: async () => {
       const title = needed(name, "Give it a name first.");
+      const stayed = stayer();
       const res = await api.set(ctx.project, { op: "look.add", title, ...(from ? { recipe: from } : {}) });
       const id = (/^look (LK\d+) added/.exec(arr(res.lines)[0]) || [])[1];
       if (!id) throw new Told("The recipe was not added.");
       return async () => {
         afterSave(ctx, res, [`${title} is added.`, ...arr(res.lines).slice(1).map((x) => x.trim())].join(" "));
         await ctx.refreshAll().catch(() => {});
+        if (!stayed()) return;
         carryNote();
         ctx.navigate(href("assets", `look:${id}`));
       };

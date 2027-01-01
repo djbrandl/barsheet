@@ -37,7 +37,7 @@ export default {
       model: null, // the world's model: the library, and what each take sends
       aff: null, // what is out of date
       seq: 0, sel: null, itemKey: null, frame: null, barSig: null, focusKey: null, detail: null,
-      pin: null, // the version shown: {job, n}; it stays while something is written about it
+      pin: null, // the version shown: {job, n, newest: the take's newest then}; it stays until the director goes elsewhere or a newer one comes
       render, paintBar, refetch,
       ...runState(), ...takeState(),
     };
@@ -157,7 +157,8 @@ function select() {
   const side = raw.startsWith("compare:") ? jobs.find((j) => j.id === raw.slice(8)) : null;
   if (side && comparable(S.data, side)) return { kind: "compare", job: side };
   const want = side ? { job: side.id } : parseItem(S.ctx); // no two videos to lay side by side: the take itself
-  const at = jobAt(jobs, want, waiting);
+  const held = S.pin && !want.job ? jobs.find((j) => j.id === S.pin.job) : null; // what is said of the take on the page leads to no other one by itself
+  const at = held || jobAt(jobs, want, waiting);
   if (at === null) return { kind: "none", shot: want.shot || null, scene: want.scene || (sceneOfShot((S.ctx.data || {}).scenes, want.shot) || {}).id || null };
   const live = jobs.filter((j) => j.on_ladder && !j.archived);
   const job = at || live.find(waiting) || live.find((j) => !isIn(`job:${j.id}`, "in_cut")) || live[0] || jobs[0] || null;
@@ -166,8 +167,9 @@ function select() {
   if (S.pin && S.pin.job !== job.id) S.pin = null;
   const now = arr(job.versions).find((v) => v.current);
   const nth = (n) => takes.find((t) => t.n === n) || null;
-  const take = (want.n !== undefined && nth(want.n)) || (S.pin && (S.noting || S.turning) && nth(S.pin.n)) || (now && now.take === null && want.n === now.n ? null : waitsIn(job) || (now && now.take !== null ? nth(now.take) : null)); // what waits for the director is seen first; the one with no video by its number
-  S.pin = take ? { job: job.id, n: take.n } : null;
+  const newest = Math.max(0, ...takes.map((t) => t.n));
+  const take = (want.n !== undefined && nth(want.n)) || (S.pin && (S.noting || S.turning || S.pin.newest === newest) && nth(S.pin.n)) || (now && now.take === null && want.n === now.n ? null : waitsIn(job) || (now && now.take !== null ? nth(now.take) : null)); // what waits for the director is seen first; the one with no video by its number
+  S.pin = take ? { job: job.id, n: take.n, newest } : null;
   S.cameFrom = S.pin || S.cameFrom;
   if (take) takeUp(job, take);
   return { kind: "job", job, take, named: want.n !== undefined };

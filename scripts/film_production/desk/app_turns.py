@@ -147,18 +147,24 @@ class Turns:
         # one with no folder would fit its name anywhere below too: there it is denied again
         return [f"Read({r})" for x in rules for r in ((f"!{x}",) if "/" in x else (f"!{x}", f"*/**/{x}"))]
 
-    def turn_settings(self, name: str, only: list[tuple[str, str]] | None = None, lookup: Path | None = None, scene: dict | None = None) -> dict:
+    def closed_files(self, name: str) -> tuple[list[str], list[str]]:
+        """What the rules of a turn say of this world's own files, read off its ledger."""
+        return self.named_rules(name), [] if name == PLATFORM else self.texts_in_notes(name)
+
+    def turn_settings(self, name: str, only: list[tuple[str, str]] | None = None, lookup: Path | None = None, scene: dict | None = None,
+                      closed: tuple[list[str], list[str]] | None = None) -> dict:
         """The turn's only settings (restricted mode ignores the user's, the project's and the local ones). The folder
         confinement is restricted mode's (cwd plus --add-dir); these rules allow reading those folders only, the desk's
         three tools, and edits to the project's notes; the deny rules are a second layer, with precedence.
-        only (a redraft, see claude_command): it edits no file at all."""
+        only (a redraft, see claude_command): it edits no file at all. closed: closed_files, where many command lines are measured."""
+        named, in_notes = closed or self.closed_files(name)
         home = self.turn_cwd(name)
         allow = [*TURN_MCP_TOOLS, *([LOOK_UP_TOOL] if fp_mcp.online(lookup) else []), *([SCENE_TOOL] if scene else []), *(f"Read({rule_path(d, '**')})" for d in (home, *self.turn_dirs(name)))]
         ws = self.workspace
         deny = [f"Edit({rule_path(ws, g)})" for g in (*WORKSPACE_EDIT_DENY, *CODE_EDIT_DENY)]
         deny += [f"Read({rule_path(ws, g)})" for g in KEY_READ_DENY]
         deny += [f"Read({rule_path(d, g)})" for d in self.doc_roots(name) for g in DOC_KEY_GLOBS]
-        deny += [*KEY_NAME_RULES, *self.named_rules(name), "Read(!*/)"]
+        deny += [*KEY_NAME_RULES, *named, "Read(!*/)"]
         deny += [f"Read({p})" for p in HOME_READ_DENY]
         if name == PLATFORM:
             allow += [f"Edit({rule_path(home, g)})" for g in PLATFORM_TEXT_GLOBS]
@@ -167,7 +173,7 @@ class Turns:
             if not home.is_relative_to(ws):  # a projects folder outside the workspace: its own copies of the rules
                 deny += [f"Edit({rule_path(home, g)})" for g in CODE_EDIT_DENY]
             deny += [f"Edit({rule_path(home, g)})" for g in PROJECT_EDIT_DENY]
-            deny += [f"Edit({rule_path(home, f)})" for f in self.texts_in_notes(name)]
+            deny += [f"Edit({rule_path(home, f)})" for f in in_notes]
         return {"permissions": {"defaultMode": TURN_MODE, "allow": allow, "deny": deny}}
 
     def texts_in_notes(self, name: str) -> list[str]:
@@ -222,14 +228,15 @@ class Turns:
                 ) + self.prompt_docs() + (" " + extra if extra else "")
 
     def claude_command(self, name: str, session: str | None, model: str, focus: dict, extra: str = "",
-                       read_only: bool = False, only: list[tuple[str, str]] | None = None, lookup: Path | None = None, scene: dict | None = None) -> list[str]:
+                       read_only: bool = False, only: list[tuple[str, str]] | None = None, lookup: Path | None = None, scene: dict | None = None,
+                       closed: tuple[list[str], list[str]] | None = None) -> list[str]:
         """The turn's command line: restricted mode (no code-running tool, no WebFetch, no settings but its own), the
         file tools only, dontAsk with nobody to answer, the desk's tool server only, its own allow and deny rules.
         read_only (a second opinion): the reading tools alone, no tool server and no rule that allows an edit.
         only: a redraft: the only texts this turn may register a version of, (scope, kind) each. lookup: Turn.lookup. scene: Turn.scene's tool. model: as a world names one
         (assistants.named), "" for the account's own."""
         prompt = self.turn_prompt(name, focus, extra)
-        settings, mcp = self.turn_settings(name, only, lookup, scene), self.turn_mcp(name, only, lookup, scene)
+        settings, mcp = self.turn_settings(name, only, lookup, scene, closed), self.turn_mcp(name, only, lookup, scene)
         if read_only:
             allow = settings["permissions"]["allow"]
             settings["permissions"]["allow"] = [r for r in allow if r.startswith("Read(")]

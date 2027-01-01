@@ -5473,3 +5473,8 @@ for x in ({"type": "system", "subtype": "init", "session_id": "0" * 8 + "-0000-4
         assert d.get("/api/projects/alpha/thread?key=project")[1]["turns"][-1]["why"] == "signed_out"
     finally:
         d.close()
+
+
+def test_a_second_desk_does_not_take_the_port_of_one_that_runs(desk):
+    with pytest.raises(OSError):
+        server.make_server(server.App(desk.app.root, desk.app.port, None, runner_cmd=None))

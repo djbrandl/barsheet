@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import functools
 import hashlib
 import json
 import os
@@ -58,11 +59,17 @@ def there(world: Path, stored) -> bool:
         return False
 
 
+def real(path: Path) -> Path:
+    """The path with its links followed. Within one read for a page (for_show) a path is followed once."""
+    seen = _shown.get()
+    return Path(path).resolve() if seen is None else seen.real(path)
+
+
 def named(world: Path, stored: str | Path, folder: Path | None = None) -> WorldPath | OutsidePath:
     """The file that a ledger, a job.json (folder: the job's, from which its paths are read) or an archive names. The one place
     that says whether a file belongs to the world."""
     try:
-        root, file = Path(world).resolve(), (Path(folder or world) / stored).resolve()
+        root, file = real(Path(world)), real(Path(folder or world) / stored)
     except (OSError, ValueError, RuntimeError, TypeError):
         raise NotAPath("a path in this world's files cannot be one of this system") from None
     if file.is_relative_to(root):
@@ -200,22 +207,48 @@ def _read_sha1(f: Path) -> str:
     return h.hexdigest()
 
 
+LEADS_S = 600  # how long a process remembers where a path leads, for what it shows: only a link that is laid anew changes it
+_leads: dict[Path, tuple[dict[str, Path], float]] = {}
+
+
 class _Shown:
-    """The sha1 of files read before, each with the size and the time of change it had then."""
+    """What one read for a page found out of files: where each path leads, and its sha1. The sha1 of files read before are kept
+    from one read to the next, each with the size and the time of change it had then."""
 
     def __init__(self, f: Path):
-        self.f, self.known, self.new = f, {}, False
+        self.f, self.new = f, False
+        was, at = _leads.get(f, ({}, -LEADS_S))
+        if time.monotonic() - at >= LEADS_S:
+            was = {}
+            _leads[f] = was, time.monotonic()
+        self.leads: dict[str, Path] = was
+        self.sums: dict[str, str] = {}
+
+    @functools.cached_property
+    def known(self) -> dict:
         with contextlib.suppress(OSError, ValueError, AttributeError, TypeError, RecursionError):  # none, damaged or held: the files are read
-            mark, _, rows = f.read_bytes().partition(b"\n")
+            mark, _, rows = self.f.read_bytes().partition(b"\n")
             if hashlib.sha1(rows).hexdigest().encode() == mark:
-                self.known = {k: v for k, v in json.loads(rows).items() if self._is_row(v)}
+                return {k: v for k, v in json.loads(rows).items() if self._is_row(v)}
+        return {}
+
+    def real(self, path: Path) -> Path:
+        key = os.fspath(path)
+        if key not in self.leads:
+            self.leads[key] = Path(path).resolve()
+        return self.leads[key]
 
     @staticmethod
     def _is_row(v) -> bool:
         return isinstance(v, list) and [type(x) for x in v] == [int, int, str] and bool(re.fullmatch(r"[0-9a-f]{40}", v[2]))
 
     def sha1(self, f: Path) -> str:
-        at = os.path.realpath(f)
+        key = os.fspath(f)
+        if key not in self.sums:
+            self.sums[key] = self._sha1(os.fspath(self.real(f)))
+        return self.sums[key]
+
+    def _sha1(self, at: str) -> str:
         was = os.stat(at)
         row = self.known.get(at)
         if row and row[:2] == [was.st_size, was.st_mtime_ns]:
@@ -239,11 +272,11 @@ class _Shown:
         """Those of worlds that are gone, or not looked at for long, go: only files of this kind, and only in a folder of its own."""
         if _is_link(self.f.parent):
             return
-        for f in self.f.parent.iterdir():
+        with os.scandir(self.f.parent) as rows:  # what it says of each comes with the listing: there can be thousands
+            old = [e for e in rows if re.fullmatch(r"[0-9a-f]{16}\.json", e.name) and time.time() - e.stat(follow_symlinks=False).st_mtime > KEPT_S]
+        for f in (Path(e.path) for e in old):
             with contextlib.suppress(OSError):  # one that is held goes another time
-                at = os.lstat(f)
-                if re.fullmatch(r"[0-9a-f]{16}\.json", f.name) and stat.S_ISREG(at.st_mode) and not _is_link(f) \
-                        and time.time() - at.st_mtime > KEPT_S:
+                if stat.S_ISREG(os.lstat(f).st_mode) and not _is_link(f):
                     f.unlink()
 
 
@@ -258,8 +291,8 @@ def shown_file(world: Path) -> Path:
 
 @contextlib.contextmanager
 def for_show(world: Path):
-    """Within it sha1() does not read a file again whose size and time of change are those it was read with. Only around what is
-    shown: what is registered, confirmed or sent is always read."""
+    """One read for a page: within it a file is looked at once, and sha1() does not read one again whose size and time of change are
+    those it was read with. Only around what is shown, and never around a write: what is registered, confirmed or sent is always read."""
     if _shown.get() is not None:
         yield
         return

@@ -561,16 +561,18 @@ async function decide(job, take, ask, words, acts = []) {
   if (S.deciding) return null;
   S.deciding = true;
   let res = null;
+  note("Saving...");
   try {
     res = await ask(project);
   } finally {
     if (S) S.deciding = false;
+    if (!res) note(null);
   }
   if (!res) return null;
-  await afterWrite(project);
   const n = res.change && typeof res.change === "object" ? res.change.n : res.change; // a verdict answers with the number, a save with the change
   const said = arr(res.notices).filter((x) => typeof x === "string" && x.trim()).map((x) => say(x, job.scene));
-  note([h("b", {}, `${inWords(takeKey(job, take))} ${words}.`), said.length ? ` ${said.join(" ")}` : ""], [...acts, n ? undoButton(ctx, n, () => afterWrite(project)) : null]);
+  note([h("b", {}, `${inWords(takeKey(job, take))} ${words}.`), said.length ? ` ${said.join(" ")}` : ""], [...acts, n ? undoButton(ctx, n, () => afterWrite(project)) : null]); // said as soon as it is saved: the page is read again after
+  await afterWrite(project);
   return res;
 }
 

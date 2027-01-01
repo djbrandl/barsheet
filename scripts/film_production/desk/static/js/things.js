@@ -10,6 +10,7 @@ import { afterSave, carryNote, rehearseMessage, press, setBar } from "./bar.js";
 import { control, formOf, chooseFirst } from "./thing.js";
 import { openTextForm } from "./forms.js";
 import { jobHref } from "./place.js";
+import { stayer } from "./nav.js";
 import { titleOf, inWords, say } from "./names.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -58,10 +59,11 @@ export const lockItems = (ctx, x, key, body, none = "") => {
 /** word: what it is ("run"). to: where its page goes when it is gone. */
 export const removeItem = (ctx, word, key, body, to, more = "") => [act("remove", `Remove This ${word.replace(/\b[a-z]/g, (c) => c.toUpperCase())}`), async () => {
   const name = inWords(key);
+  const stayed = stayer();
   const res = await attempt(() => api.set(ctx.project, body));
   if (!res) return;
   afterSave(ctx, res, `Removed: ${name}.${more}`);
-  if (to) {
+  if (to && stayed()) {
     carryNote();
     ctx.navigate(to);
   }
@@ -196,6 +198,7 @@ export async function removeBeat(ctx, scene, n) {
 /** A run that costs money made here first, small and by H3: its rehearsal is made or brought up to it, Claude writes the prompt it lacks,
     and its page opens. Nothing is started. */
 export async function rehearseRun(ctx, job) {
+  const stayed = stayer();
   const res = await attempt(() => api.set(ctx.project, { op: "job.rehearse", scene: job.scene, id: job.id }));
   if (!res) return;
   const [all] = await Promise.all([api.takes(ctx.project, ctx.film).catch(() => null), ctx.refreshAll().catch(() => {})]);
@@ -207,5 +210,5 @@ export async function rehearseRun(ctx, job) {
     carryNote();
   }
   if (bare.length) ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: bare.map((j) => rehearseMessage(j.id, job.id, true)).join("\n\n") });
-  ctx.navigate(jobHref(ctx, bare[0] || made[0]));
+  if (stayed()) ctx.navigate(jobHref(ctx, bare[0] || made[0]));
 }

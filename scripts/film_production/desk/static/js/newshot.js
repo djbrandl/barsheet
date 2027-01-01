@@ -5,7 +5,7 @@ import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, toast, errorText, modal, overlayOpen, Told } from "./ui.js";
 import { afterSave, note, carryNote } from "./bar.js";
-import { stepHref } from "./nav.js";
+import { stepHref, stayer } from "./nav.js";
 import { openRun } from "./runs.js";
 import { askDraft } from "./routines.js";
 import { titleOf, setNames } from "./names.js";
@@ -18,6 +18,7 @@ const arr = (x) => (Array.isArray(x) ? x : []);
 export async function addShot(ctx, scene, where = {}, beat = null, open = null) {
   if (adding) return; // one press, one shot
   adding = true;
+  const stayed = stayer();
   note("Adding a shot...");
   try {
     const { next } = await api.model(ctx.project, ctx.film);
@@ -32,6 +33,7 @@ export async function addShot(ctx, scene, where = {}, beat = null, open = null) 
       return void await ctx.refreshAll();
     }
     await ctx.refreshProject();
+    if (!stayed()) return;
     carryNote();
     ctx.navigate(`${stepHref(ctx.project, ctx.film, "storyboard", scene.id)}/${encodeURIComponent(id)}`);
   } catch (e) {

@@ -6,7 +6,7 @@ import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, button, errorText, lightbox, modal, spinner, toast, field } from "./ui.js";
 import { afterSave, carryNote } from "./bar.js";
-import { stepHref } from "./nav.js";
+import { stepHref, stayer } from "./nav.js";
 import { clipPick } from "./clippick.js";
 import { openClipIdea } from "./clipidea.js";
 import { timesIn } from "./cliplayout.js";
@@ -247,6 +247,7 @@ export async function openClipFilm(ctx, id = null) {
         shots: x.shots.map((r) => ({ from: r.from, to: r.to, action: r.action, beat: r.beat, size: r.size, move: r.move, cast: r.cast.map((c) => who[c]).filter(Boolean), hand: r.hand })) })) };
     S.making = true;
     state();
+    const stayed = stayer();
     try {
       const had = new Set(arr(ctx.data && ctx.data.scenes).map((x) => x.id));
       const res = await api.set(project, { op: "film.from_clip", fid: film, plan });
@@ -255,8 +256,9 @@ export async function openClipFilm(ctx, id = null) {
       await ctx.refreshAll().catch(() => {});
       const { scenes: now } = await api.model(project, film);
       const first = arr(now).map((x) => x.sid).find((x) => !had.has(x));
+      if (!first || !stayed()) return;
       carryNote();
-      if (first) ctx.navigate(stepHref(project, film, "storyboard", first));
+      ctx.navigate(stepHref(project, film, "storyboard", first));
     } catch (e) {
       S.making = false;
       state();

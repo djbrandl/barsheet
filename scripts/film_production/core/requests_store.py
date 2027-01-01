@@ -219,7 +219,7 @@ def _is_there(f: Path, size) -> bool:
 
 
 def _norm(p: Path) -> str:
-    return os.path.normcase(str(Path(p).resolve()))
+    return os.path.normcase(str(files.real(Path(p))))
 
 
 def removed(data) -> list[dict]:

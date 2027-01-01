@@ -162,7 +162,7 @@ export async function afterWrite(mine, project) {
   }
   if (T !== mine) return;
   try {
-    await load(mine, mine.D ? mine.D.scene.id : undefined);
+    await load(mine, mine.ctx.params[0] || (mine.D ? mine.D.scene.id : undefined)); // the scene they may have gone to meanwhile, not the one of the press
   } catch (e) {
     toast(errorText(e), "error");
   }
