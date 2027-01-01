@@ -102,7 +102,7 @@ per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may
 "refs": [{"ref": "r001", "role": "character|location|look|prop|framing|first|last|anchor|panel|guide|voice|music|sound",
           "at_s": null}],
 "seats": [{"of": "cast:Ann", "at": 0}],  # only when there are any: whose picture left the row, and where in the row of refs and seats the next one goes; at null: at the end, because another who shares the picture keeps it there
-"without": ["cast:Ann"],  # only when there are any: the pictures left out by hand (cast:, location:, prop:, style: or frame:), not put back by themselves
+"without": ["cast:Ann"],  # only when there are any: the pictures left out by hand (cast:, location:, prop:, style: or frame:), not put back by themselves. On a rehearsal style:rNNN is also a picture of its take that shows nobody
 "h3": {"mode": "t2v|i2v|fl2v|ref2v", "width": 1280, "height": 720, "final": false, "continuity": "none|context|chain",
        "context_from": "j1/2 or null", "segments": [{"panel": "r004", "seed": 7}], "frames_per_segment": 209,
        "steps": 20} or null

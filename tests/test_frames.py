@@ -386,3 +386,127 @@ def test_a_pull_is_undone_until_a_take_sends_the_frame(p, capsys):
     run(p, "revert", str(n), code=1)
     err = capsys.readouterr().err
     assert "changed" in err and (p / "production.json").read_bytes() == was and sends(p, "hw") == [(A, "framing")]
+
+
+# ----------------------------------------------------------------------------- one picture in two roles, and what a version was made with
+def test_one_picture_in_two_roles_is_two_references_of_a_version(drawn):
+    from film_production.core import versions
+    from film_production.ledger import drift
+    p, sheet = drawn, "r010"
+    run(p, "ref", "set", sheet, "--cast", "Ann")
+    was = [{"id": sheet, "role": "framing"}, {"id": sheet, "role": "character"}]
+    L = fp.Ledger(str(p)).load()
+    new = lambda refs, had=was: versions._refs(fp, L, {"refs": [{"ref": i, "role": r} for i, r in refs]}, {"refs": had})  # noqa: E731
+    own = versions.whose(fp, L, sheet, "framing")
+    assert new([(sheet, "framing"), (sheet, "character")]) == [] == new([(sheet, "character"), (sheet, "framing")])
+    assert versions.whose(fp, L, sheet, "character") == "Ann's picture" != own and new([(sheet, "character")]) == [f"{own} taken off"]
+    assert new([(sheet, "framing")]) == ["Ann's picture taken off"] and new([]) == [f"{own} taken off", "Ann's picture taken off"]
+    assert new([(sheet, "character")], was[:1]) == ["Ann's picture"] and new([(sheet, "framing")], was[1:]) == [own]  # another role: changed, and nothing taken off
+    said = lambda a, b: [x for x, _ in drift.facts_drift(a, b, "THE")]  # noqa: E731
+    assert said({"refs": was}, {"refs": was[::-1]}) == []
+    assert said({"refs": was}, {"refs": was[1:]}) == [f"THE was made with {sheet} as framing, which the take no longer sends"]
+    assert said({"refs": was[:1]}, {"refs": was[1:]}) == [f"THE was made with {sheet} as framing; it is character now"]
+
+
+# ----------------------------------------------------------------------------- H3's most
+@pytest.fixture
+def crowd(p):
+    """Eleven people in the first shot, each with a sheet."""
+    who = [f"P{i:02d}" for i in range(1, 12)]
+    for n, x in enumerate(who):
+        run(p, "cast", "add", x, "--sheet", str(touch(p / f"refs/{x}.png", png(8, 9 + n))))
+    run(p, "shot", "s01", "set", A, "--cast", ",".join(who))
+    return p, who
+
+
+def test_h3_gets_no_more_pictures_than_its_model_takes(crowd, capsys):
+    p, who = crowd
+    run(p, "job", "s01", "add", "j1", "--duration", "2", "--shots", A, "--target", "h3")
+    assert sends(p, "j1") == [(f"refs/{x}.png", "character") for x in who[:9]]
+    assert "notice: The model takes 9 reference pictures for this take, so these are not sent: P10, P11." in capsys.readouterr().out
+    L = fp.Ledger(str(p)).load()
+    g = fp.casting.gaps(fp, L, sc := L.data["scenes"][0], next(j for j in sc["jobs"] if j["id"] == "j1"))
+    assert g["unsent"] == [] and "it sends 9 pictures already, as many as its model takes." in g["lines"][0]
+    add_job(p, "h3", shots=[A], h3="ref2v", clip=False, refs=[("r010", "first")])
+    led = load(p)
+    jb = next(j for j in led["scenes"][0]["jobs"] if j["id"] == "h3")
+    fp.casting.add(fp, L, sc, "h3", refs := jb["refs"], [("cast", x) for x in who])
+    assert [r["role"] for r in refs] == ["first", *["character"] * 9]  # a first picture is none of them
+    jb["refs"] = []
+    save(p, led)
+    run(p, "job", "s01", "ref", "h3", "fill")
+    assert len(job(p, "h3")["refs"]) == 9
+
+
+def trial(p):
+    return next(j for j in load(p)["scenes"][0]["jobs"] if j.get("rehearses") == "paid")
+
+
+def test_a_rehearsal_sends_as_many_as_h3_takes_and_what_was_taken_off_it_stays_off(crowd, capsys):
+    p, who = crowd
+    run(p, "job", "s01", "add", "paid", "--duration", "2", "--shots", A, "--target", "happywan")
+    run(p, "job", "s01", "ref", "paid", "add", "r010", "--role", "look", "--pos", "1")  # a picture of nobody
+    run(p, "job", "s01", "ref", "paid", "remove", next(r["ref"] for r in job(p, "paid")["refs"] if "P05" in next(e["path"] for e in load(p)["library"] if e["id"] == r["ref"])))
+    capsys.readouterr()
+    rehearse = lambda: run(p, "job", "s01", "rehearse", "paid")  # noqa: E731
+    rehearse()
+    first = [r["ref"] for r in trial(p)["refs"]]
+    assert first == [r["ref"] for r in job(p, "paid")["refs"]][:9] and first[0] == "r010"
+    assert "notice: H3 takes 9 reference pictures, so the rehearsal does not send: P10's picture, P11's picture." in capsys.readouterr().out
+    for rid in first[:2]:
+        run(p, "job", "s01", "ref", trial(p)["id"], "remove", rid)
+    assert trial(p)["without"] == ["cast:P01", "cast:P05", "style:r010"]
+    rehearse()
+    now = [r["ref"] for r in trial(p)["refs"]]
+    assert now == [r["ref"] for r in job(p, "paid")["refs"]][2:11] and trial(p)["without"] == ["cast:P01", "cast:P05", "style:r010"]
+    sheet = next(e["id"] for e in load(p)["library"] if e["path"] == "refs/P05.png")
+    run(p, "job", "s01", "ref", "paid", "add", sheet, "--role", "character", "--pos", "1")  # the take sends it again, and so does its rehearsal
+    rehearse()
+    assert trial(p)["refs"][0]["ref"] == sheet and trial(p)["without"] == ["cast:P01", "style:r010"]
+
+
+# ----------------------------------------------------------------------------- what is read
+def test_the_files_of_a_3d_scene_are_read_once_for_a_load_and_only_where_a_frame_may_be(drawn, monkeypatch):
+    p, read = drawn, []
+    was = clip_origin.stretches
+    monkeypatch.setattr(clip_origin, "stretches", lambda base, sid: read.append(sid) or was(base, sid))
+    for i in range(3):
+        add_job(p, f"hw{i}", shots=[A, B], **HW)
+    add_job(p, "sd", shots=[A, B], **SD)
+    L = fp.Ledger(str(p)).load()
+    sc = L.data["scenes"][0]
+    fp.casting.gaps(fp, L, sc, next(j for j in sc["jobs"] if j["id"] == "sd"))
+    assert read == []
+    for jb in sc["jobs"]:
+        fp.casting.gaps(fp, L, sc, jb)
+    assert read == ["s01"]
+    L.load()
+    fp.casting.gaps(fp, L, L.data["scenes"][0], next(j for j in L.data["scenes"][0]["jobs"] if j["id"] == "hw0"))
+    assert read == ["s01", "s01"]
+
+
+def test_a_shot_that_could_not_be_pulled_is_a_notice(p, capsys, monkeypatch):
+    was = clip_layout.still_of
+    monkeypatch.setattr(clip_layout, "still_of", lambda clip, t, to, look: None if t == 2.5 else was(clip, t, to, look))
+    add_job(p, "hw", shots=[A, B, C, D], **HW)
+    run(p, "shots", "s01", "frames", "--take", "hw")
+    out = capsys.readouterr().out.splitlines()
+    assert f"notice: No frame of shot {B} was pulled: The clip {reel_id(p)} has no picture at 2.5 s." in out and sends(p, "hw") == [(A, "framing"), (C, "framing")]
+    monkeypatch.setattr(clip_layout, "still_of", lambda *a: None)
+    led = load(p)
+    led["scenes"][0]["jobs"][-1].update(shots=[B], refs=[])
+    save(p, led)
+    run(p, "shots", "s01", "frames", "--take", "hw", code=1)
+    assert f"No frame of shot {B} was pulled" in capsys.readouterr().err
+
+
+def test_a_frame_that_goes_in_another_role_gets_this_one_on_the_press(drawn, capsys):
+    p = drawn
+    fid = next(e["id"] for e in frames(p) if e["frame"]["shot"] == B)
+    add_job(p, "hw", shots=[B], refs=[(fid, "look")], **HW)
+    n = load(p)["log"][-1]["n"]
+    run(p, "shot", "s01", "frame", B, "--take", "hw")
+    assert [(r["ref"], r["role"]) for r in job(p, "hw")["refs"]] == [(fid, "framing")] and load(p)["log"][-1]["n"] == n + 1
+    assert f"{fid} set: framing (was look)" in capsys.readouterr().out
+    run(p, "shot", "s01", "frame", B, "--take", "hw")
+    assert load(p)["log"][-1]["n"] == n + 1

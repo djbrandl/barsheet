@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import re
 
-from film_production.core import cut, cuts, files as files_, model, shelf, sources
+from film_production.core import cut, cuts, files as files_, model, shelf, sources, versions
 from film_production.ledger.scenes import NARRATOR, continuity
 from film_production.ledger.shots import laid_sounds, line_heard, line_sounds, line_voice, plan_runtime, scene_length, sound_is_current, text_sha1
 from film_production.ledger.state import carry_news, film_target
@@ -30,18 +30,20 @@ def facts_drift(then: dict, now_: dict, what: str) -> list[tuple[str, str]]:
                     f"{(p1 or {}).get('v') or 'none'}", "prompt"))
     elif (p0 or {}).get("sha1") != (p1 or {}).get("sha1"):
         out.append((f"{what} was made with prompt {(p0 or {}).get('v')} before its file changed", "prompt file"))
-    r0 = {r["id"]: r for r in then.get("refs") or []}
-    r1 = {r["id"]: r for r in now_.get("refs") or []}
-    for rid, r in r0.items():
-        if rid not in r1:
-            out.append((f"{what} was made with {rid}, which the take no longer sends", f"ref {rid}"))
-        elif r.get("sha1") != r1[rid].get("sha1"):
+    r0, r1 = ({(r["id"], r.get("role")): r for r in x.get("refs") or []} for x in (then, now_))
+    turned = versions.moved(r0, r1)
+    as_ = lambda x, there: f"{x[0]} as {x[1]}" if any(y[0] == x[0] for y in there) else x[0]  # noqa: E731  (the other side has it in another role)
+    for x, r in r0.items():
+        rid, now_it = x[0], r1.get(turned.get(x, x))
+        if now_it is None:
+            out.append((f"{what} was made with {as_(x, r1)}, which the take no longer sends", f"ref {rid}"))
+        elif r.get("sha1") != now_it.get("sha1"):
             out.append((f"{what} was made with {rid} before it changed", f"ref {rid}"))
-        elif r.get("role") != r1[rid].get("role"):
-            out.append((f"{what} was made with {rid} as {r.get('role')}; it is {r1[rid].get('role')} now", f"ref {rid}"))
-    for rid in r1:
-        if rid not in r0:
-            out.append((f"{what} was made without {rid}, which the take sends now", f"ref {rid}"))
+        elif x in turned:
+            out.append((f"{what} was made with {rid} as {r.get('role')}; it is {now_it.get('role')} now", f"ref {rid}"))
+    for x in r1:
+        if x not in r0 and x not in turned.values():
+            out.append((f"{what} was made without {as_(x, r0)}, which the take sends now", f"ref {x[0]}"))
     if then.get("guide_sha1") != now_.get("guide_sha1"):
         out.append((f"{what} was made with another guide video than the take's now", "guide"))
     s0, s1 = then.get("segments") or [], now_.get("segments") or []

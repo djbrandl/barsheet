@@ -9,7 +9,7 @@ import re
 import sys
 from pathlib import Path
 
-from film_production.core import cut, cuts, film_format, idents, kinds, model, paid, rehearsals, shelf, tracks, versions
+from film_production.core import cut, cuts, film_format, h3 as h3_, idents, kinds, model, paid, rehearsals, shelf, tracks, versions
 from film_production.ledger.films import free_id
 from film_production.ledger.find import check_id, find_take, get_version, job_grade, motion, new_version, norm_v
 from film_production.ledger.history import (
@@ -258,11 +258,14 @@ def _rehearse_job(L: Ledger, sc: dict, job: dict) -> int:
             if i not in found and (jb := next((x for x in left if close(x, shots)), None)):
                 found[i] = jb
                 left.remove(jb)
-    row = casting.seated(job)
+    row, over, most = casting.seated(job), [], h3_.MODEL.most["image"]
     for i, (shots, secs) in enumerate(pieces):
-        new = {"shots": shots, "duration_s": num(round(secs, 3)), "refs": rehearsals.sent(job.get("refs") or [])}
-        casting.hear(the_tool(), L, sc, {**new, "target": "h3", "without": job.get("without")})
-        if jb := found.get(i):
+        jb = found.get(i)
+        refs, left_ = casting.rehearsed(the_tool(), L, sc, job, {**(jb or {}), "rehearses": job["id"], "target": "h3", "shots": shots}, most)
+        over += [x for x in left_ if x not in over]
+        new = {"shots": shots, "duration_s": num(round(secs, 3)), "refs": refs}
+        casting.hear(the_tool(), L, sc, {**new, "target": "h3", "without": [*(job.get("without") or []), *((jb or {}).get("without") or [])]})
+        if jb:
             if moved := [k for k, v in new.items() if jb.get(k) != v]:
                 jb.update(copy.deepcopy(new))
                 casting.reseat(jb, row)
@@ -283,6 +286,8 @@ def _rehearse_job(L: Ledger, sc: dict, job: dict) -> int:
     if said:
         L.save("; ".join(said))
     print("; ".join(map(desk_event, said)) or f"the rehearsal of {job['id']} films what it films already")
+    if over:
+        print(f"notice: H3 takes {most} reference pictures, so the rehearsal does not send: {', '.join(over)}.")
     return 0
 
 
@@ -363,9 +368,9 @@ def _add_job(L: Ledger, a, sc: dict):
 
 
 def picture_limit(sc: dict, target: str, reg=None) -> int | None:
-    """How many reference pictures a new job of the scene can send; None: the model states no number. reg: targets.py, loaded."""
+    """How many reference pictures a new job of the scene can send; None: it is no model of ours. reg: targets.py, loaded."""
     if target == "h3":  # a chained take sends its segments' panels and nothing else
-        return 0 if motion(sc)["mode"] == "chain" else None
+        return 0 if motion(sc)["mode"] == "chain" else h3_.MODEL.most["image"]
     return (reg or load_targets()).PICTURES_MAX.get(target)
 
 

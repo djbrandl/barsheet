@@ -31,6 +31,7 @@ class Ledger:
         self.outside: money_.Beside | None = None  # what is paid for beside the ledger, read once per load
         self.copies: dict | None = None  # what kept_copy read of the backups, once per load
         self.makers: dict | None = None  # what the history tells of who made a property (model.told_by), once per load
+        self.laid: dict[str, tuple] = {}  # {scene: what its 3D scene was laid out from} (clip_origin.of), once per load
         self.marks: dict[str, str] = {}  # {a beat's words: how its file stores them}, for the rows read in this command
         self.unmarked: list[dict] = []  # the scripts from before their lines were rows (said.migrate); the first save writes them
         self.made: set = set()  # (id(entry), key) of the properties this command itself says the maker of
@@ -55,6 +56,7 @@ class Ledger:
         self.data = data
         self.unmarked = said_.migrate(data, lambda x: _script_bytes(self, x), lambda raw, was: as_held(self, raw, was))
         self.outside = self.copies = self.makers = None
+        self.laid = {}
         return self
 
     def kept_copy(self, save: dict, path: str) -> Path | None:

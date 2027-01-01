@@ -83,9 +83,16 @@ def stretch(sc: dict) -> dict[str, list]:
     return {sh["id"]: [x["clip"], x["from"], x["to"]] for sh in sc.get("shots") or [] if isinstance(x := sh.get("from_clip"), dict) and {"clip", "from", "to"} <= x.keys()}
 
 
-def of_scene(base: Path, sc: dict) -> tuple[str | None, dict[str, list]]:
-    """(the clip a scene was laid out from, or its shots came from; {a shot of the scene: [clip, from, to]}, in seconds of that clip). What was laid out last goes before what the shot says itself."""
-    (rid, at), own = stretches(base, sc["id"]), stretch(sc)
+def of(L, sc: dict) -> tuple[str | None, dict[str, list]]:
+    """of_scene, for a ledger that was loaded: the files beside the 3D scene are read once per load."""
+    if sc["id"] not in L.laid:
+        L.laid[sc["id"]] = stretches(Path(L.dir), sc["id"])
+    return of_scene(Path(L.dir), sc, L.laid[sc["id"]])
+
+
+def of_scene(base: Path, sc: dict, laid_: tuple | None = None) -> tuple[str | None, dict[str, list]]:
+    """(the clip a scene was laid out from, or its shots came from; {a shot of the scene: [clip, from, to]}, in seconds of that clip). What was laid out last goes before what the shot says itself. laid_: stretches, where the caller has read them."""
+    (rid, at), own = laid_ or stretches(base, sc["id"]), stretch(sc)
     if own and not at:
         rid = next(iter(own.values()))[0]
     of = {**own, **{s: [rid, *x] for s, x in at.items()}}

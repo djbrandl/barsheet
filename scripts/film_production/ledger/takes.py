@@ -425,12 +425,14 @@ def sent_facts(L: Ledger, job: dict, spec: dict, files: dict[str, tuple[Path, st
         guide = abs_path(L, pkg["guide"]["path"]).resolve() if pkg.get("guide") else None
     else:
         library = {abs_path(L, shelf.path(e)).resolve(): e["id"] for e in library_of(L.data) if shelf.path(e)}
-        roles = {r.get("ref"): r.get("role") for r in job.get("refs") or []}
+        roles: dict[str, list] = {}  # one picture may be sent in two
+        for r in job.get("refs") or []:
+            roles.setdefault(r.get("ref"), []).append(r.get("role"))
         clip = (job.get("clip") or {}).get("path") or (job.get("inputs") or {}).get("video")
         clip = abs_path(L, clip).resolve() if clip else None
         guide = clip if clip in sha else next((f for name, (f, _) in files.items() if name.startswith("video ")), None)
         ids = [(library.get(f) or store_path(L, f), h) for f, h in sent if f != clip]
-        refs = [{"id": i, "sha1": h, "role": roles.get(i)} for i, h in ids]
+        refs = [{"id": i, "sha1": h, "role": (x.pop(0) if len(x) > 1 else x[0]) if (x := roles.get(i)) else None} for i, h in ids]
     called = named_in(L.dir, prompt[0])
     return {**base, "prompt": {"v": v, "sha1": prompt[1]}, **({"names": called} if called else {}), "refs": refs, "guide_sha1": sha.get(guide),
             "duration_s": spec["inputs"].get("duration"), "resolution": spec["inputs"].get("resolution"),

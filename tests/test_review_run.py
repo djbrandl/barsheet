@@ -1014,3 +1014,12 @@ def test_layout_is_refused_before_its_shots_are_laid_out_and_for_anything_but_a_
         assert code == 1 and "choose it on the 3D Blockout page first" in out and env.calls() == []
     code, out = run(env, "take:j_a/1", "--brief", "layout", "--go", capsys=capsys)
     assert code == 1 and "--brief layout reads one video from the library" in out
+
+
+def test_a_picture_the_take_sends_for_its_framing_stands_in_for_nobody(env, capsys):
+    def change(d):
+        d["bible"]["cast"]["Ana"]["sheet"] = "cast/gone.png"
+        next(j for j in d["scenes"][0]["jobs"] if j["id"] == "j_a")["refs"][0]["role"] = "framing"  # r001, a picture of Ana
+    ledger(env, change)
+    code, out = run(env, "take:j_a/1", capsys=capsys)
+    assert code == 0 and "a picture of Ana the take sends" not in out and "  not sent: the sheet of Ana is not a picture on this PC" in sent_lines(out)

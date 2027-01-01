@@ -273,6 +273,12 @@ function moneyView(job, P) {
 
 export const ROLE_WORDS = { look: "for the look", prop: "a prop", first: "first picture", last: "last picture", anchor: "at a moment", panel: "a panel", guide: "guide video", framing: "framing and poses", voice: "voice", music: "music", sound: "sound" };
 
+/** What the frames dialog reads of its own take, whichever is on the page by then; null once the page has it no more. */
+const framesRead = (project, id) => () => {
+  const job = S && S.project === project && arr(S.data && S.data.jobs).find((j) => j.id === id);
+  return job ? { job, refs: arr((modelJob(job) || {}).refs), entry: entryOf, roles: ROLE_WORDS } : null;
+};
+
 /** What the take sends, in its order, each with the number its prompt calls it by, the press that puts another in its place, the
     one that takes it off, and under them the one that attaches one more. Both act at once. heldAt: the seconds at which H3 is given
     a line's recording to say. */
@@ -309,10 +315,7 @@ function attachedView(job, m) {
     unsent ? h("p", { class: "small muted" }, `${unsent === 1 ? "One thing its shots have is" : `${unsent} things its shots have are`} not attached.`) : null,
     h("div", { class: "row wrap" }, button(act("attach"), { small: true, onClick: () => addPicture(job, refs) }),
       follows(S.model, job.target) ? button(act("follow_clip"), { small: true, title: "The take moves as a clip does: its depth, its skeleton, its motion or the clip itself", onClick: () => openFollowClip(S.ctx, { job: { ...job, refs }, model: S.model, onDone: () => S && afterWrite(S.project) }) }) : null,
-      framed ? button(act("frames_from_clip"), { small: true, title: "A frame of the clip each shot came from gives this take the shot's framing and poses", onClick: () => openFrames(S.ctx, { job, read: () => {
-        const now = currentJob() || job;
-        return { job: now, refs: arr((modelJob(now) || {}).refs), entry: entryOf };
-      }, onDone: () => S && afterWrite(S.project) }) }) : null,
+      framed ? button(act("frames_from_clip"), { small: true, title: "A frame of the clip each shot came from gives this take the shot's framing and poses", onClick: () => openFrames(S.ctx, { job, read: framesRead(S.project, job.id), onDone: (project) => afterWrite(project) }) }) : null,
       mend ? button(mend.label, { small: true, kind: "ghost", onClick: mend.onClick }) : null),
     people.length ? links([LINKS.job.cast, people.map((k) => ref(k.replace(/^place:/, "location:"), hrefOf("assets", k)))]) : null);
 }

@@ -137,7 +137,7 @@ fp job <p> <sid> ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | remove <rN
 fp job <p> <sid> ref <jid> set <rNNN> [--role R] [--new-role R2] [--at SEC|""] [--pos k]   # one entry; --role when it has several
 fp job <p> <sid> track <jid> FILE --track depth|skeleton|motion|raw --of rNNN --start S --duration N [--who NAME]   # the take follows that stretch of a clip; the desk makes FILE (Follow a Clip); the director's
 fp job <p> <sid> copy <jid> | remove <jid>                  # a copy is a draft with its settings, references and prompt, and no versions
-fp job <p> <sid> rehearse <jid>                       # the small free H3 take that shows a paid take's shots first, made or brought up to it; its prompt is written after
+fp job <p> <sid> rehearse <jid>                       # the small free H3 take that shows a paid take's shots first, made or brought up to it, with its pictures in order, as many as H3 takes (9), but for those taken off the rehearsal by hand; its prompt is written after
 fp job <p> <sid> grade <jid> draft|final              # a label: what its videos are meant for
 fp job <p> <sid> segment <jid> add --panel rNNN [--seed N] [--pos k] | set <k> [--panel rNNN] [--seed N] | remove <k> | clear
     # a chained H3 take's panels (2 to 6, pictures from the library); the first sets frames_per_segment 209, steps 20

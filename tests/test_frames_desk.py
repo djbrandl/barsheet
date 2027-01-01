@@ -124,3 +124,100 @@ def test_the_take_has_the_press_only_for_a_model_that_takes_framing_and_its_dial
     assert "At 1 s of the clip, sent" in got["then"]
     assert "Pulled and attached: the frame of" in got["said"] and "at 1 s." in got["said"]
     assert "framing and poses" in got["attached"]
+
+
+# ----------------------------------------------------------------------------- the dialog while the page goes on
+DIALOG = SHOOT.replace("Object.assign(job('j_b'), { prompt: prompt('v1'), cap: { usd: 20 } });", "") + r"""
+  answer = () => { jobs.splice(0, jobs.length, ...DATA.after.takes.jobs); DATA.model = DATA.after.model; return { change: { n: 7, item: 'job:hw' }, names: DATA.project.names }; };
+  const dialog = async () => { await open('hw'); link(el, act('frames_from_clip').words).click(); await settle(); };
+  const pull = async () => { link(over(), act('pull_frame').words).click(); await settle(); };
+  const toasts = () => text(document.getElementById('toasts'));
+"""
+
+
+@pytest.fixture
+def pulled(world):
+    d, at = world
+    before = takes(d)
+    ok(d, {"op": "job.frame", "scene": "s01", "id": "hw", "shot": A})
+    return {**before, "after": takes(d)}
+
+
+@NODE
+@pytest.mark.parametrize("gone, says", [
+    ("await go('sd');", "Pulled and attached: the frame of"),  # another take is open by then: what is said is of the take it was pressed on
+    ("view.unmount();", "The frame is attached to its take.")])
+def test_a_press_that_ends_after_the_dialog_is_closed_is_still_said_with_its_undo(pulled, page, gone, says):  # noqa: F811
+    got = page(DIALOG + f"""
+      await dialog();
+      const free = slow();
+      await pull();
+      link(over(), 'Close').click();
+      {gone}
+      free();
+      await settle();
+      out({{ said: note(), undo: !!link(document.getElementById('note'), 'Undo'), toasts: toasts() }});
+    """, pulled)
+    assert says in got["said"] and got["undo"] and got["toasts"] == ""
+
+
+@NODE
+def test_a_press_that_fails_says_so_in_the_dialog_or_after_it_in_a_toast(pulled, page):  # noqa: F811
+    got = page(DIALOG + """
+      const was = globalThis.fetch;
+      globalThis.fetch = async (url, init) => (init && init.method === 'POST' ? { ok: false, status: 400, headers: { get: () => 'application/json' }, json: async () => ({ error: 'The clip is gone.' }) } : was(url, init));
+      await dialog();
+      await pull();
+      const open_ = [text(over()), toasts(), link(over(), act('pull_frame').words).disabled];
+      const free = slow();
+      await pull();
+      link(over(), 'Close').click();
+      free();
+      await settle();
+      out({ open_, toasts: toasts(), said: note() });
+    """, pulled)
+    assert "The clip is gone." in got["open_"][0] and got["open_"][1:] == ["", False] and got["toasts"] == "The clip is gone." and got["said"] == ""
+
+
+@NODE
+def test_a_shot_that_got_no_frame_is_said_in_the_bar(pulled, page):  # noqa: F811
+    got = page(DIALOG + """
+      const all = answer;
+      answer = () => ({ ...all(), lines: ['x', 'notice: No frame of shot s01_sh020 was pulled: The clip r014 has no picture at 2.5 s.'] });
+      await dialog();
+      link(over(), act('pull_frames').words).click();
+      await settle();
+      out(note());
+    """, pulled)
+    assert "Pulled and attached: the frame of" in got and "was pulled: The clip" in got and "has no picture at 2.5 s." in got
+
+
+@NODE
+def test_a_read_that_a_later_one_overtakes_ends_with_what_the_page_shows(pulled, page):  # noqa: F811
+    got = page(DIALOG + """
+      await dialog();
+      const was = globalThis.fetch, gates = [];
+      globalThis.fetch = async (url, init) => { if (/[/]takes([?]|$)/.test(String(url)) && !(init && init.method === 'POST')) await new Promise((ok) => gates.push(ok)); return was(url, init); };
+      await pull();
+      rev += 1; // the world moved on, so this is a read of its own
+      const later = view.update(at('hw'));
+      await settle();
+      const reads = gates.length;
+      gates[0]();
+      await settle();
+      const early = note();
+      gates[1]();
+      await later;
+      await settle();
+      out({ reads, early, said: note() });
+    """, pulled)
+    assert got["reads"] == 2 and got["early"] == "" and "Pulled and attached: the frame of" in got["said"]
+
+
+@NODE
+def test_a_frame_that_goes_in_another_role_is_said_so(world, page):  # noqa: F811
+    d, at = world
+    run(at, "shot", "s01", "frame", A)
+    run(at, "job", "s01", "ref", "hw", "add", frames(at)[0]["id"], "--role", "look")
+    got = page(DIALOG + "await dialog(); out(text(over()));", takes(d))
+    assert "At 1 s of the clip, sent for the look" in got

@@ -6,7 +6,7 @@ import functools
 import re
 
 from film_production import frames
-from film_production.core import cut, guises, h3, model, names, pace, rows as rows_, shelf
+from film_production.core import cut, guises, h3, model, names, pace, rehearsals, rows as rows_, shelf, versions
 from film_production.core.paid import PAID
 from film_production.core.paid_model import FRAMING, PICTURES
 
@@ -568,14 +568,47 @@ def hand_on(fp, L, sc: dict, job: dict, wanted) -> list[str]:
 
 def left_out(fp, L, sc: dict, job: dict, off=()) -> None:
     """After references (off) were removed by hand: what the job then no longer shows is not put back by itself."""
-    mine = {key(*x) for x in [*subjects(fp, L, sc, job.get("shots") or [], job), *heard(fp, L, sc, job)]}
-    gone = set().union(set(), *(shows(fp, L, sc, r) for r in off)) & mine
+    was = job.get("without") or []
+    gone = set().union(set(), *(shows(fp, L, sc, r) for r in off)) & _comes(fp, L, sc, job)
     kept = set().union(set(), *(shows(fp, L, sc, r) for r in job.get("refs") or []))
-    out = sorted((set(job.get("without") or []) | gone) - kept)
-    if out:
-        job["without"] = out
+    _without(job, (set(job.get("without") or []) | gone) - kept)
+    back = set(was) - set(job.get("without") or [])
+    for jb in rehearsals.of(sc, job["id"]) if back else []:  # what a take sends again is not left out of its rehearsals any more
+        _without(jb, set(jb.get("without") or []) - back)
+
+
+def _without(job: dict, keys: set[str]) -> None:
+    if keys:
+        job["without"] = sorted(keys)
     else:
         job.pop("without", None)
+
+
+def _comes(fp, L, sc: dict, job: dict) -> set[str]:
+    """What comes to a job by itself, as keys: the pictures of its shots and the recordings of its lines. To a rehearsal comes what its take sends, too: a picture there
+    that is of none of these goes by its own key as a picture, style:rNNN."""
+    mine = {key(*x) for x in [*subjects(fp, L, sc, job.get("shots") or [], job), *heard(fp, L, sc, job)]}
+    take = next((jb for jb in sc["jobs"] if jb["id"] == job.get("rehearses")), {})
+    own = [(r, shows(fp, L, sc, r)) for r in take.get("refs") or []]
+    return mine | {x for r, of in own if not of & mine for x in of if x == key("style", r.get("ref"))}
+
+
+def rehearsed(fp, L, sc: dict, job: dict, trial: dict, most: int) -> tuple[list[dict], list[str]]:
+    """What a rehearsal (trial: as it will film) sends of its take's pictures: (its references, the names of those past the most its model takes). In the take's order,
+    without those that were taken off the rehearsal by hand."""
+    off = set(trial.get("without") or []) if trial.get("id") else set()  # a new one has nothing taken off it
+    comes = _comes(fp, L, sc, trial) if off else set()
+    refs, left, n = [], [], 0
+    for r in rehearsals.sent(job.get("refs") or []):
+        of = shows(fp, L, sc, r) & comes
+        if of and of <= off:
+            continue
+        n += r.get("role") in PICTURES
+        if r.get("role") in PICTURES and n > most:
+            left.append(versions.whose(fp, L, r["ref"]))
+        else:
+            refs.append(r)
+    return refs, left
 
 
 def arrived(fp, L, what: str, name: str, before: str | None, gid: str = guises.FIRST) -> str:

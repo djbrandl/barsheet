@@ -618,9 +618,12 @@ class Film:
         return {"ref": e["id"], "path": fp.shelf.path(e), "track": e.get("track"), "said": fp.tracks.said(e["track"]) if e.get("track") else None, "who": r.get("who")} if r else None
 
     @staticmethod
-    def frames_of(L: fp.Ledger, sc: dict, jb: dict, clip: str | None, came: dict) -> dict | None:
+    def frames_of(L: fp.Ledger, sc: dict, jb: dict) -> dict | None:
         """The frames that a take's shots which came from a clip have (frames.of_shots): {clip, shots: [{id, from, to: on the scene's clock, frames: library ids by their time}]}.
-        None: none of its shots did. clip, came: clip_origin.of_scene of its scene."""
+        None: none of its shots did, or its model takes no such picture."""
+        if fp.casting.FRAMING not in fp.casting.numbered(jb.get("target")):
+            return None
+        clip, came = clip_origin.of(L, sc)
         by_id = {sh["id"]: sh for sh in sc["shots"]}
         shots = []
         for sid in jb.get("shots") or []:
@@ -642,7 +645,6 @@ class Film:
             ladder_ids = {jb["id"] for jb in cut.standing(L.data, sc)}
             continuity = self.continuity_view(L, sc)["lines"] if sc["jobs"] else []
             in_use = self.guide_in_use(L, sc)
-            came = clip_origin.of_scene(base, sc) if sc["jobs"] else (None, {})
             for jb in sc["jobs"]:
                 clip = (jb.get("clip") or {}).get("path") or (jb.get("inputs") or {}).get("video")
                 follows = None if clip else self.follows(L, jb)
@@ -658,7 +660,7 @@ class Film:
                     "same_failure": fp.same_failure_notices_job(jb), "lock_notices": fp.lock_notices(L, jb),
                     "real_notices": fp.real_notices(L.data, jb), "pictures": fp.job_gaps(L, sc, jb), "locks": fp.locks_for_job(L, jb), "run": self.paid.run_view(base.resolve(), L, jb),
                     "guide": self.file_obj(name, base, clip or follows and follows["path"]), "follows": follows, "reference": self.followed(name, base, follows), "anew": self.take_anew(jb, *in_use), "continuity": continuity, "carries_on": self.carries_on(L, jb),
-                    "frames": self.frames_of(L, sc, jb, *came),
+                    "frames": self.frames_of(L, sc, jb),
                     "continues": self.continues(L, scenes, sc, jb),
                     "prompt": self.menu_view(name, base, fp.slot("job", jb, "prompt")),
                     "earlier": [] if fp.current(fp.slot("job", jb, "prompt")) else  # none is in use: the ones to go back to
