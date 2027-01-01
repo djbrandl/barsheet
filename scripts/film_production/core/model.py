@@ -579,7 +579,8 @@ class Job(Thing):
     def pictures(self) -> Part:
         lib = {e["id"]: e for e in self.fp.library_of(self.L.data)}
         n, heard, out, held = 0, 0, [], self.fp.casting.pinned(self.fp, self.L, self.scene.row, self.row)
-        numbered = self.fp.casting.numbered(self.row.get("target"))
+        numbered, frames = self.fp.casting.numbered(self.row.get("target")), self.fp.casting.frames
+        still = frames.standing(self.L, [lib[r["ref"]] for r in self.row.get("refs") or [] if r.get("role") == FRAMING and r.get("ref") in lib])
         for r in self.row.get("refs") or []:
             e = lib.get(r.get("ref")) or {}
             if at := held.get(r.get("ref")):
@@ -598,7 +599,7 @@ class Job(Thing):
             what = (of, str(r.get("role")))
             if r.get("role") == FRAMING:  # whoever is in it, it says nothing of them
                 f = e.get("frame")
-                what = (FRAMING, f"shot {self.fp.casting.frames.short(self.L.data, f['shot'])}, the clip at {f['t']} s" if f else "")
+                what = (FRAMING, f"shot {frames.short(self.L.data, f['shot'])}, the clip at {f['t']} s" if e.get("id") in still else "")
             if r.get("role") in numbered:
                 n += 1
             name = self.picture(n) if r.get("role") in numbered else str(r.get("role"))

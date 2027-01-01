@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 
 from . import cut, files, idents, kinds, names, shelf
+from .paid_model import FRAMING
 
 NO_VIDEO = "no_video"  # the state of a current version that nothing was made of yet
 PARTS = "its parts"  # what changed of a chained take: a panel, a seed, or how many
@@ -38,10 +39,10 @@ def settings_of(pkg: dict) -> dict:
 
 
 # --------------------------------------------------------------------------- what is new since a take was made
-def _whose(fp, L, rid: str) -> str:
-    """A file of the library in the director's words: whose picture it is, else its name."""
+def _whose(fp, L, rid: str, role: str | None = None) -> str:
+    """A file of the library in the director's words: whose picture it is, else its name; its name too where it is sent for its framing alone."""
     e = next((x for x in L.data.get("library") or [] if x.get("id") == rid), None)
-    if e and e.get("kind") != "audio" and (of := [n for k in ("cast", "locations", "props") for n in fp.links(e, k)]):
+    if e and role != FRAMING and e.get("kind") != "audio" and (of := [n for k in ("cast", "locations", "props") for n in fp.links(e, k)]):
         return f"{of[0]}'s picture"
     return (names.book(L.data).get(f"library:{rid}") or {}).get("name") or "a file"
 
@@ -63,7 +64,7 @@ def _refs(fp, L, jb: dict, mw: dict) -> list[str]:
     now, lib = {r.get("ref"): r for r in jb.get("refs") or []}, {e.get("id"): shelf.flat(e) for e in L.data.get("library") or []}
     new = [i for i, r in now.items() if i not in was or r.get("role") != was[i].get("role")
            or _file_differs(fp, L, was[i].get("sha1"), (lib.get(i) or {}).get("path"))]
-    return list(dict.fromkeys([*(_whose(fp, L, i) for i in new), *(f"{_whose(fp, L, i)} taken off" for i in was if i not in now)]))
+    return list(dict.fromkeys([*(_whose(fp, L, i, now[i].get("role")) for i in new), *(f"{_whose(fp, L, i, was[i].get('role'))} taken off" for i in was if i not in now)]))
 
 
 def _guide(L, jb: dict, mw: dict, aimed: str | None) -> list[str]:

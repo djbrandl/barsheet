@@ -81,7 +81,7 @@ v4 adds, at project level (v5 moves `story` and `script` into the film; `song` s
              "about": "...", "cast": ["Fury"], "locations": [], "scenes": ["s01"], "sha1": "...", "bytes": 0, "date": "...",
              "route": "krea2|nano-banana-3-plan|nano-banana-3|seedream-5.5|blender|elevenlabs|by-hand|other", "surface": "Gemini app", "prompt": "...",
              "uses": 3, "state": "draft|tested|locked", "state_log": [...],
-             "frame": {"clip": "r022", "t": 3.67, "shot": "s01_sh010"}}],  # only on a frame of the clip a shot came from; t: seconds of the clip
+             "frame": {"clip": "r022", "t": 3.67, "shot": "s01_sh010"}}],  # only on a frame of the clip a shot came from; t: seconds of the clip. The shot has it while it comes from that stretch of that clip (ledger.md)
 "learnings": [{"id": "L001", "text": "...", "source": "...", "by": "claude|director", "state": "open|kept|dropped",
                "date": "...", "note": "", "platform": "P0001 or null"}],
 "flags": [{"id": "F001", "item": "take:j1/1", "text": "...", "cause": "...", "by": "claude|director|gemini|platform",

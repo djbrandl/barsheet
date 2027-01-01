@@ -270,3 +270,119 @@ def test_the_brief_says_which_shot_a_picture_frames(drawn):
     run(p, "job", "s01", "ref", "j1", "remove", job(p, "j1")["refs"][3]["ref"])
     now = brief(p, "j1").to_brief().marks()
     assert {k for k in was if was[k] != now[k]} == {"pictures"}
+
+
+# ----------------------------------------------------------------------------- which frames a shot has
+def test_a_shot_laid_out_again_onto_another_stretch_has_its_old_frame_no_more(p):
+    rid, add = reel_id(p), ("job", "s01", "add")
+    run(p, "shots", "s01", "frames")
+    old = next(e for e in frames(p) if e["frame"]["shot"] == A)
+    run(p, *add, "j1", "--duration", "2", "--shots", A, "--target", "happywan")
+    assert "shot sh010, the clip at 1 s" in brief(p, "j1").pictures().facts[0].value
+    lay(p, rid, {A: [3, 5], C: [3, 5]})
+    assert brief(p, "j1").pictures().facts[0].value == f"framing | {old['about']}" and sends(p, "j1") == [(A, "framing")]  # the take keeps it, as a picture like any other
+    run(p, *add, "j2", "--duration", "2", "--shots", A, "--target", "happywan")
+    assert sends(p, "j2") == []
+    run(p, "shots", "s01", "frames")
+    new = frames(p)[-1]
+    assert new["frame"] == {"clip": rid, "t": 4, "shot": A} and len(frames(p)) == 4  # the other shots have theirs still
+    run(p, *add, "j3", "--duration", "2", "--shots", A, "--target", "happywan")
+    assert [r["ref"] for r in job(p, "j3")["refs"]] == [new["id"]]
+    touch(p / "blockout3d/s01/clip.json", json.dumps({**json.loads((p / "blockout3d/s01/clip.json").read_text()), "clip": "r001", "added": {"r001": [
+        {"from": 0, "to": 5, "shots": [], "set": [], "cast": [], "at": {A: [3, 5]}}]}}))  # the same seconds, of another clip
+    run(p, *add, "j4", "--duration", "2", "--shots", A, "--target", "happywan")
+    assert sends(p, "j4") == []
+
+
+def test_the_id_of_a_removed_shot_brings_none_of_its_frames(p):
+    run(p, "shot", "s01", "frame", A)
+    run(p, "shot", "s01", "remove", A)
+    run(p, "shot", "s01", "add", A, "--range", "20", "22")
+    run(p, "job", "s01", "add", "j1", "--duration", "2", "--shots", A, "--target", "happywan")
+    assert len(frames(p)) == 1 and sends(p, "j1") == []
+    add_job(p, "hw", shots=[A], refs=[(frames(p)[0]["id"], "framing")], **HW)
+    assert brief(p, "hw").pictures().facts[0].value == f"framing | {frames(p)[0]['about']}"
+
+
+def test_the_last_frame_of_a_stretch_is_the_shots_own(p):
+    for sid, at in ((A, "2"), (A, "0"), (C, "6")):
+        run(p, "shot", "s01", "frame", sid, "--at", at)
+    L = fp.Ledger(str(p)).load()
+    assert len(fp.casting.frames.of_shots(L, L.data["scenes"][0], [A, C])) == 3
+
+
+def test_the_same_second_of_two_clips_is_two_files(p, reel):
+    touch(p / "refs/other.mp4", reel + b"\0" * 8)
+    run(p, "ref", "add", str(p / "refs/other.mp4"))
+    other = load(p)["library"][-1]["id"]
+    run(p, "shot", "s01", "frame", C)
+    lay(p, other, {C: [3, 5]})
+    run(p, "shots", "s01", "frames")
+    one, two = [e for e in frames(p) if e["frame"]["shot"] == C]
+    assert (one["path"], two["path"]) == (f"refs/frames/{C}_004000.png", f"refs/frames/{C}_004000_{other}.png") and (p / one["path"]).is_file() and (p / two["path"]).is_file()
+    assert (one["frame"]["clip"], two["frame"]["clip"]) == (reel_id(p), other)
+
+
+def test_the_blockout_page_leaves_out_a_shot_of_another_clip(p):
+    import test_film_desk  # noqa: F401  (it puts the desk's folder on the path)
+    from app_blockout import Blockouts
+    sc = load(p)["scenes"][0]
+    lay(p, "r900", {C: [7, 8]})
+    assert Blockouts.clip_of_scene(p, sc) == ("r900", {C: [7, 8]})
+    lay(p, reel_id(p), {C: [3, 5]})
+    assert Blockouts.clip_of_scene(p, sc) == (reel_id(p), {A: [0, 2], B: [2, 3], C: [3, 5]})
+
+
+# ----------------------------------------------------------------------------- what a picture shows in the role it is sent in
+def unsent(p, jid):
+    L = fp.Ledger(str(p)).load()
+    sc = L.data["scenes"][0]
+    return fp.casting.gaps(fp, L, sc, next(j for j in sc["jobs"] if j["id"] == jid))["unsent"]
+
+
+def test_whoever_is_in_a_framing_picture_still_has_a_sheet_to_send(drawn):
+    p = drawn
+    run(p, "ref", "set", "r010", "--cast", "Ann")
+    add_job(p, "hw", shots=[A], refs=[("r010", "framing")], **HW)
+    sheet = next(e["id"] for e in load(p)["library"] if e["path"] == "refs/ann.png")
+    assert "Ann's sheet" in unsent(p, "hw")
+    run(p, "job", "s01", "ref", "hw", "fill")
+    assert (sheet, "character") in [(r["ref"], r["role"]) for r in job(p, "hw")["refs"]] and unsent(p, "hw") == []
+    run(p, "job", "s01", "ref", "hw", "remove", sheet)
+    assert job(p, "hw")["without"] == ["cast:Ann"] and ("r010", "framing") in [(r["ref"], r["role"]) for r in job(p, "hw")["refs"]]
+    run(p, "job", "s01", "ref", "hw", "set", "r010", "--new-role", "character")  # now it shows her
+    assert "without" not in job(p, "hw")
+
+
+def test_a_sheet_that_is_sent_for_its_framing_is_still_sent_as_the_sheet(drawn):
+    p = drawn
+    sheet = next(e["id"] for e in load(p)["library"] if e["path"] == "refs/ann.png")
+    add_job(p, "hw", shots=[A], refs=[(sheet, "framing")], **HW)
+    run(p, "job", "s01", "ref", "hw", "fill")
+    assert [r["role"] for r in job(p, "hw")["refs"] if r["ref"] == sheet] == ["framing", "character"]
+    run(p, "job", "s01", "ref", "hw", "remove", sheet, "--role", "framing")
+    assert "without" not in job(p, "hw")
+    run(p, "job", "s01", "ref", "hw", "remove", sheet)
+    assert job(p, "hw")["without"] == ["cast:Ann"]
+
+
+def test_frames_over_the_models_most_are_named_by_their_shot(drawn, capsys, monkeypatch):
+    monkeypatch.setitem(fp.load_targets().PICTURES_MAX, "happywan", 2)
+    run(drawn, "job", "s01", "add", "j1", "--duration", "4", "--shots", f"{A},{B}", "--target", "happywan")
+    assert sends(drawn, "j1") == ALL[:2] and "not sent: the frame of shot sh010 at 1 s, the frame of shot sh020 at 2.5 s." in capsys.readouterr().out
+
+
+# ----------------------------------------------------------------------------- undo
+def test_a_pull_is_undone_until_a_take_sends_the_frame(p, capsys):
+    run(p, "shot", "s01", "frame", A)
+    run(p, "revert", str(load(p)["log"][-1]["n"]))
+    assert frames(p) == []
+    run(p, "shot", "s01", "frame", A)
+    n = load(p)["log"][-1]["n"]
+    add_job(p, "hw", shots=[A], **HW)
+    run(p, "job", "s01", "ref", "hw", "fill")
+    was = (p / "production.json").read_bytes()
+    capsys.readouterr()
+    run(p, "revert", str(n), code=1)
+    err = capsys.readouterr().err
+    assert "changed" in err and (p / "production.json").read_bytes() == was and sends(p, "hw") == [(A, "framing")]

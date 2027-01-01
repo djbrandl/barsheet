@@ -67,6 +67,7 @@ from urllib.parse import unquote
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import arrivals, clip_layout, clip_shots, cut_reel, fp, gemini_tool, review_flags, targets  # noqa: E402
 from film_production.core import cut as cut_, files as files_, film_format, guises, idents, shelf  # noqa: E402
+from film_production.core.paid_model import FRAMING  # noqa: E402
 
 EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_SIGNIN, EXIT_QUOTA, EXIT_UNREGISTERED, EXIT_CREDITS, EXIT_TURNED = range(10)
 DEFAULT_MAX_MB = 20.0
@@ -648,7 +649,7 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
         return pics
 
     job, lib = item.ctx["job"], {e["id"]: e for e in fp.library_of(L.data)}
-    sent = [lib[r["ref"]] for r in job.get("refs") or [] if r.get("ref") in lib]
+    sent = [lib[r["ref"]] for r in job.get("refs") or [] if r.get("ref") in lib and r.get("role") != FRAMING]  # whoever is in one sent for its framing, it is no likeness
     found, none, kept = {}, [], {}
     mine = [sh for _, sh, _ in in_file(L, item.ctx["sc"], job, item.ctx["take"]) if sh]
     names = list(dict.fromkeys(n for sh in mine for n in sh.get("cast") or []))

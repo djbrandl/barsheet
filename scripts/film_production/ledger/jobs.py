@@ -607,7 +607,7 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
         print(f"take {jid} sends {', '.join(came)} too: name each in the prompt")
         return 0
     if sub == "clear" and len(a.rest) == 1:
-        n, was = len(refs), [r.get("ref") for r in refs]
+        n, was = len(refs), list(refs)
         job["refs"] = []
         job.pop("seats", None)
         casting.left_out(me, L, sc, job, was)
@@ -643,14 +643,14 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
         if a.role is None:
             if not any(r.get("ref") == rid for r in refs):
                 raise UserError(f"take {jid} does not send {rid}")
-            job["refs"] = [r for r in refs if r.get("ref") != rid]
+            off = [r for r in refs if r.get("ref") == rid]
             done = f"job {jid} ref {rid} removed"
         else:
-            hit = the_entry()
-            job["refs"] = [r for r in refs if r is not hit]
+            off = [the_entry()]
             done = f"job {jid} ref {rid} as {a.role} removed"
+        job["refs"] = [r for r in refs if all(r is not x for x in off)]
         casting.reseat(job, row)
-        casting.left_out(me, L, sc, job, [rid])
+        casting.left_out(me, L, sc, job, off)
         L.save(done)
         print(desk_event(done))
         return 0
@@ -665,8 +665,9 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
             if entry.get("kind") != find_ref(L.data, rid).get("kind"):
                 raise refusal(f"Library {a.by} is not the same kind of file as {rid}.")
             check_sent_once(jid, [r for r in refs if r is not hit], a.by, hit["role"])
+            was = dict(hit)
             hit["ref"] = a.by
-            casting.left_out(me, L, sc, job, [rid])
+            casting.left_out(me, L, sc, job, [was])
             done = f"job {jid} ref {rid} replaced by {a.by}, position {refs.index(hit) + 1} of {len(refs)}"
             L.save(done)
             print(desk_event(done))
@@ -686,6 +687,7 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
         refs.remove(hit)
         refs.insert(pos - 1, hit)
         casting.reseat(job, row)
+        casting.left_out(me, L, sc, job)  # in another role it can show what was left out
         done = (f"job {jid} ref {rid} set: {role}" + (f" (was {was})" if role != was else "")
                 + (f" at {num(at_s)} s" if at_s is not None else "") + (", time cleared" if cleared else "")
                 + f", position {pos} of {len(refs)}")

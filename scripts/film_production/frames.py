@@ -13,14 +13,34 @@ from film_production.core import clip_origin, clock, cut, files as files_, names
 from film_production.core.paid import PAID
 
 FOLDER = "refs/frames"
+ROUND = 0.001  # a frame holds its second to three decimals, a stretch may have more
 
 
 # ----------------------------------------------------------------------------- the frames that are there
-def of_shots(data: dict, shots: list[str]) -> list[dict]:
-    """The library's frames of these shots, in the shots' order, then by their seconds."""
+def _holds(came: dict, e: dict) -> bool:
+    """Whether a library entry is a frame its shot has: a picture out of the stretch of the clip that the shot comes from now (came: clip_origin.of_scene of the shot's scene).
+    One pulled before the shot was laid out anew, or of a shot that is gone, is a picture of the library like any other."""
+    f = e.get("frame") or {}
+    clip, a, b = came.get(f.get("shot")) or (None, 0, 0)
+    return e.get("kind") == "image" and clip is not None and f["clip"] == clip and a - ROUND <= f["t"] <= b + ROUND
+
+
+def of_shots(L, sc: dict, shots: list[str], came: dict | None = None) -> list[dict]:
+    """The frames these shots of a scene have, in the shots' order, then by their seconds. came: which clip each shot comes from, where the caller has read it."""
     at = {s: i for i, s in enumerate(shots)}
-    mine = [e for e in data.get("library") or [] if e.get("kind") == "image" and (e.get("frame") or {}).get("shot") in at]
-    return sorted(mine, key=lambda e: (at[e["frame"]["shot"]], e["frame"]["t"]))
+    mine = [e for e in L.data.get("library") or [] if (e.get("frame") or {}).get("shot") in at]
+    if mine and came is None:
+        came = clip_origin.of_scene(Path(L.dir), sc)[1]
+    return sorted((e for e in mine if _holds(came, e)), key=lambda e: (at[e["frame"]["shot"]], e["frame"]["t"]))
+
+
+def standing(L, entries: list[dict]) -> set[str]:
+    """Which of these library entries are still a frame of the shot they were pulled for, by their ids."""
+    out = set()
+    for sc in L.data["scenes"] if any(e.get("frame") for e in entries) else []:
+        if shots := {e["frame"]["shot"] for e in entries if e.get("frame")} & {sh["id"] for sh in sc["shots"]}:
+            out |= {e["id"] for e in of_shots(L, sc, list(shots))}
+    return out & {e["id"] for e in entries}
 
 
 def short(data: dict, shot: str) -> str:
@@ -56,7 +76,7 @@ class _Pull:
             raise fp.refusal(str(exc)) from None
         self.t = clock.num(max(a, min(a + part * (b - a), b - one)))  # a stretch ends where the next shot's first frame is
         self.frame = {"clip": rid, "t": self.t, "shot": sid}
-        self.entry = next((e for e in of_shots(L.data, [sid]) if e["frame"] == self.frame), None)
+        self.entry = next((e for e in of_shots(L, sc, [sid], {sid: came}) if e["frame"] == self.frame), None)
         self.there = self.entry is not None and fp.picture_there(L, shelf.path(self.entry))
 
     def draw(self) -> bytes:
@@ -163,7 +183,7 @@ def cmd_all(fp, L, sc: dict, jid: str | None = None) -> int:
     job = jid and _taker(fp, sc, jid, came)
     shots = [sh for sh in sc["shots"] if not job or sh["id"] in (job.get("shots") or []) and sh["id"] in came]
     for sh in shots:
-        if has := next((e for e in of_shots(L.data, [sh["id"]]) if fp.picture_there(L, shelf.path(e))), None):
+        if has := next((e for e in of_shots(L, sc, [sh["id"]], came) if fp.picture_there(L, shelf.path(e))), None):
             said[sh["id"]] = f"not pulled: library {has['id']} is a frame of it already"
             continue
         try:
@@ -178,7 +198,7 @@ def cmd_all(fp, L, sc: dict, jid: str | None = None) -> int:
             continue
         made.append(entry := x.keep(fp, L, sc, png))
         said[sid] = f"pulled, library {entry['id']}, at {x.t} s of {x.frame['clip']}"
-    sends = _send(fp, L, sc, job, [e for e in of_shots(L.data, [sh["id"] for sh in shots]) if fp.picture_there(L, shelf.path(e))]) if job else ""
+    sends = _send(fp, L, sc, job, [e for e in of_shots(L, sc, [sh["id"] for sh in shots], came) if fp.picture_there(L, shelf.path(e))]) if job else ""
     if job and failed and not made and not sends:
         raise fp.refusal(failed[0])
     pulled = f"frames of {sc['id']} pulled: " + ", ".join(f"{e['id']} of {e['frame']['shot']}" for e in made) if made else ""

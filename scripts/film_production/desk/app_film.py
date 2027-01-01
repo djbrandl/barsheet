@@ -619,7 +619,7 @@ class Film:
 
     @staticmethod
     def frames_of(L: fp.Ledger, sc: dict, jb: dict, clip: str | None, came: dict) -> dict | None:
-        """The frames there are of a take's shots that came from a clip: {clip, shots: [{id, from, to: on the scene's clock, frames: library ids by their time}]}.
+        """The frames that a take's shots which came from a clip have (frames.of_shots): {clip, shots: [{id, from, to: on the scene's clock, frames: library ids by their time}]}.
         None: none of its shots did. clip, came: clip_origin.of_scene of its scene."""
         by_id = {sh["id"]: sh for sh in sc["shots"]}
         shots = []
@@ -627,7 +627,7 @@ class Film:
             if sid not in came or sid not in by_id:
                 continue
             a, b = cut.range_of(by_id[sid]) or (None, None)
-            shots.append({"id": sid, "from": a, "to": b, "frames": [e["id"] for e in frames.of_shots(L.data, [sid]) if fp.picture_there(L, fp.shelf.path(e))]})
+            shots.append({"id": sid, "from": a, "to": b, "frames": [e["id"] for e in frames.of_shots(L, sc, [sid], came) if fp.picture_there(L, fp.shelf.path(e))]})
         return {"clip": clip, "shots": shots} if shots else None
 
     def takes(self, name: str, fid: str | None = None) -> dict:

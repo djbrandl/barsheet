@@ -82,7 +82,7 @@ fp from-clip <p> <film> <list.json>   # the desk's press "Create Scenes and Shot
 fp shots <p> <sid> import <plan.md | cutlist_vNNN.json | legacy shotlist.md> [--boards-dir D]
     # plan.md shot table (must pass beats_check): shots <sid>_<id>, range_s summed from dur; cutlist json: range_s
     #   and lens from the build; else the legacy table. --boards-dir registers D/<id>_*.png as each shot's board.
-fp shots <p> <sid> frames [--take JID]                       # a frame of its clip, at its middle, for every shot that came from one and has none yet; --take: of that take's shots, each frame attached to it
+fp shots <p> <sid> frames [--take JID]                       # a frame of its clip, at its middle, for every shot that came from one and has none yet of the stretch it has now; --take: of that take's shots, each frame attached to it
 fp shot <p> <sid> add|set <shot_id> [--name "..."] [--range a b] [--beats ...] [--beat ...] [--size ...] [--lens MM] [--height ...] [--angle ...] [--move ...] [--intent ...] [--location ...] [--cast a,b] [--props a,b] [--action ...] [--want ...] [--turn ...] [--reaction ...] [--pause ...] [--why ...] [--staging ...] [--asked] [--cut-out ...] [--keyframe [on|off]]
     # add needs --range, or --after <shot> --length S (the shots behind it move along); set --length S or --step earlier|later moves them too.
     #   --name: what the page calls it, a few words; on set "" clears a field. --asked (also scene, job, cast, location): the director asked for it in words,

@@ -193,12 +193,16 @@ lock's words (whitespace collapsed, case kept); a locked lock whose words are ab
   every shot that came from a clip and has none yet, as one save, and says for each shot what came of it. The file is the clip's own picture at its
   own size, in `refs/frames/`; the same shot at the same second of the clip is the entry that is there.
 - The entry holds `frame`: `{"clip": "rNNN", "t": <second of the clip>, "shot": "<shot id>"}`.
+- **The frames a shot has** (`frames.of_shots`, for every reader): the pictures whose `frame` names the shot, is of the clip the shot comes from now, and lies inside the stretch it has now.
+  So a shot laid out anew onto another stretch has its old frame no more, and a shot from no clip has none, whatever a removed shot of the same id had. Such a picture stays in the library and
+  on the takes that send it, like any other; its brief then no longer says which shot it is of.
 - **The role `framing`**: a picture that gives a shot's framing and poses; nothing of its look is taken. Any picture of the library may be sent so, a
   storyboard panel too, with no time. Only a model that says `takes_framing` (`core/paid_model.py`; HappyWan) takes it: there it is a picture like the
   others, numbered in the order sent and counted against the model's most. For any other, `fp package` says to remove it.
+  Sent so, it shows nobody, no place, no prop and no style, whoever the library says is in it: their own sheets and plates are still sent, and named while they are missing (`casting.shows`).
 - A take of such a model sends the frames of its shots, behind its other pictures, in the order of its shots, then of their seconds: a new take starts with them, whatever `--pictures` names of
   the cast and places, `ref <jid> fill` adds those it does not send, and one removed by hand stays out (`without`: `frame:rNNN`). A frame pulled later joins no take by itself, since a prompt
-  that is written does not name it: the command names the takes that can send it. The take's brief says of each which shot it is of.
+  that is written does not name it: the command names the takes that can send it. The take's brief says of each which shot it is of, while that shot has it.
 
 ## The runner check
 Before `--go`, the runners call `fp.run_gate(job_folder)`. It asks for no approval and does not read the grade. A run

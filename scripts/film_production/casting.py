@@ -161,7 +161,7 @@ def subjects(fp, L, sc: dict, shots: list[str], job: dict | None = None) -> list
     film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
     style = fp.styles.chosen(L.data, film)[0]
     lib = {e["id"]: e for e in fp.library_of(L.data)}
-    shot = frames.of_shots(L.data, shots) if job is not None and FRAMING in numbered(job.get("target")) else []
+    shot = frames.of_shots(L, sc, shots) if job is not None and FRAMING in numbered(job.get("target")) else []
     return [*there, *(("style", r) for r in (style or {}).get("refs") or [] if r in lib and fp.picture_there(L, shelf.path(lib[r]))),
             *(("frame", e["id"]) for e in shot if fp.picture_there(L, shelf.path(e)))]
 
@@ -428,10 +428,12 @@ def key(what: str, name: str) -> str:
     return f"{what}:{name}"
 
 
-def shows(fp, L, sc: dict, rid: str) -> set[str]:
-    """What a library picture is of for a run of this scene, or which line a recording holds, as keys: whom the library says it shows in
-    the look they have there, and whose picture in use there it is."""
-    data = L.data
+def shows(fp, L, sc: dict, ref: dict) -> set[str]:
+    """What a reference of a run of this scene is of, or which line a recording holds, as keys: whom the library says it shows in the look
+    they have there, and whose picture in use there it is. One sent for its framing and poses shows those alone, whoever is in it."""
+    data, rid = L.data, ref.get("ref")
+    if ref.get("role") == FRAMING:
+        return {key("frame", rid)}
     e = next((x for x in fp.library_of(data) if x["id"] == rid), {})
     if e.get("kind") == "audio":
         return {key("line", f"{sc['id']}/{ln['id']}") for sc in data["scenes"] for ln in sc.get("lines") or [] if ln.get("clip") == rid}
@@ -455,7 +457,7 @@ def unsent(fp, L, sc: dict, job: dict) -> list[tuple[str, str]]:
     those left out by hand."""
     if not takes_pictures(sc, job):
         return []
-    sent = set().union(*(shows(fp, L, sc, r.get("ref")) for r in job.get("refs") or [])) | set(job.get("without") or [])
+    sent = set().union(*(shows(fp, L, sc, r) for r in job.get("refs") or [])) | set(job.get("without") or [])
     return [x for x in [*subjects(fp, L, sc, job.get("shots") or [], job), *heard(fp, L, sc, job)] if key(*x) not in sent]
 
 
@@ -542,10 +544,10 @@ def add(fp, L, sc: dict, target: str, refs: list[dict], wanted, here: set[str] =
         else:
             entry = pictured(fp, L, sc, what, x)
             ref = entry and {"ref": entry["id"], "role": fp.OWNED[what][2], "at_s": None}
-        if ref and any(r.get("ref") == ref["ref"] for r in refs):
+        if ref and any(r.get("ref") == ref["ref"] and (r.get("role") != FRAMING or ref["role"] == FRAMING) for r in refs):  # one that is there for its framing alone is not there for whom it shows
             refs[:] = [r for r in refs if r.get("of") != key(what, x)]  # it is there, and needs no seat
         elif limit is not None and sum(r.get("role") in numbered(target) for r in refs) >= limit:
-            left.append(x)
+            left.append(words(fp, L, what, x) if what == "frame" else x)
         elif ref:
             _sit(refs, ref, _seat_of(refs, {key(what, x)}, here))
             done.append(words(fp, L, what, x))
@@ -564,11 +566,11 @@ def hand_on(fp, L, sc: dict, job: dict, wanted) -> list[str]:
     return done
 
 
-def left_out(fp, L, sc: dict, job: dict, rids=()) -> None:
-    """After a reference was removed by hand: what the job then no longer shows is not put back by itself."""
+def left_out(fp, L, sc: dict, job: dict, off=()) -> None:
+    """After references (off) were removed by hand: what the job then no longer shows is not put back by itself."""
     mine = {key(*x) for x in [*subjects(fp, L, sc, job.get("shots") or [], job), *heard(fp, L, sc, job)]}
-    gone = set().union(set(), *(shows(fp, L, sc, r) for r in rids)) & mine
-    kept = set().union(set(), *(shows(fp, L, sc, r.get("ref")) for r in job.get("refs") or []))
+    gone = set().union(set(), *(shows(fp, L, sc, r) for r in off)) & mine
+    kept = set().union(set(), *(shows(fp, L, sc, r) for r in job.get("refs") or []))
     out = sorted((set(job.get("without") or []) | gone) - kept)
     if out:
         job["without"] = out
