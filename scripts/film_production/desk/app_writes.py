@@ -190,10 +190,10 @@ class Writes:
                        "shots": [cut.short_id(sc, s) for s in x["shots"]], "file": full(x["take"]["file"])}
                       for i, x in enumerate(t["cut"]) if self.plays(x)]
             own = [{"id": f"{x['job']}/{x['n']}", "label": f"the own sound of version {x['n']} of {x['job']}", "at_s": x["start_s"], "in_s": x["in_s"], "end_s": x["end_s"],
-                    "gain_db": 0, "mute": False, "own": True, "file": full(x["file"])} for x in t["heard"]]
+                    **{k: x[k] for k in cut.mix.OWN}, "own": True, "file": full(x["file"])} for x in t["heard"]]
             scenes.append({"id": sc["id"], "length_s": t["length_s"] if t["shots"] or t["jobs"] else 0,
                            "takes": takes_,
-                           "sounds": [*own, *({**{k: x[k] for k in ("id", "label", "at_s", "in_s", "gain_db", "mute")},
+                           "sounds": [*own, *({**{k: x[k] for k in ("id", "label", "at_s", "in_s", *cut.mix.KEYS)},
                                                "file": full(x["file"])} for x in t["audio"])]})
         if not any(s["takes"] for s in scenes):
             if off:
@@ -442,8 +442,8 @@ class Writes:
         label = need_text(body, "label", fp.AUDIO_LABEL_MAX, required=False)
         if label:
             args.append(f"--label={label}")
-        for key, flag, (lo, hi) in (("at", "at", fp.AUDIO_AT), ("in", "in", fp.AUDIO_IN),
-                                    ("gain", "gain", fp.AUDIO_GAIN)):
+        for key, flag, (lo, hi) in (("at", "at", fp.AUDIO_AT), ("in", "in", fp.AUDIO_IN), ("end", "trim-end", fp.AUDIO_IN),
+                                    ("fade_in", "fade-in", fp.AUDIO_FADE), ("fade_out", "fade-out", fp.AUDIO_FADE), ("gain", "gain", fp.AUDIO_GAIN)):
             if body.get(key) is not None:
                 args.append(f"--{flag}={as_number(body[key], key, lo, hi):.3f}")
         if body.get("mute") is not None:
@@ -451,7 +451,7 @@ class Writes:
                 raise bad("mute must be true or false")
             args.append("--mute=" + ("on" if body["mute"] else "off"))
         if len(args) == 5:
-            raise bad("give at least one of label, at, in, gain or mute")
+            raise bad("give at least one of label, at, in, end, fade_in, fade_out, gain or mute")
         line = self.write(name, "fp.py", args)
         return {"ok": True, "line": line, "n": self.sound_change(name, re.escape(f"{body['id']} set on {body['scene']}"))}
 

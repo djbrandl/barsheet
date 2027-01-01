@@ -492,7 +492,10 @@ FIELDS = {  # {kind: {field: (label, the one line under it or None)}}
         "kind": ("Type", None),
         "at": ("Starts at", "Seconds into the scene"),
         "in": ("Trim start", "Seconds left out at its start"),
+        "end": ("Trim end", "Seconds left out at its end"),
         "gain": ("Volume", "In dB; 0 is as the file is"),
+        "fade_in": ("Fade in", "Seconds it comes in over; 0 for none"),
+        "fade_out": ("Fade out", "Seconds it goes out over; 0 for none"),
         "mute": ("Muted", None),
     },
     "cast": {

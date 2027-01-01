@@ -391,6 +391,7 @@ class Film:
         planned = {s["id"]: s["range_s"][1] - s["range_s"][0] for s in plan if s["range_s"]}
         shots = [{"id": s["id"], "piece": s["key"], "short": s["short"], "start_s": s["range_s"][0], "end_s": s["range_s"][1], "planned_s": planned[s["id"]],
                   "size": s["size"], "lens": s["lens"], "move": s["move"], "plays": s["piece"]["take"],
+                  "sound": {k: v for k, v in cut.mix.of(cut.cuts.heard_as(s["piece"])).items() if k in cut.mix.OWN},
                   "takes": [cut.cuts.ref(jb, t) for jb, t in cut.takes_of(sc, s["id"]) if t.get("verdict") != "rejected"],
                   "thumb": (face := self.shot_face(s["pictures"])) and {**face, **({"rough": True} if s["pictures"].get("rough") else {})}} for s in timed]
         structure = [{"id": d["id"], "title": d["title"], "part": d["part"], "start_s": fp.num((d["bars"][0] - 1) * bar_s),
@@ -408,7 +409,7 @@ class Film:
 
         def heard(length) -> list[dict]:
             """cut.heard of the cut: the takes' own sound that starts or ends apart from its picture."""
-            return [{**{k: x[k] for k in ("start_s", "end_s", "in_s", "of")}, "job": x["job"]["id"], "n": x["take"]["n"],
+            return [{**{k: x[k] for k in ("start_s", "end_s", "in_s", "of", *cut.mix.OWN)}, "job": x["job"]["id"], "n": x["take"]["n"],
                      "file": self.file_obj(name, base, x["take"].get("path"))}
                     for x in cut.heard(cut.lay(data, sc, plan, story["history"]), length)]
 
@@ -442,7 +443,7 @@ class Film:
                 guide = {"v": cur.get("v"), "file": f}
         animatic = self.animatic_of(name, base, sc)
         audio = [{"id": x.get("id"), "kind": x.get("kind"), "label": x.get("label"), "at_s": x.get("at_s") or 0,
-                  "in_s": x.get("in_s") or 0, "gain_db": x.get("gain_db") or 0, "mute": bool(x.get("mute")),
+                  "in_s": x.get("in_s") or 0, **cut.mix.of(x), "run_s": x.get("run_s"),
                   "made_from": self.made_from_view(L.data, sc, x), "film_song": bool(x.get("film_song")),
                   "file": self.file_obj(name, base, x.get("path"))} for x in fp.scene_sounds(L, sc)]
         audio.sort(key=lambda x: AUDIO_ORDER.get(x["kind"], len(AUDIO_ORDER)))
@@ -546,12 +547,13 @@ class Film:
         sounds = []
         for x in fp.scene_sounds(L, sc):
             of = (x.get("made_from") or {}).get("line")
-            f = None if x.get("mute") or any(ln["id"] == of for ln in lines if of) else self.file_obj(name, base, x.get("path"))
+            f = None if x.get("mute") and not x.get("film_song") or any(ln["id"] == of for ln in lines if of) else self.file_obj(name, base, x.get("path"))
             start = x.get("at_s") or 0
             if f and f["exists"] and start < length:  # a line's own sound is heard with the line
                 song = bool(x.get("film_song"))
                 sounds.append({"kind": x.get("kind"), "label": x.get("label"), "at_s": start, "end_s": length, "gain_db": x.get("gain_db") or 0, "file": f,
-                               "in_s": before if song and before is not None else x.get("in_s") or 0, "film_song": song})
+                               "in_s": before if song and before is not None else x.get("in_s") or 0, "film_song": song,
+                               "trim_end_s": cut.mix.of(x)["trim_end_s"]})
         return {"length_s": length, "shots": shots, "untimed": [s["id"] for s in story["shots"] if not s["range_s"]], "lines": lines, "sounds": sounds,
                 "reading": pace.reading(shots, lines, length)}
 

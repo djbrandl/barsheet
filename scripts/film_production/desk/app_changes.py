@@ -80,7 +80,7 @@ def flatten(value, prefix: str, out: dict, skip=()) -> None:
 CHANGE_WORDS = {"scenes": "scene", "shots": "shot", "jobs": "take", "takes": "version", "films": "film", "lines": "line",
                 "locks": "lock", "looks": "look", "styles": "style", "learnings": "learning", "flags": "flag", "reports": "report", "audio": "sound",
                 "locations": "place", "story": "idea", "bible": "", "artifacts": "", "versions": "", "duration_s": "length",
-                "range_s": "range", "at_s": "at", "in_s": "skip", "target_length_s": "target length", "budget_usd": "budget", "refs": "references",
+                "range_s": "range", "at_s": "at", "in_s": "skip", "trim_end_s": "left out at its end", "fade_in_s": "fade in", "fade_out_s": "fade out", "gain_db": "volume", "mute": "muted", "target_length_s": "target length", "budget_usd": "budget", "refs": "references",
                 "(order)": "order", "bin_days": "days removed things are kept", "current": "in use", "models": "who answers",
                 "review_arrivals": "review on arrival", "campaign_file": "campaign file", "bpm": "tempo", "meter": "metre", "fps": "frames per second", "sessions": "session notes", "made_by": "who made"}
 

@@ -97,6 +97,16 @@ function takeOf(t) {
   return { n: t.n, verdict: str(t.verdict), file: t.file && typeof t.file === "object" ? t.file : null };
 }
 
+/** How a sound is heard, as the cut has it (core/mix.py). */
+const mixOf = (x) => ({ gainDb: num(x && x.gain_db), mute: Boolean(x) && x.mute === true, trimEnd: Math.max(0, num(x && x.trim_end_s)), fadeIn: Math.max(0, num(x && x.fade_in_s)), fadeOut: Math.max(0, num(x && x.fade_out_s)) });
+
+/** How much of a sound that is heard from a to b comes through at t, 0 to 1: what it comes in and goes out over. */
+export function levelAt(x, a, b, t) {
+  const long = Math.max(0, b - a);
+  const [i, o] = [Math.min(x.fadeIn, long), Math.min(x.fadeOut, long)];
+  return (i > 0 ? clamp((t - a) / i, 0, 1) : 1) * (o > 0 ? clamp((b - t) / o, 0, 1) : 1);
+}
+
 function versionOf(v) {
   if (!v || typeof v !== "object") return null;
   return { v: v.v, verdict: str(v.verdict), file: v.file && typeof v.file === "object" ? v.file : null };
@@ -110,8 +120,8 @@ export function normalize(raw) {
   const sc = d.scene && typeof d.scene === "object" ? d.scene : {};
   const byStart = (a, b) => a.start - b.start || a.end - b.end;
   const pieces = (list) => objs(list).map((p) => { const sp = spanOf(p); return sp && { job: str(p.job), ...sp, in: num(p.in_s), apart: false, take: takeOf(p.take) }; }).filter(Boolean);
-  // the takes' own sound where it starts or ends apart from its picture: those pieces are silent themselves
-  const heard = objs(d.heard).map((x) => { const sp = spanOf(x); return sp && { ...sp, in: num(x.in_s), take: `${x.job}/${x.n}`, file: x.file && typeof x.file === "object" ? x.file : null }; }).filter(Boolean);
+  // the takes' own sound where it starts or ends apart from its picture, or is not heard as its file has it: those pieces are silent themselves
+  const heard = objs(d.heard).map((x) => { const sp = spanOf(x); return sp && { ...sp, in: num(x.in_s), take: `${x.job}/${x.n}`, ...mixOf(x), file: x.file && typeof x.file === "object" ? x.file : null }; }).filter(Boolean);
   const apart = new Set(objs(d.heard).flatMap((x) => (Array.isArray(x.of) ? x.of : [])));
   const cut = objs(d.cut).flatMap((p, i) => pieces([p]).map((x) => ({ ...x, apart: apart.has(i) })));
   return {
@@ -130,7 +140,7 @@ export function normalize(raw) {
     }).filter(Boolean).sort(byStart),
     shots: objs(d.shots).map((s) => {
       const sp = spanOf(s);
-      return sp && { id: str(s.piece) || str(s.id), shot: str(s.id), takes: Array.isArray(s.takes) ? s.takes.map(str) : [], plays: str(s.plays), size: str(s.size), lens: s.lens, move: str(s.move), thumb: s.thumb && typeof s.thumb === "object" ? s.thumb : null, planned: num(s.planned_s, sp.end - sp.start), ...sp };
+      return sp && { id: str(s.piece) || str(s.id), shot: str(s.id), takes: Array.isArray(s.takes) ? s.takes.map(str) : [], plays: str(s.plays), size: str(s.size), lens: s.lens, move: str(s.move), thumb: s.thumb && typeof s.thumb === "object" ? s.thumb : null, planned: num(s.planned_s, sp.end - sp.start), sound: mixOf(s.sound), ...sp };
     }).filter(Boolean).sort(byStart),
     byHand: { moved: !!(d.by_hand && d.by_hand.moved), off: d.by_hand && Array.isArray(d.by_hand.off) ? d.by_hand.off.map(str) : [], trimmed: d.by_hand && Array.isArray(d.by_hand.trimmed) ? d.by_hand.trimmed.map(str) : [] },
     trims: new Map(Object.entries(d.trims && typeof d.trims === "object" ? d.trims : {}).filter(([, x]) => x && x.file && playable(x.file, "video")).map(([id, x]) => [id, {
@@ -153,7 +163,7 @@ export function normalize(raw) {
     cuts: objs(d.cuts).map((c) => ({ id: str(c.id), name: str(c.name), own: c.own === true, note: str(c.note), inUse: c.in_use === true })),
     audio: objs(d.audio).map((a) => ({
       id: str(a.id), kind: str(a.kind), label: str(a.label), at: num(a.at_s), in: Math.max(0, num(a.in_s)),
-      gainDb: num(a.gain_db), mute: a.mute === true, ofFilm: a.film_song === true, file: a.file && typeof a.file === "object" ? a.file : null,
+      ...mixOf(a), run: Array.isArray(a.run_s) ? a.run_s.map((x) => num(x)) : null, ofFilm: a.film_song === true, file: a.file && typeof a.file === "object" ? a.file : null,
       fromLine: a.made_from && typeof a.made_from === "object" ? str(a.made_from.line) : "",
       fromCurrent: a.made_from && typeof a.made_from === "object" ? a.made_from.current !== false : true,
     })).filter((a) => a.id),

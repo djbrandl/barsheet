@@ -147,7 +147,7 @@ export function rehearsal(host) {
   function under(t) {
     for (const [x, a] of R.under) {
       const want = x.in_s + (t - x.at_s);
-      const on = R.playing && R.music && t >= x.at_s && t < x.end_s && !(a.duration > 0 && want >= a.duration);
+      const on = R.playing && R.music && t >= x.at_s && t < x.end_s && !(a.duration > 0 && want >= a.duration - (x.trim_end_s || 0));
       if (!on) { if (!a.paused) a.pause(); continue; }
       if (Math.abs(a.currentTime - want) > 0.25 && !a.seeking) a.currentTime = want;
       if (a.paused) a.play().catch(() => {});

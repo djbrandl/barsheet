@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 
-from . import base, cuts, rehearsals
+from . import base, cuts, mix, rehearsals
 
 PICKED, WAS_PICKED = "approved", "superseded"  # what is said of a take a cut plays, and of one it played before
 
@@ -535,7 +535,7 @@ def follow(data: dict, sc: dict, before: list[tuple], after: list[tuple]) -> Non
 
 
 # --------------------------------------------------------------------------- changed by hand
-STEPS = ("earlier", "later", "off", "on", "again", "take", "planned", "trim", "whole")
+STEPS = ("earlier", "later", "off", "on", "again", "take", "planned", "trim", "whole", "sound")
 TRIM_LEAST_S = 0.1  # a shot plays at least this long
 
 
@@ -579,6 +579,7 @@ def arrange(data: dict, sc: dict, shots: list[dict], step: str, p: dict | None) 
     elif step == "again":
         new = cuts.add(c, sid, p["shot"], [p["take"]] if p["take"] else [], p)
         cuts.set_trim(new, cuts.trim(p))
+        cuts.set_mix(new, **cuts.heard_as(p))
     else:
         i = next(k for k, x in enumerate(shown) if x is p) + (1 if step == "later" else -1)
         if not 0 <= i < len(shown):
@@ -646,7 +647,7 @@ def undone(was: dict, data: dict, changes: list[dict], later: list[dict], old: b
 
 
 def lay(data: dict, sc: dict, shots: list[dict], older: list[dict] = (), carrier=plays_it) -> list[dict]:
-    """The scene's picture, laid piece by piece: [{job, take, start_s, end_s, in_s, lead_s, tail_s, shots}] in order, on the scene's clock, none
+    """The scene's picture, laid piece by piece: [{job, take, start_s, end_s, in_s, lead_s, tail_s, mix, shots}] in order, on the scene's clock, none
     over another. The one answer to which take is where: Cut, the edit list, the timeline and the strip read it.
     shots: {id, range_s} of the plan (else the ledger's own); older: shots the plan no longer names, laid only where
     no shot of the plan is carried. carrier(data, sc, a row of arranged) -> (job, take) | None. A take's file holds its shots one after
@@ -661,6 +662,7 @@ def lay(data: dict, sc: dict, shots: list[dict], older: list[dict] = (), carrier
                 continue
             starts = (filmed(got[1]) or to_film(sc, got[0], [*shots, *older])).starts(sc)
             tr = cuts.trim(row["piece"]) if row.get("piece") and got[1] and row["piece"]["take"] == cuts.ref(*got) else {}
+            mixed = cuts.heard_as(row["piece"]) if row.get("piece") and got[1] and row["piece"]["take"] == cuts.ref(*got) else {}
             begins_ = tr["in_s"] if tr else starts.get(short_id(sc, sid))
             if begins_ is None:
                 continue
@@ -669,12 +671,13 @@ def lay(data: dict, sc: dict, shots: list[dict], older: list[dict] = (), carrier
                 free = [(s, e) for lo, hi in free for s, e in ((lo, min(hi, x["start_s"])), (max(lo, x["end_s"]), hi))
                         if e - s > 1e-6]
             laid += [{"job": got[0], "take": got[1], "start_s": s, "end_s": e, "in_s": begins_ + s - a, "shots": [sid],
-                      "lead_s": tr.get("lead_s") or 0 if s == a else 0, "tail_s": tr.get("tail_s") or 0 if e == b else 0} for s, e in free]
+                      "lead_s": tr.get("lead_s") or 0 if s == a else 0, "tail_s": tr.get("tail_s") or 0 if e == b else 0,
+                      "mix": {k: v for k, v in mixed.items() if not (k == "fade_in_s" and s != a or k == "fade_out_s" and e != b)}} for s, e in free]
     out = []
     for x in sorted(laid, key=lambda x: x["start_s"]):
         last = out[-1] if out else None
         if last and last["job"] is x["job"] and last["take"] is x["take"] and abs(last["end_s"] - x["start_s"]) < 1e-3 \
-                and abs(last["in_s"] + x["start_s"] - last["start_s"] - x["in_s"]) < 1e-3 and not last["tail_s"] and not x["lead_s"]:
+                and abs(last["in_s"] + x["start_s"] - last["start_s"] - x["in_s"]) < 1e-3 and not last["tail_s"] and not x["lead_s"] and _as_one(last["mix"], x["mix"]):
             last["end_s"], last["tail_s"] = x["end_s"], x["tail_s"]
             last["shots"] += [s for s in x["shots"] if s not in last["shots"]]
         else:
@@ -682,16 +685,26 @@ def lay(data: dict, sc: dict, shots: list[dict], older: list[dict] = (), carrier
     return [{**x, **{k: base.num(round(x[k], 6)) for k in ("start_s", "end_s", "in_s")}} for x in out]
 
 
+def _as_one(a: dict, b: dict) -> bool:
+    """Whether two stretches of one file are heard as one: as loud, and neither comes or goes."""
+    return a == b and not any(k in a for k in mix.FADES)
+
+
 def heard(pieces: list[dict], length: float) -> list[dict]:
-    """The takes' own sound where it is not simply heard with its picture: [{job, take, start_s, end_s, in_s, of: the pieces it is the
-    sound of}], on the scene's clock and inside it. One file that would lie over itself in step is heard once."""
+    """The takes' own sound where it is not simply heard with its picture as its file has it: [{job, take, start_s, end_s, in_s, of: the pieces it
+    is the sound of, and how it is heard (mix.KEYS)}], on the scene's clock and inside it. One file that would lie over itself in step is heard
+    once; where its two stretches are not heard alike, the later one has the time they share."""
     out = []
     for i, x in enumerate(pieces):
         lead, tail = min(x["lead_s"], x["in_s"], x["start_s"]), x["tail_s"]
         a, b = x["start_s"] - lead, min(length, x["end_s"] + tail)
-        row = {"job": x["job"], "take": x["take"], "start_s": a, "end_s": b, "in_s": x["in_s"] - lead, "of": [i], "own": not lead and not tail}
-        same = next((y for y in out if y["take"] is x["take"] and y["take"] and abs((y["in_s"] - y["start_s"]) - (row["in_s"] - a)) < 1e-3
-                     and a <= y["end_s"] + 1e-6 and b >= y["start_s"] - 1e-6 and not (y["own"] and row["own"])), None)
+        row = {"job": x["job"], "take": x["take"], "start_s": a, "end_s": b, "in_s": x["in_s"] - lead, "of": [i], "own": not lead and not tail and not x["mix"], "mix": x["mix"]}
+        near = [y for y in out if y["take"] is x["take"] and y["take"] and abs((y["in_s"] - y["start_s"]) - (row["in_s"] - a)) < 1e-3
+                and a <= y["end_s"] + 1e-6 and b >= y["start_s"] - 1e-6 and not (y["own"] and row["own"])]
+        same = next((y for y in near if _as_one(y["mix"], row["mix"])), None)
+        for y in near if not same and not row["mix"].get("mute") else ():
+            if y["end_s"] > a + 1e-6 and not y["mix"].get("mute"):
+                y.update(end_s=max(y["start_s"], a), own=False)
         if same:
             if a < same["start_s"]:
                 same["start_s"], same["in_s"] = a, row["in_s"]
@@ -700,7 +713,8 @@ def heard(pieces: list[dict], length: float) -> list[dict]:
             out.append(row)
         else:  # nothing of it is heard
             out.append({**row, "end_s": a, "own": False})
-    return [{k: base.num(round(v, 6)) if k.endswith("_s") else v for k, v in x.items() if k != "own"} for x in out if not x["own"]]
+    return [{**{k: base.num(round(v, 6)) if k.endswith("_s") else v for k, v in x.items() if k not in ("own", "mix")}, **mix.of(x["mix"])}
+            for x in out if not x["own"]]
 
 
 # --------------------------------------------------------------------------- standing

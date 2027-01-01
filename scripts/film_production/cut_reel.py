@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 from film_production import fp
-from film_production.core import cut as cut_, film_format
+from film_production.core import cut as cut_, film_format, mix
 
 LIST_SUFFIX = ".cut.json"  # beside a report: what the cut held, the plan's times and the times seen (note)
 SOUND_BPS = 128_000
@@ -81,7 +81,7 @@ def _pictured(gaps: list[list], spans: list[tuple], laid: list[dict], fps: float
 def layout(L, film: dict, probe=None, also=None) -> dict:
     """{fps, length_s, shots, laid, sounds, gaps, left_out}, every time on the film's clock. shots: {id, scene, plan (start,
     end) or None, takes [{job, n}], covered_s}; laid, one row for each piece of one: {scene, job, n, path, file, src_s, at_s,
-    end_s, sound}; own: the takes' own sound where it starts or ends apart from its picture, a row as those of sounds; sounds: {scene, id, label, words, path, file, src_s, at_s, end_s, gain_db}; gaps: [start, end, scene, why
+    end_s, sound}; own: the takes' own sound where it starts or ends apart from its picture, a row as those of sounds; sounds: {scene, id, label, words, path, file, src_s, at_s, end_s, gain_db, fades}; gaps: [start, end, scene, why
     it is black]; scene_s: each scene's length; held: what the ledger lays on the cut, whatever the files hold.
     also(scene, shots, older) -> ({shot id: the paths of its pictures, the first that is there counts}, spoken.on_cut), for a
     quick preview: then `stills` has a picture for each shot with no video, and `lines` the recordings nothing else says, as sounds.
@@ -101,9 +101,9 @@ def layout(L, film: dict, probe=None, also=None) -> dict:
         if not length:
             out["left_out"].append(f"{sid}: no shot of it has a time yet")
         out["held"].append([sid, [[x["job"]["id"], x["take"]["n"], x["take"].get("path"), x["take"].get("sha1"), x["start_s"], x["end_s"], x["in_s"],
-                                   *([[x["lead_s"], x["tail_s"]]] if x["lead_s"] or x["tail_s"] else [])]
+                                   *([[x["lead_s"], x["tail_s"]]] if x["lead_s"] or x["tail_s"] else []), *([x["mix"]] if x["mix"] else [])]
                                   for x in pieces],
-                            [[x.get(k) for k in ("id", "path", "sha1", "at_s", "in_s", "gain_db", "mute")]
+                            [[*(x.get(k) for k in ("id", "path", "sha1", "at_s", "in_s", "gain_db", "mute")), *([ends] if (ends := mix.differs(x, ("trim_end_s", *mix.FADES))) else [])]
                              for x in fp.scene_sounds(L, sc)]])
         on = {x["job"]["id"] for x in pieces}
         for jb in sc["jobs"]:
@@ -165,9 +165,13 @@ def layout(L, film: dict, probe=None, also=None) -> dict:
             b = min(y["end_s"], y["start_s"] + (facts.get("duration") or 0) - y["in_s"])
             if facts.get("sound") and b - y["start_s"] > 0.5 / fps:
                 name = f"version {y['take']['n']} of {y['job']['id']}"
-                voices.append((cut_.cuts.ref(y["job"], y["take"]), y["in_s"], y["in_s"] + b - y["start_s"]))
+                voices.append((cut_.cuts.ref(y["job"], y["take"]), y["in_s"], y["in_s"] + b - y["start_s"]))  # muted too: then its line is silent
+                if y["mute"]:
+                    out["left_out"].append(f"{sid}: the own sound of {name} is muted" + (f" in {', '.join(s for i in y['of'] for s in pieces[i]['shots'])}"))
+                    continue
                 out["own"].append({"scene": sid, "label": f"{name}, its own sound", "path": y["take"]["path"],
-                                   "sha1": y["take"].get("sha1"), "file": f, "src_s": y["in_s"], "at_s": off + y["start_s"], "end_s": off + b, "gain_db": 0.0})
+                                   "sha1": y["take"].get("sha1"), "file": f, "src_s": y["in_s"], "at_s": off + y["start_s"], "end_s": off + b, "gain_db": _num(y["gain_db"]),
+                                   "fades": mix.fades(y, off + y["start_s"], off + b)})
         for sh in [*played, *cut_.left_over(data, sc, shots, older)]:
             s = sh["range_s"]
             on_ = [(t, min(t["end_s"], off + s[1]) - max(t["at_s"], off + s[0])) for t in laid] if s else []
@@ -189,16 +193,18 @@ def layout(L, film: dict, probe=None, also=None) -> dict:
                 continue
             begins, skip = _num(x.get("at_s")), max(0.0, _num(x.get("in_s")))
             a, src = max(0.0, begins), skip + max(0.0, -begins)
-            b = min(length, a + facts["duration"] - src)
+            ends = a + facts["duration"] - src - mix.of(x)["trim_end_s"]
+            b = min(length, ends)
             if b - a < 0.5 / fps:
                 out["left_out"].append(f"{name} plays outside its scene")
                 continue
+            runs = x.get("run_s") or [a, b]  # the film's song comes in and goes out once, over all the scenes that have it
             made_from = x.get("made_from") if isinstance(x.get("made_from"), dict) else {}
             line = next((ln for ln in sc.get("lines") or [] if ln.get("id") == made_from.get("line")), None)
             out["sounds"].append({"scene": sid, "id": x.get("id"), "label": x.get("label") or x.get("kind") or "",
                                   "words": f"{line.get('who') or 'someone'}: {line.get('text') or ''}" if line else "", "path": x["path"],
                                   "sha1": x.get("sha1"), "file": f, "src_s": src, "at_s": off + a, "end_s": off + b,
-                                  "gain_db": _num(x.get("gain_db"))})
+                                  "gain_db": _num(x.get("gain_db")), "fades": mix.fades(x, off + runs[0], off + min(runs[1], ends))})
         if also and length:
             shown = {s: p for s, ps in pictures.items() if (p := next((p for p in ps if _file(L, p, "image")), None))}
             spans = []
@@ -314,12 +320,18 @@ def _goes_on(a: dict, b: dict) -> bool:
             and abs(a["src_s"] + a["end_s"] - a["at_s"] - b["src_s"]) <= NEAR_S)
 
 
+def _alike(a: dict, b: dict) -> bool:
+    """Whether two pieces of sound are as loud, and come and go at the same moments."""
+    x, y = a.get("fades"), b.get("fades")
+    return a.get("gain_db") == b.get("gain_db") and (x == y or bool(x and y) and all(abs(p - q) <= EDGE_S for p, q in zip(x, y)))
+
+
 def _unbroken(sounds: list[dict]) -> list[dict]:
     """The laid sounds, with one that goes on from scene to scene as one piece: the film's song is laid a scene at a time, and a file
     cut and started again where nothing changes is heard at every such place."""
     out: list[dict] = []
     for x in sorted(sounds, key=lambda x: (str(x["file"]), x["at_s"])):
-        if out and _goes_on(out[-1], x) and out[-1].get("gain_db") == x.get("gain_db"):
+        if out and _goes_on(out[-1], x) and _alike(out[-1], x):
             out[-1] = {**out[-1], "end_s": x["end_s"]}
         else:
             out.append(x)
@@ -363,6 +375,10 @@ def _join(ffmpeg: list[str], cut: dict, aspect, cap: int, pieces: list[tuple], h
         return args.count("-i") - 1
 
     def lay(i: int, x: dict, gain: str) -> None:
+        if x.get("fades"):  # on the clock of what it fades with: a piece of the film's song may start in the middle of it
+            start, in_, end, out_ = x["fades"]
+            gain += (f",asetpts=PTS+{max(0.0, x['at_s'] - start):.3f}/TB" + (f",afade=t=in:st=0:d={in_:.3f}" if in_ else "")
+                     + (f",afade=t=out:st={end - start - out_:.3f}:d={out_:.3f}" if out_ else "") + ",asetpts=PTS-STARTPTS")
         comes, goes = (eased or {}).get(id(x), (False, False))
         length = x["end_s"] - x["at_s"]
         if length > 4 * EASE_S:  # a file that ends before its piece does has ended by itself: the way out then changes nothing

@@ -97,6 +97,7 @@ AUDIO_EXT = (".wav", ".mp3", ".flac", ".ogg", ".m4a")
 AUDIO_AT = (-600.0, 36000.0)  # seconds on the scene's clock where the file starts
 AUDIO_IN = (0.0, 3600.0)  # seconds skipped at the head of the file
 AUDIO_GAIN = (-60.0, 12.0)  # dB
+AUDIO_FADE = (0.0, 600.0)  # seconds a sound comes in, or goes out, over
 AUDIO_LABEL_MAX = 120
 REF_KINDS = {"image": (".png", ".jpg", ".jpeg", ".webp"), "video": (".mp4", ".mov", ".webm", ".mkv"),
              "audio": AUDIO_EXT, "model": (".glb",), "text": (".md", ".txt", ".json")}

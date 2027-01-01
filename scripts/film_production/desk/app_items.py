@@ -9,7 +9,7 @@ import fp  # read only: writes go through fp.py run as a subprocess
 import takes
 import learnings as platform_learnings  # constants and the inbox's path; written only by learnings.py
 import reply_form  # what every assistant is told of its reply, and its WHY lines
-from film_production.core import cut, guides, guises, money as money_
+from film_production.core import cut, guides, guises, mix, money as money_
 from desk_base import (
     BARE_KEYS, CAPABILITIES, HttpError, IMAGE_EXT, Item, LEARNING_ACTIONS, MAX_KEY, MAX_LABEL, PLATFORM, PLATFORM_CONTRACT, PLATFORM_KEY, STAGED, VIDEO_EXT, bad,
     is_hidden_part, log, plural, positive_number, posix, q, resolve_inside, safe_words, stamp)
@@ -296,7 +296,7 @@ class Items:
             return None
         lines = [f"sound {q(aid)} in scene {q(sid)}: kind {q(x.get('kind'))}, label {q(x.get('label') or '')}",
                  f"at {q(x.get('at_s') or 0)} s, skip {q(x.get('in_s') or 0)} s, gain {q(x.get('gain_db') or 0)} dB"
-                 + (", muted" if x.get("mute") else ""), f"file {self.path_of(name, base, x.get('path'))}"]
+                 + mix.said(x), f"file {self.path_of(name, base, x.get('path'))}"]
         mf = self.made_from_view(L.data, sc, x)
         if mf:
             lines.append(f"made from line {q(mf['line'])} with voice {q(mf['voice_id'])}, model {q(mf['model'])}, "

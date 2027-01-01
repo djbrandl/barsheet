@@ -10,7 +10,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
-from film_production.core import clock, cut, cuts, film_format, guises, idents, kinds, model, shelf
+from film_production.core import clock, cut, cuts, film_format, guises, idents, kinds, mix, model, shelf
 from film_production.core import rows as rows_, said as said_
 from film_production.ledger.find import KEEP_MARKS, add_note, check_id, find_take, get_version, new_version, norm_v, resolve_scope, scope_owner
 from film_production.ledger.scenes import NARRATOR, check_hand, check_named, find_line, free_text, keep, own, plan_check, script_raw, things, use_plan
@@ -20,7 +20,7 @@ from film_production.ledger.store import (
     rough_stills, shots_without_job, slot, store_path)
 from film_production.ledger.texts import _script_use, positive
 from film_production.ledger.words import (
-    ABOUT_MAX, AUDIO_AT, AUDIO_EXT, AUDIO_GAIN, AUDIO_IN, AUDIO_KINDS, AUDIO_LABEL_MAX, PANEL_MARK, UserError, actor, facts, now, num, posix, refusal, the_tool)
+    ABOUT_MAX, AUDIO_AT, AUDIO_EXT, AUDIO_FADE, AUDIO_GAIN, AUDIO_IN, AUDIO_KINDS, AUDIO_LABEL_MAX, PANEL_MARK, UserError, actor, facts, now, num, posix, refusal, the_tool)
 
 recordings = sibling("recordings")
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
@@ -445,21 +445,27 @@ def laid_sounds(L: Ledger, sc: dict) -> list[dict]:
 
 def scene_sounds(L: Ledger, sc: dict) -> list[dict]:
     """The sounds under a scene: those laid on it and, unless it has a song of its own, the film's song from where the
-    scenes before it have brought it. That one is `film_song`: it is in the ledger once, on the film."""
+    scenes before it have brought it. That one is `film_song`: it is in the ledger once, on the film. run_s: from where to where the film's scenes have
+    it, on this scene's clock, for what comes in or goes out over more than one of them."""
     laid = laid_sounds(L, sc)
     film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
     song = film_format.song_file(film)
     if not song or any(x.get("kind") == "song" for x in laid):
         return laid
-    before = 0.0
+    at, before, under = 0.0, 0.0, []
     for x in film_scenes(L.data, film):
         if x["id"] == sc["id"]:
-            break
-        before += scene_played_s(L, x)
-    if song.get("seconds") and before >= song["seconds"]:
+            before = at
+        end = at + scene_played_s(L, x)
+        if not any(y.get("kind") == "song" for y in cuts.sounds(L.data, x)):
+            under += [at, end]
+        at = end
+    heard = mix.of(song)
+    if song.get("seconds") and before >= song["seconds"] - heard["trim_end_s"]:
         return laid  # it has ended before this scene
     return [{"id": "song", "kind": "song", "path": song["path"], "sha1": song["sha1"], "label": song["label"], "at_s": 0,
-             "in_s": num(round(before, 3)), "gain_db": song.get("gain_db") or 0, "mute": False, "film_song": True}, *laid]
+             "in_s": num(round(before, 3)), **heard, "film_song": True,
+             "run_s": [num(round(x - before, 3)) for x in (under[0], under[-1])]}, *laid]
 
 
 def cmd_audio(a):
@@ -473,7 +479,7 @@ def cmd_audio(a):
         for x in entries:
             print(f"{x['id']} {x.get('kind')} \"{x.get('label')}\" at {num(x.get('at_s') or 0)} s, "
                   f"skip {num(x.get('in_s') or 0)} s, gain {num(x.get('gain_db') or 0)} dB"
-                  f"{', muted' if x.get('mute') else ''}: {x.get('path')}")
+                  f"{mix.said(x)}: {x.get('path')}")
         return 0
     if a.op == "add":
         if not a.target:
@@ -481,8 +487,8 @@ def cmd_audio(a):
                           f"fp audio {L.cli} {sc['id']} add PATH --kind song|voice|sfx [--label T] [--at SEC]")
         if a.kind not in AUDIO_KINDS:
             raise refusal(f"Say what kind of sound it is: {', '.join(AUDIO_KINDS)}.")
-        if a.mute is not None:
-            raise refusal("A sound is muted after it is added, not while adding it.")
+        if any(x is not None for x in (a.mute, a.trim_end_s, a.fade_in_s, a.fade_out_s)):
+            raise refusal("A sound is cut off at its end, faded and muted after it is added, not while adding it.")
         made_from = None
         if a.line is not None:
             if a.kind != "voice":
@@ -518,7 +524,7 @@ def cmd_audio(a):
         return 0
     if not a.target:
         raise refusal("Name the sound.", f"fp audio {L.cli} {sc['id']} {a.op} aNN" + (" [--label T] [--at SEC] [--in SEC] "
-                                                                                "[--gain DB] [--mute on|off]" if a.op == "set" else ""))
+                                                                                "[--trim-end SEC] [--fade-in SEC] [--fade-out SEC] [--gain DB] [--mute on|off]" if a.op == "set" else ""))
     entry = next((x for x in entries if x["id"] == a.target), None)
     if entry is None:
         raise UserError(f"scene {sc['id']} has no audio {a.target} (have: {', '.join(x['id'] for x in entries) or 'none'})")
@@ -533,9 +539,9 @@ def cmd_audio(a):
         raise refusal("A sound's kind is fixed when it is added.")
     if a.line is not None or a.voice_id is not None or a.model is not None:
         raise refusal("The spoken line, voice and voice model are recorded when the sound is added.")
-    if all(v is None for v in (a.label, a.at_s, a.in_s, a.gain_db, a.mute)):
+    if all(v is None for v in (a.label, a.at_s, a.in_s, a.gain_db, a.mute, a.trim_end_s, a.fade_in_s, a.fade_out_s)):
         raise refusal(f"Nothing to change: give sound {entry['id']} at least one new value.",
-                      "fields: --label, --at, --in, --gain, --mute")
+                      "fields: --label, --at, --in, --trim-end, --fade-in, --fade-out, --gain, --mute")
     if a.label is not None:
         entry["label"] = audio_label(a.label)
     if a.at_s is not None:
@@ -547,10 +553,15 @@ def cmd_audio(a):
     if a.mute is not None:
         entry["mute"] = a.mute == "on"
     of.update({k: entry[k] for k in ("label", "in_s", "gain_db", "mute")})
+    ends = {k: None if x is None else num(audio_range(what, x, *span, "s")) for k, what, x, span in (
+        ("trim_end_s", "What is left out at its end", a.trim_end_s, AUDIO_IN), ("fade_in_s", "The fade in", a.fade_in_s, AUDIO_FADE),
+        ("fade_out_s", "The fade out", a.fade_out_s, AUDIO_FADE))}
+    for x in (of, entry):
+        mix.put(x, **ends)
     if a.at_s is not None:
         hang(of, entry["at_s"])
     done = (f"audio {entry['id']} set on {sc['id']}: {entry['kind']} \"{entry['label']}\" at {num(entry['at_s'])} s, "
-            f"skip {num(entry['in_s'])} s, gain {num(entry['gain_db'])} dB" + (", muted" if entry["mute"] else ""))
+            f"skip {num(entry['in_s'])} s, gain {num(entry['gain_db'])} dB" + mix.said(entry))
     L.save(done)
     print(done)
     return 0

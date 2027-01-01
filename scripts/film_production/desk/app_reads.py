@@ -11,7 +11,7 @@ import assumed  # pure
 import arrivals  # pure
 from film_production import wanted_list  # reads a loaded ledger
 from film_production.core import rows as beat_rows
-from film_production.core import cut, files as files_, film_format, guises, paid, spoken as spoken_
+from film_production.core import cut, files as files_, film_format, guises, mix, paid, spoken as spoken_
 from desk_base import GENERIC, HttpError, LEARN_STATES, MAX_KEY, PROJECT_TEXT, TEXT_KINDS, bad, log, refusal, targets_package_name
 from fields import ASSET_VOCAB
 
@@ -59,7 +59,7 @@ class Reads:
                            "script_lines": spoken_.waiting(said.get(str(sc["id"]).lower()) or [], sc.get("lines") or []),
                            "audio": [{"id": x.get("id"), "kind": x.get("kind"), "label": x.get("label"),
                                       "at_s": x.get("at_s") or 0, "in_s": x.get("in_s") or 0,
-                                      "gain_db": x.get("gain_db") or 0, "mute": bool(x.get("mute")),
+                                      **mix.of(x),
                                       "made_from": self.made_from_view(data, sc, x),
                                       "file": self.file_obj(name, base, x.get("path"))}
                                      for x in fp.laid_sounds(L, sc)]})

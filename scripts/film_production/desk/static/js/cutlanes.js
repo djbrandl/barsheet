@@ -11,8 +11,8 @@ import { sizeWords } from "./words.js";
 import { drawWave } from "./wave.js";
 import { LABEL_W, ZOOM_MIN, ZOOM_MAX, AT_MIN, AT_MAX, AUDIO_EXT, KIND_ORDER, KINDS, NOT_PLAYED, objs, clamp, round, playable, lensWords, patch, isAudioName } from "./cutdata.js";
 import { T, afterWrite } from "./views/cut.js";
-import { gapsOf, clockNow, sync, lineHeard, play, halt, seek, paint, reconcileAudio, recSpan } from "./cutplay.js";
-import { select, shotName, span, soundUnsaved, pressSound } from "./cutfacts.js";
+import { gapsOf, clockNow, sync, lineHeard, play, halt, seek, paint, reconcileAudio, recSpan, recHeard } from "./cutplay.js";
+import { select, shotName, span, soundUnsaved, pressSound, pressSong } from "./cutfacts.js";
 
 export function fitZoom(mine) {
   const L = Math.max(mine.D ? mine.D.length : 0, 1);
@@ -44,10 +44,10 @@ export function zoomBy(mine, factor, clientX) {
 function rowsSig(mine) {
   const D = mine.D;
   const E = mine.eng;
-  const recs = [...E.audio.values()].map((r) => [r.id, round(r.at, 3), r.in, r.gainDb, r.mute, r.dur > 0 ? round(r.dur, 2) : 0, r.wave ? 1 : r.wave === null ? 0 : -1, r.failed, !!r.url]);
+  const recs = [...E.audio.values()].map((r) => [r.id, round(r.at, 3), r.in, r.gainDb, r.mute, r.trimEnd, r.fadeIn, r.fadeOut, r.run, r.dur > 0 ? round(r.dur, 2) : 0, r.wave ? 1 : r.wave === null ? 0 : -1, r.failed, !!r.url]);
   return JSON.stringify([
     mine.zoom, D.length, D.barS, D.structure, mine.selected, recs,
-    D.shots.map((s) => [s.id, s.shot, s.start, s.end, s.size, s.lens, s.move, s.thumb && s.thumb.url, s.thumb && s.thumb.rough]),
+    D.shots.map((s) => [s.id, s.shot, s.start, s.end, s.size, s.lens, s.move, s.thumb && s.thumb.url, s.thumb && s.thumb.rough, s.sound.mute]),
     D.jobs.map((j) => [j.id, j.start, j.end, j.take && [j.take.n, j.take.verdict], j.newest && [j.newest.n, j.newest.verdict], j.counts]),
     D.audio.map((a) => [a.id, a.kind, a.label, a.file && a.file.name, soundUnsaved(mine, a)]),
     D.notes, gapsOf(D, mine.source, mine.lens),
@@ -121,7 +121,7 @@ function rowsView(mine) {
   rows.push(laneRow(h("span", {}, "Shots"), D.shots.length
     ? track(D.shots.map((s) => {
         const w = (s.end - s.start) * z;
-        const facts = [sizeWords(s.size), lensWords(s.lens)].filter(Boolean).join(", ");
+        const facts = [s.sound.mute ? "sound muted" : "", sizeWords(s.size), lensWords(s.lens)].filter(Boolean).join(", ");
         const key = `shot:${s.id}`;
         return h("button", {
           class: `tl-block tl-shot${mine.selected === key ? " selected" : ""}`, type: "button", style: place(s.start, s.end), dataset: { key: `shot:${s.id}` },
@@ -230,7 +230,7 @@ function lineSpan(mine, x) {
 
 function lineChip(mine, x, place) {
   const heard = lineHeard(mine, x);
-  const why = heard === "take" ? "Said in the take" : heard === "sound" ? `Laid as a sound below${x.laid === "muted" ? ", muted" : ""}`
+  const why = heard === "take" ? "Said in the take" : heard === "muted" ? "Said in the take, whose own sound is muted here" : heard === "sound" ? `Laid as a sound below${x.laid === "muted" ? ", muted" : ""}`
     : !x.file ? "Not recorded yet: a voice of this PC reads it" : mine.eng.lines.get(x.id)?.rec.failed ? "Its recording could not be played" : "Its recording plays here";
   const who = x.who || "Somebody";
   return h("button", { type: "button", class: `tl-block tl-line${x.file ? "" : " bare"}${heard ? " heard" : ""}`, style: place(x.at, x.at + lineSpan(mine, x)), dataset: { key: `line:${x.id}` },
@@ -239,18 +239,13 @@ function lineChip(mine, x, place) {
 }
 
 function audioRow(mine, a, rec, track, z) {
-  const span = recSpan(mine, rec);
-  const widthPx = Math.max(4, span * z);
   const state = !rec.url ? "file missing" : rec.failed ? NOT_PLAYED : "";
   const block = h("div", {
     class: `tl-block tl-audio${mine.selected === `audio:${a.id}` ? " selected" : ""}${a.mute ? " muted" : ""}${rec.dur > 0 ? "" : " unknown"}`,
-    style: { left: `${rec.at * z}px`, width: `${widthPx}px` },
     dataset: { key: `audio:${a.id}` },
-    attrs: { tabindex: "0", role: "button", "aria-label": `${a.label || a.id}, ${a.kind}, starts at ${fmt.tc(Math.max(0, rec.at))}${rec.at < 0 ? " before the scene" : ""}. ${a.ofFilm ? "The film's song." : "Drag sideways to move it."}` },
-    title: `${a.label || a.id}: starts at ${rec.at < 0 ? "-" : ""}${fmt.tc(Math.abs(rec.at))}`,
-  },
-    rec.wave && span > 0 ? drawWave(rec.wave, rec.in, rec.dur > 0 ? rec.dur : rec.wave.dur, widthPx) : null,
-    state ? h("span", { class: "tl-audio-state red" }, state) : a.mute ? h("span", { class: "tl-audio-state" }, "muted in the cut") : null);
+    attrs: { tabindex: "0", role: "button", "aria-label": `${a.label || a.id}, ${a.kind}, starts at ${fmt.tc(Math.max(0, rec.at))}${rec.at < 0 ? " before the scene" : ""}. ${a.ofFilm ? "The film's song." : "Drag sideways to move it, its ends to trim it."}` },
+  });
+  fillBlock(mine, a, rec, block, z, state ? h("span", { class: "tl-audio-state red" }, state) : a.mute ? h("span", { class: "tl-audio-state" }, "muted in the cut") : null);
   if (a.ofFilm) block.addEventListener("click", () => select(mine, `audio:${a.id}`)); // it keeps step with the film: not dragged
   else block.addEventListener("pointerdown", (e) => dragDown(mine, e, a.id, block));
   block.addEventListener("keydown", (e) => {
@@ -260,13 +255,55 @@ function audioRow(mine, a, rec, track, z) {
       select(mine, `audio:${a.id}`);
     }
   });
-  const muteBtn = a.ofFilm ? null : button(act(a.mute ? "unmute" : "mute"), { small: true, kind: "ghost", title: a.mute ? "It is heard in the cut again" : "It is silent in the cut", onClick: () => pressSound(mine, a.id, { mute: !a.mute }, a.mute ? "It is heard again." : "It is muted in the cut.") });
-  if (muteBtn) muteBtn.dataset.key = `mute:${a.id}`;
+  const muteBtn = button(act(a.mute ? "unmute" : "mute"), { small: true, kind: "ghost", title: `${a.mute ? "It is heard in the cut again" : "It is silent in the cut"}${a.ofFilm ? ", in every scene" : ""}`,
+    onClick: () => { const said = a.mute ? "It is heard again." : "It is muted in the cut."; if (a.ofFilm) pressSong(mine, { song_mute: !a.mute }, said); else pressSound(mine, a.id, { mute: !a.mute }, said); } });
+  muteBtn.dataset.key = `mute:${a.id}`;
   const label = h("div", { class: "tl-audio-label" },
     h("span", { class: "truncate", title: a.label }, a.label || a.id),
     h("span", { class: "row tl-audio-sub" }, h("span", { class: "faint small" }, a.ofFilm ? "the film's song" : { song: "song", voice: "voice", sfx: "sound" }[a.kind] || "sound"), muteBtn),
     mine.selected !== `audio:${a.id}` && soundUnsaved(mine, a) ? h("span", { class: "small muted" }, "Changed, not saved") : null);
   return laneRow(label, track(block), "tl-audio-row");
+}
+
+const PARTS = { from: "Where it starts: drag to trim it", to: "Where it ends: drag to trim it", in: "Fade in: drag it to the right", out: "Fade out: drag it to the left" };
+const GRIPS_PX = 48; // a narrower block has no room for its handles: its form has the same values
+
+/** What a sound's block shows: its wave, what it comes in and goes out over, and the handles its ends and its fades are dragged by. */
+function fillBlock(mine, a, rec, block, z, state) {
+  const long = recSpan(mine, rec);
+  const px = Math.max(4, long * z);
+  const [from, to] = recHeard(mine, rec);
+  const at = (t) => (t - rec.at) * z;
+  const fade = (s) => Math.min(s, Math.max(0, to - from)) * z;
+  const grip = (part, x) => h("span", { class: `tl-cutgrip ${part}`, dataset: { part }, title: PARTS[part], style: { left: `${x}px` } });
+  Object.assign(block.style, { left: `${rec.at * z}px`, width: `${px}px` });
+  block.title = `${a.label || a.id}: starts at ${rec.at < 0 ? "-" : ""}${fmt.tc(Math.abs(rec.at))}${rec.fadeIn ? `, fades in over ${round(rec.fadeIn, 2)} s` : ""}${rec.fadeOut ? `, fades out over ${round(rec.fadeOut, 2)} s` : ""}`;
+  add(clear(block),
+    rec.wave && long > 0 ? drawWave(rec.wave, rec.in, (rec.dur > 0 ? rec.dur : rec.wave.dur) - rec.trimEnd, px) : null,
+    rec.fadeIn > 0 ? h("span", { class: "tl-fade in", style: { left: `${at(from)}px`, width: `${fade(rec.fadeIn)}px` } }) : null,
+    rec.fadeOut > 0 ? h("span", { class: "tl-fade out", style: { left: `${at(to) - fade(rec.fadeOut)}px`, width: `${fade(rec.fadeOut)}px` } }) : null,
+    a.ofFilm || !(rec.dur > 0) || px < GRIPS_PX ? null : [grip("from", 0), grip("to", px), grip("in", at(from) + fade(rec.fadeIn)), grip("out", at(to) - fade(rec.fadeOut))],
+    state);
+}
+
+/** What a handle dragged by so many seconds makes of a sound. Its ends catch on a bar and on a cut of the picture that are near; Alt lets them free. */
+function pulled(mine, rec, was, part, by, free) {
+  const near = (t) => {
+    if (free) return t;
+    const b = mine.D.barS;
+    const all = [0, mine.D.length, ...mine.D.shots.flatMap((s) => [s.start, s.end]), ...(b ? [Math.round(t / b) * b] : [])];
+    const best = all.reduce((x, y) => (Math.abs(y - t) < Math.abs(x - t) ? y : x));
+    return Math.abs(best - t) * mine.zoom <= 6 ? best : t;
+  };
+  const LEAST = 0.05;
+  const end = was.at + rec.dur - was.in - was.trimEnd;
+  if (part === "from") {
+    const skip = clamp(was.in + near(was.at + by) - was.at, 0, rec.dur - was.trimEnd - LEAST);
+    return { at: round(was.at + skip - was.in, 3), in: round(skip, 3) };
+  }
+  if (part === "to") return { trimEnd: round(clamp(was.trimEnd + end - near(end + by), 0, rec.dur - was.in - LEAST), 3) };
+  const [a, b] = recHeard(mine, rec);
+  return part === "in" ? { fadeIn: round(clamp(was.fadeIn + by, 0, b - a), 2) } : { fadeOut: round(clamp(was.fadeOut - by, 0, b - a), 2) };
 }
 
 function snapAt(mine, at, free) {
@@ -286,13 +323,22 @@ function dragDown(mine, e, id, block) {
   } catch {
     // without capture a release outside the block still arrives through lostpointercapture or the document
   }
-  const d = { id, pointerId: e.pointerId, x0: e.clientX, at0: rec.at, at: rec.at, moved: false, block, rec };
+  const part = (e.target.closest("[data-part]") || { dataset: {} }).dataset.part || "";
+  const was = { at: rec.at, in: rec.in, trimEnd: rec.trimEnd, fadeIn: rec.fadeIn, fadeOut: rec.fadeOut };
+  if (part) for (const k of ["fadeIn", "fadeOut"]) was[k] = Math.min(was[k], Math.max(0, recHeard(mine, rec)[1] - recHeard(mine, rec)[0]));
+  const d = { id, pointerId: e.pointerId, x0: e.clientX, at0: rec.at, at: rec.at, moved: false, block, rec, part, was, now: null };
   mine.drag = d;
   const move = (ev) => {
     if (ev.pointerId !== d.pointerId || mine.drag !== d) return;
     const dx = ev.clientX - d.x0;
     if (!d.moved && Math.abs(dx) < 4) return;
     d.moved = true;
+    if (d.part) {
+      d.now = pulled(mine, rec, d.was, d.part, dx / mine.zoom, ev.altKey);
+      Object.assign(rec, d.now); // heard at once, as it is seen
+      fillBlock(mine, mine.D.audio.find((x) => x.id === id) || { id }, rec, block, mine.zoom, null);
+      return;
+    }
     d.at = snapAt(mine, d.at0 + dx / mine.zoom, ev.altKey);
     rec.at = d.at; // the sound follows the block at once
     block.style.left = `${d.at * mine.zoom}px`;
@@ -329,6 +375,7 @@ async function endDrag(mine, d, commit) {
     const a = mine.D && mine.D.audio.find((x) => x.id === d.id);
     return a ? a.at : d.at0;
   };
+  if (d.part && d.moved) return void endPull(mine, d, commit);
   if (!d.moved) {
     select(mine, `audio:${d.id}`);
     if (mine.rowsPending) renderRows(mine);
@@ -364,6 +411,21 @@ async function endDrag(mine, d, commit) {
   if (T !== mine) return;
   if (mine.holds.get(d.id) === at) mine.holds.delete(d.id);
   if (mine.D && !(mine.drag && mine.drag.id === d.id)) reconcileAudio(mine);
+  renderRows(mine);
+}
+
+/** An end or a fade of a sound was dragged: one save with its Undo, or as it was. */
+async function endPull(mine, d, commit) {
+  const { rec, was, now } = d;
+  const names = { at: "at", in: "in", trimEnd: "end", fadeIn: "fade_in", fadeOut: "fade_out" };
+  const values = Object.fromEntries(Object.entries(now || {}).filter(([k, v]) => Math.abs(v - was[k]) > 1e-6).map(([k, v]) => [names[k], v]));
+  if (!commit) Object.assign(rec, was);
+  const save = commit && Object.keys(values).length;
+  const said = { from: `It starts at ${fmt.tc(Math.max(0, rec.at))} now.`, to: `It ends at ${fmt.tc(Math.max(0, rec.at + recSpan(mine, rec)))} now.`, in: rec.fadeIn ? `It fades in over ${rec.fadeIn} s.` : "It does not fade in.", out: rec.fadeOut ? `It fades out over ${rec.fadeOut} s.` : "It does not fade out." }[d.part];
+  renderRows(mine);
+  if (!mine.eng.playing) sync(mine, true);
+  if (!save || await pressSound(mine, d.id, values, said) || T !== mine || !mine.D) return;
+  reconcileAudio(mine); // it was not saved: as it is in the cut
   renderRows(mine);
 }
 

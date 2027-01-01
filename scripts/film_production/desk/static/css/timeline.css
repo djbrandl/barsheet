@@ -90,6 +90,17 @@ button.tl-block:hover { background: var(--hover); border-color: var(--grey); }
 .tl-audio.selected { border-color: var(--text); box-shadow: 0 0 0 1px var(--text) inset; }
 .tl-audio.muted .tl-wave { opacity: .35; }
 .tl-wave { display: block; width: 100%; height: 100%; max-width: none; pointer-events: none; }
+/* what a sound comes in and goes out over: the part that is taken away is covered */
+.tl-fade { position: absolute; top: 0; bottom: 0; background: var(--bg); opacity: .72; pointer-events: none; }
+.tl-fade.in { clip-path: polygon(0 0, 100% 0, 0 100%); }
+.tl-fade.out { clip-path: polygon(0 0, 100% 0, 100% 100%); }
+.tl-cutgrip { position: absolute; opacity: 0; }
+.tl-audio:hover .tl-cutgrip, .tl-audio:focus-visible .tl-cutgrip, .tl-audio.selected .tl-cutgrip { opacity: 1; }
+.tl-cutgrip.from, .tl-cutgrip.to { top: 0; bottom: 0; width: 8px; background: var(--muted); cursor: ew-resize; }
+.tl-cutgrip.to { transform: translateX(-100%); }
+.tl-cutgrip.in, .tl-cutgrip.out { top: 0; width: 12px; height: 12px; border: 1px solid var(--bg); border-radius: 50%; background: var(--text); cursor: ew-resize; z-index: 1; }
+.tl-cutgrip.in { transform: translateX(8px); }
+.tl-cutgrip.out { transform: translateX(calc(-100% - 8px)); }
 .tl-audio-state { position: absolute; left: 6px; bottom: 2px; font-size: 13px; color: var(--text); pointer-events: none; white-space: nowrap; }
 .tl-audio-state.red { color: var(--red); }
 

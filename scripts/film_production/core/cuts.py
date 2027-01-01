@@ -1,10 +1,10 @@
 """The cuts of a film as the ledger stores them. A film holds `cuts` and the id of the one in use (`cut`); a cut holds its pieces in
 order and its sounds. What plays of them, and when, is core/cut.py's answer: nothing here reads a time.
 
-A piece is one shot and what plays for it: {id, scene, shot, takes, trims, take}. `takes` are those the director used for it ("<run>/<n>"), the one
+A piece is one shot and what plays for it: {id, scene, shot, takes, trims, take, mix}. `takes` are those the director used for it ("<run>/<n>"), the one
 used last at the end; `take` is the last of them that is still there and was not set aside, or None: it follows from the rest (play). `trims`
 holds, by take, the part of it that plays (in_s, out_s, lead_s, tail_s) once the director trimmed it: a trim belongs to its take, so another take has
-its own. `scene` is the stretch of the film the piece lies in. A shot that was left out has no piece: what it had is kept in `left_out`, which
+its own. `mix`, once it is set, is how the shot's own sound is heard (core/mix.py), whichever take plays. `scene` is the stretch of the film the piece lies in. A shot that was left out has no piece: what it had is kept in `left_out`, which
 also holds the pick of a run that names no shots (shot None: nothing of it can play). `arranged` names the scenes whose order is the director's;
 the others have their plan's. `loose`: nobody said where this piece of an arranged scene stands, so it follows the plan.
 What is gone and may come back (Undo, a scene moved back) is kept too, so that it plays what it played: `gone`, the pieces of removed shots, and
@@ -19,12 +19,13 @@ from __future__ import annotations
 import copy
 import re
 
-from . import base, rehearsals
+from . import base, mix, rehearsals
 
 ORDER = "(order)"  # how a change names the order of a list (changes.py)
 USED = "used"  # a take's verdict once the director used it in a cut; whether it plays now is what the pieces say
 WAS = ("approved", "superseded")  # how a ledger of before this said that a take plays, or did
 TRIM = ("in_s", "out_s", "lead_s", "tail_s")
+MIX_WORDS = {"gain_db": "volume", "mute": "muted", "fade_in_s": "fade in", "fade_out_s": "fade out"}
 HOMES = ("cut_order", "cut_off", "audio")  # where a scene held its part of the cut before
 
 
@@ -250,6 +251,20 @@ def trim(p: dict) -> dict:
     return {k: tr[k] for k in TRIM if k in tr} if _sound(tr) else {}
 
 
+def heard_as(p: dict) -> dict:
+    """What the director set of the piece's own sound (mix.OWN); {}: it is heard as its take has it."""
+    return mix.differs(p.get("mix") if isinstance(p.get("mix"), dict) else None, mix.OWN)
+
+
+def set_mix(p: dict, **values) -> bool:
+    was, new = heard_as(p), heard_as(p)
+    mix.put(new, **values)
+    p.pop("mix", None)
+    if new:
+        p["mix"] = new
+    return was != new
+
+
 def set_trim(p: dict, new: dict | None) -> bool:
     was = trim(p)
     p["trims"] = {**{k: v for k, v in (p.get("trims") or {}).items() if k != p["take"]}, **({p["take"]: dict(new)} if new else {})}
@@ -376,6 +391,7 @@ def _bring(c: dict, to: dict, sid: str, new: str, shots: dict[str, str] | None =
             y.pop("from", None)
         if shots is not None:
             y.update(shot=shots.get(p["shot"], f"{new}_{short(sid, p['shot'])}"), take=None, takes=[], trims={})
+            y.pop("mix", None)
         to[next(k for k in ("pieces", "left_out", "gone") if is_one(p, c[k]))].append(y)
         copies.append(y)
     store(to, new, [y for y in copies if y["shot"]])
@@ -966,7 +982,7 @@ def part(data: dict, sc: dict) -> tuple:
     from . import cut
     c, sid = of(data, sc), sc["id"]
     at = cut.sound_times(data, sc, sc["shots"])
-    return ([(short(sid, p["shot"]) if p["shot"] else None, p["takes"], p["trims"], is_one(p, c["left_out"])) for p in (*line(c, sid), *(
+    return ([(short(sid, p["shot"]) if p["shot"] else None, p["takes"], p["trims"], heard_as(p), is_one(p, c["left_out"])) for p in (*line(c, sid), *(
         p for p in c["left_out"] if p["scene"] == sid and not p["shot"])) if not is_one(p, c["gone"])],
         sid in c["arranged"], [({k: v for k, v in x.items() if k not in ("piece", "held", "step", "at_s")}, round(at[x["id"]], 3)) for x in sounds(data, sc)])
 
@@ -1009,7 +1025,7 @@ def added_before(data: dict, changes: list[dict], later: list[dict], migrate_) -
 def forget(data: dict, changes: list[dict]) -> None:
     """A scene or a shot that an Undo takes away again leaves nothing behind in the cuts when nothing was done to its pieces there."""
     new = {c["path"][-1] for c in changes if _comes_or_goes(c) and "before" not in c}
-    bare = lambda ps: not any(p["takes"] or p["trims"] for p in ps)  # noqa: E731
+    bare = lambda ps: not any(p["takes"] or p["trims"] or p.get("mix") for p in ps)  # noqa: E731
     for c, _ in every(data):
         held = {(x.get("held") or {}).get("piece") for x in c["sounds"]}
         c["gone"] = [p for p in c["gone"] if p["shot"] not in new or not bare([p]) or p["id"] in held or p["scene"] in c["arranged"]]
@@ -1083,6 +1099,10 @@ def change_row(data: dict, c: dict) -> dict | None:
         elif p[6] == "trims" and p[8] in TRIM:
             field = f"{field}, {dict(zip(TRIM, ('starts at', 'ends at', 'sound before', 'sound after')))[p[8]]}"
             sides = side(lambda x: "" if x is None else f"{x} s")
+        elif p[6] == "mix":
+            field += ", its own sound" if len(p) == 7 else f", its own sound, {MIX_WORDS.get(p[7], p[7])}"
+            sides = side(lambda x: (mix.said(x) + (f", {x['gain_db']:g} dB" if x.get("gain_db") else "")).removeprefix(", ") if isinstance(x, dict)
+                         else "as its version has it" if x is None else "yes" if x is True else f"{x} {'dB' if p[7:] == ['gain_db'] else 's'}")
         else:
             return None
     else:

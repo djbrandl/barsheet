@@ -2094,9 +2094,21 @@ export const FIELDS = {
    "label": "Trim start",
    "help": "Seconds left out at its start"
   },
+  "end": {
+   "label": "Trim end",
+   "help": "Seconds left out at its end"
+  },
   "gain": {
    "label": "Volume",
    "help": "In dB; 0 is as the file is"
+  },
+  "fade_in": {
+   "label": "Fade in",
+   "help": "Seconds it comes in over; 0 for none"
+  },
+  "fade_out": {
+   "label": "Fade out",
+   "help": "Seconds it goes out over; 0 for none"
   },
   "mute": {
    "label": "Muted"

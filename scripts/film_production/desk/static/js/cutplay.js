@@ -7,7 +7,7 @@ import { act, sign, relabel } from "./icons.js";
 import { titleOf } from "./names.js";
 import { waveFor } from "./wave.js";
 import { voicesHere, readLine, stopReading } from "./speech.js";
-import { SPEEDS, MOMENT_S, DRIFT_S, PARK_S, FIX_GAP_MS, END_PAD_S, LABEL_W, WAVE_MAX_BYTES, SOURCES, NOT_PLAYED, NOTHING, SHORT_S, finite, clamp, round, playable, unpicked, versionWord } from "./cutdata.js";
+import { SPEEDS, MOMENT_S, DRIFT_S, PARK_S, FIX_GAP_MS, END_PAD_S, LABEL_W, WAVE_MAX_BYTES, SOURCES, NOT_PLAYED, NOTHING, SHORT_S, finite, clamp, round, playable, unpicked, versionWord, levelAt } from "./cutdata.js";
 import { T } from "./views/cut.js";
 import { inTake, renderTrim, renderFacts } from "./cutfacts.js";
 import { renderRows } from "./cutlanes.js";
@@ -259,13 +259,16 @@ export function sync(mine, force) {
       continue;
     }
     setRateOn(rec.el, E.rate);
+    const [a, b] = recHeard(mine, rec);
     const started = t >= rec.at;
     const target = started ? t - rec.at + rec.in : rec.in;
-    drive(rec.el, target, playing && started, force);
+    setLevel(rec, levelAt(rec, a, b, t));
+    drive(rec.el, target, playing && started && t < b, force);
   }
   for (const own of E.own.values()) {
-    const on = mine.source === "cut" && t >= own.start && t < own.end;
-    if (own.el.muted !== !E.ownSound) own.el.muted = !E.ownSound;
+    const end = own.el.duration > 0 ? Math.min(own.end, own.start + own.el.duration - own.in) : own.end;
+    const on = mine.source === "cut" && t >= own.start && t < end;
+    setLevel(own, E.ownSound ? levelAt(own, own.start, end, t) : 0);
     setRateOn(own.el, E.rate);
     drive(own.el, own.in + (on ? t - own.start : 0), playing && on, force);
   }
@@ -282,12 +285,14 @@ export function sync(mine, force) {
   }
 }
 
-/** What says a line already where the picture is taken from now: "take", "sound", or "" when the lane of lines says it. */
+/** What says a line already where the picture is taken from now: "take", "muted" (a take whose own sound is muted on the cut: the line is silent with it), "sound",
+    or "" when the lane of lines says it. */
 export function lineHeard(mine, x) {
   // the parts of the versions that are heard, a version's own sound set apart from its picture too: one says the line when its part holds that moment
-  const parts = mine.eng.segs.filter((s) => s.take && !s.apart).map((s) => [s.take, s.mediaAt, s.end - s.start]);
-  if (mine.source === "cut") for (const y of mine.D.heard) parts.push([y.take, y.in, y.end - y.start]);
-  if (x.saidBy.some((y) => parts.some(([take, from, s]) => take === y.take && y.at >= from - MOMENT_S && y.at < from + s - MOMENT_S))) return "take";
+  const parts = mine.eng.segs.filter((s) => s.take && !s.apart).map((s) => [s.take, s.mediaAt, s.end - s.start, false]);
+  if (mine.source === "cut") for (const y of mine.D.heard) parts.push([y.take, y.in, y.end - y.start, y.mute]);
+  const by = parts.filter(([take, from, s]) => x.saidBy.some((y) => take === y.take && y.at >= from - MOMENT_S && y.at < from + s - MOMENT_S));
+  if (by.length) return by.every(([, , , mute]) => mute) ? "muted" : "take";
   return x.laid ? "sound" : "";
 }
 
@@ -296,6 +301,8 @@ function hushLines(E) {
   if (E.read.size) stopReading();
   E.read.clear();
 }
+
+const AS_IT_IS = { gainDb: 0, mute: false, trimEnd: 0, fadeIn: 0, fadeOut: 0 };
 
 /** An element for each line that has a recording, on the same clock as the laid sounds. */
 export function reconcileLines(mine) {
@@ -306,7 +313,7 @@ export function reconcileLines(mine) {
     const was = E.lines.get(id);
     const same = was && was.rec.url === (x.file ? x.file.url : null);
     if (was && !same) destroyRec(was.rec);
-    E.lines.set(id, { x, rec: same ? was.rec : makeRec(mine, { id, file: x.file && { ...x.file, bytes: null }, at: x.at, in: x.in, gainDb: 0, mute: false }) });
+    E.lines.set(id, { x, rec: same ? was.rec : makeRec(mine, { id, file: x.file && { ...x.file, bytes: null }, at: x.at, in: x.in, ...AS_IT_IS }) });
   }
 }
 
@@ -319,13 +326,17 @@ export function dropLines(E) {
 /** One sound element for each stretch of a take's own sound that does not simply go with its picture. */
 export function reconcileOwn(mine) {
   const E = mine.eng;
-  const want = new Map(mine.D.heard.filter((x) => playable(x.file, "video")).map((x) => [JSON.stringify([x.file.url, x.start, x.end, x.in]), x]));
-  for (const [key, own] of E.own) if (!want.has(key)) { silence(own.el); E.own.delete(key); }
+  const want = new Map(mine.D.heard.filter((x) => !x.mute && playable(x.file, "video")).map((x) => [JSON.stringify([x.file.url, x.start, x.end, x.in]), x]));
+  for (const [key, own] of E.own) if (!want.has(key)) { destroyRec(own); E.own.delete(key); }
   for (const [key, x] of want) {
-    if (E.own.has(key)) continue;
-    const el = h("audio", { preload: "auto" });
-    el.src = x.file.url;
-    E.own.set(key, { ...x, el });
+    if (!E.own.has(key)) {
+      const el = h("audio", { preload: "auto" });
+      el.src = x.file.url;
+      E.own.set(key, { el, node: null, gain: null });
+    }
+    const own = Object.assign(E.own.get(key), x);
+    connect(mine, own);
+    applyGain(own);
   }
 }
 
@@ -547,7 +558,7 @@ function ensureAudio(mine) {
         E.actx = null;
       }
     }
-    if (E.actx) for (const rec of [...E.audio.values(), ...[...E.lines.values()].map((x) => x.rec)]) connect(mine, rec);
+    if (E.actx) for (const rec of [...E.audio.values(), ...E.own.values(), ...[...E.lines.values()].map((x) => x.rec)]) connect(mine, rec);
   }
   if (E.actx && E.actx.state === "suspended") E.actx.resume().catch(() => {});
 }
@@ -567,22 +578,33 @@ function connect(mine, rec) {
   applyGain(rec);
 }
 
-function applyGain(rec) {
+/** As loud as it is set, times how much of it comes through now (levelAt). */
+function setLevel(rec, level) {
+  if (rec.level === level) return;
+  rec.level = level;
+  applyGain(rec, true);
+}
+
+/** softly: on the way there within a few ms, so that a fade that is moved on with each picture makes no steps. */
+function applyGain(rec, softly = false) {
   if (!rec.el) return;
-  const value = rec.mute ? 0 : 10 ** (rec.gainDb / 20);
+  const value = rec.mute ? 0 : 10 ** (rec.gainDb / 20) * (rec.level ?? 1);
   if (rec.gain) {
     if (rec.el.volume !== 1) rec.el.volume = 1;
-    rec.gain.gain.value = value;
+    if (softly) rec.gain.gain.setTargetAtTime(value, rec.gain.context.currentTime, 0.008);
+    else rec.gain.gain.value = value;
   } else {
     rec.el.volume = clamp(value, 0, 1);
   }
 }
 
+const soundOf = (a) => ({ gainDb: a.gainDb, mute: a.mute, trimEnd: a.trimEnd, fadeIn: a.fadeIn, fadeOut: a.fadeOut, run: a.run || null });
+
 function makeRec(mine, a) {
   const url = playable(a.file, "audio") ? a.file.url : null;
   const bytes = a.file && finite(a.file.bytes) ? Number(a.file.bytes) : null;
   const rec = {
-    id: a.id, url, bytes, at: a.at, in: a.in, gainDb: a.gainDb, mute: a.mute,
+    id: a.id, url, bytes, at: a.at, in: a.in, ...soundOf(a),
     el: null, node: null, gain: null, failed: false, dur: NaN, wave: undefined, dead: false,
   };
   if (!url) return rec;
@@ -650,12 +672,14 @@ export function reconcileAudio(mine) {
       rec = makeRec(mine, a);
       E.audio.set(a.id, rec);
     }
-    rec.in = a.in;
-    rec.gainDb = a.gainDb;
-    rec.mute = a.mute;
     if (mine.drag && mine.drag.id === a.id) {
-      // the director is holding this block: their place stands
-    } else if (mine.holds.has(a.id)) {
+      // the director is holding this block: what is under their hand stands
+      applyGain(rec);
+      continue;
+    }
+    rec.in = a.in;
+    Object.assign(rec, soundOf(a));
+    if (mine.holds.has(a.id)) {
       rec.at = mine.holds.get(a.id);
     } else {
       rec.at = a.at;
@@ -672,6 +696,12 @@ export function reconcileAudio(mine) {
 
 /** How long an entry runs on the scene's clock; unknown until its file's length is read. */
 export function recSpan(mine, rec) {
-  if (rec.dur > 0) return Math.max(0, rec.dur - rec.in);
+  if (rec.dur > 0) return Math.max(0, rec.dur - rec.in - rec.trimEnd);
   return Math.max(2, mine.D.length - rec.at);
+}
+
+/** [from, to] on the scene's clock: where an entry is heard, as the saved film has it. The film's song runs on over the scenes beside this one. */
+export function recHeard(mine, rec) {
+  const ends = rec.dur > 0 ? rec.at + rec.dur - rec.in - rec.trimEnd : Infinity;
+  return rec.run ? [rec.run[0], Math.min(rec.run[1], ends)] : [Math.max(0, rec.at), Math.min(mine.D.length, ends)];
 }

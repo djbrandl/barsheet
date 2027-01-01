@@ -175,7 +175,7 @@ Each film holds its `cuts`, the id of the one in use (`cut`) and `cuts_seq` (`co
 "cut": "cut1", "cuts_seq": 1,
 "cuts": [{"id": "cut1", "name": "", "note": "", "date", "by", "finished": null or {"state": "passed", ...},
           "pieces": [{"id": "pc1", "scene": "s01", "shot": "s01_sh010", "take": "j01/2" or null, "takes": ["j01/1", "j01/2"],
-                      "trims": {"j01/2": {"in_s", "out_s", "lead_s", "tail_s"}}}],
+                      "trims": {"j01/2": {"in_s", "out_s", "lead_s", "tail_s"}}, "mix": {"mute", "gain_db", "fade_in_s", "fade_out_s"}}],
           "left_out": [{...a piece, "after": "pc1" or null}], "arranged": ["s01"], "pieces_seq": 3,
           "sounds": [{"id": "s01/a01", "kind": "song|voice|sfx", "path", "label", "at_s", "in_s", "gain_db", "mute", "sha1", "bytes", "date",
                       "piece": "pc1", "held": {"piece", "at_s"}}],
@@ -183,6 +183,7 @@ Each film holds its `cuts`, the id of the one in use (`cut`) and `cuts_seq` (`co
 ```
 A piece is one shot and the version that plays for it, in the order they play; a shot and a version may be in several. `scene` is the stretch of the film it lies in.
 `takes` are those the director used for it, the last one used at the end; `take` is worked out from them at every save: the last that is still there and not set aside.
+`mix` holds what is not as its version has it of the shot's own sound, whichever version plays; a laid sound, and the film's `song`, hold the same keys and `trim_end_s` (seconds left out at its end) beside their own (`core/mix.py`). A fade runs over the start, or the end, of what is heard.
 `trims`, by version: `in_s` and `out_s` (both, or no trim: as planned) are where it starts and ends in that version's file, `lead_s` and `tail_s` how long its own sound is heard
 before and after it. Every shot has a piece in every cut, or is in `left_out` with what it had and the piece it stood behind; every
 save sees to it. `left_out` also holds the pick of a take that names no shots (`shot` null). `arranged` names the scenes whose order is the director's; the others

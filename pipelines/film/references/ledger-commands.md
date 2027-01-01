@@ -13,7 +13,7 @@ fp project <p> set --background T | --background-file F               # the worl
 fp project <p> set --bin-days N   # how long what was removed or edited over is kept: 1 to 3650, 0 for good; 30 when never set. A new time counts from today for what is kept already. The director's
 fp project <p> set --campaign-file F   # the director's own campaign file outside the platform, a whole path; "" clears. The director's
 fp film <p> add --title T [--about T] [--aspect W:H] [--fps N] [--length S] [--bpm N] [--meter B/U] [--order k]   # a new film fNN (never reused); its format is the world's where it is not given
-fp film <p> set <fid> [--title T] [--about T] [--aspect W:H] [--fps N] [--length S|""] [--bpm N|""] [--meter B/U] [--order k] | remove <fid> | list [--json]   # remove: whole, with all it holds; files stay, its versions' cost stays in the spend
+fp film <p> set <fid> [--title T] [--about T] [--aspect W:H] [--fps N] [--length S|""] [--bpm N|""] [--meter B/U] [--order k] [--song FILE|""] [--song-gain DB] [--song-mute on|off] [--song-trim-end S] [--song-fade-in S] [--song-fade-out S] | remove <fid> | list [--json]   # remove: whole, with all it holds; files stay, its versions' cost stays in the spend
 fp film <p> fork <fid> [--title T]                        # the director's: the film again as a variant, "<title> (variant)" by default
     # new ids for its scenes, shots and current takes, and an own file for each text (idea, script, beats, plan, prompts);
     #   versions keep their mark, takes start as drafts. Pictures, guides, clips and sounds
@@ -72,6 +72,7 @@ fp scene <p> track <sid> quick|full|direct                  # the director's tra
 fp scene <p> cut <sid> earlier|later|off|on|again --shot S [--piece pcN] | planned   # the order on the cut alone; again: it plays once more, right after. --piece: which one, of a shot that is there twice
 fp scene <p> cut <sid> take --shot S --take JOB/N [--piece pcN]   # another version that shows the shot, for this place alone
 fp scene <p> cut <sid> trim --shot S [--from S] [--to S] [--lead S] [--tail S] | whole --shot S   # where the shot starts and ends in its version; its own sound earlier or longer than its picture
+fp scene <p> cut <sid> sound --shot S [--piece pcN] [--mute on|off] [--gain DB] [--fade-in S] [--fade-out S]   # how the shot's own sound is heard, whichever version plays
 fp cut <p> list | new [--name N] [--note T] | set CUT [--name N] [--note T] | use CUT | remove CUT   [--film F]   # a film's cuts, one in use; new: a copy of it, in use from then on
 fp plan <p> <sid> add <plan.md> [--note "..."]   # reads Track:, sets the track and the shots (the director's own values stay); each beats_check problem is a notice
 fp plan <p> <sid> print [vN] [--to FILE]   # the plan as its shots are now, in the plan's own form; read this, not the version's file. --to: into a file, for a tool
@@ -201,7 +202,7 @@ fp line <p> <sid> add --who <Name|narrator> --text T [--voice-id ID] [--at SEC] 
 fp line <p> <sid> set <lNN> [same flags] | remove <lNN> [--keep-audio | --with-audio] | list [--json]
 fp line <p> <sid> cut [lNN] --from <rNNN|FILE> --in SEC --out SEC [flags of add]   # the line's own recording, sent with its takes, on no cut
 fp line <p> <sid> set <lNN> --clip <rNNN|FILE|"">              # a file that holds the line alone; "" takes it off
-fp audio <p> <sid> set <aNN> [--label T] [--at SEC] [--in SEC] [--gain DB] [--mute on|off]
+fp audio <p> <sid> set <aNN> [--label T] [--at SEC] [--in SEC] [--trim-end SEC] [--fade-in SEC] [--fade-out SEC] [--gain DB] [--mute on|off]
 fp audio <p> <sid> remove <aNN>                              # the entry goes, the file stays; an id is never reused
 fp cost <p> add --usd X --what "..." [--route R] [--job J]
 fp gate <p> <name> pass|fail|pending [--evidence "..."] [--film F]   # finish: the film's; --evidence is a note, optional, kept when the finish is taken back (--film or the only film); others the world's

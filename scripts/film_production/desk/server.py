@@ -86,7 +86,7 @@ POST /api/projects/<p>/note         {scope, text, kind?, v?, t?}                
 POST /api/projects/<p>/board        {shot, file}                                     -> fp art ... board add
 POST /api/projects/<p>/audio        {scene, file, kind, label?, at?, in?}            -> fp audio add
 POST /api/projects/<p>/song         {film, file ("" takes it off)}                   -> fp film set --song
-POST /api/projects/<p>/audio/set    {scene, id, label?, at?, in?, gain?, mute?}      -> fp audio set
+POST /api/projects/<p>/audio/set    {scene, id, label?, at?, in?, end?, fade_in?, fade_out?, gain?, mute?} -> fp audio set
 POST /api/projects/<p>/audio/remove {scene, id}                                      -> fp audio remove
 POST /api/projects/<p>/takes/verdict {job, take, verdict, note?, t?, symptoms?}      -> fp take (+ symptoms, route, notices)
 POST /api/projects/<p>/takes/note   {job, take, text, t?}                            -> fp note

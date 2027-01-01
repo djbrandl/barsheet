@@ -8,7 +8,7 @@ import os
 import re
 from pathlib import Path
 
-from film_production.core import cut, cuts, files as files_, film_format, guises
+from film_production.core import cut, cuts, files as files_, film_format, guises, mix
 from film_production.core import said as said_
 from film_production.ledger.flags import next_id
 from film_production.ledger.history import item_path, ledger_problems, no_film_run
@@ -21,7 +21,7 @@ from film_production.ledger.state import arrivals, background_of, film_facts, fi
 from film_production.ledger.store import Ledger, abs_path, film_scenes, films_in_order, find_film, library_of, links, picture_there, store_path
 from film_production.ledger.takes import load_targets
 from film_production.ledger.texts import in_world
-from film_production.ledger.words import ABOUT_MAX, AUDIO_GAIN, BACKGROUND_MAX, UserError, actor, facts, file_sha1, holds_a_key, money, now, num, posix, refusal
+from film_production.ledger.words import ABOUT_MAX, AUDIO_FADE, AUDIO_GAIN, AUDIO_IN, BACKGROUND_MAX, UserError, actor, facts, file_sha1, holds_a_key, money, now, num, posix, refusal
 
 
 def free_id(L: Ledger, ids: list[str], first: str, taken: set[str]) -> str:
@@ -347,6 +347,14 @@ def cmd_film(a):
             raise refusal(f"Film {film['id']} has no song.")
         film["song"]["gain_db"] = num(audio_range("The volume", a.song_gain, *AUDIO_GAIN, "dB"))
         changed.append(f"song volume {film['song']['gain_db']:g} dB")
+    sound = {"mute": None if a.song_mute is None else a.song_mute == "on", **{k: None if x is None else num(audio_range(what, x, *span, "s")) for k, what, x, span in (
+        ("trim_end_s", "What is left out at its end", a.song_trim_end, AUDIO_IN), ("fade_in_s", "The fade in", a.song_fade_in, AUDIO_FADE),
+        ("fade_out_s", "The fade out", a.song_fade_out, AUDIO_FADE))}}
+    if any(x is not None for x in sound.values()):
+        if not film_format.song_file(film):
+            raise refusal(f"Film {film['id']} has no song.")
+        mix.put(film["song"], **sound)
+        changed.append(f"song{mix.said(film['song']).removeprefix(',') or ' heard whole'}")
     if a.order is not None:
         film["order"] = a.order
         changed.append(f"order {a.order}")
@@ -365,7 +373,7 @@ def cmd_film(a):
         changed.append("review on arrival on: what the director adds from now on is uploaded to Google for Gemini's facts")
     if not changed:
         raise refusal(f"Nothing to change: give film {film['id']} at least one new value.",
-                      "fields: --title, --about, --aspect, --fps, --length, --bpm, --meter, --budget, --song, --order, --background, --background-file, "
+                      "fields: --title, --about, --aspect, --fps, --length, --bpm, --meter, --budget, --song, --song-gain, --song-mute, --song-trim-end, --song-fade-in, --song-fade-out, --order, --background, --background-file, "
                       "--review-arrivals")
     L.save(f"film {film['id']} set: {', '.join(changed)}")
     if a.review_arrivals is not None:

@@ -11,6 +11,7 @@ import copy
 import math
 import re
 
+from . import mix
 from .base import UserError, num
 
 FIELDS = ("aspect", "fps", "target_length_s", "bpm", "meter")
@@ -114,9 +115,10 @@ def started(data: dict) -> dict:
 
 
 def with_song(film: dict, file: dict | None) -> dict:
-    """The film's song with this file, or with none: its tempo and metre stay, and a file that takes another's place is as loud."""
+    """The film's song with this file, or with none: its tempo and metre stay, and a file that takes another's place is as loud and comes and goes
+    as that one did. What was cut off the other's end, and that it was muted, were of that file."""
     was = film.get("song") or {}
-    return {**{k: was.get(k) for k in TEMPO}, **({"gain_db": was["gain_db"]} if file and was.get("gain_db") is not None else {}), **(file or {})}
+    return {**{k: was.get(k) for k in TEMPO}, **({k: was[k] for k in ("gain_db", *mix.FADES) if was.get(k) is not None} if file else {}), **(file or {})}
 
 
 # ----------------------------------------------------------------------------- ledgers from when these were the world's

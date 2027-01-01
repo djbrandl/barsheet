@@ -191,7 +191,8 @@ def test_the_bar_of_the_cut_is_the_cuts_whatever_is_chosen(pdesk, page):  # noqa
     """, data)
     assert all(foot == CUT_BAR for foot, _ in got["seen"])
     of_shots = [x for _, x in got["seen"][1:1 + len(shots)]]
-    assert {tuple(w for w, _, _ in x) for x in of_shots} == {("Move Earlier", "Move Later", "Leave Out", "Use It Again", "Choose Version", "Open Storyboard")}
+    assert {tuple(w for w, _, _ in x) for x in of_shots} == {("Move Earlier", "Move Later", "Leave Out", "Use It Again", "Choose Version", "Open Storyboard",
+                                                             "Update Sound", "Cancel", "Mute")}
     assert of_shots[0][0] == ["Move Earlier", True, "It is the first shot already."] and of_shots[-1][1] == ["Move Later", True, "It is the last shot already."]
     song, take = got["seen"][-2][1], got["seen"][-1][1]
     assert [w for w, _, _ in song] == ["Update Sound", "Cancel", "Replace Song", "Delete Sound", "Place in This Scene", "Open Idea"] and song[3][1] and song[3][2] and not song[2][1]

@@ -21,7 +21,7 @@ import { trimmer } from "../trimmer.js";
 import { waveFor, drawWave } from "../wave.js";
 import { stopReading } from "../speech.js";
 import { SPEEDS, ZOOM_STEP, WAVE_MAX_BYTES, SOURCES, round, hashTo, overlayOpen, normalize } from "../cutdata.js";
-import { buildSegments, clockNow, unload, sync, reconcileLines, dropLines, reconcileOwn, silence, play, halt, pause, seek, toggle, frameStep, barStep, setRate, setSource, readLengths, setText, paint, reflect, announceFocus, destroyRec, reconcileAudio } from "../cutplay.js";
+import { buildSegments, clockNow, unload, sync, reconcileLines, dropLines, reconcileOwn, play, halt, pause, seek, toggle, frameStep, barStep, setRate, setSource, readLengths, setText, paint, reflect, announceFocus, destroyRec, reconcileAudio } from "../cutplay.js";
 import { select, renderTrim, saveTrim, chosen, pieceOf, renderFacts, formsChanged, arrange } from "../cutfacts.js";
 import { renderCuts, renderBar, findPreview, filmWords } from "../cutbar.js";
 import { fitZoom, zoomBy, renderRows, cancelDrag, loadInbox, renderSound } from "../cutlanes.js";
@@ -81,7 +81,7 @@ function resetForScene(mine) {
   E.imgFailed = false;
   for (const rec of E.audio.values()) destroyRec(rec);
   E.audio.clear();
-  for (const own of E.own.values()) silence(own.el);
+  for (const own of E.own.values()) destroyRec(own);
   E.own.clear();
   dropLines(E);
   E.look = null;
@@ -439,7 +439,7 @@ export default {
     for (const v of E.vids) unload(v);
     for (const rec of E.audio.values()) destroyRec(rec);
     E.audio.clear();
-    for (const own of E.own.values()) silence(own.el);
+    for (const own of E.own.values()) destroyRec(own);
     E.own.clear();
     dropLines(E);
     if (E.actx) {

@@ -442,9 +442,13 @@ A film has one cut or more, and one is in use: Cut shows it, and Save Film, the 
 
 ## A sound on the cut
 
-A sound pressed on the lanes opens beside the picture, under the cut's form, with its own: name, where it starts, where its file starts, volume, muted; Update Sound, Cancel, Delete Sound. "Back to the Scene" closes it. The film's song has its volume alone there, for every scene, and "Place in This Scene".
+A sound pressed on the lanes opens beside the picture, under the cut's form, with its own: name, where it starts, trim start, trim end, volume, fade in, fade out, muted; Update Sound, Cancel, Delete Sound. "Back to the Scene" closes it. The film's song has the same there but where it starts and its trim start, for every scene (the bars are counted from its start), and "Place in This Scene", which gives this scene a copy to trim as any other. It comes in and goes out once in the film.
 
-- **On the lanes** a drag (it snaps to the bars of the music; Alt lets it free), a trim and Mute act at once, each with Undo.
+A shot has its own sound under its presses: volume, fade in, fade out, muted, with Update Sound, Cancel and Mute, which acts at once. It belongs to the shot's place in the cut, so it stays when another version is chosen there. Where it starts and ends is trimmed above the timeline. What a muted version says stays silent: no recording or voice of this PC takes its place.
+
+A fade runs over the start, or the end, of what is heard: of a sound that its scene cuts off, up to there. All of it holds while the cut plays, in the saved film, the quick preview and the watched cut; the edit list has the trims, and names volume and fades for the editor to set. The Bar Sheet plays the film's song whole.
+
+- **On the lanes** a drag (it snaps to the bars of the music; Alt lets it free), a trim and Mute act at once, each with Undo. A laid sound shows handles under the pointer: its two ends trim it and catch on a near bar or cut, the two dots on top fade it in and out.
 - **What is not saved is marked.** A sound with a changed form that is not on screen says "Changed, not saved" on its lane, a cut says so in the list. When the same field was changed on the lanes meanwhile, that field alone asks which holds.
 - **Save Film, Save Edit List and Finish Film are off** while a sound's form or the cut's is not saved, and name what is open. Reopen Film is not held by it.
 
