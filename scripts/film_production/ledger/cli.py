@@ -228,6 +228,7 @@ def build_parser() -> Parser:
 
     s = sub("film-check", cmd_film_check)
     s.add_argument("--film", required=True)
+    s.add_argument("--scene", help="the scenes of one reading, in full with their prompts: s01,s02")
     s.add_argument("--gaps", action="store_true", help="only what the desk tells by itself: what a prompt leaves out of its scene, clashes of two scenes")
 
     s = sub("ready", cmd_ready)

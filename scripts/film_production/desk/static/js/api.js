@@ -140,8 +140,8 @@ export const api = {
   spend: (p) => request("GET", pUrl(p, "/spend")),
   /** Session notes and what was drafted from them: {campaign_file, file_problem, sessions: [{id, title, date, notes, candidates, campaign}]}. */
   sessions: (p) => request("GET", pUrl(p, "/sessions")),
-  /** The last world consistency read, and what the next one would send; with a film, its check. */
-  consistency: (p, film = null) => request("GET", pUrl(p, `/consistency${film ? `?film=${encodeURIComponent(film)}` : ""}`)),
+  /** The last world consistency read, and what the next one would send; with a film, its check, and `scenes` [ids]: the readings those take. */
+  consistency: (p, film = null, scenes = null) => request("GET", pUrl(p, `/consistency${film ? `?film=${encodeURIComponent(film)}` : ""}${film && scenes ? `&scenes=${encodeURIComponent(scenes.join(","))}` : ""}`)),
 
   runPrepare: (p, body) => request("POST", pUrl(p, "/run/prepare"), body),
   /** What a paid take of a job would send, read offline: {job, route, uploads, upload_count, upload_bytes, sends, gate, notices}. */

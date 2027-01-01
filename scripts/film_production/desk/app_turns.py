@@ -658,10 +658,14 @@ class Turns:
                         "affected": n, **({"recheck": again} if (again := self.prompts_new(L, mine)) else {})}
 
     @staticmethod
-    def prompts_new(L: fp.Ledger, saves: list[dict]) -> list[str]:
-        """The films the saves gave a new prompt: what the page has read through once more (the film check)."""
+    def prompts_new(L: fp.Ledger, saves: list[dict]) -> list[dict]:
+        """[{film, scenes}]: the scenes the saves gave a new prompt, by film: what the page has read through once more (the film check)."""
         at = {c["path"][1] for s in saves for c in s["changes"] if c["path"][0] == "scenes" and c["path"][4:6] == ["prompt", "versions"] and "after" in c}
-        return list(dict.fromkeys(sc["film"] for sc in L.data["scenes"] if sc["id"] in at and sc.get("film")))
+        out: dict[str, list[str]] = {}
+        for sc in L.data["scenes"]:
+            if sc["id"] in at and sc.get("film"):
+                out.setdefault(sc["film"], []).append(sc["id"])
+        return [{"film": f, "scenes": ids} for f, ids in out.items()]
 
     def with_changes(self, name: str, kept: list[dict], turns: list[dict]) -> None:
         """Each reply of a conversation that is read with what it changed, made anew from the ledger. kept: the lines, turns: their views. A line

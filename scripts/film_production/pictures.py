@@ -69,14 +69,20 @@ def wanted_for(data, kind: str, name: str, gid: str = guises.FIRST) -> dict | No
     return next((x for x in data.get("library") or [] if shelf.to_make(x) and fills(x) == (kind, name) and guises.worn(data, x, kind, name) == gid), None)
 
 
+def _there_since(x: dict) -> str:
+    """When the file of an entry came: that of the take in use, else the entry's own."""
+    return next((t.get("date") for t in x.get("takes") or [] if t.get("n") == x.get("take") and t.get("date")), x.get("date")) or ""
+
+
 def of(fp, L, kind: str, name: str, gid: str = guises.FIRST) -> tuple[list[dict], dict | None]:
     """(the pictures of a look, the one in use): the library's pictures that show it, the one in use first, then
-    those that are there, then those still to be made. One made for a shot is the shot's, and is not among them."""
+    those that are there, the newest first, then those still to be made. One made for a shot is the shot's, and is not among them."""
     book = BOOKS[kind][0]
     its = [x for x in fp.library_of(L.data) if x.get("kind") == "image" and name in fp.links(x, book)
            and guises.worn(L.data, x, kind, name) == gid and not any(str(t).startswith(SHOT_TAG) for t in x.get("tags") or [])]
     used = guises.picture(L.data, (L.data["bible"].get(book) or {}).get(name), gid)
-    return [*([used] if used else []), *(x for x in its if x is not used and not shelf.to_make(x)), *(x for x in its if shelf.to_make(x))], used
+    there = sorted((x for x in reversed(its) if x is not used and not shelf.to_make(x)), key=_there_since, reverse=True)
+    return [*([used] if used else []), *there, *(x for x in its if shelf.to_make(x))], used
 
 
 def has_set(fp, data, kind: str, name: str) -> bool:

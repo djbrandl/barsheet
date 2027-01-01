@@ -629,6 +629,7 @@ def cmd_ref(a):
             stored = library_file(L, lib, entry, f, take)
         else:
             stored = library_file(L, lib, entry, f)
+            entry["date"] = now()  # there from now on, not since it was wished for
         if used and not came:  # the desk knows what it laid out, not what was sent
             made = take["made_with"] = {"by": "hand", "date": now(), "route": used.get("route"), "prompt": used["prompt"],
                                   "references": [x["path"] for x in used["references"]], "prepared": used.get("date"),

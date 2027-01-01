@@ -507,10 +507,10 @@ def test_a_character_has_its_pictures_side_by_side_with_the_same_presses_on_each
       const cards = el.querySelectorAll('.pic-card').map((x) => ({ item: x.dataset.item, used: x.classList.contains('used'), name: text(x.querySelector('figcaption')),
         mark: (x.querySelector('figcaption .mk') || { getAttribute: () => null }).getAttribute('aria-label'),
         presses: x.all.filter((y) => y.tagName === 'BUTTON' && !y.classList.contains('pic-open')).map(text) }));
-      out({ head: el.all.filter((x) => x.tagName === 'H2').map(text).includes('Pictures') ? 'Pictures' : '', cards, bar: presses(),
+      out({ head: el.all.filter((x) => x.tagName === 'H2').map(text).find((x) => x.startsWith('Pictures')), cards, bar: presses(),
         rows: el.querySelectorAll('.as-row').filter((x) => x.getAttribute('aria-current') === 'true').map(text) });
     """, answers(d))
-    assert got["head"] == "Pictures" and got["bar"][:4] == ["Update Character", "Cancel", "Add New Character", "Delete Character"]
+    assert got["head"] == "Pictures 3" and got["bar"][:4] == ["Update Character", "Cancel", "Add New Character", "Delete Character"]
     assert [(c["item"], c["used"], c["mark"]) for c in got["cards"]] == [("library:r001", True, "In use"), ("library:r002", False, None), ("library:r003", False, "not made yet")]
     assert [c["name"] for c in got["cards"]][1:] == ["From the side", "Her face, from the front"]
     assert got["cards"][0]["presses"][:3] == ["Open", "Use This", "Remove Picture"] and "Make New Version" in got["cards"][0]["presses"]
@@ -653,3 +653,16 @@ def test_four_more_wait_for_the_saved_words_and_no_other_is_used_while_the_owner
     """, data)
     assert got["waits"] == [True, "Update Picture first, or Cancel."] and got["free"] is False
     assert got["open"] and got["held"] and all(off for off, _ in got["held"]) and any(why == "Mara is locked. Unlock it first." for _, why in got["held"])
+
+
+def test_a_new_picture_stands_right_after_the_one_in_use(pdesk):  # noqa: F811
+    d = pdesk
+    for name in ("ana", "one", "two", "three"):
+        touch(d.projects / f"beta/refs/{name}.png", b"\x89PNG\r\n\x1a\n" + name.encode())
+    ok(d, {"op": "cast.set", "name": "Ana", "about": "a tall woman", "sheet": "refs/ana.png"})
+    for name in ("one", "two", "three"):
+        ok(d, {"op": "ref.add", "file": f"refs/{name}.png", "cast": ["Ana"], "name": name})
+    a = d.get("/api/projects/beta/assets")[1]
+    paths = {e["id"]: e["path"] for e in a["library"]}
+    its = next(x for x in a["cast"] if x["name"] == "Ana")["pictures"]
+    assert [paths[i] for i in its] == ["refs/ana.png", "refs/three.png", "refs/two.png", "refs/one.png"]

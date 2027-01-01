@@ -136,7 +136,7 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     if kind == "prompt" and PANEL_MARK not in os.environ:  # the desk has the film read by itself
         film = next((sc.get("film") for sc in L.data["scenes"] if any(j is obj for j in sc["jobs"])), None)
         if film and sum(bool((j.get("prompt") or {}).get("current")) for sc in L.data["scenes"] if sc.get("film") == film for j in sc["jobs"]) > 1:
-            print(f"NEXT: a change goes through the whole film (pipelines/film/routines/change-through-the-film.md): when its last prompt is written, one who wrote none of them reads fp film-check {L.cli} --film {film}")
+            print(f"NEXT: a change goes through the whole film (pipelines/film/routines/change-through-the-film.md): when its last prompt is written, one who wrote none of them reads the scenes it touched, each with the one before and after: fp film-check {L.cli} --film {film} --scene s01,s02")
 
 
 def _beats_come(L: Ledger, sc: dict, entry: dict, raw: bytes, was: list[dict], spec: str | None) -> None:
@@ -406,12 +406,15 @@ def words_path(kind: str, n: int, owner: str | None = None) -> str:
     return f"story/{owner + '/' if owner else ''}{kind}_v{n:03d}.md"
 
 
+SHOWN = re.compile(r"\Abase [0-9a-f]{40}  \([^\n]*\)\r?\n\r?\n")  # what `show` prints above the words
+
+
 def called_words() -> str:
     """The words given with the command itself: how a desk turn gives every text version, so it writes no file that the
     director may be saving to."""
     if sys.stdin is None or sys.stdin.isatty():
         raise refusal("The words are missing: give them with the command.", "fp art ... - < FILE")
-    words = _utf8(sys.stdin.buffer.read(), "the text")
+    words = SHOWN.sub("", _utf8(sys.stdin.buffer.read(), "the text"))
     if not words.strip():
         raise UserError("the new text is empty")
     if len(words) > WORDS_MAX:

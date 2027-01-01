@@ -21,6 +21,7 @@ from film_production.core import assistants
 MODE = "check"
 MESSAGE = "Check every script, the cast list, the places and the locks for contradictions."
 FILM_MESSAGE = "Check the scenes and prompts of {title} against each other."
+PART_MESSAGE = "Check {scenes} of {title}, with their prompts, against each other and the rest of the film."
 NO_PROMPT = "No take of this film has a prompt that can be read yet, so there is nothing to check"
 NO_SCRIPT = "No film of this world has a script that can be read yet, so there is nothing to check"
 UNREAD = "The answer could not be read as a list, so nothing was kept. Check again."
@@ -47,7 +48,8 @@ def sha(text: str) -> str:
 
 
 def sources(L, base, film: dict | None = None) -> tuple[list[dict], list[str]]:
-    """What a read is given: the world's (world_sources), or with a film that film's scenes and prompts."""
+    """What a read is given: the world's (world_sources), or with a film that film's scenes and prompts, all in full: film_read.layer makes one
+    reading of them."""
     if film is None:
         return world_sources(L, base)
     out, (rows, missing) = [], film_read.sources(L, film)
@@ -58,7 +60,7 @@ def sources(L, base, film: dict | None = None) -> tuple[list[dict], list[str]]:
         elif fp.holds_key(s["text"]):
             missing.append(f"{s['label']}: it holds a key, so it is not sent")
         elif text := gemini_turn.named_only(s["text"].strip()):
-            out.append({**s, "text": text, "more": False, "first": None})
+            out.append({**s, "text": text, "more": False, "first": None, **({"brief": gemini_turn.named_only(s["brief"].strip())} if "brief" in s else {})})
     return out, missing
 
 
@@ -224,8 +226,9 @@ def in_words(found: dict) -> str:
     """The reply as the conversation shows it, and as Claude is told of it."""
     rows = found["rows"]
     read = sum(1 for s in found["read"] if s["script"] and s["sent"])
+    part = [s["label"] for s in found["read"] if s["item"].startswith("scene:") and s["sent"] and not s.get("short")]
     named = count(len(rows), "contradiction") if rows else "No contradiction"
-    out = [f"{named} named in {count(read, 'prompt')} and the scenes they are of." if found.get("film") else
+    out = [f"{named} named in {count(read, 'prompt')} and the scenes they are of: {'; '.join(part)}." if found.get("film") else
            f"{named} named in {count(read, 'script')} and the cast list."]
     out += [f"{i}. {film_read.PASSES[r['pass']][0] + ': ' if r.get('pass') else ''}{r['what']}\n- {said(r['a'])}\n- {said(r['b'])}" for i, r in enumerate(rows, 1)]
     out += [f"{count(found['left_out'], 'row')} of the answer left out: no two places named."] if found["left_out"] else []
@@ -239,7 +242,8 @@ def found(answer: str, given: list[dict], missing: list[str], film: bool = False
     told from all of them. None when the answer is not the list."""
     rows = read_answer(answer, given)
     return rows and rows | ({"film": True} if film else {}) | {"missing": [*missing, *cut(given)],
-                            "read": [{"item": s["item"], "label": s["label"], "script": s["script"], "sent": bool(s["sent"]), "sha1": sha(s["text"])}
+                            "read": [{"item": s["item"], "label": s["label"], "script": s["script"], "sent": bool(s["sent"]), "sha1": sha(s.get("whole", s["text"])),
+                                      **({"short": True} if s.get("short") else {})}
                                      for s in given]}
 
 
@@ -348,25 +352,79 @@ def kept(line: dict) -> dict | None:
         if r.get("pass") not in film_read.PASSES:
             r.pop("pass", None)
     for s in lists["read"]:
-        s["sent"] = s.get("sent") is not False
+        s["sent"], s["short"] = s.get("sent") is not False, s.get("short") is True
     return {**lists, "missing": [m for m in lists["missing"] if isinstance(m, str)], "at": line["at"],
             "by": line["role"] if assistants.is_one(line.get("role")) else gemini_turn.NAME,
             **{k: c.get(k) if isinstance(c.get(k), int) else 0 for k in ("left_out", "over")}}
 
 
+def drawn(read: dict, n: int, reads: list[dict], now: dict, data: dict, link) -> dict:
+    """Row n of a read as the page draws it: each place with its link and whether its text changed since, and the flag made from it."""
+    r, then = read["rows"][n - 1], {s["item"]: s["sha1"] for s in read["read"]}
+    flag = flagged(r, read["at"], n, data.get("flags") or [], reads)
+    return {"n": n, "at": read["at"], "what": r["what"], "pass": film_read.PASSES[r["pass"]][0] if r.get("pass") else None,
+            "flag": flag and {"id": flag.get("id"), "state": flag.get("state")},
+            **{k: {**r[k], "link": link(r[k]["item"]), "changed": now.get(r[k]["item"]) != then.get(r[k]["item"])} for k in "ab"}}
+
+
 def shown(reads: list[dict], given: list[dict], data: dict, link) -> dict | None:
-    """The last read as the page draws it: each place with its link and whether its text changed since, each row with the
-    flag made from it."""
+    """The last read of the world as the page draws it."""
     if not reads:
         return None
-    last, flags = reads[-1], data.get("flags") or []
+    last = reads[-1]
     now = {s["item"]: sha(s["text"]) for s in given}
     then = {s["item"]: s["sha1"] for s in last["read"]}
-    rows = []
-    for n, r in enumerate(last["rows"], 1):
-        flag = flagged(r, last["at"], n, flags, reads)
-        places = {k: {**r[k], "link": link(r[k]["item"]), "changed": now.get(r[k]["item"]) != then.get(r[k]["item"])}
-                  for k in "ab"}
-        rows.append({"n": n, "what": r["what"], "pass": film_read.PASSES[r["pass"]][0] if r.get("pass") else None, "flag": flag and {"id": flag.get("id"), "state": flag.get("state")}, **places})
-    return {"at": last["at"], "by": assistants.name_of(last["by"]), "rows": rows, "left_out": last["left_out"], "over": last["over"], "missing": last["missing"],
+    rows = [drawn(last, n, reads, now, data, link) for n in range(1, len(last["rows"]) + 1)]
+    return {"at": last["at"], "by": assistants.name_of(last["by"]), "keeps": MAX_ROWS, "rows": rows, "left_out": last["left_out"], "over": last["over"], "missing": last["missing"],
             "read": [s["label"] for s in last["read"] if s["sent"]], "changed": now != then}
+
+
+# --------------------------------------------------------------------------- a film, read in parts
+def standing(reads: list[dict], given: list[dict]) -> list[tuple[dict, int]]:
+    """[(read, n)]: the rows of a film's readings that still stand, in the film's order. One is settled when what it names is gone from the
+    film, when both its places were read together again, or when one of them was changed and each was read again, that one as it became."""
+    now, order = {s["item"]: sha(s["text"]) for s in given}, {s["item"]: i for i, s in enumerate(given)}
+    out: list[tuple[dict, int]] = []
+    for i, r in enumerate(reads):
+        had = {s["item"]: s for s in r["read"]}
+        again = [{s["item"]: s for s in x["read"] if s["sent"]} for x in reads[i + 1:]]
+
+        def reread(item: str, x: dict) -> bool:  # in full, unless it was found in the scene in short
+            return item in x and (not x[item]["short"] or had.get(item, {}).get("short", False))
+
+        for n, row in enumerate(r["rows"], 1):
+            two = [row["a"]["item"], row["b"]["item"]]
+            changed = {x for x in two if now.get(x) != had.get(x, {}).get("sha1")}
+            if (any(x not in now for x in two) or any(all(reread(x, y) for x in two) for y in again)
+                    or changed and all(any(reread(x, y) and (x not in changed or y[x]["sha1"] != had.get(x, {}).get("sha1")) for y in again) for x in two)):
+                continue
+            out = [(x, m) for x, m in out if not same(x["rows"][m - 1], row)]  # named again: the newer one stands
+            out.append((r, n))
+    return sorted(out, key=lambda x: max(order[x[0]["rows"][x[1] - 1][k]["item"]] for k in "ab"))
+
+
+def apart(reads: list[dict], given: list[dict]) -> list[tuple[str, str]]:
+    """The two scenes of each row that still stands between two of them: they are read in full together, or the row could never be settled."""
+    scene = {s["item"]: s["scene"] for s in given}
+    two = [(scene[r["rows"][n - 1]["a"]["item"]], scene[r["rows"][n - 1]["b"]["item"]]) for r, n in standing(reads, given)]
+    return list(dict.fromkeys(tuple(sorted(x)) for x in two if all(x) and x[0] != x[1]))
+
+
+def unread(reads: list[dict], given: list[dict]) -> list[str]:
+    """The scenes that no reading had in full as they are now, with their prompts."""
+    seen = {(s["item"], s["sha1"]) for r in reads for s in r["read"] if s["sent"] and not s["short"]}
+    return [sid for sid in film_read.scenes_of(given) if any((s["item"], sha(s["text"])) not in seen for s in given if s["scene"] == sid)]
+
+
+def film_shown(reads: list[dict], given: list[dict], data: dict, link) -> dict | None:
+    """What the readings of a film name together, as the page draws it. `open`: its scenes that were not read since they were changed."""
+    if not reads:
+        return None
+    last, now = reads[-1], {s["item"]: sha(s["text"]) for s in given}
+    names, later = {s["scene"]: s["label"] for s in given if "brief" in s}, unread(reads, given)
+    world = {s["item"]: s["sha1"] for s in last["read"] if not s["item"].startswith(("scene:", "job:"))}
+    held = [r for i, r in enumerate(reads) if any(s["item"].startswith("scene:") and s["sent"] and not s["short"] and not any(
+        x["item"] == s["item"] and x["sent"] and not x["short"] for y in reads[i + 1:] for x in y["read"]) for s in r["read"])]  # the newest of each scene
+    return {"at": last["at"], "by": assistants.name_of(last["by"]), "keeps": MAX_ROWS, "rows": [drawn(r, n, reads, now, data, link) for r, n in standing(reads, given)],
+            **{k: sum(r[k] for r in held) for k in ("left_out", "over")}, "missing": list(dict.fromkeys(m for r in held for m in r["missing"])), "read": [names[x] for x in names if x not in later],
+            "open": [names[x] for x in later if x in names], "changed": any(now.get(k) != v for k, v in world.items())}

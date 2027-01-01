@@ -1099,9 +1099,10 @@ function personView(kind, x) {
   const closed = pictureThere(file) ? "" : lookSays(x, "closed");
   const generate = button(act("generate_picture"), { small: true, onClick: () => addPicture(kind, x, out) });
   live.waiting.push(holdPresses([[generate, "", "Say what it shows and what makes it. The one in use stays until you choose another."]]));
-  const pictures = h("div", {}, h("h2", {}, KINDS.library.plural), out,
+  const its = picturesOf(kind, x);
+  const pictures = h("div", {}, h("h2", {}, KINDS.library.plural, its.length > 1 ? h("span", { class: "muted small" }, ` ${its.length}`) : null), out,
     file && !file.exists ? h("p", { class: "small" }, `Its file ${file.name} is not there any more. `) : null,
-    h("div", { class: "pic-cards" }, picturesOf(kind, x).map((e) => pictureCard(kind, x, e))),
+    h("div", { class: "pic-cards" }, its.map((e) => pictureCard(kind, x, e))),
     h("div", { class: "row wrap" }, generate,
       button(act("attach_picture"), { small: true, disabled: Boolean(closed), title: closed || "Your own file. You can also drop it here.", onClick: () => pickFile("image", (f) => ownPicture(kind, x, f, out)) })));
   if (!closed) takesDrop(pictures, (f) => ownPicture(kind, x, f, out));
@@ -1164,6 +1165,8 @@ async function pictureAdded(kind, x, res) {
   await refresh(true);
   if (live !== L) return;
   const e = arr(L.data.assets.library).find((y) => res.change && `library:${y.id}` === res.change.item);
+  const card = e && [...document.querySelectorAll(".pic-card")].find((c) => c.dataset.item === `library:${e.id}`);
+  if (card) card.scrollIntoView({ block: "nearest" });
   note([h("b", {}, `${x.name} has one more picture. `), "The one in use stays."],
     [e && x.state !== "locked" ? button(act("use"), { small: true, onClick: () => putPicture(kind, x, e.id) }) : null, res.change ? undoButton(L.ctx, res.change.n, () => refresh(true)) : null]);
   L.ctx.refreshProject().catch(() => {});

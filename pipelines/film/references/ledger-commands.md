@@ -77,7 +77,7 @@ fp cut <p> list | new [--name N] [--note T] | set CUT [--name N] [--note T] | us
 fp plan <p> <sid> add <plan.md> [--note "..."]   # reads Track:, sets the track and the shots (the director's own values stay); each beats_check problem is a notice
 fp plan <p> <sid> print [vN] [--to FILE]   # the plan as its shots are now, in the plan's own form; read this, not the version's file. --to: into a file, for a tool
 fp brief <p> <sid|shot|jid|cast:NAME|location:NAME|prop:NAME> [--json]    # all that is known of it and of what it points to; of a take, also what its prompt must hold
-fp film-check <p> --film <fid> [--gaps]    # every scene, shot and prompt of the film in order, with what one reader who wrote none of it is asked; --gaps: only what a prompt leaves out of its scene and where two scenes clash
+fp film-check <p> --film <fid> [--scene s01,s02 | --gaps]    # the film in short, and the readings its check takes; --scene: one of them, those scenes in full with their prompts and what a reader who wrote none of it is asked; --gaps: only what a prompt leaves out of its scene and where two scenes clash
 fp made <p> <scene:|shot:|job:|cast:|location:|prop:ID> [<property,...> hand|ai] [--json]   # who made each property; hand is kept as it is, ai may be reworked
 fp from-clip <p> <film> <list.json>   # the desk's press "Create Scenes and Shots": scenes, shots, beats, cast and places of a video of the library, in one save; refused to a turn
 fp shots <p> <sid> import <plan.md | cutlist_vNNN.json | legacy shotlist.md> [--boards-dir D]

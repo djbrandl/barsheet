@@ -86,7 +86,11 @@ def test_the_command_prints_it_and_changes_nothing(w):  # noqa: F811
     built(w)
     was = (w.p / "production.json").read_bytes()
     code, said = w("film-check", "--film", "f01", turn=True)
-    assert code == 0 and all(name in said for name in film_read.PASSES) and "Mara in the hall." in said
+    assert code == 0 and "--scene s01,s02,s03" in said and "Mara in the hall." not in said and "Mara walks 2." in said
+    code, said = w("film-check", "--film", "f01", "--scene", "s02", turn=True)
+    assert code == 0 and all(name in said for name in film_read.PASSES) and "Mara in the hall." in said and "Mara at the pier." not in said
+    assert "Scene 1, " in said and "in short [scene:s01]" in said
+    assert w("film-check", "--film", "f01", "--scene", "s09")[0] != 0
     assert "every prompt says" in w("film-check", "--film", "f01", "--gaps")[1]
     assert w("film-check", "--film", "f09")[0] != 0 and (w.p / "production.json").read_bytes() == was
 
@@ -132,7 +136,7 @@ def test_only_a_new_prompt_has_its_film_checked_again(desk):  # noqa: F811
     first_take(desk)
     L, _ = desk.app.load("alpha")
     saves = fp.history(L.data)
-    assert desk.app.prompts_new(L, saves[:1]) == ["f01"] and desk.app.prompts_new(L, []) == []
+    assert desk.app.prompts_new(L, saves[:1]) == [{"film": "f01", "scenes": [L.data["scenes"][0]["id"]]}] and desk.app.prompts_new(L, []) == []
     sid = L.data["scenes"][0]["id"]
     assert fp.main(["scene", str(desk.projects / "alpha"), "set", sid, "--tone", "quiet"]) in (0, None)
     L, _ = desk.app.load("alpha")
@@ -195,3 +199,90 @@ def test_a_prompt_file_shared_with_another_folder_is_not_sent(desk, tmp_path):  
     (tmp_path / "other.txt").hardlink_to(path)
     given, missing = C.sources(L, base, film)
     assert f"job:{jid}" not in [s["item"] for s in given] and any("may not be sent" in m for m in missing)
+
+
+def test_a_shown_prompt_given_back_keeps_no_line_of_the_command(w, monkeypatch):  # noqa: F811
+    import io
+    import types
+    built(w)
+    shown = w("art", "j_s01", "prompt", "show", "v1")[1]
+    assert shown.startswith("base ")
+    monkeypatch.setattr("sys.stdin", types.SimpleNamespace(buffer=io.BytesIO(shown.encode("utf-8")), isatty=lambda: False))
+    assert w("art", "j_s01", "prompt", "add", "-")[0] == 0
+    L = fp.Ledger(str(w.p)).load()
+    job = L.data["scenes"][0]["jobs"][0]
+    assert len(job["prompt"]["versions"]) == 2 and not fp.prompt_text(L, job)[0].startswith("base ")
+
+
+# --------------------------------------------------------------------------- a film, read in parts
+def test_a_film_is_read_a_few_scenes_at_a_time_and_after_a_change_only_around_it(w, monkeypatch):  # noqa: F811
+    L = built(w)
+    rows, _ = film_read.sources(L, L.data["films"][0])
+    assert film_read.groups(rows) == [["s01", "s02", "s03"]] and film_read.groups(rows, {"s01"}) == [["s01", "s02"]] and film_read.groups(rows, set()) == []
+    monkeypatch.setattr(film_read, "READ_MAX", 1)
+    assert film_read.groups(rows) == [["s01"], ["s02"], ["s03"]]
+    assert film_read.groups(rows, None, [("s01", "s03")]) == [["s01"], ["s02"], ["s03"], ["s01", "s03"]]
+    one = film_read.layer(rows, ["s02"])
+    by = {s["item"]: s for s in one}
+    assert "job:j_s01" not in by and "job:j_s02" in by and by["scene:s01"]["short"] and not by["scene:s02"].get("short")
+    assert "Mara walks 1." in by["scene:s01"]["text"] and by["scene:s01"]["whole"] == next(s["text"] for s in rows if s["item"] == "scene:s01")
+
+
+def part(items: dict, rows=(), at="2027-01-01T10:00:00Z") -> dict:
+    """A kept reading: {item: text, or (text,) for one in short}."""
+    return {"at": at, "by": "gemini", "left_out": 0, "over": 0, "missing": [], "read": [
+        {"item": k, "label": k, "script": False, "sent": True, "sha1": C.sha(v if isinstance(v, str) else v[0]), "short": not isinstance(v, str)} for k, v in items.items()],
+        "rows": [{"what": "x", "a": {"item": a, "label": a, "quote": qa, "line": None, "found": 1}, "b": {"item": b, "label": b, "quote": qb, "line": None, "found": 1}}
+                 for a, qa, b, qb in rows]}
+
+
+def given_of(**texts) -> list[dict]:
+    return [{"item": f"scene:{k}", "label": k, "text": v, "scene": k, "script": False, "brief": v} for k, v in texts.items()]
+
+
+def test_a_row_stands_until_what_it_names_was_read_again():
+    given = given_of(s01="one", s02="two", s03="three")
+    row = ("scene:s01", "the left hand", "scene:s02", "the right hand")
+    first = part({"scene:s01": "one", "scene:s02": "two"}, [row])
+    other = part({"scene:s03": "three", "scene:s01": ("one",), "scene:s02": ("two",)}, at="2027-01-01T11:00:00Z")
+    assert len(C.standing([first, other], given)) == 1  # read in short only
+    again = part({"scene:s01": "one", "scene:s02": "two"}, at="2027-01-01T12:00:00Z")
+    assert C.standing([first, again], given) == []
+    a, b = part({"scene:s01": "one"}, at="2027-01-01T13:00:00Z"), part({"scene:s02": "two"}, at="2027-01-01T14:00:00Z")
+    assert len(C.standing([first, a, b], given)) == 1  # nothing changed, and nobody saw the two together
+    assert C.apart([first, a, b], given) == [("scene:s01"[6:], "scene:s02"[6:])]  # so the next check does
+    mended = given_of(s01="one, mended", s02="two")
+    assert len(C.standing([first, a, b], mended)) == 1  # read before it was mended
+    assert C.standing([first, a, b, part({"scene:s01": "one, mended"}, at="2027-01-01T15:00:00Z")], mended) == []
+    assert C.standing([first], given_of(s01="one")) == []  # the scene is gone
+    assert [x["at"] for x, _ in C.standing([first, {**again, "rows": first["rows"]}], given)] == [again["at"]]
+
+
+def test_what_was_not_read_since_it_changed_is_named():
+    given = given_of(s01="one", s02="two, changed", s03="three")
+    read = part({"scene:s01": "one", "scene:s02": "two", "scene:s03": ("three",)})
+    assert C.unread([read], given) == ["s02", "s03"]
+    seen = C.film_shown([read], given, {"flags": []}, str)
+    assert seen["open"] == ["s02", "s03"] and seen["read"] == ["s01"] and not seen["changed"]
+
+
+def test_one_reading_gets_its_scenes_in_full_and_a_row_of_an_older_one_can_be_flagged(desk):  # noqa: F811
+    sid, jid = first_take(desk)
+    alpha = str(desk.projects / "alpha")
+    assert fp.main(["scene", alpha, "add", "s09", "--film", "f01", "--name", "Hall"]) in (0, None)  # it has no prompt
+    assert fp.main(["shot", alpha, "s09", "add", "sh1", "--range", "0", "5", "--action", "Ann waits."]) in (0, None)
+    d = film_view(desk)
+    assert sid in d["parts"]["all"][0] and d["parts"]["changed"] == [] and d["parts"]["asked"] == []
+    assert desk.get(f"/api/projects/alpha/consistency?film=f01&scenes={sid}")[1]["parts"]["asked"][0][0] == sid
+    n = number(desk, f"job:{jid}")
+    answers(desk, row(n, "left of the red door", n, "lamp in the right hand"))
+    status, events = check(desk, film="f01", scenes=[sid])
+    assert status == 200 and events[-1]["type"] == "done" and "Check scene 1 of" in thread(desk)["turns"][0]["text"]
+    at = film_view(desk)["last"]["rows"][0]["at"]
+    others = [x for g in d["parts"]["all"] for x in g if x != sid]
+    answers(desk)
+    assert check(desk, film="f01", scenes=others[:1])[0] == 200
+    assert "Ann stands left of the red door." not in desk.calls()[-1]["text"]
+    assert [r["at"] for r in film_view(desk)["last"]["rows"]] == [at]
+    assert flag(desk, at=at, n=1, film="f01")[0] == 200
+    assert check(desk, film="f01", scenes=["s99"])[0] == 409 and check(desk, film="f01", scenes="s01")[0] == 400

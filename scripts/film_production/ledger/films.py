@@ -412,8 +412,8 @@ def cmd_background(a):
 
 
 def cmd_film_check(a):
-    """A film's scenes, shots and prompts side by side, with what their reader is asked and what the desk tells by itself; --gaps: only
-    that. A read: who reads it is another than who wrote the prompts."""
+    """A film in short, and the readings its check takes; --scene: one of them, those scenes in full with their prompts, and what their reader
+    is asked; --gaps: only what the desk tells by itself. A read: who reads it is another than who wrote the prompts."""
     import film_read  # it reads through fp, which is whole only now
     L = Ledger(a.project).load()
     film = film_read.film_of(L.data, a.film)
@@ -422,7 +422,7 @@ def cmd_film_check(a):
             rows = film_read.gaps(L, film)
             print("\n".join(f"{g['label']} [{g['item']}]: {g['says']}" for g in rows) or "every prompt says what its scene holds, and no two scenes clash")
         else:
-            print(film_read.sheet(L, film), end="")
+            print(film_read.sheet(L, film, [x.strip() for x in (a.scene or "").split(",") if x.strip()]), end="")
     return 0
 
 

@@ -16,7 +16,7 @@ const ASK_MAX = 15000; // characters of a message that names what to fix; a long
 const SAYS = { // the words of the two
   world: { press: "Check for Contradictions", reads: "every script, the cast list, the places, the locks and the backgrounds in one pass, words only", none: "No film of this world has a script that can be read yet.",
     flag: "on the cast member or place it names, else on the world", clean: "named no contradiction" },
-  film: { press: "Check the Film", reads: "every scene, shot and prompt of this film in one pass, words only: the characters, their condition, the staging, the action and the look", none: "No take of this film has a prompt that can be read yet.",
+  film: { press: "Check the Film", reads: "every scene, shot and prompt of this film, a few scenes at a time with the whole film in short beside them, words only: the characters, their condition, the staging, the action and the look", none: "No take of this film has a prompt that can be read yet.",
     flag: "on the first thing it names", clean: "named nothing that does not agree" },
 };
 const ENDED = { stopped: "was stopped", timeout: "ran out of time", error: "ended with an error" };
@@ -69,7 +69,7 @@ export function consistencyBody(ctx, film = null) {
     problem.textContent = "";
     press.disabled = true;
     try {
-      await api.set(project, { op: "check.flag", at: last.at, n: row.n, ...(film ? { film } : {}) });
+      await api.set(project, { op: "check.flag", at: row.at || last.at, n: row.n, ...(film ? { film } : {}) });
       toast("Flagged.", "ok");
       await ctx().refreshAll().catch(() => {});
     } catch (e) {
@@ -80,7 +80,9 @@ export function consistencyBody(ctx, film = null) {
 
   function lastRead(last) {
     return [
-      h("p", { class: "small muted wd-note" }, `Read ${fmt.datetime(last.at)}: ${last.read.join("; ")}.${last.changed ? " Something was changed, added or removed since." : ""}`),
+      film ? h("p", { class: "small muted wd-note" }, `Last reading ${fmt.datetime(last.at)}. Read as they are now: ${last.read.join("; ") || "no scene"}.${last.changed ? " Who or what is in the film, or its look, was changed since." : ""}`)
+        : h("p", { class: "small muted wd-note" }, `Read ${fmt.datetime(last.at)}: ${last.read.join("; ")}.${last.changed ? " Something was changed, added or removed since." : ""}`),
+      film && last.open.length ? h("p", { class: "small warn" }, `Not read yet, or changed since: ${last.open.join("; ")}.`) : null,
       last.missing.length ? h("p", { class: "small muted wd-note" }, `Not read: ${last.missing.join("; ")}.`) : null,
       last.rows.length ? null : h("p", {}, `${last.by} ${says.clean}.`),
       last.rows.map((r) => {
@@ -90,7 +92,7 @@ export function consistencyBody(ctx, film = null) {
           h("div", { class: "fl-row-acts" }, r.flag ? h("span", { class: "small muted" }, `Flag ${r.flag.id}, ${r.flag.state}`) : press));
       }),
       last.left_out ? h("p", { class: "small muted wd-note" }, `${many(last.left_out, "row")} of the answer left out: no two places named.`) : null,
-      last.over ? h("p", { class: "small muted wd-note" }, `${many(last.over, "more row")} not shown: a read keeps ${last.rows.length}.`) : null,
+      last.over ? h("p", { class: "small muted wd-note" }, `${many(last.over, "more row")} not shown: a read keeps ${last.keeps}.`) : null,
     ];
   }
 
@@ -98,15 +100,18 @@ export function consistencyBody(ctx, film = null) {
     const reader = d.reader || checks(); // another than the usual one where that would not get all of it
     const to = destination(reader);
     const why = whyNot(reader) ? whyNot(reader) : !d.ready ? says.none : "";
-    const press = button(byAi(act("check_gemini", `${says.press}${to ? ` (Sends to ${to})` : ""}`), { reads: true }), { small: true, disabled: !!why || d.running, onClick: () => {
+    const readBy = (words, parts, title) => button(byAi(act("check_gemini", `${words}${to ? ` (Sends to ${to})` : ""}`), { reads: true }), { small: true, title, disabled: !!why || d.running, onClick: () => {
       const said = ctx().checkWorld((refused) => { // it has ended: a refusal has no line in the conversation's file
         if (gone) return;
         if (refused) problem.textContent = refused;
         reload();
-      }, film, reader);
+      }, film, reader, parts);
       problem.textContent = said === "started" ? "" : said;
       if (said === "started") draw({ ...d, running: true });
     } });
+    const parts = d.parts || { all: [], changed: [] };
+    const press = readBy(says.press, parts.all);
+    const rest = film && parts.changed.flat().length < parts.all.flat().length && parts.changed.length ? readBy("Check What Changed", parts.changed, "The scenes changed or not read since their last reading, with the one before and after each") : null;
     const gaps = d.gaps || [];
     const named = gaps.length + (d.last ? d.last.rows.length : 0);
     fact.textContent = film ? [d.last ? "" : "not read yet", named ? `${named} named` : ""].filter(Boolean).join(", ") || "nothing named" : d.last ? many(d.last.rows.length, "row") : "not read yet";
@@ -114,11 +119,11 @@ export function consistencyBody(ctx, film = null) {
     if (by) by.addEventListener("change", () => setAuto(by.checked));
     clear(el);
     add(el,
-      h("p", { class: "small muted wd-note" }, `${whoOf(reader)} reads ${says.reads}. Time: ${d.time}. ${costWords(reader)}`),
-      h("div", { class: "row wrap" }, press,
+      h("p", { class: "small muted wd-note" }, `${whoOf(reader)} reads ${says.reads}. ${film ? `${many(parts.all.length, "reading")} for the whole film, one after the other. Time of one` : "Time"}: ${d.time}. ${costWords(reader)}`),
+      h("div", { class: "row wrap" }, press, rest,
         film && named ? button(act("write_ai", `Have ${ai()} Fix These`), { small: true, disabled: d.running, title: "What stands against its scene is written anew from the scene; what is yours to decide is asked. No video is made.",
           onClick: () => ctx().askClaude(fixText(project, film, d.last, gaps), { send: true }) }) : null,
-        d.running ? h("span", { class: "small muted" }, spinner(), " Reading. The conversation shows it, with Stop.") : why ? h("span", { class: "small muted" }, why) : null),
+        d.running ? h("span", { class: "small muted" }, spinner(), " Reading. The conversation shows it, with Stop.") : d.more ? h("span", { class: "small muted" }, "The next reading follows when the conversation is free.") : why ? h("span", { class: "small muted" }, why) : null),
       by ? h("label", { class: "small", title: "After an answer in the conversation that wrote a new prompt of this film" }, by, " Check by itself after a change asked for in the conversation") : null,
       problem,
       d.sends.length || d.cut.length ? h("details", { class: "small wd-note", open, on: { toggle: (e) => { if (e.target.isConnected) open = e.target.open; } } },
@@ -129,7 +134,7 @@ export function consistencyBody(ctx, film = null) {
       gaps.length ? [h("h3", {}, "Left out, or not as in the scene before"), h("ul", { class: "wd-places small" }, gaps.map((g) => h("li", {}, h("a", { href: g.link }, g.label), `: ${g.says}`)))] : null,
       d.last ? [film ? h("h3", {}, "Do not agree") : null, lastRead(d.last)] : null);
     clearTimeout(timer);
-    if (d.running) timer = setTimeout(reload, POLL_MS);
+    if (d.running || d.more) timer = setTimeout(reload, POLL_MS);
   }
 
   async function reload() {
@@ -144,7 +149,7 @@ export function consistencyBody(ctx, film = null) {
       clear(el).appendChild(h("p", { class: "small faint" }, `The last read could not be shown: ${errorText(e)}`));
       return;
     }
-    if (!gone && mine === seq) draw(d);
+    if (!gone && mine === seq) draw({ ...d, more: !!film && ctx().checkGoesOn(film) });
   }
 
   reload();

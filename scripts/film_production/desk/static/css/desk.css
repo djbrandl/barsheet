@@ -130,7 +130,7 @@ select.f { padding-right: 28px; cursor: pointer; background-image: linear-gradie
 .pic-card.used { grid-column: 1 / -1; }
 .pic-open { display: block; width: 100%; padding: 0; border: 0; border-radius: var(--radius); background: none; color: inherit; cursor: pointer; }
 .pic-card img, .pic-blank { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; border-radius: var(--radius); background: #000; }
-.pic-card.used img { aspect-ratio: auto; max-height: 50vh; }
+.pic-card.used img { aspect-ratio: auto; max-height: 30vh; }
 .pic-blank { display: grid; place-content: center; border: 1px dashed var(--line); background: none; }
 .pic-blank .mk, .pic-blank .mk .ico { width: 28px; height: 28px; stroke-width: 1.5; }
 .pic-card figcaption { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }

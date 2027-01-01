@@ -24,7 +24,7 @@ import lookup  # what a turn looks up online: who does it, and what was found
 import model_lists  # the models of each of them, as they list them themselves
 import review_run  # its reading of a file's length and sound only
 from film_production.core import wires
-from film_production.core import assistants, guises
+from film_production.core import assistants, guises, names
 from desk_base import (
     BARE_KEYS, CHECK, CLAUDE, GENERIC, HttpError, Item, LOADED_MODES, MAX_LABEL, MAX_SHOWN, MAX_STORED, MODES, OPINION, PLATFORM, PLATFORM_CONTRACT, PLATFORM_KEY,
     REPLIERS, STAGED, TURN_EXTRAS, TURN_MARKS, Turn, UUID_RE, bad, log, q, question_of, safe_words, stamp, thread_state, turn_limits, url_path)
@@ -430,8 +430,9 @@ class Threads:
         if mode == CHECK:
             L, base = self.load(name)
             film = self.film_of(L, name, focus.get("film"))
-            turn.check = (*consistency.sources(L, base, film), film)
-            if not any(s["script"] for s in turn.check[0]):
+            given, missing = consistency.sources(L, base, film)
+            turn.check = (film_read.layer(given, self.part_of(given, focus.get("scenes"))) if film else given, missing, film)
+            if not any(s["script"] for s in given):  # a reading of scenes that have no prompt yet still holds their shots
                 raise HttpError(409, consistency.NO_PROMPT if film else consistency.NO_SCRIPT)
         how = None
         if online and mode in ONLINE_MODES and not reply:
@@ -632,17 +633,36 @@ class Threads:
                 raise HttpError(500, GENERIC)
         return reads, ended
 
-    def consistency_view(self, name: str, fid: str | None = None) -> dict:
+    @staticmethod
+    def part_of(given: list[dict], scenes) -> list[str]:
+        """The scenes of a film that one reading gets in full: those asked for, or all."""
+        there = film_read.scenes_of(given)
+        if scenes is None:
+            return there
+        if not isinstance(scenes, list) or not scenes or any(not isinstance(x, str) for x in scenes):
+            raise bad("scenes must be a list of scene ids")
+        if any(x not in there for x in scenes):
+            raise HttpError(409, "A scene of that reading is no longer in the film. Check again.")
+        return scenes
+
+    def consistency_view(self, name: str, fid: str | None = None, touched: str | None = None) -> dict:
         """The Contradictions section of the world page: what a read would be given, the last one, how the newest ended. With a film its
-        check, and `gaps`: what the desk tells of it by itself."""
+        check: `gaps`, what the desk tells of it by itself, and `parts`, the scenes of each reading: {all, changed (since they were read),
+        asked (of `touched`, "s01,s02")}."""
         L, base = self.load(name)
         film = self.film_of(L, name, fid)
         given, missing = consistency.sources(L, base, film)
-        by = consistency.reader(self, given)
-        consistency.packet(given, by.id)  # shares out the room as the press will
+        reads, ended = self.past_checks(name, fid)
+        pairs = consistency.apart(reads, given) if film else []
+        parts = {"all": film_read.groups(given, None, pairs)} if film else {}
+        each = [[dict(s) for s in film_read.layer(given, g)] for g in parts["all"]] if film else [given]  # what each reading holds
+        by = consistency.reader(self, max(each, key=lambda rows: sum(len(s["text"].encode()) for s in rows), default=given))
+        for rows in each:
+            consistency.packet(rows, by.id)  # shares out the room as the press will
+        cut = list(dict.fromkeys(x for rows in each for x in consistency.cut(rows)))
+        short_of = {s["item"] for rows in each for s in rows if not consistency.whole(s)}
         with self.guard:
             run = self.runs.get(name)
-        reads, ended = self.past_checks(name, fid)
 
         def link(key: str) -> str:
             kind, _, ident = key.partition(":")
@@ -651,35 +671,47 @@ class Threads:
                 return self.hash_link(name, "f", fp.films_in_order(L.data)[0]["id"], "assets", mark)
             return self.key_link(name, L, key)
 
+        if film:
+            parts["changed"] = film_read.groups(given, set(consistency.unread(reads, given)), pairs) if reads else []
+            parts["asked"] = film_read.groups(given, set(touched.split(",")), pairs) if touched else []
         return {"running": bool(run and run.mode == CHECK), "ready": any(s["script"] for s in given), "missing": missing,
-                "by": by.id, "reader": str(by), "sends": [*(gemini_tool.own_ways()[1] if assistants.on_agy(by.id) else []), *(s["label"] for s in given if consistency.whole(s))], "cut": consistency.cut(given), "ended": ended,
+                "by": by.id, "reader": str(by), "sends": [*(gemini_tool.own_ways()[1] if assistants.on_agy(by.id) else []), *(s["label"] for s in given if s["item"] not in short_of)], "cut": cut, "ended": ended,
                 "time": run_times.last_said(self.paid.times(), "turn", self.wired(by.id), CHECK if by.id == CLAUDE else f"{CHECK}-{by.id}",
                                                       "check"),
-                "last": consistency.shown(reads, given, L.data, link),
-                **({"gaps": [{**g, "link": link(g["item"])} for g in film_read.gaps(L, film)]} if film else {})}
+                "last": (consistency.film_shown if film else consistency.shown)(reads, given, L.data, link),
+                **({"parts": parts, "gaps": [{**g, "link": link(g["item"])} for g in film_read.gaps(L, film)]} if film else {})}
 
-    def check_reader(self, name: str, fid) -> assistants.Choice:
-        """Who reads the world, or a film of it, when nobody is named."""
+    def check_reader(self, name: str, fid, scenes=None) -> assistants.Choice:
+        """Who reads the world, or a film or some scenes of it, when nobody is named."""
         L, base = self.load(name)
-        return consistency.reader(self, consistency.sources(L, base, self.film_of(L, name, fid))[0])
+        film = self.film_of(L, name, fid)
+        given = consistency.sources(L, base, film)[0]
+        return consistency.reader(self, film_read.layer(given, self.part_of(given, scenes)) if film else given)
 
-    def check_message(self, name: str, fid) -> str:
+    def check_message(self, name: str, fid, scenes=None) -> str:
         """The director's line of a read: the server's words, so the page's are never taken for them."""
         if not fid:
             return consistency.MESSAGE
-        film = self.film_of(self.load(name)[0], name, fid)
-        return consistency.FILM_MESSAGE.format(title=film.get("title") or film["id"])
+        L, base = self.load(name)
+        film = self.film_of(L, name, fid)
+        title = film.get("title") or film["id"]
+        if scenes is None:
+            return consistency.FILM_MESSAGE.format(title=title)
+        part = self.part_of(consistency.sources(L, base, film)[0], scenes)
+        at = [n for n, sc in enumerate(fp.film_scenes(L.data, film), 1) if sc["id"] in part]
+        return consistency.PART_MESSAGE.format(title=title, scenes=f"scene{'' if len(at) == 1 else 's'} {names.listed([str(n) for n in at])}")
 
     def check_flag(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
         """File one contradiction of the last read as a flag by whoever read it: its words are the kept ones, never the page's, and it
         goes where the ledger as it is now can hold it."""
         reads, n = self.past_checks(name, v.get("film"))[0], int(v["n"])
-        if not reads or reads[-1]["at"] != v["at"] or n > len(reads[-1]["rows"]):
+        read = next((r for r in (reads if v.get("film") else reads[-1:]) if r["at"] == v["at"]), None)
+        if read is None or n > len(read["rows"]):
             raise HttpError(409, CHECK_GONE)
-        row = reads[-1]["rows"][n - 1]
+        row = read["rows"][n - 1]
         if consistency.flagged(row, v["at"], n, L.data.get("flags") or [], reads):
             raise HttpError(409, "That contradiction is flagged already")
-        return self.run_checked(name, "fp.py", ["flag", str(base), "add", f"--by={reads[-1]['by']}", f"--item={consistency.flag_on(row, L.data)}",
+        return self.run_checked(name, "fp.py", ["flag", str(base), "add", f"--by={read['by']}", f"--item={consistency.flag_on(row, L.data)}",
                                                 f"--cause={consistency.cause(v['at'], n, v.get('film'))}",
                                                 f"--text={consistency.flag_text(row, fp.ABOUT_MAX)}"])
 

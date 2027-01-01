@@ -206,7 +206,10 @@ GET  /api/projects/<p>/thread?key=  {key, kind, id, label, exists, turns (the la
 GET  /api/projects/<p>/consistency  {running, ready, missing, sends (whole), cut (not, or not whole), ended, time, last: {at,
                                     rows: [{n, what, flag, a, b: {item, label, quote, line, found, link, changed}}], left_out,
                                     over, missing, read, changed}|null}:
-                                    the last world consistency read (desk/consistency.py)
+                                    the last world consistency read (desk/consistency.py). With ?film=<fid>[&scenes=s01,s02] the check of
+                                    that film, which is read in parts: also gaps, and parts: {all, changed, asked: [[scene ids of
+                                    one reading]]}; its last holds the rows of all readings that still stand, each with its `at`,
+                                    and open: [scenes not read since they were changed]
 POST /api/projects/<p>/thread/reset {key}  "New conversation": the next turn starts a fresh session (409 mid-turn)
 POST /api/projects/<p>/thread/learning {key, action: keep|platform|drop} -> {ok, lines, learning: {text, action}}:
                                     the director's answer to a PROPOSED LEARNING (fp learn add --by claude
@@ -232,7 +235,8 @@ POST /api/claude                    {project, message, thread?, mode?, model?, f
                                     Claude Code's session: it resumes the thread's last one after its last reset. Mode opinion:
                                     {..., mode: "opinion", of: <a finished reply's `at`>}: another assistant on that reply, read
                                     only; it is kept as a line of its own kind and answered as the reply's `opinions`.
-                                    Mode check: the world consistency read, in `project` only; what waits there
+                                    Mode check: the world consistency read, in `project` only, or with `film` that film's, with
+                                    `scenes` [ids] the one reading that has those in full; what waits there
                                     goes on waiting, and the list is kept on the reply's line
 POST /api/claude/stop               {project} ({thread: "platform"} for the platform conversation); the turn's stream then
                                     ends, once the project is free for the next turn
@@ -816,7 +820,7 @@ def make_handler(app: App):
                      "spend": lambda: app.spend_view(name), "sessions": lambda: app.sessions_view(name),
                      "out-of-date": lambda: app.out_of_date(name, film),
                      "genesis": lambda: app.genesis_view(name, film, (q.get("to") or [None])[0]),
-                     "consistency": lambda: app.consistency_view(name, film),
+                     "consistency": lambda: app.consistency_view(name, film, (q.get("scenes") or [None])[0]),
                      "backups": lambda: app.world_backups(name, "measure" in q), "edit-list": lambda: app.edit_list(name, film),
                      "cut-times": lambda: app.cut_times(name, film), "film-file": lambda: app.film_file(name, film, preview=bool((q.get("preview") or [""])[0])),
                      "reviews": lambda: app.reviews(name, (q.get("key") or [""])[0]),
@@ -982,7 +986,7 @@ def make_handler(app: App):
             if mode in (*STAGED, OPINION):
                 message = mode  # the server writes the director line (below); the client's is ignored
             elif mode == CHECK:
-                message = app.check_message(name, body.get("film"))
+                message = app.check_message(name, body.get("film"), body.get("scenes"))
             else:
                 message = APPLY_TEXT if mode in ("apply", "decline") else body.get("message")  # the client's is ignored
             if not isinstance(message, str) or not 1 <= len(message) <= 20000:
@@ -991,10 +995,10 @@ def make_handler(app: App):
             choice = assistants.named(model) if model else None
             if model and choice is None:
                 raise bad(f"model must be an assistant: {fp.TURN_MODELS}")
-            choice = choice or (app.check_reader(name, body.get("film")) if mode == CHECK else service_turn.chosen(app))
+            choice = choice or (app.check_reader(name, body.get("film"), body.get("scenes")) if mode == CHECK else service_turn.chosen(app))
             focus = body.get("focus") if isinstance(body.get("focus"), dict) else {}
             if mode == CHECK:
-                focus = {"film": body["film"]} if body.get("film") else {}
+                focus = {k: body[k] for k in ("film", "scenes") if body.get("film") and body.get(k) is not None}
             item = app.thread_item(name, key)
             if mode == "decline":  # no Claude run: the director's line only
                 return self._json(200, app.decline(name, item))
