@@ -2,7 +2,7 @@
 
 How a prompt for HappyWan (and HappyWan Prime: the same model, faster) is written here. It makes 2 to 45 seconds with picture and sound in one pass, from words alone or with reference pictures, a guide clip and sounds. `scripts/film_production/guide_lint.py` checks what of this a program can check.
 
-Sources, read 2026-12-23, in our own words: Higgsfield's guide (higgsfield.ai/blog/happy-wan-prompt-guide), Pika's guide (pika.art/learn/happywan-prompt-guide), the model's page on Replicate (replicate.com/alibaba/happywan), which is the one that runs it here. Where they differ, the last section says what we do. None of it is proven on a take of ours yet.
+Sources, read 2026-12-23, in our own words: Higgsfield's guide (higgsfield.ai/blog/happy-wan-prompt-guide), Pika's guide (pika.art/learn/happywan-prompt-guide), the model's page on Replicate (replicate.com/alibaba/happywan), which is the one that runs it here; and, read 2026-12-31, Alibaba's own guide (alibabacloud.com/help/en/model-studio/happywan-video-generation-prompt-guide). Where they differ, the last section says what we do. Proven on a take of ours: a clip that is followed, and framing pictures (one take the director approved, 2026-12-31). The rest is not.
 
 ## The order
 
@@ -11,9 +11,11 @@ Files first, then the film, then its shots in playing order, then what holds for
 ```
 Image 1 is <who>: keep <face, hair, clothes>. Image 2 is <the place>: keep its layout and light; ignore <what is not wanted>.
 
+Image 3, Image 4 and Image 5 are rough storyboard sketches of this scene, each named at its shot below. Take from each only <the framing, where each figure stands, which way he faces and his pose>. Take nothing of how they look: <not the line art, the flat background or the clothes drawn in them>. <Who> looks as in Image 1 and the place as in Image 2.
+
 A <length>-second <kind of film>: <one sentence, start to end>. <How many shots, joined by hard cuts | one take, no cuts>.
 
-0-4s: <shot size, where the camera is, one move>. <One main action, and how it ends.>
+0-4s: <shot size, where the camera is, one move>, framed and posed as in Image 3. <One main action, and how it ends.>
 4-9s: Hard cut to <shot size>. <Action. "The line," she says, dry and quiet.>
 9-13s: <...>
 
@@ -22,7 +24,7 @@ Sound: <each sound by name>. <The place's own sound>. No music.
 Rules: <who and what is the same in every shot>. <Counts: exactly one lantern>. <Who speaks; nobody else does>. No subtitles, no on-screen text.
 ```
 
-A single short shot needs only the files, one paragraph and the Sound line.
+A single short shot needs only the files, one paragraph and the Sound line. The paragraph of framing pictures stands only when the take sends some.
 
 ## Rules
 
@@ -32,6 +34,11 @@ A single short shot needs only the files, one paragraph and the Sound line.
    - A look: "match the colour and brushwork of Image 4; do not copy what is in it."
    - The guide clip (our blockout: plain moving blocks and a moving camera): "The green block in Video 1 is the Baker. Follow its path, the camera and the timing. Take nothing of how Video 1 looks."
    - A clip the take follows, as it is or as its depth, skeleton or motion track ("Follow a Clip" on the take): what the video is, whose motion it is, what to follow, what not to copy. The brief gives these words; put them in as they stand (`scripts/film_production/core/tracks.py`). The motion is the video's: do not tell the moves again. The picture of who moves ends on "Ignore the pose in it."
+   - A framing picture (a frame of the clip a shot came from, or a storyboard panel; the brief lists it as `framing` with its shot): it gives the framing, where each figure stands, which way each faces and the pose, and nothing else.
+     - All of them are named once, each by its number, in one paragraph after the other files: what is taken from them, what is not, and which picture each person and the place look like. Their look is never taken: a sketch's line art, its flat background and the clothes drawn in it would come through.
+     - Each is named again at its own shot, after the camera: "framed and posed as in Image 4". Two of one shot: "framed as in Image 9 at the start and as in Image 10 at the end", or at the moment of the pose, "At 3.4s ..., posed as in Image 6".
+     - The shot's words and its picture say the same pose. Where they differ, the words are changed, and the shot's action with them: the picture is what the director drew.
+     - The Look line names the pictures the look comes from by number ("as in Image 1, Image 2 and Image 3"), never "as in the images". The Rules line says once what no shot may look like: "No shot looks like a sketch."
    - A voice: "Audio 1 is the Baker's voice, for every line she says."
    - A recording of one line: "Audio 1 is the Baker saying 'We are closed.' in shot 2: this voice, these words, this timing, once. Her lips follow it." The words stand in the prompt exactly as in the recording, and the shot is long enough for them.
 3. **A time range before every shot,** `0-4s:`. The first begins at 0, each begins where the last one ended, and the last ends at the take's length: a shorter last shot is stretched. Over 15 seconds this is a must; with cuts, always.
@@ -63,6 +70,8 @@ One block changes, the one that caused it.
 | Two people swap or blend | Where each stands, and what each does |
 | Someone changes between shots | The Rules line: same person, clothes, light; the same name throughout |
 | A reference is copied wrong | Its one job, and what to ignore; take out the second description |
+| A sketch's lines or flat colours show in the video | The paragraph of the framing pictures: what is not taken; the Look line names its pictures by number |
+| A pose is not the picture's | The shot's words say another pose: bring them in step with the picture |
 | The end drags | The last range ends at the take's length |
 | Hands or small things melt | A sharper picture, less movement, not in close-up |
 | Acting is too much | The exact expression and how strong; "slightly", "a brief pause" |
@@ -79,6 +88,7 @@ One block changes, the one that caused it.
 | Describe the reference? | Higgsfield: no. Pika and Replicate: name what to keep | Name what to keep, in a few nouns |
 | First try | Higgsfield 720p; Pika 480p or 720p; Replicate 480p, short | 480p unless the take says otherwise |
 | A clip of a dancer or actor as motion reference | Pika offers it | Followed (one take each of a clip, its depth, skeleton and motion track, 480p, one dancer, a camera that stands, 2026-12-31). Only a clip the director gives |
+| A picture for a shot's framing | Alibaba: a loose kind (a storyboard, "match the composition of Image 1") and a strict one (keyframes, a shot grid: followed to the pixel) | The loose kind, as a reference picture with one job. The strict kind would bring the sketch's look with it: not used |
 | 4K and HDR | Higgsfield, on Prime | Not on Replicate |
 
 ## Not built here

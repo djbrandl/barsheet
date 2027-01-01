@@ -14,7 +14,7 @@ Fill one take's fields and write its prompt so that the director can start it on
 ## Process
 
 1. `fp job <p> <sid> set <jid> --target happywan`. Quality: `--quality 480p|720p|1080p`, or `prime-480p|prime-720p|prime-1080p` for the faster model; 480p when nothing is set. The director chooses it beside Start: say what each costs, change it only when asked. The prompt is the same at every quality.
-2. The pictures: `fp job <p> <sid> ref <jid> fill`, then what the shots need besides. Their order is their number: Image 1, Image 2.
+2. The pictures: `fp job <p> <sid> ref <jid> fill`, then what the shots need besides. Their order is their number: Image 1, Image 2. A shot that came from a clip can have a frame of it, which the take sends as a framing picture: `fp shots <p> <sid> frames` pulls one for each shot at its middle, `fp shot <p> <sid> frame <shot> --at S` one at a chosen moment, and `fill` attaches them.
 3. Write the prompt from the brief alone, by `prompt.md`, as a new version (`fp art <p> <jid> prompt add -`).
 4. `fp package <p> <jid>`: each rule the prompt breaks has its line. Fix those lines; a rule is never satisfied by making the prompt worse, say so instead.
 5. `fp package <p> <jid> --write`; report the length, the quality, the price and what is left.
