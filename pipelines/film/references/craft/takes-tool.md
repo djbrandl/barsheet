@@ -11,7 +11,7 @@
 | `log <project> cap --job J --usd X` | Appends the dollar cap the director set for a take |
 | `log <project> show [--job J]` | The log, with versions, spend and cap per take |
 | `log <project> find <word>...` | Every entry that holds all the words: read it before writing a prompt |
-| `check <project> --job J --seconds S [--cap-usd X] [--price-usd X] [--guide G] [--prompt P] [--assets a,b]` | Run before asking for the go. Refuses when the next version (priced from the rates here, or at `--price-usd`, the runner's dry-run figure; a shape the rates cannot price is refused without it) would pass the dollar cap, when 7 versions are on record (logged here or held by the ledger, each counted once), or when a named asset has no passed test. Notes wording that tripped a filter before, a test made on another model or route, and the take's last FAIL notes |
+| `check <project> --job J --seconds S [--cap-usd X] [--price-usd X] [--guide G] [--prompt P] [--assets a,b]` | Run before asking for the go. Refuses when the next version (priced from the rates here, or at `--price-usd`, the runner's dry-run figure; a shape the rates cannot price is refused without it) would pass the dollar cap, or when a named asset has no passed test. Notes the count of versions from 5 on (logged here or held by the ledger, each counted once; it refuses on a count only with `--cap-takes N`), wording that tripped a filter before, a test made on another model or route, and the take's last FAIL notes |
 
 ## Rules built in
 

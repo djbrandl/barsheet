@@ -31,7 +31,7 @@ Holds on every step; most of it bites at Shots. Its aim is fewer wasted generati
 - Fix one or two things per round. A long list of changes breaks what already worked.
 - Lock what works; salvage a good moment from a bad version by describing it (`pipelines/film/references/craft/performance-direction.md`, Notes on a version).
 - Save every prompt that works.
-- **The cap:** about 5 generations per usable clip. Past 7, stop and splice the best parts of the versions in hand. The council adds a cap in dollars, set by the director before the first version, because a count of versions means nothing without a price.
+- **The cap:** about 5 generations per usable clip. Past 7, splicing the best parts of the versions in hand is usually the better way; it is advice, and only the dollar cap stops a version. The council adds a cap in dollars, set by the director before the first version, because a count of versions means nothing without a price.
 
 ## Breaking a scene into generations
 

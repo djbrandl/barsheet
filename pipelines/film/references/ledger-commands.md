@@ -314,7 +314,7 @@ unfetched paid requests that stay with the world that sent them.
 ...", for `review`, `take approve|reject`, `scene cut take`, `cut use|remove` or `--verdict approved|rejected`, `adopt --verdict approved|rejected`,
 `art amend` of a version the director kept, `job grade final`, `job add --grade final`, `job grade draft` of a final take
 ("making final take <jid> a draft"), every `gate` write, every `revert`, `archive`, `open-archive`, `session settle|write|strike|remove`, `project set --campaign-file`, `learn set --state`, `flag set --state addressed|ignored`, `report add --flags`,
-a `cast|location|ref|lock state` to `locked` or of a thing that is locked; takes.py: `log judge`, `log cap`, `log add` with a verdict, `check --cap-usd` or a raised `--cap-takes`. Under it a version's
+a `cast|location|ref|lock state` to `locked` or of a thing that is locked; takes.py: `log judge`, `log cap`, `log add` with a verdict, `check --cap-usd` or `--uncapped`. Under it a version's
 note is Claude's (`note_by: claude`).
 
 **`fp sends`** (`fp.send_facts`): `{job, scene, target, route, grade, duration_s, prompt{path, v, kept,

@@ -11,7 +11,7 @@
     python scripts/film_production/takes.py log <project> show [--job J]
     python scripts/film_production/takes.py log <project> find <word>...
     python scripts/film_production/takes.py check <project> --job J [--cap-usd X] --seconds S [--res 480p] [--guide G]
-            [--prompt prompt.txt] [--assets a,b] [--cap-takes 7] [--model M] [--route fal]
+            [--prompt prompt.txt] [--assets a,b] [--cap-takes N] [--model M] [--route fal]
 
 Method: pipelines/film/references/craft/generation-method.md. Commands: pipelines/film/references/craft/takes-tool.md.
 <project> is a bare name (projects/<name>/) or a path to the project folder. The log is <project>/takes/log.jsonl, one
@@ -543,9 +543,8 @@ def cmd_check(a) -> int:
     elif cap is not None and done + nxt > cap + 1e-9:
         refusals.append(f"{money(done)} spent + {money(nxt)} is over the {money(cap)} cap. "
                         "Raising a cap is the director's call.")
-    if count >= a.cap_takes:
-        refusals.append(f"{count} versions are on record: stop and splice the best parts of the versions in hand "
-                        f"(--cap-takes on the director's word).")
+    if a.cap_takes is not None and count >= a.cap_takes:
+        refusals.append(f"{count} versions are on record, and --cap-takes stops at {a.cap_takes}.")
     elif count >= NOTE_AT_TAKES:
         notes.append(f"{count} versions on record; the method's cap is about {NOTE_AT_TAKES} per usable clip.")
 
@@ -669,7 +668,7 @@ def parser() -> argparse.ArgumentParser:
     add_shape(p)
     p.add_argument("--prompt")
     p.add_argument("--assets", help="comma-separated assets the shot uses")
-    p.add_argument("--cap-takes", type=int, default=CAP_TAKES)
+    p.add_argument("--cap-takes", type=int, help="refuse from this many versions on (default: a count is only noted)")
     p.add_argument("--model", help="default: the route's own")
     p.set_defaults(fn=cmd_check)
     return ap
@@ -678,7 +677,7 @@ def parser() -> argparse.ArgumentParser:
 def panel_refusal(a) -> str | None:
     """In a conversation on the desk (FILM_DESK_PANEL present, any value) the director's acts are refused: a
     verdict (WIN, FAIL, --verdict, --passed, log judge) and anything that sets or raises a spend cap (log cap, check
-    --cap-usd, check --uncapped, check --cap-takes above the default). Reads, pricing and logging a pending take stay allowed."""
+    --cap-usd, check --uncapped). Reads, pricing and logging a pending take stay allowed."""
     if "FILM_DESK_PANEL" not in os.environ or a.cmd not in ("log", "check"):
         return None
     if a.cmd == "check":
@@ -686,8 +685,6 @@ def panel_refusal(a) -> str | None:
             return f"setting the dollar cap for take {a.job} (--cap-usd)"
         if a.uncapped:
             return f"going on without a dollar cap for take {a.job} (--uncapped)"
-        if a.cap_takes > CAP_TAKES:
-            return f"raising the version cap for take {a.job} to {a.cap_takes}"
         return None
     if a.log_cmd == "judge":
         return f"recording a verdict for version {a.take} of take {a.job}"

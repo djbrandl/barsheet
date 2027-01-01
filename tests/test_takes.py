@@ -113,14 +113,16 @@ def test_check_refuses_past_the_dollar_cap_and_never_says_go(tmp_path, capsys):
     assert "Raising a cap is the director's call" in capsys.readouterr().out
 
 
-def test_check_refuses_at_the_take_cap(tmp_path, capsys):
+def test_many_versions_are_noted_and_refused_only_at_a_count_that_was_asked_for(tmp_path, capsys):
     add(tmp_path)
     for _ in range(6):
         add(tmp_path, "--changed", "none")
     capsys.readouterr()
-    assert check(tmp_path, "--cap-usd", 100) == 1
-    assert "stop and splice" in capsys.readouterr().out
-    assert check(tmp_path, "--cap-usd", 100, "--cap-takes", 9) == 0
+    assert check(tmp_path, "--cap-usd", 100) == 0
+    out = capsys.readouterr().out
+    assert "7 versions on record" in out and "REFUSED" not in out
+    assert check(tmp_path, "--cap-usd", 100, "--cap-takes", 7) == 1
+    assert check(tmp_path, "--cap-usd", 9) == 1            # the dollar cap still stops it
 
 
 def test_check_gates_assets_on_a_passed_test_and_notes_a_stale_stamp(tmp_path, capsys):
@@ -328,7 +330,6 @@ def test_a_non_finite_cap_already_in_the_log_is_not_a_cap(tmp_path):
     (["log", "{p}", "add", "--job", "j1", "--label", "test", "--seconds", "5", "--passed"], "recording a verdict"),
     (["check", "{p}", "--job", "j1", "--seconds", "5", "--cap-usd", "99"], "setting the dollar cap for take j1"),
     (["check", "{p}", "--job", "j1", "--seconds", "5", "--uncapped"], "going on without a dollar cap for take j1"),
-    (["check", "{p}", "--job", "j1", "--seconds", "5", "--cap-takes", "12"], "raising the version cap for take j1 to 12"),
 ])
 def test_the_panel_mark_refuses_verdicts_and_caps(tmp_path, capsys, monkeypatch, argv, what):
     p = tmp_path / "proj"
@@ -351,7 +352,7 @@ def test_the_panel_mark_allows_reads_prices_and_a_pending_take(tmp_path, capsys,
     assert run("price", "--seconds", "5") == 0
     assert run("log", p, "add", "--job", "j1", "--label", "test", "--seconds", "5", "--fact", "her hand drifts") == 0
     assert run("log", p, "show") == 0 and run("log", p, "find", "hand") == 0
-    assert run("check", p, "--job", "j1", "--seconds", "5", "--cap-takes", "3") in (0, 1)  # a lower cap is allowed
+    assert run("check", p, "--job", "j1", "--seconds", "5", "--cap-takes", "3") in (0, 1)  # it only holds back
     assert "that is the director's" not in capsys.readouterr().err
 
 
