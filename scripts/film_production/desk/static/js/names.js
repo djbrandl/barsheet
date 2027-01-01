@@ -89,7 +89,7 @@ export function shortTitle(key) {
 export function inWords(key) {
   const x = known(key);
   if (!x) return idOf(key);
-  const at = x.scene && x.scene !== here && known(`scene:${x.scene}`) ? `Scene ${known(`scene:${x.scene}`).n}, ` : "";
+  const at = x.scene && x.scene !== here && known(`scene:${x.scene}`) ? `${numberOf(`scene:${x.scene}`)}, ` : "";
   if (x.n === null || !WORDS[kindOf(key)]) return x.name;
   if (kindOf(key) === "take" && known(runOf(key))) return `${numberOf(key)} of ${inWords(runOf(key))}`;
   return `${at}${WORDS[kindOf(key)]} ${x.n}${x.name ? ` (${x.name})` : ""}`;

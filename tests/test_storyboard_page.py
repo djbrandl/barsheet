@@ -107,7 +107,7 @@ def test_a_scene_and_each_of_its_beats_are_saved_by_their_own_press(desk, beta, 
       await settle();
       out({ clean, beat, still, first, then: sent, cols: cols() });
     """, answers(desk))
-    assert words(got["clean"]) == ["Update Scene", "Cancel", "Add New Shot", "Add New Beat", "Ask AI"]
+    assert words(got["clean"]) == ["Update Scene", "Cancel", "Add New Shot", "Add New Beat", "Park Scene", "Ask AI"]
     assert got["beat"] == [True, False] and got["still"] == got["clean"]  # a beat's words are no part of the scene's form
     (b,), (s,) = got["first"], got["then"]
     assert (b["op"], b["n"], b["text"]) == ("beat.set", 2, "The lamps go out.")

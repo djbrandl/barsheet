@@ -126,6 +126,7 @@ export function normalize(raw) {
   const cut = objs(d.cut).flatMap((p, i) => pieces([p]).map((x) => ({ ...x, apart: apart.has(i) })));
   return {
     scene: { id: str(sc.id), name: str(sc.name) },
+    parked: d.parked === true,
     scenes: objs(d.scenes).map((s) => ({ id: str(s.id), name: str(s.name) })).filter((s) => s.id),
     fps: fps > 0 && fps <= 240 ? fps : DEFAULT_FPS,
     ratio: parseAspect(d.aspect),

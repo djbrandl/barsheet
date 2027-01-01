@@ -90,7 +90,8 @@ def book(data: dict) -> dict:
     seen: dict = {}
     for sc in sorted((x for x in data.get("scenes") or [] if x.get("id")), key=lambda x: (str(x.get("film")), x.get("order") or 0)):
         sid = sc["id"]
-        seen[sc.get("film")] = n_scene = seen.get(sc.get("film"), 0) + 1
+        n_scene = None if sc.get("parked") else seen.get(sc.get("film"), 0) + 1  # a parked one is no part of the film: the others count on
+        seen[sc.get("film")] = n_scene or seen.get(sc.get("film"), 0)
         put(f"scene:{sid}", n_scene, sc, "No name yet")
         shots = in_order(sc)
         for i, sh in enumerate(shots, 1):

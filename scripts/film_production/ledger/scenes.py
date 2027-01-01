@@ -61,7 +61,7 @@ def cmd_scene(a):
         if not data["scenes"]:
             print("no scenes")
         for sc in scenes_in_order(data):
-            print(f"{sc['id']} (order {sc.get('order')}) {sc.get('name')}  [film {sc.get('film') or '-'} | "
+            print(f"{sc['id']} (order {sc.get('order')}) {sc.get('name')}  [film {sc.get('film') or '-'} | {'parked | ' if sc.get('parked') else ''}"
                   f"status {sc.get('status')}]")
         return 0
     if a.op == "track":
@@ -82,6 +82,8 @@ def cmd_scene(a):
         raise refusal("Name the scene.", f"fp scene {L.cli} {a.op} SID ...")
     if a.op == "remove":
         return things.remove_scene(the_tool(), L, find_scene(data, a.sid))
+    if a.op in ("park", "unpark"):
+        return _park_scene(L, find_scene(data, a.sid), a.op == "park")
     if a.op == "copy":
         return things.copy_scene(the_tool(), L, find_scene(data, a.sid))
     if a.op == "set":
@@ -109,6 +111,22 @@ def cmd_scene(a):
         existing["film"] = find_film(data, a.film)["id"]
     L.save(f"scene {a.sid} updated")
     print(f"scene {a.sid} updated")
+
+
+def _park_scene(L: Ledger, sc: dict, on: bool) -> int:
+    """fp scene park | unpark: a parked scene keeps its place, its shots, takes and pieces of the cut, and is no part of the film:
+    it has no number, is not played, checked or asked for anything."""
+    sid, verb = sc["id"], "parked" if on else "put back in the film"
+    if bool(sc.get("parked")) == on:
+        print(f"scene {sid} is {'parked' if on else 'in the film'} already")
+        return 0
+    if on:
+        sc["parked"] = True
+    else:
+        del sc["parked"]
+    L.save(f"scene {sid} {verb}")
+    print(f"scene {sid} {verb}")
+    return 0
 
 
 def cmd_cut(a):
@@ -198,7 +216,7 @@ def cmd_continuity(a):
     print(f"continuity of {sc['id']} set" + (f" for {a.cast}" if its else "") + f": {said}")
     film = next((f for f in data["films"] if f["id"] == sc.get("film")), None)
     if film:
-        for x in continuity.follow(film_scenes(data, film))[sc["id"]]["clashes"]:
+        for x in (continuity.follow(film_scenes(data, film)).get(sc["id"]) or {"clashes": []})["clashes"]:
             print(f"notice: {continuity.sentence(sc, x)}")
     return 0
 

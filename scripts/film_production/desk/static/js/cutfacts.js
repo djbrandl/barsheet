@@ -16,7 +16,8 @@ import { heldKeys } from "./kept.js";
 import { songBox } from "./song.js";
 import { AT_MIN, AT_MAX, enc, round, lensWords, hashTo } from "./cutdata.js";
 import { T, afterWrite } from "./views/cut.js";
-import { gapsOf, sync, seek, paint } from "./cutplay.js";
+import { gapsOf, sync, seek, paint, hearAt, heardAgain } from "./cutplay.js";
+import { volume, inDb } from "./volume.js";
 import { inUse, cutKey, renderCuts, renderBar } from "./cutbar.js";
 import { renderRows } from "./cutlanes.js";
 
@@ -103,7 +104,7 @@ export function renderFacts(mine) {
   const now = chosen(mine);
   const scene = titleOf(`scene:${D.scene.id}`);
   const name = !now ? null : now.kind === "audio" ? now.x.label || "Sound" : now.kind === "shot" ? shotName(D, now.x) : now.x.take ? titleOf(`take:${now.id}/${now.x.take.n}`) : titleOf(`job:${now.id}`);
-  redraw(mine.els.facts, [mine.selected, now ? [now.x, D.shots.length, D.shots.findIndex((s) => s.id === now.id), now.kind === "shot" && shotName(D, now.x)] : [D.scene, D.jobs, D.shots.length, D.byHand, D.notes, gapsOf(D, mine.source, mine.lens), D.audio.map((a) => [a.id, a.label, a.kind, a.at, a.mute])]], () => {
+  redraw(mine.els.facts, [mine.selected, now ? [now.x, now.kind === "job" && D.shots.map((s) => [s.plays, s.sound.gainDb, s.sound.mute]), D.shots.length, D.shots.findIndex((s) => s.id === now.id), now.kind === "shot" && shotName(D, now.x)] : [D.scene, D.jobs, D.shots.length, D.byHand, D.notes, gapsOf(D, mine.source, mine.lens), D.audio.map((a) => [a.id, a.label, a.kind, a.at, a.mute, a.gainDb]), D.shots.map((s) => [s.plays, s.sound.gainDb, s.sound.mute])]], () => {
     const back = now ? button(act("back_to_scene"), { small: true, kind: "ghost", onClick: () => select(mine, mine.selected) }) : null;
     return [h("div", { class: "tl-facts-head" }, h("div", {}, plainHead(name || scene, !now ? `scene:${D.scene.id}` : now.kind === "audio" ? `audio:${D.scene.id}/${now.id}` : now.kind === "shot" ? `shot:${now.x.shot}` : now.x.take ? `take:${now.id}/${now.x.take.n}` : `job:${now.id}`)), back),
       !now ? sceneFacts(mine) : now.kind === "audio" ? soundFacts(mine, now.x) : now.kind === "shot" ? shotFacts(mine, now.x) : takeFacts(mine, now.x)];
@@ -124,6 +125,7 @@ function sceneFacts(mine) {
     !D.byHand.moved && !D.byHand.trimmed.length ? null : h("p", {}, D.byHand.trimmed.length ? `You trimmed ${D.byHand.trimmed.length === 1 ? titleOf(`shot:${(D.shots.find((x) => x.id === D.byHand.trimmed[0]) || {}).shot}`) : `${D.byHand.trimmed.length} shots`}${D.byHand.moved ? ", and changed which shots play or their order" : ""}. ` : "You changed which shots play here, or their order. "),
     presses(beside("back_to_plan", () => arrange(mine, { step: "planned" }, "It plays as planned."), !D.shots.length ? "This scene has no shots yet." : D.byHand.moved || D.byHand.trimmed.length || D.byHand.off.length ? "" : "It plays as planned already.")),
     D.byHand.off.map((id) => h("p", {}, `${titleOf(`shot:${id}`)} is left out. `, button(act("put_back"), { small: true, onClick: () => arrange(mine, { step: "on", shot: id }, "It is back in the cut.") }))),
+    mixer(mine),
     h("h2", {}, "Add a sound"), mine.els.sound,
     D.notes.length ? [h("h2", {}, "Notes"), D.notes.map((n) => h("div", { class: "st-note" }, button(fmt.tc(n.t), { small: true, kind: "ghost", title: "Go to this moment", onClick: () => seek(mine, n.t) }), " ", say(n.text)))] : null,
     h("h2", {}, "The whole film"), mine.els.editList, mine.watch.el];
@@ -137,6 +139,7 @@ function takeFacts(mine, j) {
   const shown = j.take || j.newest;
   return [
     presses(beside("open_take", hashTo(mine.project, "shoot", j.id)), beside("open_version", shown ? to(shown) : null, shown ? "" : "This take has no version yet.")),
+    j.take ? takeVolume(mine, `${j.id}/${j.take.n}`, "Volume") : null,
     links([LINKS.take.shot, D.shots.filter((s) => s.start < j.end && s.end > j.start).map((s) => ref(`shot:${s.shot}`, () => select(mine, `shot:${s.id}`), { words: shotName(D, s) }))], [LINKS.take.job, [ref(`job:${j.id}`, hashTo(mine.project, "shoot", j.id))]]),
     props(mine.ctx, `job:${j.id}`, [
       sayRow("In the cut", p ? span(p) : "Not yet."),
@@ -278,20 +281,65 @@ const saveSound = async (project, scene, id, values) => {
 };
 
 /** One save of a sound from a press or a drag: said over the bar, with its Undo. Whether it was saved. */
-export async function pressSound(mine, id, values, said) {
-  const res = await attempt(() => saveSound(mine.project, mine.D.scene.id, id, values));
+export async function pressSound(mine, id, values, said, sid = mine.D.scene.id) {
+  const res = await attempt(() => saveSound(mine.project, sid, id, values));
   if (!res) return false;
   afterSave(mine.ctx, res, said, { after: () => afterWrite(mine, mine.project) });
   await afterWrite(mine, mine.project);
   return true;
 }
 
+/** Mute, or Unmute: a sound that is laid here, or the film's song in every scene. */
+export function muteSound(mine, a) {
+  const said = a.mute ? "It is heard again." : "It is muted in the cut.";
+  return a.ofFilm ? pressSong(mine, { song_mute: !a.mute }, said) : pressSound(mine, a.id, { mute: !a.mute }, said);
+}
+
+/** A volume from its slider: of a sound that is laid here or the film's song (audio), or of a take's own sound, in every shot that plays it there (take: "job/n").
+    sid: the scene the slider was drawn for, which may not be the one that is open once it is saved. */
+export async function saveVolume(mine, sid, { audio = null, take = null }, db) {
+  const at = `is at ${inDb(db)}`;
+  const ok = take ? await arrange(mine, { sid, step: "sound", take, gain: db }, `${titleOf(`take:${take}`)} ${at} in the cut.`, true)
+    : audio.ofFilm ? await pressSong(mine, { song_gain: db }, `The song ${at}, in every scene.`) : await pressSound(mine, audio.id, { gain: db }, `${audio.label || "It"} ${at}.`, sid);
+  if (T === mine) heardAgain(mine);
+  return ok;
+}
+
 /** The same of the film's song: it holds for every scene. */
 export async function pressSong(mine, values, said) {
   const res = await attempt(() => api.set(mine.project, { op: "film.set", fid: mine.film, ...values }));
-  if (!res) return;
+  if (!res) return false;
   afterSave(mine.ctx, res, said, { after: () => afterWrite(mine, mine.project) });
   await afterWrite(mine, mine.project);
+  return true;
+}
+
+/** The shots here that play a version of a take, and how its own sound is heard: {value, mute: in all of them, mixed: not alike, count}. */
+function ownOf(D, take) {
+  const its = D.shots.filter((s) => s.plays === take);
+  return { value: its.length ? its[0].sound.gainDb : 0, mute: its.length > 0 && its.every((s) => s.sound.mute), mixed: new Set(its.map((s) => s.sound.gainDb)).size > 1, count: its.length };
+}
+
+/** A take's own sound, up or down and off, over every shot of the scene that plays this version. */
+function takeVolume(mine, take, words) {
+  const own = ownOf(mine.D, take);
+  const sid = mine.D.scene.id;
+  return h("div", { class: "vol-row" }, h("span", {}, words, own.mixed ? h("span", { class: "muted small" }, " Its shots are not equally loud: this sets them all.") : null),
+    volume({ key: `take:${take}`, of: titleOf(`take:${take}`), value: own.value, mixed: own.mixed, mute: own.mute, off: !own.count ? "This version is not in the cut yet." : own.mute ? "It is muted. Unmute it first." : "",
+      hear: (db) => hearAt(mine, { take }, db), save: (db) => saveVolume(mine, sid, { take }, db) }),
+    button(act(own.mute ? "unmute" : "mute"), { small: true, kind: "ghost", disabled: !own.count, onClick: () => arrange(mine, { step: "sound", take, mute: !own.mute }, own.mute ? "Its own sound is heard again." : "Its own sound is muted in the cut.", true) }));
+}
+
+/** Everything that is heard in the scene, each with its volume: the film's song, what is laid under it, and the takes' own sound. */
+function mixer(mine) {
+  const D = mine.D;
+  const takes = [...new Set(D.shots.map((s) => s.plays).filter(Boolean))];
+  if (!D.audio.length && !takes.length) return null;
+  return [h("h2", {}, "Volume"),
+    D.audio.map((a) => h("div", { class: "vol-row" }, h("span", { class: "truncate" }, a.ofFilm ? "The film's song" : a.label || "A sound", a.ofFilm ? h("span", { class: "muted small" }, " in every scene") : null),
+      volume({ key: `mix:${a.id}`, of: a.label || "the sound", value: a.gainDb, mute: a.mute, off: a.mute ? "It is muted. Unmute it first." : "", hear: (db) => hearAt(mine, { audio: a.id }, db), save: (db) => saveVolume(mine, D.scene.id, { audio: a }, db) }),
+      button(act(a.mute ? "unmute" : "mute"), { small: true, kind: "ghost", onClick: () => muteSound(mine, a) }))),
+    takes.map((take) => takeVolume(mine, take, ref(`take:${take}`, takeHref(mine, take))))];
 }
 
 async function dropSound(mine, a) {
@@ -304,7 +352,7 @@ async function dropSound(mine, a) {
 
 /** One change of what the cut plays of its shots, with its Undo. Voices and sounds keep their moment in the picture; the song stays. */
 export async function arrange(mine, how, said, still = false) {
-  const res = await attempt(() => api.set(mine.project, { op: "scene.cut", sid: mine.D.scene.id, ...how }));
+  const res = await attempt(() => api.set(mine.project, { op: "scene.cut", sid: how.sid || mine.D.scene.id, ...how }));
   if (!res) return false;
   if (T === mine && how.step === "off") mine.selected = null;
   afterSave(mine.ctx, res, `${said}${still || !mine.D.audio.some((a) => a.kind !== "song") ? "" : how.step === "off" ? " Sounds laid under it stay." : " The sounds under the picture keep their moment."}`, { after: () => afterWrite(mine, mine.project) });

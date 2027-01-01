@@ -246,6 +246,8 @@ FIELD_OPS = {
     "scene.set": Op(("scene", P, "set", "{sid}"), (SCENE_ARG, _text("name", "--name"), _text("purpose", "--purpose"),
                                                   *SCENE_FIELDS, Arg("film", "id", "--film")), _scene_key),
     "scene.copy": Op(("scene", P, "copy", "{sid}"), (SCENE_ARG,), _added("scenes", "scene")),
+    "scene.park": Op(("scene", P, "{act}", "{sid}"), (SCENE_ARG, Arg("on", "bool", required=True)), _scene_key,
+                     pick=lambda v, L: {"act": "park" if v["on"] == "on" else "unpark"}),
     "scene.remove": Op(("scene", P, "remove", "{sid}"), (SCENE_ARG,), _scene_key),
     "scene.cut": Op(("scene", P, "cut", "{sid}", "{step}"), (SCENE_ARG, Arg("step", "choice", required=True, choices=cut.STEPS), Arg("shot", "id", "--shot"),
                                                              Arg("piece", "id", "--piece"), Arg("take", "name", "--take"), Arg("from", "num", "--from"), Arg("to", "num", "--to"),

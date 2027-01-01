@@ -200,6 +200,7 @@ button.tl-block:hover { background: var(--hover); border-color: var(--grey); }
 .bs-top .tl-now { display: block; }
 .tl-tc.bars { min-width: 200px; }
 .bs .tl-transport { margin-bottom: 8px; gap: 6px 10px; }
+.bs-needs { align-self: stretch; contain: size; min-height: 200px; padding-right: 8px; overflow-y: auto; } /* as high as the picture, and scrolled in itself: the strip stays in sight */
 .bs-needs h2:first-child { margin-top: 0; }
 .bs-needs .rh-list { font-size: 13px; }
 .bs-acts { gap: 8px; margin-top: 10px; }
@@ -235,5 +236,15 @@ button.tl-block:hover { background: var(--hover); border-color: var(--grey); }
 .bs-card > .row { margin: 8px 0; }
 .bs-card.over { border-color: var(--focus); }
 .bs-card audio { width: 100%; }
-@container (max-width: 600px) { .bs-top { display: contents; } .bs-top .tl-stage { margin-bottom: 8px; } .bs-needs { order: 1; margin-top: 14px; } } /* the strip stays under the picture */
+@container (max-width: 600px) { .bs-top { display: contents; } .bs-top .tl-stage { margin-bottom: 8px; } .bs-needs { order: 1; margin-top: 14px; contain: none; overflow: visible; } } /* the strip stays under the picture */
 @media (max-width: 860px) { .bs-cols > .col-p + .col-p { margin-top: 8px; } }
+
+/* a volume (js/volume.js) */
+.vol { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.vol input { flex: 1 1 96px; width: 96px; min-width: 60px; margin: 0; accent-color: var(--text); cursor: pointer; }
+.vol input:disabled { cursor: default; opacity: .45; }
+.vol-db { flex: none; width: 58px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.vol-row { display: grid; grid-template-columns: minmax(0, 1fr) 210px 86px; align-items: center; gap: 4px 10px; padding: 3px 0; }
+.bs-needs .vol-row { grid-template-columns: minmax(0, 1fr); }
+.bs-vol { display: inline-flex; align-items: center; gap: 6px; }
+.bs-vol[hidden] { display: none; }

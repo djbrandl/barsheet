@@ -157,6 +157,7 @@ function loadInto(v, url, at) {
   v._url = url;
   v._failed = false;
   v._fixAt = 0;
+  v.volume = 1; // a slider may have turned down the version before it
   v.src = url;
   try {
     v.currentTime = Math.max(0, at); // before metadata this is the start position; loadedmetadata re-parks it anyway
@@ -597,6 +598,20 @@ function applyGain(rec, softly = false) {
     rec.el.volume = clamp(value, 0, 1);
   }
 }
+
+/** While its slider is dragged: a sound of the cut (audio: its id) or a take's own (take: "job/n") at so many dB, before that is saved. A take that is heard
+    with its picture is an element of the page, which goes no louder than its file until it is saved. */
+export function hearAt(mine, { audio = null, take = null }, db) {
+  const E = mine.eng;
+  const rec = audio && E.audio.get(audio);
+  if (rec) { rec.gainDb = db; applyGain(rec, true); }
+  if (!take) return;
+  for (const own of E.own.values()) if (own.take === take) { own.gainDb = db; applyGain(own, true); }
+  const urls = new Set(mine.D.cut.filter((p) => p.take && `${p.job}/${p.take.n}` === take && p.take.file).map((p) => p.take.file.url));
+  for (const v of E.vids) if (urls.has(v._url)) v.volume = clamp(10 ** (db / 20), 0, 1);
+}
+/** Once it is saved, or was not: the picture's elements are as their files are again, for their sound now comes as it was set. */
+export const heardAgain = (mine) => { for (const v of mine.eng.vids) v.volume = 1; };
 
 const soundOf = (a) => ({ gainDb: a.gainDb, mute: a.mute, trimEnd: a.trimEnd, fadeIn: a.fadeIn, fadeOut: a.fadeOut, run: a.run || null });
 

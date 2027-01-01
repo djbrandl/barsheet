@@ -150,7 +150,7 @@ async function legacyTarget(project, { tab, params, film: named }) {
   const W = await api.project(project);
   const films = Array.isArray(W.films) ? W.films : [];
   const known = (fid) => films.some((f) => f.id === fid);
-  const ofScene = (sid) => (films.find((f) => Array.isArray(f.scenes) && f.scenes.includes(sid)) || {}).id || null;
+  const ofScene = (sid) => (films.find((f) => [f.scenes, f.parked].some((x) => Array.isArray(x) && x.includes(sid))) || {}).id || null;
   const ofJob = (jid) => {
     const sc = (W.scenes || []).find((s) => Array.isArray(s.jobs) && s.jobs.some((j) => j.id === jid));
     return sc ? sc.film || ofScene(sc.id) : null;

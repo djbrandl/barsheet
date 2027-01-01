@@ -41,6 +41,6 @@ export function lastFilm(project, film = null) {
 
 /** The seconds the film's scenes add up to; null while none has a length. */
 export function plannedOf(d) {
-  const all = arr(d.scenes).map((sc) => num(sc.planned_s)).filter((x) => x !== null);
+  const all = arr(d.scenes).filter((sc) => !sc.parked).map((sc) => num(sc.planned_s)).filter((x) => x !== null);
   return all.length ? Math.round(all.reduce((n, x) => n + x, 0) * 10) / 10 : null;
 }

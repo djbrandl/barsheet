@@ -841,3 +841,17 @@ def test_a_ledger_from_before_the_script_s_lines_gets_their_marks_once_and_choos
     assert f.read_bytes() == marked and not fp.Ledger(str(w.p)).load().unmarked  # twice is once
     w.undo(next(e["n"] for e in w.ledger()["log"] if "amended" in e["event"]))
     assert w.script_text() == TALK and said_in(w)[1][2] == "It pours."
+
+
+def test_a_parked_scene_keeps_its_lines_when_the_script_is_written_without_it(world):
+    w = world
+    w.press("scene", "s02")
+    w.press("script", "whole", TALK)
+    was = said_in(w, "s02")
+    w.fp("scene", w.p, "park", "s02")
+    w.press("script", "whole", TALK[:TALK.index("VERA: I will wait.")].rstrip().rsplit("\n", 1)[0] + "\n")
+    assert was and said_in(w, "s02") == was
+    w.press("use script", "v1")
+    assert said_in(w, "s02") == was
+    w.fp("scene", w.p, "unpark", "s02")
+    assert said_in(w, "s02") == was and w.script_text() == TALK

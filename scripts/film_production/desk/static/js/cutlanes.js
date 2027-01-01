@@ -11,8 +11,9 @@ import { sizeWords } from "./words.js";
 import { drawWave } from "./wave.js";
 import { LABEL_W, ZOOM_MIN, ZOOM_MAX, AT_MIN, AT_MAX, AUDIO_EXT, KIND_ORDER, KINDS, NOT_PLAYED, objs, clamp, round, playable, lensWords, patch, isAudioName } from "./cutdata.js";
 import { T, afterWrite } from "./views/cut.js";
-import { gapsOf, clockNow, sync, lineHeard, play, halt, seek, paint, reconcileAudio, recSpan, recHeard } from "./cutplay.js";
-import { select, shotName, span, soundUnsaved, pressSound, pressSong } from "./cutfacts.js";
+import { gapsOf, clockNow, sync, lineHeard, play, halt, seek, paint, reconcileAudio, recSpan, recHeard, hearAt } from "./cutplay.js";
+import { volume } from "./volume.js";
+import { select, shotName, span, soundUnsaved, pressSound, saveVolume, muteSound } from "./cutfacts.js";
 
 export function fitZoom(mine) {
   const L = Math.max(mine.D ? mine.D.length : 0, 1);
@@ -256,11 +257,15 @@ function audioRow(mine, a, rec, track, z) {
     }
   });
   const muteBtn = button(act(a.mute ? "unmute" : "mute"), { small: true, kind: "ghost", title: `${a.mute ? "It is heard in the cut again" : "It is silent in the cut"}${a.ofFilm ? ", in every scene" : ""}`,
-    onClick: () => { const said = a.mute ? "It is heard again." : "It is muted in the cut."; if (a.ofFilm) pressSong(mine, { song_mute: !a.mute }, said); else pressSound(mine, a.id, { mute: !a.mute }, said); } });
+    onClick: () => muteSound(mine, a) });
   muteBtn.dataset.key = `mute:${a.id}`;
+  const sid = mine.D.scene.id;
+  const vol = volume({ key: `audio:${a.id}`, of: a.label || "the sound", value: a.gainDb, mute: a.mute, off: a.mute ? "It is muted. Unmute it first." : "",
+    hear: (db) => hearAt(mine, { audio: a.id }, db), save: (db) => saveVolume(mine, sid, { audio: a }, db) });
   const label = h("div", { class: "tl-audio-label" },
     h("span", { class: "truncate", title: a.label }, a.label || a.id),
     h("span", { class: "row tl-audio-sub" }, h("span", { class: "faint small" }, a.ofFilm ? "the film's song" : { song: "song", voice: "voice", sfx: "sound" }[a.kind] || "sound"), muteBtn),
+    vol,
     mine.selected !== `audio:${a.id}` && soundUnsaved(mine, a) ? h("span", { class: "small muted" }, "Changed, not saved") : null);
   return laneRow(label, track(block), "tl-audio-row");
 }

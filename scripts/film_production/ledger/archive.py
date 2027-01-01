@@ -194,7 +194,7 @@ def cmd_status(a):
     L = Ledger(a.project).load()
     film = find_film(L.data, a.film) if a.film else None
     if a.json:  # with --film: that film and its scenes, as the text shows; the world's parts stay whole
-        data = dict(L.data, films=[film], scenes=film_scenes(L.data, film)) if film else L.data
+        data = dict(L.data, films=[film], scenes=film_scenes(L.data, film, parked=True)) if film else L.data
         print(json.dumps(data, indent=2, ensure_ascii=False))
         return 0
     print("\n".join(status_lines(L, film=film)))
@@ -235,7 +235,7 @@ def cmd_board(a):
            "## Scenes", ""]
     scenes = film_scenes(data, film) if film else scenes_in_order(data)
     out += md_table(["id", "name", "order", "step", "status", "track", *KINDS["scene"], "shots", "takes"],
-                    [[sc["id"], sc.get("name"), sc.get("order"), scene_step(L, sc), sc.get("status"), track(sc),
+                    [[sc["id"], sc.get("name"), sc.get("order"), "parked" if sc.get("parked") else scene_step(L, sc), sc.get("status"), track(sc),
                       *(vcell(slot("scene", sc, k)) for k in KINDS["scene"]), len(sc["shots"]), len(sc["jobs"])]
                      for sc in scenes]) if scenes else ["(no scenes)"]
     for sc in scenes:
@@ -301,7 +301,7 @@ def cmd_handoff(a):
     stamp = datetime.now().astimezone()
     dest = L.dir / f"HANDOFF_{stamp:%Y-%m-%d}.md"
     film = find_film(data, a.film) if a.film else None
-    opened = [f"- {sc['id']} version {n} of {jid} -> {cmd}" for sc in (film_scenes(data, film) if film else scenes_in_order(data))
+    opened = [f"- {sc['id']} version {n} of {jid} -> {cmd}" for sc in (film_scenes(data, film) if film else scenes_in_order(data)) if not sc.get("parked")
               for _rung, what, cmd in open_items(L, sc) for jid, n in [what.split(" take ")]]
     section = [f"## {stamp:%H:%M}", ""] + ([f"Film {film['id']} \"{film.get('title')}\"", ""] if film else [])
     if a.note:

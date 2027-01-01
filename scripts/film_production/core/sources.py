@@ -160,6 +160,8 @@ def pictures_behind(data: dict) -> list[dict]:
             of = "" if g["id"] == guises.FIRST else f" of {guises.called(g)}"
             add(f"{kind}:{name}", f"{name}'s picture{of} is from before the description changed", "about")
     for sc in data.get("scenes") or []:
+        if sc.get("parked"):  # behind nothing
+            continue
         for sh in sc.get("shots") or []:
             for kind in ("board", "paint"):
                 c = base.current(slot(sh, kind)) or {}

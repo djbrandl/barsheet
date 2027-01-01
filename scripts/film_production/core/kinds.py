@@ -49,7 +49,7 @@ MARKS = {  # what a mark says wherever it stands, in the order the pages explain
 DRAWN = {"line": {"recorded": "wave", "changed": "stale", "in_take": "take"}}  # states drawn with an icon of their own: what the thing has
 STATES = {  # {kind: {state: (words, mark)}}
     "film": {"open": ("in progress", "ready"), "finished": ("finished", "done")},
-    "scene": {"going": ("being made", "going"), "failed": ("a take failed", "failed"), "waits": ("waits for you", "you"), "no_beats": ("no beats yet", "none"), "no_shots": ("no shots yet", "none"), "open": ("in progress", "ready"), "in_cut": ("in the cut", "done")},
+    "scene": {"going": ("being made", "going"), "failed": ("a take failed", "failed"), "waits": ("waits for you", "you"), "no_beats": ("no beats yet", "none"), "no_shots": ("no shots yet", "none"), "open": ("in progress", "ready"), "in_cut": ("in the cut", "done"), "parked": ("Parked, not in the film", "off")},
     "beat": {"no_shot": ("no shot yet", "none"), "has_shot": ("has a shot", "ready")},
     "shot": {"waits": ("a video to review", "you"), "in_cut": ("in the cut", "done"), "left_out": ("left out of the cut", "off"), "has_run": ("has a take", "ready"), "no_run": ("no take yet", "none")},
     "job": {"archived": ("Archived", "off"), "going": ("generating", "going"), "no_answer": ("sent, no answer yet", "you"), "unfetched": ("paid, not here yet", "you"), "failed": ("failed", "failed"), "queued": ("queued", "going"), "waits": ("Draft, a video to review", "you"), "replaced": ("replaced", "off"), "in_cut": ("Final", "done"), "part": ("Final in part", "ready"), "none_picked": ("Draft", "ready"), "rehearsal": ("rehearsed", "off"), "ready": ("Draft", "ready"), "no_prompt": ("Draft, no prompt yet", "none"), "no_video": ("Draft, no video yet", "none")},
@@ -178,6 +178,8 @@ ACTS = {  # key: (words, icon). A menu has its rows in this order; "remove" is t
     "delete_shot": ("Delete Shot", "remove"),
     "add_scene": ("Add New Scene", "add"),
     "update_scene": ("Update Scene", "check"),
+    "park_scene": ("Park Scene", "inbox"),
+    "unpark_scene": ("Put Back in the Film", "backup"),
     "delete_scene": ("Delete Scene", "remove"),
     "add_beat": ("Add New Beat", "add"),
     "update_beat": ("Update Beat", "check"),

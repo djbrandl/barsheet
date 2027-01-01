@@ -9,7 +9,7 @@ from film_production.ledger.scenes import NARRATOR, continuity
 from film_production.ledger.shots import laid_sounds, line_heard, line_sounds, line_voice, plan_runtime, scene_length, sound_is_current, text_sha1
 from film_production.ledger.state import carry_news, film_target
 from film_production.ledger.store import (
-    Ledger, _to_film, abs_path, current, film_scenes, film_scope, films_in_order, kept_words, ladder_jobs, library_of, scenes_in_order, shots_without_job, slot,
+    Ledger, _to_film, abs_path, current, film_scenes, film_scope, films_in_order, held_in, kept_words, ladder_jobs, library_of, scenes_in_order, shots_without_job, slot,
     standing_jobs)
 from film_production.ledger.takes import LENGTH_TOL_S, PACKAGE_UNREADABLE, comparable, load_targets, package_drift, sends_now
 from film_production.ledger.words import FILM_KINDS, FILM_SCOPE, KINDS, LEGACY, OWN, PROJECT, UserError, facts, num, the_tool
@@ -136,11 +136,12 @@ def affected(L: Ledger, film: dict | None = None) -> list[dict]:
 
 def _affected(L: Ledger, film: dict | None) -> list[dict]:
     data, out, world = L.data, [], model.World(the_tool(), L)
+    standing = [sc for sc in scenes_in_order(data) if not sc.get("parked")]  # a parked scene is behind nothing
 
     def add(item, kind, text, cause):
         out.append({"item": item, "kind": kind, "text": text, "cause": cause})
 
-    jobs = [(sc, jb) for sc in scenes_in_order(data) for jb in sc["jobs"] if not jb.get("archived")]  # one that is put away is behind nothing
+    jobs = [(sc, jb) for sc in standing for jb in sc["jobs"] if not jb.get("archived")]  # one that is put away is behind nothing
     lib = {x["id"]: x for x in library_of(data)}
     try:
         targets = load_targets()
@@ -204,7 +205,7 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
                                                               "differs from the registered file")
             + (f"; the words it was registered with are kept in {was}" if was else "")
             + (f"; used by {', '.join(used)}" if used else ""), "missing" if state == "MISSING" else "sha1")
-    for sc in scenes_in_order(data):  # lengths
+    for sc in standing:  # lengths
         sid, length = sc["id"], scene_length(sc)
         ranges = {sh["id"]: sh["range_s"] for sh in sc["shots"] if isinstance(sh.get("range_s"), list)}
         for jb in (jb for s, jb in jobs if s is sc):
@@ -269,7 +270,7 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
     for f in films_in_order(data):  # older-than: made from something else than what is in use above it now
         if said := older(slot("film", f, "script"), "story", slot("film", f, "story"), "the current script"):
             add("script", "older-than", said + ("" if single else f" (film {f['id']})"), "story")
-    for sc in scenes_in_order(data):
+    for sc in standing:
         sid = sc["id"]
         plan = max((c := current(slot("scene", sc, "plan")) or {}).get("date") or "", c.get("edited") or "") or None
         if said := older(slot("scene", sc, "beats"), "script", sources.above(data, "beats", sc), f"{sid}'s current beats", one=False):
@@ -307,7 +308,7 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
                 add(f"job:{jb['id']}", "missing", f"take {jb['id']}'s chain panel {s.get('panel')} is not in the "
                     f"library", f"ref {s.get('panel')}")
     cast = data["bible"].get("cast") or {}
-    for sc in scenes_in_order(data):  # spoken lines: a sound made from an older text or voice; a speaker with no voice
+    for sc in standing:  # spoken lines: a sound made from an older text or voice; a speaker with no voice
         sid, lines = sc["id"], {ln["id"]: ln for ln in sc.get("lines") or []}
         for x in cuts.named(data, sc):
             mf = x.get("made_from")
@@ -341,6 +342,8 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
         elif facts(of)[0] != r.get("of_sha1"):
             add(r["item"], "stale-report", f"report {r['id']} ({r.get('by')}) reviewed {r.get('of')} before it "
                 "changed", "sha1")
+    parked = {i for sc in data["scenes"] if sc.get("parked") for i in held_in(sc)}
+    out = [x for x in out if x["item"].partition(":")[2].split("/")[0] not in parked]
     if film is not None:
         out = [x for x in out if item_in_film(data, x["item"], x["text"], film)]
     return out
@@ -348,7 +351,7 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
 
 def item_in_film(data, item: str, text: str, film: dict) -> bool:
     """Whether an item key belongs to the film: its story and script, its scenes and what they hold, its length."""
-    scenes = film_scenes(data, film)
+    scenes = film_scenes(data, film, parked=True)
     sids = {sc["id"] for sc in scenes}
     ids = sids | {x["id"] for sc in scenes for x in (*sc["shots"], *sc["jobs"])}
     if item in ("story", "script"):

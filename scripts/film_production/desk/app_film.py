@@ -210,7 +210,7 @@ class Film:
             for n in f["beats"]:
                 if n in by_n:
                     by_n[n]["shots"].append(f["id"])
-        out = {"id": sc["id"], "name": sc.get("name"), "purpose": sc.get("purpose"), "track": fp.track(sc),
+        out = {"id": sc["id"], "name": sc.get("name"), "parked": bool(sc.get("parked")), "purpose": sc.get("purpose"), "track": fp.track(sc),
                "step": fp.scene_step(L, sc), "rungs": {k: ver(k) for k in SCENE_RUNGS},
                "contact": self.file_obj(name, base, str(contact)) if contact else None,
                "structure": beats["structure"], "beats": beats["beats"], "shots": shots, "history": history,
@@ -287,7 +287,7 @@ class Film:
         (continuity.py). others: the rest of the cast, who can be added; lines: what it says, a line each."""
         c = fp.continuity
         film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
-        found = c.follow(fp.film_scenes(L.data, film) if film else [sc])[sc["id"]]
+        found = c.follow(fp.film_scenes(L.data, film) if film and not sc.get("parked") else [sc])[sc["id"]]
         v, book = c.view(sc), L.data["bible"].get("cast") or {}
         names = [n for sh in sc["shots"] for n in sh.get("cast") or []] + [ln.get("who") for ln in sc.get("lines") or []]
         names = list(dict.fromkeys([*(n for n in names if n in book), *v["cast"]]))
@@ -304,7 +304,7 @@ class Film:
         L, base = self.load(name)
         film = self.film_of(L, name, fid)
         return {"film": film["id"] if film else None,
-                "scenes": [self.story_scene(L, name, base, sc) for sc in self.scenes_of(L, film)]}
+                "scenes": [self.story_scene(L, name, base, sc) for sc in self.scenes_of(L, film, parked=True)]}
 
     def take_obj(self, name: str, base: Path, t: dict, verdict: str | None) -> dict | None:
         """A take as the timeline shows it, only when its file is a video that exists."""
@@ -373,10 +373,10 @@ class Film:
         scenes = self.scenes_of(L, film)
         if scene is None:
             if not scenes:
-                return {"scene": None}  # the page says that there is nothing to cut yet
+                return {"scene": None, "parked": bool(fp.film_scenes(L.data, film, parked=True))}  # the page says that there is nothing to cut yet
             sc = scenes[0]
         else:
-            sc = next((s for s in scenes if s["id"] == scene), None)
+            sc = next((s for s in self.scenes_of(L, film, parked=True) if s["id"] == scene), None)
         if sc is None:
             raise HttpError(404, "no such scene")
         fmt = film_format.of_scene(L.data, sc)
@@ -462,7 +462,7 @@ class Film:
             f = self.file_obj(name, base, x["path"])
             lines.append({**{k: x["line"].get(k) for k in ("id", "who", "text")}, **{k: x[k] for k in ("at_s", "len_s", "placed", "in_s", "heard_in", "laid", "said_by")},
                           "sound": f if f and f["exists"] else None})
-        return {"scene": {"id": sc["id"], "name": sc.get("name"), "film": sc.get("film")}, "planned_s": story["planned_s"],
+        return {"scene": {"id": sc["id"], "name": sc.get("name"), "film": sc.get("film")}, "parked": bool(sc.get("parked")), "planned_s": story["planned_s"],
                 "film": film["id"] if film else None, "lines": lines,
                 "scenes": [{"id": s["id"], "name": s.get("name"), "film": s.get("film")} for s in scenes],
                 "fps": fmt.get("fps") or 24, "aspect": fmt.get("aspect"), "bar_s": bar_s, "bpm": fmt.get("bpm"),
@@ -479,7 +479,7 @@ class Film:
         have no time, and so no place on it."""
         L, base = self.load(name)
         film = self.film_of(L, name, fid)
-        all_ = self.scenes_of(L, film)
+        all_ = self.scenes_of(L, film, parked=scene is not None)
         if scene is not None and not (all_ := [s for s in all_ if s["id"] == scene]):
             raise HttpError(404, "no such scene")
         fmt = film_format.of_scene(L.data, all_[0]) if scene is not None else film_format.of(L.data, film)
@@ -553,13 +553,13 @@ class Film:
                 song = bool(x.get("film_song"))
                 sounds.append({"kind": x.get("kind"), "label": x.get("label"), "at_s": start, "end_s": length, "gain_db": x.get("gain_db") or 0, "file": f,
                                "in_s": before if song and before is not None else x.get("in_s") or 0, "film_song": song,
-                               "trim_end_s": cut.mix.of(x)["trim_end_s"]})
+                               "trim_end_s": cut.mix.of(x)["trim_end_s"], "mute": cut.mix.of(x)["mute"]})
         return {"length_s": length, "shots": shots, "untimed": [s["id"] for s in story["shots"] if not s["range_s"]], "lines": lines, "sounds": sounds,
                 "reading": pace.reading(shots, lines, length)}
 
     def shown_by(self, L, name: str, base: Path, sc: dict, plan: list[dict], sid: str) -> dict | None:
         """The version a shot is seen in: the one on the cut, else the newest that was not set aside; None while no video of it is there. A rehearsal
-        is none. in_s, out_s: where in its file the shot starts and ends, on the cut as it was trimmed."""
+        is none. in_s, out_s: where in its file the shot starts and ends, on the cut as it was trimmed. on_cut: whether the cut plays it there; gain_db, mute: its own sound."""
         c = cut.cuts.of(L.data, sc)
         on = next(((*at, p) for p in (*cut.cuts.pieces(c, sc["id"], sid), *cut.cuts.left(c, sc["id"], sid)) if (at := cut.playing(L.data, sc, p))), None)
         rest = [(jb, t, None) for jb, t in cut.takes_of(sc, sid) if not jb.get("rehearses") and t.get("verdict") != "rejected"]
@@ -568,7 +568,8 @@ class Film:
             if f and f["exists"] and f["kind"] == "video":
                 in_s, out_s = p and cut.source_of(L.data, sc, plan, p) or (cut.starts_at(sc, jb, t, plan, sid) or 0, None)
                 out_s = self.ends(sc, t, next(s for s in plan if s["id"] == sid), in_s) if out_s is None else out_s
-                return {"job": jb["id"], "n": t["n"], "in_s": fp.num(round(in_s, 3)), "out_s": fp.num(round(out_s, 3)), "file": f}
+                return {"job": jb["id"], "n": t["n"], "in_s": fp.num(round(in_s, 3)), "out_s": fp.num(round(out_s, 3)), "file": f,
+                        "on_cut": bool(p) and any(x is p for x in cut.cuts.pieces(c, sc["id"], sid)), **{k: v for k, v in cut.mix.of(cut.cuts.heard_as(p) if p else None).items() if k in ("gain_db", "mute")}}
         return None
 
     @staticmethod
@@ -640,7 +641,7 @@ class Film:
         merged = takes.merged(raw)
         jobs, ledger_jobs = [], {jb["id"] for sc in L.data["scenes"] for jb in sc["jobs"]}
         total_takes, total_usd, all_ = 0, 0.0, self.things(name, L, base)
-        scenes = self.scenes_of(L, film)
+        scenes = self.scenes_of(L, film, parked=True)
         for sc in scenes:
             ladder_ids = {jb["id"] for jb in cut.standing(L.data, sc)}
             continuity = self.continuity_view(L, sc)["lines"] if sc["jobs"] else []

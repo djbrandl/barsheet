@@ -75,7 +75,7 @@ def draft_filled(L: fp.Ledger, routine: str, what: str, ident: str) -> str | Non
         if routine == "beats-from-shots":
             return None if any(map(standing.Things(fp, L).no_beats, fp.film_scenes(data, film))) else "are beats in every scene that has shots"
         if routine == "script-to-scenes":
-            return "are scenes" if fp.film_scenes(data, film) else None
+            return "are scenes" if fp.film_scenes(data, film, parked=True) else None
         if routine == "assets-from-script":
             bible = data["bible"]
             wanted = any(genesis.asked(x) for x in fp.library_of(data))

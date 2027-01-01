@@ -189,7 +189,9 @@ class Things:
         return bool(ln.get("text")) and any(jb.get("sound") is not False and flat(ln["text"]).strip(" .,!?") in text(jb) for jb in cut.standing(self.data, sc))
 
     def scene(self, sc: dict) -> str:
-        """The state its first need gives it; being made, while a run of it is."""
+        """The state its first need gives it; being made, while a run of it is. A parked one is asked for nothing."""
+        if sc.get("parked"):
+            return "parked"
         need = next((n for n in self.needs_of(sc) if not n.passed), None)
         if need and need.act in ("watch", "look", "fetch"):
             return "failed" if need.act == "look" and any(f"job:{jb['id']}" == need.key and self.job(sc, jb) == "failed" for jb in sc["jobs"]) else "waits"
@@ -219,7 +221,7 @@ class Things:
         return self._once("waiting", sc["id"], rows)
 
     def needs_of(self, sc: dict) -> list[Need]:
-        return [*self.waiting(sc), *self.work(sc)]
+        return [] if sc.get("parked") else [*self.waiting(sc), *self.work(sc)]
 
     def work(self, sc: dict) -> list[Need]:
         """What the scene still needs beside what waits for the director, in the order of the work."""
@@ -314,7 +316,8 @@ class Things:
             fid, scenes = film["id"], self.fp.film_scenes(self.data, film)
             work = self.texts(film)
             if not scenes:
-                work.append(Need("beats", "add", f"film:{fid}", "The film has no scenes", film=fid))
+                work.append(Need("beats", "add", f"film:{fid}", "Every scene of the film is parked" if self.fp.film_scenes(self.data, film, parked=True)
+                                 else "The film has no scenes", film=fid))
             seen = set()
             for sc in scenes:
                 for n in self.work(sc):  # somebody without a picture is said once, not once a scene

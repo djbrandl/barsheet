@@ -11,6 +11,7 @@ import { openClipFilm } from "./clipfilm.js";
 import { addShot, makePicture } from "./newshot.js";
 import { carriesFiles } from "./song.js";
 import { stepHref } from "./nav.js";
+import { volume, inDb } from "./volume.js";
 import { addTake, filesOf } from "./views/storyboard.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -72,6 +73,10 @@ function ofShot(B, sheet, { scene, shot }) {
   return [h("h2", {}, titleOf(key)),
     h("p", {}, stateWords(key) || "Nothing is known of it yet.", why && why !== stateWords(key) ? h("span", { class: "muted" }, ` ${why}`) : null),
     filesOf(shot).length ? null : h("p", { class: "muted" }, "It has no picture yet."),
+    seen && seen.take ? h("div", { class: "vol-row" }, h("span", {}, "Volume of its take"), volume({ key: `take:${job}/${n}`, of: titleOf(`take:${job}/${n}`), value: seen.take.gain_db, mute: seen.take.mute,
+      mixed: sheet.data().shots.some((x) => x.take && x.take.job === job && x.take.n === n && x.take.gain_db !== seen.take.gain_db),
+      off: !seen.take.on_cut ? "This version is not in the cut. Mark it final first." : seen.take.mute ? "Its sound is muted in the cut. Unmute it on Cut." : "", hear: (db) => sheet.hearTake(`${job}/${n}`, db),
+      save: (db) => B.setVolume({ op: "scene.cut", sid: scene.id, step: "sound", take: `${job}/${n}`, gain: db }, `${titleOf(`take:${job}/${n}`)} is at ${inDb(db)} in the cut.`) })) : null,
     h("div", { class: "row wrap bs-acts" },
       job ? pressTo(act("open_take"), `${go("shoot", job)}${n ? `/${n}` : ""}`, "The take that films it, on Shoot") : addTake(B, scene, [shot]),
       button(act("generate_picture", "Generate Rough Still"), { small: true, title: "Opens its prompt first. Nothing starts yet.", onClick: () => makePicture(B.ctx, scene, shot) }),

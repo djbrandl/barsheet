@@ -141,12 +141,12 @@ def run_going(L: Ledger, held: list, jids: set) -> str | None:
 
 def film_places(L: Ledger, film: dict) -> list:
     """The places of a film and its scenes in the ledger."""
-    return [["films", film["id"]], *(["scenes", sc["id"]] for sc in film_scenes(L.data, film))]
+    return [["films", film["id"]], *(["scenes", sc["id"]] for sc in film_scenes(L.data, film, parked=True))]
 
 
 def film_going(L: Ledger, film: dict) -> str | None:
     """What of a film is going now, as run_going says it."""
-    return run_going(L, film_places(L, film), {jb["id"] for sc in film_scenes(L.data, film) for jb in sc["jobs"]})
+    return run_going(L, film_places(L, film), {jb["id"] for sc in film_scenes(L.data, film, parked=True) for jb in sc["jobs"]})
 
 
 def no_film_run(L: Ledger, film: dict) -> list:

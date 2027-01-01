@@ -186,6 +186,8 @@ def read_in(data: dict, film: dict, entry: dict, raw: bytes, was: bytes | None, 
         if only not in (None, sc["id"]):
             continue
         its, had = [x for x in new if x["scene"] == sid], [x for x in before if x["scene"] == sid]
+        if sc.get("parked") and not its:  # a text of the film has nothing to say of a scene that is not in it: the scene keeps its lines
+            continue
         if only:  # it came into the ledger just now
             had = []
         _whose(sc, had, its, knows)
@@ -230,6 +232,8 @@ def put_in(data: dict, film: dict, entry: dict, raw: bytes, was: bytes | None) -
     keys, had = idents.said_in(raw), idents.said_in(was or b"")
     for sc in _scenes(data, film):
         its = lambda xs: [k.partition("/")[2] for k in xs if k.partition("/")[0] == sc["id"]]  # noqa: E731,B023
+        if sc.get("parked") and not its(keys):
+            continue
         want = [{"id": i, **held[f"{sc['id']}/{i}"]} for i in its(keys) if f"{sc['id']}/{i}" in held]
         left += [(sc["id"], i) for i in _settle(sc, its(had), want)]
     if rest := {k: x for k, x in held.items() if k.partition("/")[0] not in {sc["id"] for sc in data["scenes"]}}:

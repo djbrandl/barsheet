@@ -535,14 +535,16 @@ function paintScene(L, sc) {
   const place = L.scenes.indexOf(sc);
   const order = (to) => () => write(L, { op: "scene.set", sid: sc.id, order: to.order }, "Moved."); // the tool puts the others behind it
   setFormBar(L, x, "update_scene", {
-    state: sc.shots.length ? `${sc.shots.length} ${sc.shots.length === 1 ? "shot" : "shots"}, ${num(span)} s` : "", what: titleOf(key),
-    others: [{ label: act("add_shot"), onClick: () => addShot(L.ctx, sc) }, { label: act("add_beat"), onClick: () => addBeat(L.ctx, sc) }],
+    state: sc.parked ? "Parked, not in the film" : sc.shots.length ? `${sc.shots.length} ${sc.shots.length === 1 ? "shot" : "shots"}, ${num(span)} s` : "", what: titleOf(key),
+    others: [{ label: act("add_shot"), onClick: () => addShot(L.ctx, sc) }, { label: act("add_beat"), onClick: () => addBeat(L.ctx, sc) },
+      { label: act(sc.parked ? "unpark_scene" : "park_scene"), title: sc.parked ? "It takes its place in the film again, with its cut as it was." : "Out of the film, its cut and its numbers. It is kept with its shots and takes, at the end of the list of scenes.",
+        onClick: () => write(L, { op: "scene.park", sid: sc.id, on: !sc.parked }, sc.parked ? "It is back in the film." : "Parked. It is kept, and not in the film.") }],
     ask: () => L.ctx.askAi(key, titleOf(key), { title: "this scene", fields: [...x.F.fields(), ...sc.beats.flatMap((b) => formFor(L, `beat:${sc.id}/${b.n}`, "Beat updated.").F.fields())] }),
     more: [span > 0 ? [act("rehearse"), () => L.ctx.navigate(at(L, sc.id, "rehearse"))] : null, roughItem(L), draft,
       all && !all.disabled ? [all.label, () => all.onClick()] : null, actingItem(L, sc),
       sc.contact && sc.contact.exists ? [act("open", "Open the Contact Sheet"), () => openFile(sc.contact, L.project)] : null,
       [act("remind"), () => openFlagAdd(L.ctx, key)],
-      place > 0 && L.scenes[place - 1].order !== undefined ? [act("move_earlier"), order(L.scenes[place - 1])] : null,
+      !sc.parked && place > 0 && L.scenes[place - 1].order !== undefined ? [act("move_earlier"), order(L.scenes[place - 1])] : null,
       undoItem(L.ctx, key, titleOf(key)), activityItem(L.ctx, key, titleOf(key)),
       copyItem(L.ctx, { op: "scene.copy", sid: sc.id }, (sid) => at(L, sid)),
       [act("delete_scene"), removeItem(L.ctx, "scene", key, { op: "scene.remove", sid: sc.id }, go(L, "storyboard"), spentStays(jobs.flatMap((j) => arr(j.takes))))[1]]],

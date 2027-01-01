@@ -54,7 +54,7 @@ function addCut(mine, now) {
 
 async function cutOp(mine, body, said) {
   mine.trim.flush();
-  const res = await attempt(() => api.set(mine.project, { fid: mine.film, ...body }));
+  const res = await attempt(() => api.set(mine.project, { ...(body.sid ? {} : { fid: mine.film }), ...body }));
   if (!res) return void (T === mine && mine.D && (mine.els.cuts.dataset.sig = "", renderCuts(mine))); // the list says again which one is in use
   afterSave(mine.ctx, { ...res, caused: [] }, said, { after: () => afterWrite(mine, mine.project) });
   if (T === mine) mine.selected = null;
@@ -96,8 +96,9 @@ export function renderBar(mine) {
   };
   const next = (mine.ctx.data || {}).next;
   const at = D ? D.scenes.findIndex((s) => s.id === D.scene.id) + 1 : 0;
+  const where = D && D.parked ? "Parked, not in the film" : `Scene ${at} of ${D ? D.scenes.length : 0}`;
   const state = done ? `The film is finished${f.finish.date ? `, ${fmt.date(f.finish.date)}` : ""}.` : !D ? no
-    : `Scene ${at} of ${D.scenes.length}, ${round(D.length, 1)} s${picked ? "" : D.newest.some((p) => p.take) ? ". Its newest version plays; none is marked final yet" : ", no version yet"}.`;
+    : `${where}, ${round(D.length, 1)} s${picked ? "" : D.newest.some((p) => p.take) ? ". Its newest version plays; none is marked final yet" : ", no version yet"}.`;
   const making = { film: "The film is being made.", preview: "The quick preview is being made." }[mine.making] || "";
   const preview = press({ label: act("start", "Render Quick Preview"), ...off(making || no || waits, "One small video of the whole cut, 480 lines, made on this PC: a shot with no video shows its picture, and each recorded line is heard. The saved film stays as it is"), onClick: () => renderPreview(mine) });
   if (mine.making === "preview") add(preview, spinner());
@@ -114,7 +115,9 @@ export function renderBar(mine) {
       { label: act("delete_cut"), ...off(no || (D.cuts.length > 1 ? "" : "It is the film's only cut."), "Its versions stay."), onClick: () => cutOp(mine, { op: "cut.remove", id: c.id }, `${c.name} is deleted. Its versions stay.`) }],
     more: [[act("note_moment"), () => addNote(mine), D ? "" : no], [act("save_edit_list"), () => saveEditList(mine), D ? waits : no], mine.watch && D ? mine.watch.item : null,
       ...(c ? [{ head: c.name }, activityItem(mine.ctx, cutKey(mine, c), c.name)] : []),
-      ...(D ? [{ head: titleOf(`scene:${D.scene.id}`) }, activityItem(mine.ctx, `timeline:${D.scene.id}`, `the cut of ${titleOf(`scene:${D.scene.id}`)}`)] : [])],
+      ...(D ? [{ head: titleOf(`scene:${D.scene.id}`) },
+        [act(D.parked ? "unpark_scene" : "park_scene"), () => cutOp(mine, { op: "scene.park", sid: D.scene.id, on: !D.parked }, D.parked ? "It is back in the film." : "Parked. It is kept, and not in the film."), D ? waits : no],
+        activityItem(mine.ctx, `timeline:${D.scene.id}`, `the cut of ${titleOf(`scene:${D.scene.id}`)}`)] : [])],
   });
 }
 

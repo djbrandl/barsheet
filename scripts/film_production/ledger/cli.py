@@ -242,7 +242,7 @@ def build_parser() -> Parser:
     s.set_defaults(fn=cmd_symptoms, project="")
 
     s = sub("scene", cmd_scene)
-    s.add_argument("op", choices=["add", "set", "copy", "remove", "list", "track", "cut"])
+    s.add_argument("op", choices=["add", "set", "copy", "remove", "park", "unpark", "list", "track", "cut"])
     s.add_argument("sid", nargs="?")
     s.add_argument("value_", metavar="value", nargs="?", help=f"track: {' | '.join(TRACKS)} | cut: {' | '.join(cut.STEPS)}, on the cut alone")
     s.add_argument("--shot", help="cut: the shot to move, leave out, trim or put back")
@@ -716,7 +716,7 @@ def stored_film_held(a) -> bool:
         film = find_film(data, a.fid)
         on_it = [x for k in ("flags", "reports") for x in data.get(k) or []
                  if (item_path(data, x.get("item")) or [None, None])[:2] == ["films", film["id"]]]
-        return (bool(film_scenes(data, film) or on_it or film.get("background") or film.get("budget_usd") or film_format.song_file(film))
+        return (bool(film_scenes(data, film, parked=True) or on_it or film.get("background") or film.get("budget_usd") or film_format.song_file(film))
                 or any(slot("film", film, k)["versions"] for k in FILM_KINDS))
     except (UserError, LedgerError, OSError):
         return False

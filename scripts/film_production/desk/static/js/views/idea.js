@@ -215,7 +215,7 @@ async function saveNew(x) {
 /** What the text comes from and what is written from it, each a way there. */
 function chainOf(L, kind) {
   const at = (step, item) => stepHref(L.project, L.film, step, item);
-  const scenes = arr(L.ctx.data && L.ctx.data.scenes); // the open film's
+  const scenes = arr(L.ctx.data && L.ctx.data.scenes).filter((s) => !s.parked); // the open film's
   if (kind === "story") return links([LINKS.story.film, [hasBasis(L) ? [sign("film", "The film's background"), at("")] : null]], [LINKS.story.script, [blockOf(L, "script").current ? [sign("script", "The script"), at("script")] : null]]);
   if (kind === "script") return links([LINKS.script.story, [blockOf(L, "story").current ? [sign("idea", "The idea"), at("idea")] : null]], [LINKS.script.scene, refList(scenes.map((s) => `scene:${s.id}`), (k) => at("storyboard", k.slice(6)))]);
   return links([LINKS.song.film, [[sign("world", "Every film of this world"), stepHref(L.project, null)]]]);

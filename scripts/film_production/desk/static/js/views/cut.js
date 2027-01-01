@@ -55,17 +55,17 @@ async function load(mine, scene) {
   const seq = ++mine.seq;
   const raw = await api.timeline(mine.project, scene || undefined, mine.film);
   if (T !== mine || seq !== mine.seq) return; // the director has moved on: drop it
-  if (raw && raw.scene === null) noScene(mine);
+  if (raw && raw.scene === null) noScene(mine, raw.parked);
   else apply(mine, normalize(raw));
 }
 
 /** A film with no scene, one whose last scene was just removed included: there is nothing to cut, and the way on. */
-function noScene(mine) {
+function noScene(mine, parked) {
   if (mine.D) resetForScene(mine);
   mine.D = null;
   mine.built = false; // the first scene builds the page
   add(clear(mine.root),
-    h("div", { class: "col-p" }, emptyState("This film has no scenes yet, so there is nothing to cut."), h("p", {}, h("a", { class: "btn", href: stepHref(mine.project, mine.film, "storyboard") }, face(act("open_storyboard"))))));
+    h("div", { class: "col-p" }, emptyState(parked ? "Every scene of this film is parked, so there is nothing to cut. Put one back in the film on its page." : "This film has no scenes yet, so there is nothing to cut."), h("p", {}, h("a", { class: "btn", href: stepHref(mine.project, mine.film, "storyboard") }, face(act("open_storyboard"))))));
   renderBar(mine);
 }
 

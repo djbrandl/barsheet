@@ -254,3 +254,35 @@ def test_the_level_of_a_fade_is_the_joined_films(page):  # noqa: F811
       out({ all: [0, 1, 2, 5, 6, 8, 10, 11].map((t) => levelAt(x, 0, 10, t)), short: [0, 1, 2].map((t) => levelAt(x, 0, 2, t)), none: levelAt({ fadeIn: 0, fadeOut: 0 }, 0, 10, 99) });
     """, {})
     assert got == {"all": [0, 0.5, 1, 1, 1, 0.5, 0, 0], "short": [0, 0.25, 0], "none": 1}
+
+
+def test_a_takes_volume_is_set_in_every_shot_that_plays_it(full, capsys):
+    p = full
+    run(p, "scene", "cut", "s01", "sound", "--take", "j1/1", "--gain", "4")
+    assert heard(p) == [(0, 6, {"gain_db": 4}, [["s01_sh010", "s01_sh020"]])]
+    assert "nothing changed" in says(p, capsys, "scene", "cut", "s01", "sound", "--take", "j1/1", "--gain", "4")
+    run(p, "scene", "cut", "s01", "sound", "--shot", "sh020", "--mute", "on")
+    run(p, "scene", "cut", "s01", "sound", "--take", "j1/1", "--gain", "-3")
+    assert [x["mix"] for x in held(p)["pieces"]] == [{"gain_db": -3}, {"gain_db": -3, "mute": True}]
+    run(p, "revert", last(p))
+    assert [x["mix"]["gain_db"] for x in held(p)["pieces"]] == [4, 4]
+    assert "not in the cut" in will_not(p, capsys, "scene", "cut", "s01", "sound", "--take", "j1/2", "--gain", "1")
+
+
+def test_every_sound_of_the_cut_has_a_volume_in_sight(pdesk, page):  # noqa: F811
+    data = cut_answers(pdesk)
+    take = next(s["plays"] for s in data["timeline"]["shots"] if s["plays"])
+    song = next((a["id"] for a in data["timeline"]["audio"]))
+    got = page(CUT + f"""
+      await settled(view.mount(el, ctx()));
+      const slides = () => [...el.querySelectorAll('input')].filter((x) => String(x.dataset.key).startsWith('vol:'));
+      const keys = slides().map((x) => x.dataset.key);
+      const move = async (key, v) => {{ const x = slides().find((y) => y.dataset.key === key); x.value = v; x.fire('pointerdown'); x.fire('input'); x.fire('change'); x.fire('pointerup'); await new Promise((r) => setTimeout(r, 300)); await settle(); return [...sent.splice(0), ...wrote.splice(0)]; }};
+      const takes = await move('vol:take:{take}', '-6.5');
+      const laid = await move('vol:audio:{song}', '3');
+      out({{ keys, takes, laid }});
+    """, data)
+    assert {f"vol:audio:{song}", f"vol:mix:{song}", f"vol:take:{take}"} <= set(got["keys"])
+    (one,), (two,) = got["takes"], got["laid"]
+    assert {k: one[k] for k in ("op", "step", "take", "gain")} == {"op": "scene.cut", "step": "sound", "take": take, "gain": -6.5}
+    assert two["gain"] == 3 or two.get("song_gain") == 3

@@ -236,9 +236,10 @@ class World:
         L, base = self.load(name)
         data = L.data
         waiting = len(self.waiting_view(L, name, base))
-        counts = cut.tally(data, ((sc, jb) for sc in data["scenes"] for jb in sc["jobs"]))
+        scenes = [sc for sc in data["scenes"] if not sc.get("parked")]
+        counts = cut.tally(data, ((sc, jb) for sc in scenes for jb in sc["jobs"]))
         return {"name": name, "title": data.get("title"), "updated": data.get("updated"),
-                "format_line": fp.format_line(data), "scenes": len(data["scenes"]),
+                "format_line": fp.format_line(data), "scenes": len(scenes),
                 "next": self.next_of(self.things(name, L, base)), "waiting": waiting,
                 "spend_usd": fp.world_spend(L)["total"], "takes": counts, "thumb": self.thumb(L, name, base),
                 "films": len(data.get("films") or []),
@@ -431,7 +432,7 @@ class World:
         waiting = [w for w in every if film is None or w["film"] == film["id"]]
         all_ = self.things(name, L, base)
         scenes = []
-        for sc in self.scenes_of(L, film):
+        for sc in self.scenes_of(L, film, parked=True):
             ladder_ids = {jb["id"] for jb in cut.standing(data, sc)}
             laid = [{"job": x["job"]["id"], **{k: x[k] for k in ("start_s", "end_s", "in_s")}}
                     for x in (cut.lay(data, sc, *self.scene_shots(base, sc)[:2], carrier=cut.carried) if sc["jobs"] else [])]
@@ -442,7 +443,7 @@ class World:
                              "prompt": {"v": cur["v"], "mark": fp.mark_of(cur, True)} if cur else None,
                              "takes": [{"n": t.get("n"), "verdict": cut.verdict(data, sc, jb, t), "usd": t.get("usd")}
                                        for t in jb["takes"]]})
-            scenes.append({"id": sc["id"], "film": sc.get("film"), "name": sc.get("name"),
+            scenes.append({"id": sc["id"], "film": sc.get("film"), "parked": bool(sc.get("parked")), "name": sc.get("name"),
                            "purpose": sc.get("purpose"), "track": fp.track(sc),
                            "status": sc.get("status", "setup"), "step": fp.scene_step(L, sc, all_.live), "needs": [all_.said(n) for n in all_.needs_of(sc)],
                            "planned_s": fp.scene_planned_s(L, sc),

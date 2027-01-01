@@ -68,11 +68,12 @@ fp continuity <p> list [--film F] [--json]
 fp scene <p> copy <sid>                                     # behind it, with its shots, texts and current takes under new ids; no versions
 fp scene <p> remove <sid>                                   # with all it holds and the flags and reports on it. So do shot, job and take remove:
     #   no file is deleted, what the versions cost stays in the film's spend, fp revert brings it back whole; refused while a run of it is going
+fp scene <p> park <sid>                                     # kept with all it holds, and no part of the film; unpark: back in it
 fp scene <p> track <sid> quick|full|direct                  # the director's track
 fp scene <p> cut <sid> earlier|later|off|on|again --shot S [--piece pcN] | planned   # the order on the cut alone; again: it plays once more, right after. --piece: which one, of a shot that is there twice
 fp scene <p> cut <sid> take --shot S --take JOB/N [--piece pcN]   # another version that shows the shot, for this place alone
 fp scene <p> cut <sid> trim --shot S [--from S] [--to S] [--lead S] [--tail S] | whole --shot S   # where the shot starts and ends in its version; its own sound earlier or longer than its picture
-fp scene <p> cut <sid> sound --shot S [--piece pcN] [--mute on|off] [--gain DB] [--fade-in S] [--fade-out S]   # how the shot's own sound is heard, whichever version plays
+fp scene <p> cut <sid> sound --shot S [--piece pcN] [--mute on|off] [--gain DB] [--fade-in S] [--fade-out S]   # how the shot's own sound is heard, whichever version plays; --take JOB/N in place of --shot: every shot that plays it
 fp cut <p> list | new [--name N] [--note T] | set CUT [--name N] [--note T] | use CUT | remove CUT   [--film F]   # a film's cuts, one in use; new: a copy of it, in use from then on
 fp plan <p> <sid> add <plan.md> [--note "..."]   # reads Track:, sets the track and the shots (the director's own values stay); each beats_check problem is a notice
 fp plan <p> <sid> print [vN] [--to FILE]   # the plan as its shots are now, in the plan's own form; read this, not the version's file. --to: into a file, for a tool

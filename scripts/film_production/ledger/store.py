@@ -558,8 +558,15 @@ def is_film(obj) -> bool:
     return isinstance(obj, dict) and "cuts" in obj and "title" in obj and "shots" not in obj
 
 
-def film_scenes(data, film: dict) -> list[dict]:
-    return [sc for sc in scenes_in_order(data) if sc.get("film") == film["id"]]
+def film_scenes(data, film: dict, parked: bool = False) -> list[dict]:
+    """The film's scenes in their order. A parked one is kept with all it holds and is no part of the film, so only what
+    belongs to the film as a thing (its spend, its files, its copy, its removal) asks for those too."""
+    return [sc for sc in scenes_in_order(data) if sc.get("film") == film["id"] and (parked or not sc.get("parked"))]
+
+
+def held_in(sc: dict) -> set[str]:
+    """The ids of a scene and of its shots and takes: what an item of it ("shot:sh010", "take:j1/2", "line:s01/l02") names."""
+    return {sc["id"], *(x["id"] for x in (*sc["shots"], *sc["jobs"]))}
 
 
 def orphan_scenes(data) -> list[dict]:

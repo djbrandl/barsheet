@@ -464,7 +464,7 @@ def scene_sounds(L: Ledger, sc: dict) -> list[dict]:
     laid = laid_sounds(L, sc)
     film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
     song = film_format.song_file(film)
-    if not song or any(x.get("kind") == "song" for x in laid):
+    if not song or sc.get("parked") or any(x.get("kind") == "song" for x in laid):
         return laid
     at, before, under = 0.0, 0.0, []
     for x in film_scenes(L.data, film):

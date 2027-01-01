@@ -228,13 +228,15 @@ export function sceneView(o) {
 
   const tab = (s) => {
     const on = s.id === scene.id;
-    return h("button", { type: "button", class: `sv-tab${on ? " on" : ""}`, dataset: { key: `sv:scene:${s.id}` }, title: `${titleOf(`scene:${s.id}`)}, ${stateWords(`scene:${s.id}`)}`, attrs: on ? { "aria-current": "true" } : {}, on: { click: () => o.onScene(s.id) } }, kindIcon(`scene:${s.id}`), titleOf(`scene:${s.id}`), mark(`scene:${s.id}`));
+    return h("button", { type: "button", class: `sv-tab${on ? " on" : ""}`, dataset: { key: `sv:scene:${s.id}` }, title: `${titleOf(`scene:${s.id}`)}, ${stateWords(`scene:${s.id}`)}`, attrs: on ? { "aria-current": "true" } : {}, on: { click: () => o.onScene(s.id) } }, shortTitle(`scene:${s.id}`), mark(`scene:${s.id}`));
   };
   const note = (words, press, key) => h("button", { type: "button", class: "sv-note", dataset: { key }, on: { click: press } }, words);
+  const parked = o.scenes.filter((s) => s.parked);
   const el = h("section", { class: "sv", attrs: { "aria-label": `The scene ${scene.name || scene.id}` } },
     h("div", { class: "sv-bar" },
-      h("nav", { class: "sv-tabs", attrs: { "aria-label": "Scenes" } }, o.scenes.map(tab),
-        h("button", { type: "button", class: "sv-tab add", dataset: { key: "sv:add" }, on: { click: () => o.onAddScene() } }, icon("add"), "Scene")),
+      h("nav", { class: "sv-tabs", attrs: { "aria-label": "Scenes" } }, o.scenes.filter((s) => !s.parked).map(tab),
+        h("button", { type: "button", class: "sv-tab add", dataset: { key: "sv:add" }, on: { click: () => o.onAddScene() } }, icon("add"), "Scene"),
+        parked.length ? h("span", { class: "sv-parked", title: "Kept with all they hold, and not in the film. Put Back in the Film, on the scene's own page, brings one back." }, "Parked", parked.map(tab)) : null),
       o.rows && V.earlier && !o.keep ? note(o.earlier ? "Hide earlier takes" : `${V.earlier} earlier ${V.earlier === 1 ? "take" : "takes"}`, () => o.onEarlier(), "sv:earlier") : null,
       h("span", { class: "spacer" }), o.end || null));
   if (!o.rows) return el; // a page with a clock of its own has these rows on it

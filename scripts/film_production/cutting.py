@@ -71,11 +71,12 @@ def _choose(fp, L, a, sc: dict, p: dict) -> bool:
 def arrange(fp, L, a) -> int:
     """A scene's pieces moved, left out, trimmed, put back, used again or given another take on the cut alone: the plan and the runs stay as they
     are. A sound goes with the piece it lies under; a song stays."""
-    if not a.sid or a.value_ not in cut.STEPS or (a.value_ != "planned") != bool(a.shot or a.piece):
+    whole = a.value_ == "sound" and bool(a.take) and not (a.shot or a.piece)  # every piece of the scene that plays that version
+    if not a.sid or a.value_ not in cut.STEPS or (a.value_ != "planned") != bool(a.shot or a.piece or whole):
         raise fp.refusal("Name the scene, what to do and the shot.",
                          f"fp scene {L.cli} cut SID earlier|later|off|on|again|whole --shot SHOT [--piece PIECE] | fp scene {L.cli} cut SID take --shot SHOT "
                          f"--take JOB/N | fp scene {L.cli} cut SID trim --shot SHOT --from S --to S --lead S --tail S | fp scene {L.cli} cut SID sound --shot SHOT --mute on|off --gain DB --fade-in S --fade-out S "
-                         f"| fp scene {L.cli} cut SID planned")
+                         f"| the same for all of a version: fp scene {L.cli} cut SID sound --take JOB/N --gain DB | fp scene {L.cli} cut SID planned")
     given = [x for x in (a.from_, a.to, a.lead, a.tail) if x is not None]
     if bool(given) != (a.value_ == "trim"):
         raise fp.refusal("A trim says where the shot starts and ends in its version, in seconds, or where its sound does.",
@@ -83,12 +84,15 @@ def arrange(fp, L, a) -> int:
     if any(x is not None for x in (a.gain_db, a.mute, a.fade_in_s, a.fade_out_s)) != (a.value_ == "sound"):
         raise fp.refusal("Say what changes of the shot's own sound.",
                          f"fp scene {L.cli} cut SID sound --shot SHOT --mute on|off --gain DB --fade-in S --fade-out S")
-    if bool(a.take) != (a.value_ == "take"):
+    if bool(a.take) != (a.value_ == "take") and not whole:
         raise fp.refusal("Say which version plays.", f"fp scene {L.cli} cut SID take --shot SHOT --take JOB/N")
     data, sc = L.data, fp.find_scene(L.data, a.sid)
     shots = fp.sibling("cut_reel").shots_of(L, sc)[0]
     cut.settle(data, sc, shots)
-    p = _piece(fp, L, a, sc, shots) if a.value_ != "planned" else None
+    p = _piece(fp, L, a, sc, shots) if a.value_ != "planned" and not whole else None
+    its = [x for x in cuts.pieces(cuts.of(data, sc), sc["id"]) if (on := cut.playing(data, sc, x)) and cuts.ref(*on) == a.take] if whole else [p]
+    if whole and not its:
+        raise fp.refusal(f"Version {a.take} is not in the cut of {sc['id']}, so its sound is not heard there.", f"fp take {L.cli} JOB TAKE approve")
     c, step, sid = cuts.of(data, sc), a.value_, next((s["id"] for s in shots if p and cut.short_id(sc, s["id"]) == cut.short_id(sc, p["shot"])), None)
     aside = p is not None and any(p is x for x in c["left_out"])
     if aside == (step != "on") and p is not None:
@@ -100,12 +104,12 @@ def arrange(fp, L, a) -> int:
         raise fp.refusal("It is the only shot left on the cut.", f"fp scene {L.cli} cut {sc['id']} planned")
     before, at = cut.moments(data, sc, shots), cut.sound_times(data, sc, shots)
     if not (_trim(fp, L, a, sc, shots, p) if step in ("trim", "whole") else _choose(fp, L, a, sc, p) if step == "take"
-            else _sound(fp, L, a, sc, p) if step == "sound" else cut.arrange(data, sc, shots, step, p)):
+            else any([_sound(fp, L, a, sc, x) for x in its]) if step == "sound" else cut.arrange(data, sc, shots, step, p)):
         print("nothing changed")
         return 0
     if step != "take":  # another take's file has other moments: nothing of the old one is in it
         cut.follow(data, sc, before, cut.moments(data, sc, shots))
-    said = f"{sid} has its own sound at {mix.of(p.get('mix'))['gain_db']:g} dB{mix.said(p.get('mix') or {})}" if step == "sound" else SAID[step].format(sid) if step in SAID else f"{sid} plays take {a.take}"
+    said = f"{a.take if whole else sid} has its own sound at {mix.of(its[0].get('mix'))['gain_db']:g} dB{mix.said(its[0].get('mix') or {})}" if step == "sound" else SAID[step].format(sid) if step in SAID else f"{sid} plays take {a.take}"
     now_ = cut.sound_times(data, sc, shots)
     if moved := sum(1 for k, t in now_.items() if abs(t - at[k]) > 1e-6):
         said += f", {moved} {'sound' if moved == 1 else 'sounds'} moved along"

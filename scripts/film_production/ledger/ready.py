@@ -49,7 +49,7 @@ def spend_facts(L: Ledger) -> dict:
                 for sc in scenes for jb in sc["jobs"]]
 
     films = [{**{k: f[k] for k in ("id", "title", "budget_usd", "over", "spend", "removed")},
-              "jobs": jobs(film_scenes(data, find_film(data, f["id"]))), "outside": [r for r in off if r["film"] == f["id"]]}
+              "jobs": jobs(film_scenes(data, find_film(data, f["id"]), parked=True)), "outside": [r for r in off if r["film"] == f["id"]]}
              for f in (film_facts(L, x["id"]) for x in films_in_order(data))]
     loose = jobs(orphan_scenes(data))
     named = {jb["id"] for group in (*(f["jobs"] for f in films), loose) for jb in group} | {

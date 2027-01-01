@@ -28,7 +28,7 @@ SET = r"""
     ['/refs', () => ({ inbox: [] })], ['/waiting', () => DATA.waiting], ['/activity', () => ({ changes: [] })],
     ['/consistency', () => ({ sends: [], cut: [], last: null })], ['/backups', () => ({ archives: [], removed: [], days: 30, bytes: 0, folder: 'x' })], ['/', () => ({})]]);
   const ctx = (more = {}) => ({ project: 'beta', film: 'f01', params: [], data: DATA.project, projects: { projects: [] }, refreshAll: async () => {}, refreshProject: async () => {},
-    refreshProjects: async () => ({ projects: [] }), navigate: (to) => gone.push(to), discuss() {}, setFocus() {}, place: { shot: null }, chose() {}, builds: () => false, buildRest() {}, askAi: (key, title, more) => asked.push([key, more.fields.map((f) => [f.label, f.value, f.changed])]), ...more });
+    refreshProjects: async () => ({ projects: [] }), navigate: (to) => gone.push(to), discuss() {}, setFocus() {}, place: { shot: null }, chose() {}, builds: () => false, checkGoesOn: () => false, buildRest() {}, askAi: (key, title, more) => asked.push([key, more.fields.map((f) => [f.label, f.value, f.changed])]), ...more });
   const bar = document.getElementById('bar');
   const presses = (box) => box.all.filter((x) => (x.tagName === 'BUTTON' || (x.tagName === 'A' && x.classList.contains('btn'))));
   const foot = () => bar.children.filter((x) => x.tagName === 'BUTTON' || x.tagName === 'A').map((x) => [text(x), Boolean(x.disabled), x.title || '']);

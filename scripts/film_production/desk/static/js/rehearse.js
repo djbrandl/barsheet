@@ -16,6 +16,7 @@ import { mark, stateWords } from "./kinds.js";
 import { waveFor, drawWave } from "./wave.js";
 import { voicesHere, readLine, stopReading } from "./speech.js";
 import { stepHref } from "./nav.js";
+import { volume, setLoud, wakeSound } from "./volume.js";
 import { ai } from "./models.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -80,6 +81,7 @@ export function rehearsal(host) {
   const now = h("div", { class: "tl-now" });
   const tc = h("span", { class: "tl-tc mono" });
   const total = h("span", { class: "faint small" });
+  const songVol = h("span", { class: "bs-vol" });
   const playBtn = button(act("play"), { small: true, kind: "small tl-playbtn", onClick: () => toggle() });
   const loopBtn = button(act("loop", "Loop This Shot"), { small: true, onClick: () => { R.loop = !R.loop; press(); } });
   const aloudBtn = button(act("unmute", "Read the Lines"), { small: true, onClick: () => { R.aloud = !R.aloud; if (!R.aloud) quiet(); press(); } });
@@ -95,7 +97,7 @@ export function rehearsal(host) {
   const body = h("div", { class: "tl-body" });
   const lanes = h("div", { class: "tl-lanes" }, h("div", { class: "tl-rows" }, body, playhead));
   const transport = h("div", { class: "row wrap tl-transport" }, playBtn,
-    button(act("to_start", "To Start"), { small: true, onClick: () => seek(0) }), tc, total, loopBtn, aloudBtn, musicBtn, which,
+    button(act("to_start", "To Start"), { small: true, onClick: () => seek(0) }), tc, total, loopBtn, aloudBtn, musicBtn, songVol, which,
     host.sheet ? h("div", { class: "row tl-zoom" }, h("span", { class: "faint small" }, "Zoom"), h("div", { class: "tl-seg", attrs: { role: "group", "aria-label": "Zoom" } },
       button(act("zoom_out", "Out"), { small: true, onClick: () => zoomTo(zoom() / ZOOM_STEP) }),
       button(act("zoom_in", "In"), { small: true, onClick: () => zoomTo(zoom() * ZOOM_STEP) }),
@@ -169,6 +171,7 @@ export function rehearsal(host) {
   function play() {
     if (R.playing || !(length() > 0)) return;
     if (R.t >= length() - 0.02) R.t = 0;
+    wakeSound();
     R.t0 = R.t;
     R.p0 = performance.now();
     R.playing = true;
@@ -248,6 +251,7 @@ export function rehearsal(host) {
   /** The version stands where the clock is: from the shot's start in its file, and on its last frame when the shot lasts longer now. */
   function playAlong(on, s, t) {
     load(on.file.url);
+    setLoud(film, R.trying && R.trying.url === on.file.url ? R.trying.db : on.gain_db, on.mute);
     const next = Math.min(R.show === "take" ? on.out_s : Math.min(...R.D.shots.map(acting).filter((x) => x && x.file.url === on.file.url && x.in_s > on.in_s + 0.01).map((x) => x.in_s)), film.duration || Infinity);
     const want = Math.min(on.in_s + (t - s.start_s), next - 0.05);
     const ended = want >= next - 0.06;
@@ -342,6 +346,21 @@ export function rehearsal(host) {
     }
   }
   if (host.sheet) lanes.addEventListener("click", (e) => { if (!e.target.closest(".tl-block, button, .tl-label, .tl-ruler")) { choose(null); if (host.line) host.line(null); } });
+
+  /** How loud the film's song is, beside the press that turns the music off here (host.onSongVolume(dB) saves it). */
+  function drawSongVolume() {
+    const its = R.D.sounds.filter((x) => x.film_song);
+    const sig = JSON.stringify(its.map((x) => [x.gain_db, x.mute, x.label]));
+    if (!host.onSongVolume || songVol.dataset.sig === sig) return;
+    songVol.dataset.sig = sig;
+    songVol.hidden = !its.length;
+    if (!its.length) return void songVol.replaceChildren();
+    const held = songVol.contains(document.activeElement);
+    const [x] = its;
+    songVol.replaceChildren(h("span", { class: "faint small" }, "Song"), volume({ key: "song", of: "the song", value: x.gain_db, mute: x.mute, off: x.mute ? "The song is muted in the film. Unmute it on Cut." : "",
+      hear: (db) => { for (const [y, a] of R.under) if (y.film_song) setLoud(a, db, y.mute); }, save: host.onSongVolume }));
+    if (held) songVol.querySelector("input").focus({ preventScroll: true });
+  }
 
   // ------------------------------------------------------------------- the lanes
   function draw() {
@@ -619,6 +638,7 @@ export function rehearsal(host) {
     if (sid !== R.sid) { if (R.playing) pause(); R.t = 0; }
     R.sid = sid;
     R.D = D;
+    R.trying = null;
     R.T = host.sheet ? tempoOf(D) : null;
     tc.classList.toggle("bars", Boolean(R.T));
     const [w, x] = String(D.aspect || "16:9").split(/[:/x]/).map(Number);
@@ -637,10 +657,11 @@ export function rehearsal(host) {
       const key = `${x.file.url} ${x.at_s}`;
       const a = kept.get(key) || h("audio", { preload: "auto", src: x.file.url });
       kept.delete(key);
-      a.volume = Math.min(1, 10 ** (x.gain_db / 20));
+      setLoud(a, x.gain_db, x.mute);
       return [x, a];
     }));
     for (const a of kept.values()) a.pause();
+    drawSongVolume();
     if (host.sheet ? !R.asked : R.show === null) R.show = host.sheet ? (some("take") ? "take" : "pictures") : some("played") ? "played" : "pictures";
     if (R.t > D.length_s) seek(D.length_s);
     shown = null;
@@ -670,5 +691,7 @@ export function rehearsal(host) {
     document.removeEventListener("keyup", onKeyUp);
   }
 
-  return { el, update, stop, choose, seek, says, items, data: () => R.D };
+  /** A take's own sound at so many dB while its slider is dragged, until the film is read again with what was saved. */
+  const hearTake = (take, db) => { const s = R.D && R.D.shots.find((x) => x.take && `${x.take.job}/${x.take.n}` === take); if (!s) return; R.trying = { url: s.take.file.url, db }; if (film.dataset.url === s.take.file.url) setLoud(film, db, s.take.mute); };
+  return { el, update, stop, choose, seek, says, items, hearTake, data: () => R.D };
 }

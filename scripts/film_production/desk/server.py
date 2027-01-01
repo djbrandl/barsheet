@@ -564,9 +564,10 @@ class App(World, Film, Writes, Blockouts, Changes, Reads, Runs, Turns, Items, Th
             raise self.film_refusal(exc, name)
 
     @staticmethod
-    def scenes_of(L: fp.Ledger, film: dict | None) -> list[dict]:
-        """The scenes a read lists: the film's in order, or the world's."""
-        return fp.film_scenes(L.data, film) if film else fp.scenes_in_order(L.data)
+    def scenes_of(L: fp.Ledger, film: dict | None, parked: bool = False) -> list[dict]:
+        """The scenes a read lists: the film's in order, or the world's; with the parked ones, last, for a page that shows them apart."""
+        every = fp.film_scenes(L.data, film, parked=True) if film else fp.scenes_in_order(L.data)
+        return [sc for sc in every if not sc.get("parked")] + [sc for sc in every if parked and sc.get("parked")]
 
     @staticmethod
     def read_log(base: Path) -> list[dict]:

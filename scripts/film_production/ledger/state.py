@@ -360,7 +360,7 @@ def status_lines(L: Ledger, with_next: bool = True, film: dict | None = None) ->
              if text]
     if noted:
         out.append(f"background: {', '.join(noted)} -> fp background {L.cli} [--film F]")
-    groups = [(f, film_scenes(data, f)) for f in ([film] if film else films_in_order(data))]
+    groups = [(f, film_scenes(data, f, parked=True)) for f in ([film] if film else films_in_order(data))]
     if not film and orphan_scenes(data):
         groups.append((None, orphan_scenes(data)))
     for owner, scenes in groups:
@@ -374,6 +374,9 @@ def status_lines(L: Ledger, with_next: bool = True, film: dict | None = None) ->
 def _scene_status(L: Ledger, scenes: list[dict]) -> list[str]:
     data, out = L.data, []
     for sc in scenes:
+        if sc.get("parked"):
+            out.append(f"{sc['id']} {sc.get('name', '')}  [parked: kept, not in the film -> fp scene {L.cli} unpark {sc['id']}]")
+            continue
         tr = sc.get("track") or "unset (full by default)"
         out.append(f"{sc['id']} {sc.get('name', '')}  [{scene_step(L, sc)} | status {sc.get('status', 'setup')} | "
                    f"track {tr}]")
@@ -428,10 +431,10 @@ def film_facts(L: Ledger, fid: str) -> dict:
     jobs + costs naming its jobs + its jobs' takes the ledger does not hold), over (dollars past its budget), takes waiting on the director, its step."""
     data = L.data
     film = find_film(data, fid)
-    scenes = film_scenes(data, film)
+    scenes, whole = film_scenes(data, film), film_scenes(data, film, parked=True)  # what a parked scene cost stays the film's
     out = [jb for x in data.get("removed") or [] if x.get("film") == fid for jb in x["jobs"]]  # what it cost stays the film's
-    jids = {jb["id"] for sc in scenes for jb in sc["jobs"]} | {jb["id"] for jb in out}
-    takes = [t for jb in (*(jb for sc in scenes for jb in sc["jobs"]), *out) for t in jb["takes"]]
+    jids = {jb["id"] for sc in whole for jb in sc["jobs"]} | {jb["id"] for jb in out}
+    takes = [t for jb in (*(jb for sc in whole for jb in sc["jobs"]), *out) for t in jb["takes"]]
     spent = money_.add_up(takes, [c for c in data["costs"] if c.get("job") in jids],
                           [r for r in off_ledger(L) if r["film"] == film["id"]])
     waiting = sum(1 for sc in scenes for _ in open_items(L, sc))
@@ -439,7 +442,7 @@ def film_facts(L: Ledger, fid: str) -> dict:
     return {"id": film["id"], "title": film.get("title"), "about": film.get("about") or "", "order": film.get("order"),
             "background_characters": len(background_of(film)), "forked_from": forks.parent(data, film),
             "target_length_s": film_target(data, film), "format": film_format.of(data, film), "budget_usd": film.get("budget_usd"),
-            "over": over_by(spent["total"], film.get("budget_usd")), "scenes": [sc["id"] for sc in scenes],
+            "over": over_by(spent["total"], film.get("budget_usd")), "scenes": [sc["id"] for sc in scenes], "parked": [sc["id"] for sc in whole if sc.get("parked")],
             "review_arrivals": reviews_arrivals(L, film),
             "planned_s": num(round(sum(scene_planned_s(L, sc) or 0 for sc in scenes), 3)),
             "spend": spent, "removed": {"takes": (n := sum(len(jb["takes"]) for jb in out)),

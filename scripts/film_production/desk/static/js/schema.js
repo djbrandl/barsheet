@@ -264,6 +264,10 @@ export const STATES = {
   "in_cut": {
    "words": "in the cut",
    "mark": "done"
+  },
+  "parked": {
+   "words": "Parked, not in the film",
+   "mark": "off"
   }
  },
  "beat": {
@@ -1048,6 +1052,14 @@ export const ACTS = {
  "update_scene": {
   "words": "Update Scene",
   "icon": "check"
+ },
+ "park_scene": {
+  "words": "Park Scene",
+  "icon": "inbox"
+ },
+ "unpark_scene": {
+  "words": "Put Back in the Film",
+  "icon": "backup"
  },
  "delete_scene": {
   "words": "Delete Scene",

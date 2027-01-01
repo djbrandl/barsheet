@@ -156,14 +156,14 @@ def _fork_film(L: Ledger, a, film: dict) -> int:
                created=now(), forked_from={"film": film["id"], "title": film.get("title"), "films": [film["id"], *forks.line_of(film)]})
     order = max((sc.get("order", 0) for sc in data["scenes"]), default=0)
     scenes, sids, jids, history_jobs, taken = [], {}, {}, 0, _taken_ids(L)
-    for i, sc in enumerate(film_scenes(data, film), 1):
+    for i, sc in enumerate(film_scenes(data, film, parked=True), 1):
         sids[sc["id"]] = _fresh_scene_id(L, sc, taken)
         jobs = _current_jobs(data, sc)
         history_jobs += len(sc["jobs"]) - len(jobs)
         for jb in jobs:
             jids[jb["id"]] = _fresh_job_id(L, fid, jb["id"], taken)
         scenes.append({**forks.copy_scene(sc, sids[sc["id"]], fid, jobs, jids), "order": order + i})
-    cuts.fork(film, new, [(sc["id"], sids[sc["id"]], forks.shot_names(sc, sids[sc["id"]])) for sc in film_scenes(data, film)])
+    cuts.fork(film, new, [(sc["id"], sids[sc["id"]], forks.shot_names(sc, sids[sc["id"]])) for sc in film_scenes(data, film, parked=True)])
     forks.carry_on([jb for sc in scenes for jb in sc["jobs"]], jids)
     made: list[Path] = []
     marks = ((film["id"], fid), sids)
@@ -199,7 +199,7 @@ def _fork_film(L: Ledger, a, film: dict) -> int:
 def _remove_film(L: Ledger, film: dict) -> int:
     """fp film remove: the film goes whole, with its scenes and all they hold, the flags and reports on them. No file is
     deleted and what its takes cost stays in the spend (removed_films), so fp revert brings all of it back."""
-    fid, scenes = film["id"], film_scenes(L.data, film)
+    fid, scenes = film["id"], film_scenes(L.data, film, parked=True)
     sids, jobs = {sc["id"] for sc in scenes}, [(sc, jb) for sc in scenes for jb in sc["jobs"]]
     held = no_film_run(L, film)
     its = lambda x: (item_path(L.data, x.get("item")) or [None, None])[:2] in held

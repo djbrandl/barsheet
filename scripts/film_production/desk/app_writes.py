@@ -522,6 +522,9 @@ class Writes:
         bare = {f"job:{jb['id']}" for sc in after_l.data["scenes"] for jb in sc["jobs"] if not fp.current(fp.slot("job", jb, "prompt"))}
         caused = None if affected is None or was_affected is None else [
             {**x, **({"no_prompt": True} if x.get("item") in bare else {})} for x in affected if self.affected_sig(x, first_now) not in seen]
+        if caused and op_name == "scene.park":  # what was behind in it before it was parked is behind again: this save did not cause it
+            its = fp.held_in(fp.find_scene(after_l.data, v["sid"]))
+            caused = [x for x in caused if str(x.get("item")).partition(":")[2].split("/")[0] not in its]
         fields = [{"field": k, "before": before.get(k, ""), "after": after.get(k, "")}
                   for k in dict.fromkeys([*before, *after]) if before.get(k, "") != after.get(k, "")]
         change = {"id": "c" + uuid.uuid4().hex[:12], "item": key, "fields": fields}

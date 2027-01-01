@@ -210,9 +210,13 @@ export function field(label, control, hint) {
   return h("div", { class: "field" }, lab, control, hint ? h("div", { class: "hint" }, hint) : null);
 }
 
+/** The keys that move a slider; any other is the page's. */
+export const SLIDES = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"];
+
 /** True while the director is typing in a field: keyboard shortcuts must stand down. */
 export function isTyping(event) {
   const t = event.target;
+  if (t && t.tagName === "INPUT" && t.type === "range") return SLIDES.includes(event.key);
   return !!t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
 }
 

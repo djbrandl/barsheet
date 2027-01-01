@@ -177,6 +177,8 @@ class Snapshot:
         self.world, self.all = model.World(fp, L), standing.Things(fp, L, live)
         self.names, self.here = self.all.names, scene_of(L.data, about)
         self.scenes = fp.film_scenes(L.data, film) if film else [sc for sc in fp.scenes_in_order(L.data) if sc["id"] == self.here]
+        if film:  # a parked scene is not among the film's; the one that is open is still told
+            self.scenes += [sc for sc in fp.film_scenes(L.data, film, parked=True) if sc.get("parked") and sc["id"] == self.here]
         kind, _, ident = about.partition(":")
         self.run = ident.rpartition("/")[0] if kind == "take" else ident if kind == "job" else None  # the take that is open
         self.kept: dict[str, tuple[str, str | None]] = {}  # texts read once
@@ -317,7 +319,7 @@ class Snapshot:
         key, mine = f"scene:{sid}", sid == self.here
         jobs = [jb for jb in sc["jobs"] if not jb.get("archived") or jb["id"] == self.run]
         self.archived += len(sc["jobs"]) - len(jobs)
-        head = f"# {self.call(key)}{self.mark(key)}"
+        head = f"# {self.call(key)}{' (parked: kept, and not in the film)' if sc.get('parked') else ''}{self.mark(key)}"
         if not mine and self.short(STEPS[2]):
             return [head, f"{len(sc['shots'])} shots, {len(jobs)} takes. {flat(sc.get('purpose'))}"]
         one = self.world.scene(sc["id"])

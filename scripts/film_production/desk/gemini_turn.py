@@ -348,7 +348,7 @@ def world_text(app, p: Packet, name: str, item, focus: dict) -> None:
         for s in fp.film_scenes(data, f):
             fact("item_scene", s["id"])
     if scene:
-        if not film:
+        if not film or scene.get("parked"):  # a parked one is not among the film's
             fact("item_scene", scene["id"])
         for x in scene["shots"]:
             fact("item_shot", x["id"])

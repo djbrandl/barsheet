@@ -19,7 +19,8 @@ import { openClipFilm } from "../clipfilm.js";
 import { stepHref, needHref } from "../nav.js";
 import { lastSeen } from "../place.js";
 import { heldKeys } from "../kept.js";
-import { setBar, press, undoButton } from "../bar.js";
+import { setBar, press, undoButton, afterSave } from "../bar.js";
+import { inDb } from "../volume.js";
 import { redraw, formOf, props, control, chip, plainHead, chooseFirst } from "../thing.js";
 import { titleOf, nameOf, numberOf, inWords, known, say, told } from "../names.js";
 import { fieldOf, ref, stateWords, flag, lineHeard } from "../kinds.js";
@@ -436,13 +437,15 @@ function story(L, next) {
 /** What the film is made of, each a way to it. */
 function madeOf(L) {
   const m = L.film.model || {};
+  const inFilm = arr(m.scenes).filter((s) => !s.parked);
+  const parked = arr(m.scenes).filter((s) => s.parked);
   const f = filmOf(L);
   const at = (step, item) => stepHref(L.project, L.fid, step, item);
-  const used = new Set(arr(m.scenes).flatMap((s) => arr(s.shots)).flatMap((s) => [...arr(s.cast), s.shows.location, ...arr(s.props)]));
-  const some = arr(m.scenes).some((s) => arr(s.shots).length);
+  const used = new Set(inFilm.flatMap((s) => arr(s.shots)).flatMap((s) => [...arr(s.cast), s.shows.location, ...arr(s.props)]));
+  const some = inFilm.some((s) => arr(s.shots).length);
   const mine = (list) => arr(list).filter((x) => !some || used.has(x.name));
-  const voices = [...new Set(arr(m.scenes).flatMap((s) => [...arr(s.lines), ...arr(s.script_lines)]).map((ln) => ln.who).filter(Boolean))];
-  const has = (who) => arr(m.scenes).every((s) => [...arr(s.lines), ...arr(s.script_lines)].every((ln) => ln.who !== who || lineHeard(s, ln, arr(m.cast).find((x) => x.name === who))));
+  const voices = [...new Set(inFilm.flatMap((s) => [...arr(s.lines), ...arr(s.script_lines)]).map((ln) => ln.who).filter(Boolean))];
+  const has = (who) => inFilm.every((s) => [...arr(s.lines), ...arr(s.script_lines)].every((ln) => ln.who !== who || lineHeard(s, ln, arr(m.cast).find((x) => x.name === who))));
   const row = (name, chips, none) => [h("dt", {}, name), h("dd", {}, chips.length ? chips.map(chip) : none ? chip(none) : h("span", { class: "faint" }, "none yet"))];
   return h("dl", { class: "th-links" },
     row("Text", [f.has_story ? [sign("idea", "Idea"), at("idea")] : null, f.has_script ? [sign("script", "Script"), at("script")] : null, L.song ? [sign("song", L.song.label), at("idea")] : null].filter(Boolean), [act("write", "Write the Idea"), at("idea")]),
@@ -450,6 +453,7 @@ function madeOf(L) {
     row(KINDS.location.plural, mine(m.locations).map((x) => ref(`location:${x.name}`, at("assets", `place:${x.name}`)))),
     arr(m.props).length ? row(KINDS.prop.plural, mine(m.props).map((x) => ref(`prop:${x.name}`, at("assets", `prop:${x.name}`)))) : null,
     row(KINDS.voice.plural, voices.map((v) => { const is = has(v) ? "has a voice or a sound" : "no voice yet"; return [[icon("voice"), h("span", { class: "ref-words" }, v), flag(has(v) ? "done" : "none", is, { alone: false })], at("assets", `voice:${v}`), `${v}, ${is}`]; })),
+    parked.length ? row("Parked scenes", parked.map((s) => ref(`scene:${s.sid}`, at("storyboard", s.sid)))) : null,
     row(KINDS.style.word, arr(m.styles).map((k) => ref(`style:${k.id}`, at("assets", `style:${k.id}`), { words: k.title })), [act("add"), at("assets", "style")]));
 }
 
@@ -494,11 +498,11 @@ function chosenOf(L) {
 }
 
 const names = (list) => arr(list).map((x) => x.name);
-const jobsOf = (L) => arr(L.film.d.scenes).flatMap((s) => arr(s.jobs)).filter((j) => !j.rehearses && !j.archived);
+const jobsOf = (L) => arr(L.film.d.scenes).filter((s) => !s.parked).flatMap((s) => arr(s.jobs)).filter((j) => !j.rehearses && !j.archived);
 
 function draw(L) {
   const { d, model } = L.film;
-  Object.assign(L.board, { ctx: L.ctx, model, scenes: scenesOf(L.film.board) });
+  Object.assign(L.board, { ctx: L.ctx, model, scenes: scenesOf(L.film.board).filter((s) => !s.parked) });
   const at = chosenOf(L);
   const D = L.sheet.data();
   const next = nextOf(L);
@@ -564,7 +568,7 @@ function filmBar(L, next) {
   const over = f.target_length_s && planned ? Math.round((planned - f.target_length_s) * 10) / 10 : 0;
   const x = filmForm(L);
   setFormBar(x, "update_film", {
-    state: [h("span", {}, [planned ? `${planned} s${over ? `, ${Math.abs(over)} s ${over > 0 ? "over" : "under"} the length you set` : ""}` : "No length yet", plural(arr(d.scenes).length, "scene")].join(", ")),
+    state: [h("span", {}, [planned ? `${planned} s${over ? `, ${Math.abs(over)} s ${over > 0 ? "over" : "under"} the length you set` : ""}` : "No length yet", plural(arr(d.scenes).filter((s) => !s.parked).length, "scene")].join(", ")),
       f.forked_from ? [", ", variantOf(L.project, f)] : null, ". ", d.next ? "Next: " : null, h("a", { href: next.href }, d.next ? `${d.next.words}.` : next.say)],
     others: [{ label: act("add_film"), onClick: () => openFilmAdd(L.ctx) },
       { label: act("delete_film"), disabled: Boolean(f.going), title: f.going ? "Something of this film is being made or read now. Delete it when that has ended." : "The film goes with all it holds. Its files stay, and Undo brings it back.",
@@ -601,9 +605,17 @@ export default {
     live = L;
     L.folds = new Set();
     L.check = consistencyBody(() => L.ctx, L.fid);
-    L.board = { project: L.project, film: L.fid, ctx, model: null, scenes: [], box: L.left, shown: null, on: () => live === L };
+    const setVolume = async (body, said) => {
+      const res = await attempt(() => api.set(L.project, body));
+      if (!res) return false;
+      afterSave(L.ctx, res, said, { after: () => L.ctx.refreshAll() });
+      await L.ctx.refreshAll().catch(() => {});
+      return true;
+    };
+    L.board = { project: L.project, film: L.fid, ctx, model: null, scenes: [], box: L.left, shown: null, on: () => live === L, setVolume };
     L.songBox = songBox({ ctx: () => L.ctx, film: () => L.fid, song: () => L.song, on: () => live === L, after: () => L.ctx.refreshAll(), get where() { return L.begins ? "here" : ""; } }); // a file is dropped on the first card alone
     L.sheet = rehearsal({ ctx: () => L.ctx, film: L.fid, whole: true, sheet: true, side: L.side, cards: L.cards, onSong: () => L.songBox.attach(),
+      onSongVolume: (db) => setVolume({ op: "film.set", fid: L.fid, song_gain: db }, `The song is at ${inDb(db)}, in every scene.`),
       read: () => draw(L), chose: (id) => { L.chosen = id; if (id) L.line = null; draw(L); }, line: (ln) => { L.line = ln ? { scene: ln.scene, id: ln.id } : null; draw(L); },
       add: (sid) => addAtEnd(L.board, L.sheet, L.board.scenes.find((s) => s.id === sid)) });
     el.classList.add("framed");
