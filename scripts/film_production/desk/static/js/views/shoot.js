@@ -104,18 +104,28 @@ export default {
   },
 };
 
-async function refetch() {
+/** The page's takes and model read again. A read that a later one overtakes is done when that one is: whoever waits for it then has what the
+    page shows. */
+function refetch() {
   const mine = S;
-  if (!mine) return;
+  if (!mine) return Promise.resolve();
   const seq = ++mine.seq;
-  const reads = readFilm(mine.project, mine.ctx.data, { film: mine.film });
-  const [data, model] = await Promise.all([reads.takes, reads.model.catch(() => mine.model)]);
-  if (S !== mine || seq !== mine.seq) return;
-  mine.data = data;
-  mine.model = model;
-  if (arr(data.symptoms).length) mine.symptoms = data.symptoms;
-  render();
-  readBehind();
+  const reading = (async () => {
+    const reads = readFilm(mine.project, mine.ctx.data, { film: mine.film });
+    const [data, model] = await Promise.all([reads.takes, reads.model.catch(() => mine.model)]);
+    if (S !== mine) return;
+    if (seq !== mine.seq) {
+      await mine.reading;
+      return;
+    }
+    mine.data = data;
+    mine.model = model;
+    if (arr(data.symptoms).length) mine.symptoms = data.symptoms;
+    render();
+    readBehind();
+  })();
+  mine.reading = reading;
+  return reading;
 }
 
 /** What is out of date, for the line that says a prompt is behind its shots; the page does not wait for it. */
