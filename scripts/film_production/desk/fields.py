@@ -56,6 +56,7 @@ REAL_FIELDS = (_text("real", "--real", fp.real_designs.NAME_MAX), Arg("real_refs
 LINE_FIELDS = (Arg("who", "name", "--who"), _text("text", "--text", fp.LINE_TEXT_MAX),
                _text("voice_id", "--voice-id", 64), Arg("at", "num", "--at", clear=True), _text("note", "--note"),
                Arg("pos", "int", "--pos", lo=1, hi=10000))
+LINE_GAIN = Arg("gain", "num", "--gain", lo=fp.AUDIO_GAIN[0], hi=fp.AUDIO_GAIN[1])
 LINE_CLIP = Arg("clip", "file", "--clip", exts=tuple(AUDIO_EXT), to="audio", clear=True)
 CUT_FROM = (Arg("from", "id", "--from", required=True), Arg("in", "num", "--in", required=True), Arg("out", "num", "--out", required=True))
 REF_FIELDS = (_text("name", "--name", 80), Arg("tags", "tags", "--tags"), _text("about", "--about"), Arg("cast", "names", "--cast"),
@@ -469,7 +470,7 @@ FIELD_OPS = {
     "line.add": Op(("line", P, "{scene}", "add"),
                    (JOB_SCENE, Arg("who", "name", "--who", required=True),
                     _text("text", "--text", fp.LINE_TEXT_MAX, required=True), *LINE_FIELDS[2:]), _added_line),
-    "line.set": Op(("line", P, "{scene}", "set", "{id}"), (JOB_SCENE, JOB_ID, *LINE_FIELDS, LINE_CLIP), _line_key),
+    "line.set": Op(("line", P, "{scene}", "set", "{id}"), (JOB_SCENE, JOB_ID, *LINE_FIELDS, LINE_CLIP, LINE_GAIN), _line_key),
     # a line's recording out of a longer one: of a line that is there, or of a new one
     "line.cut": Op(("line", P, "{scene}", "cut", "{id}"), (JOB_SCENE, JOB_ID, *CUT_FROM, *LINE_FIELDS), _line_key),
     "line.cut_new": Op(("line", P, "{scene}", "cut"), (JOB_SCENE, *CUT_FROM, Arg("who", "name", "--who", required=True),

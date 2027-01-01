@@ -610,7 +610,7 @@ def text_sha1(text: str) -> str:
 
 
 def line_sounds(data, sc: dict, lid: str) -> list[dict]:
-    return [x for x in cuts.named(data, sc) if (x.get("made_from") or {}).get("line") == lid]
+    return [x for x in cuts.named(data, sc) if cuts.made_for(x) == lid]
 
 
 def sound_is_current(data, line: dict, sound: dict) -> bool:

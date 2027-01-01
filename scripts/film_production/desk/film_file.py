@@ -5,10 +5,11 @@ in place of the one before; what it was made from is beside it (<film>.json), so
 since. One is made at a time for each world. Nothing is uploaded and the ledger is not written.
 
 Beside it stands the quick preview, <film>_preview.mp4: the same cut, small and fast to make, with the picture of each shot that has no
-video yet and the recorded lines that nothing else says. It never takes the saved film's place, and it can be made before any version is in the cut.
+video yet. It never takes the saved film's place, and it can be made before any version is in the cut.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -53,8 +54,8 @@ def name_of(fid: str, preview: bool) -> str:
 
 class Making:
     """What is being made for a world."""
-    def __init__(self, film: dict, preview: bool) -> None:
-        self.fid, self.preview = film["id"], preview
+    def __init__(self, film: dict, preview: bool, captions: bool = False) -> None:
+        self.fid, self.preview, self.captions = film["id"], preview, captions
         self.words = f"The {'quick preview' if preview else 'saved film'} of {film.get('title') or film['id']}"
         self.folder = None  # where ffmpeg runs, once it does
         self.stopped = False
@@ -68,10 +69,20 @@ class Stopped(Exception):
 JOINED = "s2"  # how the sound is joined (cut_reel.commands): a file made another way is behind, and is offered to be made again
 
 
-def mark(L, film: dict, cut: dict) -> str:
-    """What a film file is made of: the cut, the shape and speed of its picture, and the way its sound is joined."""
+def mark(L, film: dict, cut: dict, captions: bool = False) -> str:
+    """What a film file is made of: the cut, the shape and speed of its picture, the way its sound is joined, and the captions in it."""
     fmt = film_format.of(L.data, film)
-    return f"{cut_reel.mark(cut)} {fmt.get('aspect')} {fmt.get('fps')} {JOINED}"
+    words = hashlib.sha1(json.dumps(cut["captions"]).encode("utf-8")).hexdigest()[:12] if captions else ""
+    return f"{cut_reel.mark(cut)} {fmt.get('aspect')} {fmt.get('fps')} {JOINED} {words}".strip()
+
+
+def _kept(file: Path) -> dict | None:
+    """What was noted of a film file when it was made; None: there is none."""
+    try:
+        got = json.loads(file.with_suffix(".json").read_text("utf-8")) if file.is_file() else None
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) else None
 
 
 class FilmFiles:
@@ -83,29 +94,27 @@ class FilmFiles:
         self._failed: dict[tuple[str, str], str] = {}  # (the world's folder, name_of) -> why
 
     def view(self, L, film: dict, also=None) -> dict:
-        """{state: none | making | failed | ready, making, said, path, made, length_s, changed, left_out}. also: as cut_reel.layout takes it:
-        then of the quick preview. making: which of the two of this film is being made now, "film" or "preview", else None."""
+        """{state: none | making | failed | ready, making, said, path, made, length_s, changed, left_out, captions}. also: as cut_reel.layout takes it:
+        then of the quick preview. making: which of the two of this film is being made now, "film" or "preview", else None. captions:
+        whether the film saved last has them, also in the answer for the quick preview, which never does."""
         name = name_of(film["id"], bool(also))
         out, key = L.dir / FOLDER / f"{name}.mp4", (str(L.dir), name)
         with self._lock:
             now, failed = self._going.get(str(L.dir)), self._failed.get(key)
         now = now if now and now.fid == film["id"] else None
         making = bool(now) and now.preview == bool(also)
-        try:
-            kept = json.loads(out.with_suffix(".json").read_text("utf-8")) if out.is_file() else None
-        except (OSError, ValueError):
-            kept = None
-        base = {"path": None, "made": None, "length_s": None, "changed": False, "left_out": []}
-        if isinstance(kept, dict):
+        kept, last = _kept(out), _kept(L.dir / FOLDER / f"{film['id']}.mp4")
+        base = {"captions": bool(last and last.get("captions")), "path": None, "made": None, "length_s": None, "changed": False, "left_out": []}
+        if kept:
             base.update(path=f"{FOLDER}/{out.name}", made=kept.get("made"), length_s=kept.get("length_s"), left_out=kept.get("left_out") or [],
-                        changed=not (also and making) and kept.get("mark") != mark(L, film, cut_reel.layout(L, film, also=also)))
+                        changed=not (also and making) and kept.get("mark") != mark(L, film, cut_reel.layout(L, film, also=also), bool(kept.get("captions"))))
         return {"state": "making" if making else "failed" if failed else "ready" if base["path"] else "none", "said": failed,
                 "making": now and ("preview" if now.preview else "film"), **base}
 
-    def make(self, L, film: dict, also=None) -> None:
-        """Starts it (also: the quick preview, as in view); NoFilm when there is nothing to make it from, or one is being made."""
+    def make(self, L, film: dict, also=None, captions: bool = False) -> None:
+        """Starts it (also: the quick preview, as in view; captions: the lines written in the picture, of a saved film); NoFilm when there is nothing to make it from, or one is being made."""
         ffmpeg, ffprobe = tools()
-        world, it = str(L.dir), Making(film, bool(also))
+        world, it = str(L.dir), Making(film, bool(also), captions and not also)
         with self._lock:
             if now := self._going.get(world):
                 raise NoFilm(f"{now.words} is being made now. Wait for it, or stop it on that film's Cut page.")
@@ -125,7 +134,7 @@ class FilmFiles:
             if not also and not cut["laid"]:
                 raise NoFilm("No version is in the cut yet. Pick one, then save the film.")
             size = aspect if also else size_of(sizes, aspect)
-            threading.Thread(target=self._run, args=(world, it, ffmpeg, cut, size, L.dir / FOLDER, mark(L, film, cut)), daemon=True).start()
+            threading.Thread(target=self._run, args=(world, it, ffmpeg, cut, size, L.dir / FOLDER, mark(L, film, cut, it.captions)), daemon=True).start()
         except BaseException:
             self._over_with(world, it)
             raise
@@ -183,7 +192,7 @@ class FilmFiles:
                 made = Path(tmp) / "film.mp4"
                 it.folder = tmp
                 runs, texts = (cut_reel.commands(ffmpeg, cut, size, cut_reel.cap_of(cut["length_s"], cut_reel.PREVIEW_BPS), made) if it.preview
-                               else cut_reel.commands(ffmpeg, cut, None, 0, made, full=size))
+                               else cut_reel.commands(ffmpeg, cut, None, 0, made, full=size, captions=it.captions))
                 for name, text in texts.items():
                     files_.new(Path(tmp) / name, text.encode("utf-8"))
                 for cmd in runs:
@@ -209,7 +218,7 @@ class FilmFiles:
                     return
                 left = [f"{review_run.clock(a)} to {review_run.clock(b)} is black: {'no version in the cut and no picture' if it.preview and why in ('no final version', 'no approved take') else why}"
                         for a, b, _, why in cut["gaps"]] + cut["left_out"]
-                files_.swap_in(folder / f"{fid}.json", files_.as_json({"mark": marked, "made": fp.now(), "length_s": cut["length_s"], "left_out": left}))
+                files_.swap_in(folder / f"{fid}.json", files_.as_json({"mark": marked, "made": fp.now(), "length_s": cut["length_s"], "left_out": left, **({"captions": True} if it.captions else {})}))
                 said = ""
         except Stopped:
             pass

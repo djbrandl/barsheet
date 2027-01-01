@@ -1,5 +1,5 @@
-"""A film's whole cut in one piece, for a review: its approved takes in scene order with their own sound and the laid sounds
-under them, on one clock that starts at 0 (cut_reel.layout), the ffmpeg commands that join it into one file
+"""A film's whole cut in one piece: its approved takes in scene order with their own sound, the laid sounds and the recorded lines that nothing
+else says under them, on one clock that starts at 0 (cut_reel.layout), the ffmpeg commands that join it into one file
 (cut_reel.commands), and each shot's time in the plan against the time it was seen at (cut_reel.table).
 
 What stands where is the Cut page's and the edit list's answer (core/cut.py lay), shot by shot, each from its place in its take's
@@ -26,6 +26,10 @@ PREVIEW_BPS = 800_000  # a quick preview: 480 lines, however short the film
 ROOM = 0.9  # of the cap: what the container and the encoder's drift may take
 EDGE_S = 0.05  # a time this close is the same
 LINE_MAX = 30_000  # characters of one command: Windows takes 32767
+CAPTION_MORE_S, CAPTION_LEAST_S = 0.6, 1.0  # how long a caption stays after its line, and at the least
+CAPTION_OVER_S = 0.3  # a line that begins this little before the last one ends takes its place
+CAPTIONS = "captions.ass"
+SWELL_S = 0.08  # a line in a take comes up to its volume, and goes back, over this long
 AT_ONCE = (24, 8, 2)  # inputs of one command, when a cut has too many for one
 
 
@@ -78,18 +82,56 @@ def _pictured(gaps: list[list], spans: list[tuple], laid: list[dict], fps: float
     return stills, left
 
 
+def _captions(L, sc: dict, said: list[dict], pieces: list[dict], split: list[dict], length: float) -> list[dict]:
+    """The words of each line of a scene while it is said, on the scene's clock: {text, aside, at_s, end_s}. One whose sound is muted has none."""
+    apart = {i for y in split for i in y["of"]}
+    parts = [(cut_.cuts.ref(x["job"], x["take"]), x["in_s"], x["in_s"] + x["end_s"] - x["start_s"], False) for i, x in enumerate(pieces) if i not in apart]
+    parts += [(cut_.cuts.ref(y["job"], y["take"]), y["in_s"], y["in_s"] + y["end_s"] - y["start_s"], y["mute"]) for y in split]
+    laid = {lid: _num(x.get("at_s")) for x in fp.scene_sounds(L, sc) if not x.get("mute") and (lid := cut_.cuts.made_for(x))}
+    out = []
+    for x in said:
+        mutes = [mute for ref, a, b, mute in parts for y in x["said_by"] if y["take"] == ref and cut_.in_part(y["at_s"], a, b)]
+        said_by_it = bool(mutes) and not all(mutes)
+        if not said_by_it and (x["laid"] == "muted" or (mutes and not x["laid"])):
+            continue
+        a = max(0.0, laid.get(x["line"]["id"], x["at_s"]) if x["laid"] and not said_by_it else x["at_s"])
+        if a >= length:  # a sound that lies past the end of its scene is not heard
+            continue
+        out.append({"text": x["line"]["text"], "aside": x["line"].get("who") == fp.model.NARRATOR, "at_s": a, "end_s": a + x["len_s"]})
+    out.sort(key=lambda c: c["at_s"])
+    for c, after in zip(out, [*out[1:], None]):  # it stays a little, to be read, until the next one; into the next scene only while it is said
+        over = after and after["at_s"] < c["end_s"] - CAPTION_OVER_S  # two who speak at once: both are read
+        c["end_s"] = min(max(c["end_s"] + CAPTION_MORE_S, c["at_s"] + CAPTION_LEAST_S), max(length, c["end_s"]),
+                         *([c["end_s"] if over else max(after["at_s"], c["at_s"] + 0.2)] if after else []))
+    return [c for c in out if c["end_s"] > c["at_s"]]
+
+
+def captions_file(captions: list[dict], w: int, h: int) -> str:
+    """The captions as a text file ffmpeg draws from (ASS): white with a dark edge, low in the picture; slanted for a line nobody in it says."""
+    clock = lambda s: (lambda c: f"{c // 360000}:{c // 6000 % 60:02d}:{c // 100 % 60:02d}.{c % 100:02d}")(round(s * 100))  # noqa: E731
+    plain = lambda t: " ".join(str(t).replace("\\", "/").replace("{", "(").replace("}", ")").split())  # noqa: E731
+    size = round(min(w, h) * 0.06)
+    return (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n"
+            "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+            + "".join(f"Style: {name},Arial,{size},&H00FFFFFF,&H00000000,&H80000000,-1,{slant},1,{max(1, size / 14):.1f},0,2,{w // 12},{w // 12},{h // 16},1\n" for name, slant in (("Said", 0), ("Aside", -1)))
+            + "\n[Events]\nFormat: Layer, Start, End, Style, Text\n"
+            + "".join(f"Dialogue: 0,{clock(c['at_s'])},{clock(c['end_s'])},{'Aside' if c['aside'] else 'Said'},{plain(c['text'])}\n" for c in captions))
+
+
 def layout(L, film: dict, probe=None, also=None) -> dict:
     """{fps, length_s, shots, laid, sounds, gaps, left_out}, every time on the film's clock. shots: {id, scene, plan (start,
     end) or None, takes [{job, n}], covered_s}; laid, one row for each piece of one: {scene, job, n, path, file, src_s, at_s,
     end_s, sound}; own: the takes' own sound where it starts or ends apart from its picture, a row as those of sounds; sounds: {scene, id, label, words, path, file, src_s, at_s, end_s, gain_db, fades}; gaps: [start, end, scene, why
     it is black]; scene_s: each scene's length; held: what the ledger lays on the cut, whatever the files hold.
-    also(scene, shots, older) -> ({shot id: the paths of its pictures, the first that is there counts}, spoken.on_cut), for a
-    quick preview: then `stills` has a picture for each shot with no video, and `lines` the recordings nothing else says, as sounds.
+    lines: the recordings of the lines that nothing else says, as sounds; captions: {text, aside (nobody in the picture says it), at_s, end_s} of each
+    line that is not muted. also(scene, shots, older) -> {shot id: the paths of its pictures, the first that is there counts}, for a quick preview: then
+    `stills` has a picture for each shot with no video.
     probe(file) -> {duration, sound} or None; without it a take is taken to fill its span and the sounds are not laid."""
+    from film_production import spoken  # it reads files with review_run, which needs this module
     data, fps = L.data, fps_of(L.data, film)
     at = lambda s: int(s * fps + 0.5)  # noqa: E731
     out = {"fps": fps, "length_s": 0.0, "shots": [], "laid": [], "sounds": [], "gaps": [], "left_out": [], "held": [],
-           "own": [], "scene_s": {}, **({"stills": [], "lines": []} if also else {})}
+           "own": [], "scene_s": {}, "lines": [], "captions": [], **({"stills": []} if also else {})}
     off = 0.0
     for sc in fp.film_scenes(data, film):
         sid, (shots, older) = sc["id"], shots_of(L, sc)
@@ -119,9 +161,10 @@ def layout(L, film: dict, probe=None, also=None) -> dict:
             elif b > a:
                 out["gaps"].append([off + a / fps, off + b / fps, sid, why])
 
-        pictures, said = also(sc, shots, older) if also and length else ({}, [])
+        pictures = also(sc, shots, older) if also and length else {}
+        said = spoken.on_cut(L, sc, shots, older) if length and sc.get("lines") else []
         muted = {x["line"]["id"] for x in said if x["heard_in"] == "sound" and x["laid"] == "muted"}
-        split = cut_.heard(pieces, length)  # the takes' own sound that is not simply heard with its picture
+        split = cut_.heard(pieces, length, spoken.swells(said))  # the takes' own sound that is not simply heard with its picture
         apart = {i for y in split for i in y["of"]}
         for i, x in enumerate(pieces):
             t, jid = x["take"], x["job"]["id"]
@@ -171,7 +214,7 @@ def layout(L, film: dict, probe=None, also=None) -> dict:
                     continue
                 out["own"].append({"scene": sid, "label": f"{name}, its own sound", "path": y["take"]["path"],
                                    "sha1": y["take"].get("sha1"), "file": f, "src_s": y["in_s"], "at_s": off + y["start_s"], "end_s": off + b, "gain_db": _num(y["gain_db"]),
-                                   "fades": mix.fades(y, off + y["start_s"], off + b)})
+                                   "swells": [[off + s, off + e, db] for s, e, db, _ in y["swells"] if s < b], "fades": mix.fades(y, off + y["start_s"], off + b)})
         for sh in [*played, *cut_.left_over(data, sc, shots, older)]:
             s = sh["range_s"]
             on_ = [(t, min(t["end_s"], off + s[1]) - max(t["at_s"], off + s[0])) for t in laid] if s else []
@@ -183,7 +226,7 @@ def layout(L, film: dict, probe=None, also=None) -> dict:
             name = f"{sid}: sound {x.get('id')}"
             f = _file(L, x.get("path"), "audio")
             facts = probe(f) if f else None
-            if x.get("mute") and (lid := (x.get("made_from") or {}).get("line")) in muted:
+            if x.get("mute") and (lid := cut_.cuts.made_for(x)) in muted:
                 ln = next(y["line"] for y in said if y["line"]["id"] == lid)
                 out["left_out"].append(f"{sid}: the line \"{ln.get('who') or 'someone'}: {ln['text']}\" is laid as a sound that is muted, and is not heard")
                 continue
@@ -215,22 +258,26 @@ def layout(L, film: dict, probe=None, also=None) -> dict:
                 elif path:
                     spans.append((off + sh["range_s"][0], off + sh["range_s"][1], sh["id"], path, _file(L, path, "image")))
             filmed = {s for x in pieces for s in x["shots"]}
-            says = [x for x in said if not x["heard_in"]]
-            out["held"].append([sid, [[sh["id"], shown.get(sh["id"])] for sh in played if sh["id"] not in filmed],
-                                [[x["line"]["id"], x["at_s"], x["path"], x["in_s"]] for x in says if _file(L, x["path"], "audio")]])
-            if probe:  # a version that was sent the line and whose file ends before it, or has no sound, does not say it
-                says = [x for x in said if not x["laid"] and not any(y["take"] == ref and cut_.in_part(y["at_s"], *part) for y in x["said_by"] for ref, *part in voices)]
+            out["held"].append([sid, [[sh["id"], shown.get(sh["id"])] for sh in played if sh["id"] not in filmed]])
             stills, out["gaps"][first_gap:] = _pictured(out["gaps"][first_gap:], spans, laid, fps)
             out["stills"] += stills
+        if said:
+            says = [x for x in said if not x["heard_in"]]
+            held = [[x["line"]["id"], x["at_s"], x["path"], x["in_s"], mix.num_db(x["line"])] for x in says if _file(L, x["path"], "audio")]
+            if held or any(y["swells"] for y in split):
+                out["held"].append([sid, "lines", held, [y["swells"] for y in split if y["swells"]]])
+            out["captions"] += [{**c, "at_s": off + c["at_s"], "end_s": off + c["end_s"]} for c in _captions(L, sc, said, pieces, split, length)]
+            if probe:  # a version that was sent the line and whose file ends before it, or has no sound, does not say it
+                says = [x for x in said if not x["laid"] and not any(y["take"] == ref and cut_.in_part(y["at_s"], *part) for y in x["said_by"] for ref, *part in voices)]
             if mute := sum(not _file(L, x["path"], "audio") for x in says):
                 out["left_out"].append(f"{sid}: " + ("1 line has no recording and is not heard" if mute == 1 else f"{mute} lines have no recording and are not heard"))
             for x in says if probe else []:
                 f = _file(L, x["path"], "audio")
                 facts = (probe(f) if f else None) or {}
-                b = min(length, x["at_s"] + (facts.get("duration") or 0) - x["in_s"])
+                b = min(max(length, x["at_s"] + x["len_s"]), x["at_s"] + (facts.get("duration") or 0) - x["in_s"])  # its last word is heard over the next scene
                 if b - x["at_s"] > 0.5 / fps:
                     out["lines"].append({"scene": sid, "label": f"{x['line'].get('who') or 'someone'}: {x['line']['text']}", "path": x["path"], "file": f,
-                                         "src_s": x["in_s"], "at_s": off + x["at_s"], "end_s": off + b, "gain_db": 0.0})
+                                         "src_s": x["in_s"], "at_s": off + x["at_s"], "end_s": off + b, "gain_db": mix.num_db(x["line"])})
                 elif f:
                     out["left_out"].append(f"{sid}: the recording of {x['line']['id']} could not be laid")
         out["laid"] += laid
@@ -283,16 +330,20 @@ def frame_size(aspect, bits: int) -> tuple[int, int]:
     return (even(side * ratio), side) if ratio >= 1 else (side, even(side / ratio))
 
 
-def commands(ffmpeg: list[str], cut: dict, aspect, cap: int, out: Path, full: tuple[int, int] | None = None) -> tuple[list[list[str]], dict[str, str]]:
+def commands(ffmpeg: list[str], cut: dict, aspect, cap: int, out: Path, full: tuple[int, int] | None = None,
+             captions: bool = False) -> tuple[list[list[str]], dict[str, str]]:
     """The ffmpeg runs that join the cut into `out`, in order, and the text files they read, by name. One run, or for a cut
     with too many files for one command: its pictures and its sounds in parts, then the parts together. The parts and the text
     files are named without a folder: they are run in a folder of their own. full: the frame of a film to keep (film_file.py), at its
-    best and as large as it comes; aspect and cap then say nothing."""
+    best and as large as it comes; aspect and cap then say nothing. captions: what is said is written in
+    the picture."""
+    captions = bool(captions and cut["captions"])
+    words = {CAPTIONS: captions_file(cut["captions"], *(full or frame_size(aspect, picture_bits(cut["length_s"], cap))))} if captions else {}
     sounds = _unbroken([*cut.get("own", ()), *cut["sounds"], *cut.get("lines", ())])
     eased = _eased([*(t for t in cut["laid"] if t["sound"]), *sounds])
-    whole = _join(ffmpeg, cut, aspect, cap, _pieces(cut), cut["laid"], sounds, out, full, eased)
+    whole = _join(ffmpeg, cut, aspect, cap, _pieces(cut), cut["laid"], sounds, out, full, eased, captions)
     if len(subprocess.list2cmdline(whole)) <= LINE_MAX:
-        return [whole], {}
+        return [whole], words
     pieces, heard = _pieces(cut), [*(t for t in cut["laid"] if t["sound"]), *sounds]
     for n in AT_ONCE:
         some = lambda xs: [xs[i:i + n] for i in range(0, len(xs), n)]  # noqa: B023, E731
@@ -304,9 +355,10 @@ def commands(ffmpeg: list[str], cut: dict, aspect, cap: int, out: Path, full: tu
     names = [c[-1] for c in sounds]
     mix = "".join(f"[{i}:a:0]" for i in range(1, len(names) + 1)) + f"amix=inputs={len(names)}:duration=first:normalize=0[a]"
     last = [*ffmpeg, *QUIET, "-f", "concat", "-safe", "0", "-i", "parts.txt", *(x for f in names for x in ("-i", f)),
-            *(["-filter_complex", mix] if names else []), "-map", "0:v:0", *(["-map", "[a]"] if names else []),
+            *(["-filter_complex", ";".join(said)] if (said := [*([f"[0:v:0]ass={CAPTIONS}[v]"] if captions else []), *([mix] if names else [])]) else []),
+            "-map", "[v]" if captions else "0:v:0", *(["-map", "[a]"] if names else []),
             *_encode(cut, cap, bool(names), full), str(out)]
-    return [*pictures, *sounds, last], {"parts.txt": "".join(f"file '{c[-1]}'\n" for c in pictures)}
+    return [*pictures, *sounds, last], {"parts.txt": "".join(f"file '{c[-1]}'\n" for c in pictures), **words}
 
 
 QUIET = ("-hide_banner", "-loglevel", "error", "-y")
@@ -323,7 +375,7 @@ def _goes_on(a: dict, b: dict) -> bool:
 def _alike(a: dict, b: dict) -> bool:
     """Whether two pieces of sound are as loud, and come and go at the same moments."""
     x, y = a.get("fades"), b.get("fades")
-    return a.get("gain_db") == b.get("gain_db") and (x == y or bool(x and y) and all(abs(p - q) <= EDGE_S for p, q in zip(x, y)))
+    return a.get("gain_db") == b.get("gain_db") and not a.get("swells") and not b.get("swells") and (x == y or bool(x and y) and all(abs(p - q) <= EDGE_S for p, q in zip(x, y)))
 
 
 def _unbroken(sounds: list[dict]) -> list[dict]:
@@ -359,7 +411,7 @@ def _encode(cut: dict, cap: int, sound: bool, full=None) -> list[str]:
 
 
 def _join(ffmpeg: list[str], cut: dict, aspect, cap: int, pieces: list[tuple], heard: list[dict], sounds: list[dict], out: Path, full=None,
-          eased: dict | None = None) -> list[str]:
+          eased: dict | None = None, captions: bool = False) -> list[str]:
     """One run: the pieces' pictures one after another, and under them, on the cut's whole clock, the own sound of the takes in
     `heard` and the laid `sounds`. Into a .mov or a .wav it makes a part, whose picture or sound loses next to nothing.
     eased: which pieces of sound come in and go out gently (_eased); without it none does."""
@@ -379,6 +431,9 @@ def _join(ffmpeg: list[str], cut: dict, aspect, cap: int, pieces: list[tuple], h
             start, in_, end, out_ = x["fades"]
             gain += (f",asetpts=PTS+{max(0.0, x['at_s'] - start):.3f}/TB" + (f",afade=t=in:st=0:d={in_:.3f}" if in_ else "")
                      + (f",afade=t=out:st={end - start - out_:.3f}:d={out_:.3f}" if out_ else "") + ",asetpts=PTS-STARTPTS")
+        if x.get("swells"):  # in steps of a few ms, on its own clock
+            ramp = lambda a, b: f"clip(min((t-{a - x['at_s']:.3f})/{SWELL_S:g},({b - x['at_s']:.3f}-t)/{SWELL_S:g}),0,1)"  # noqa: E731
+            gain += ",asetnsamples=n=256:p=0" + "".join(f",volume='1+{10 ** (db / 20) - 1:.4f}*{ramp(a, b)}':eval=frame" for a, b, db in x["swells"])
         comes, goes = (eased or {}).get(id(x), (False, False))
         length = x["end_s"] - x["at_s"]
         if length > 4 * EASE_S:  # a file that ends before its piece does has ended by itself: the way out then changes nothing
@@ -406,7 +461,7 @@ def _join(ffmpeg: list[str], cut: dict, aspect, cap: int, pieces: list[tuple], h
     for x in sounds:
         lay(add(x), x, f",volume={x['gain_db']:g}dB")
     if video:
-        chains.append(f"{''.join(video)}concat=n={len(video)}:v=1:a=0[v]")
+        chains.append(f"{''.join(video)}concat=n={len(video)}:v=1:a=0" + (f"[bare];[bare]ass={CAPTIONS}[v]" if captions else "[v]"))
     if audio:
         chains.append(f"anullsrc=r=48000:cl=stereo,atrim=duration={cut['length_s']:.3f}[base]")
         chains.append(f"[base]{''.join(audio)}amix=inputs={len(audio) + 1}:duration=first:normalize=0[a]")

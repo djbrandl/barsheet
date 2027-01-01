@@ -6,17 +6,17 @@ import json
 import re
 import sys
 
-from film_production.core import cuts
+from film_production.core import cuts, mix
 from film_production.core import said as said_
 from film_production.ledger.scenes import find_line, free_text, things
 from film_production.ledger.shots import LINE_TEXT_MAX, _said_already, audio_range, check_speaker, line_heard, line_sounds, line_voice, next_line, recordings, voice_id
 from film_production.ledger.store import Ledger, find_scene
 from film_production.ledger.texts import _script_binds
-from film_production.ledger.words import ABOUT_MAX, AUDIO_AT, UserError, finite, num, refusal, the_tool
+from film_production.ledger.words import ABOUT_MAX, AUDIO_AT, AUDIO_GAIN, UserError, finite, num, refusal, the_tool
 
 
 def cmd_line(a):
-    """fp line <p> <sid> add --who N --text T [--voice-id ID] [--at SEC] [--note T] [--pos k] | set <lNN> [...] [--clip rNNN|FILE|""] |
+    """fp line <p> <sid> add --who N --text T [--voice-id ID] [--at SEC] [--note T] [--pos k] | set <lNN> [...] [--clip rNNN|FILE|""] [--gain DB] |
     cut [<lNN>] --from rNNN|FILE [--in SEC] [--out SEC] [the fields of add]: its recording, out of a longer one; with no lNN a new line |
     copy <lNN> | remove <lNN> [--keep-audio] | list [--json]: the scene's spoken lines, in order."""
     L = Ledger(a.project).load()
@@ -46,6 +46,8 @@ def cmd_line(a):
                       f"fp line {L.cli} {sc['id']} cut [lNN] --from rNNN --in SEC --out SEC")
     if a.clip is not None and a.op != "set":
         raise refusal("A line gets its own sound file once it is there.", f"fp line {L.cli} {sc['id']} set lNN --clip FILE")
+    if a.gain_db is not None and a.op != "set":
+        raise refusal("A line gets its volume once it is there.", f"fp line {L.cli} {sc['id']} set lNN --gain DB")
     me, writes = the_tool(), []
     if a.op != "remove" and (a.keep_audio or a.with_audio):
         raise refusal("Keeping the placed sound applies when a line is removed.")
@@ -121,18 +123,22 @@ def cmd_line(a):
             done = f"line {ln['id']} removed from {sc['id']}" + (
                 f" (sound {', '.join(x['id'] for x in made)} {'with it, the files stay' if a.with_audio else 'kept'})" if made else "")
         else:
-            if all(getattr(a, k) is None for k in (*fields, "clip", "source")) and a.pos is None:
+            if all(getattr(a, k) is None for k in (*fields, "clip", "source", "gain_db")) and a.pos is None:
                 raise refusal(f"Nothing to change: give line {ln['id']} at least one new value.",
-                          "fields: --who, --text, --voice-id, --at, --note, --pos, --clip")
+                          "fields: --who, --text, --voice-id, --at, --note, --pos, --clip, --gain")
             apply(ln)
             also = ""
+            if a.gain_db is not None:
+                gain = num(audio_range("The volume", a.gain_db, *AUDIO_GAIN, "dB"))
+                mix.put(ln, gain_db=gain)
+                also = f", at {gain:g} dB"
             if a.source:
-                also = recordings.cut_line(me, L, sc, ln, a.source, a.in_s, a.out_s)
+                also += recordings.cut_line(me, L, sc, ln, a.source, a.in_s, a.out_s)
             elif a.clip:
-                also = recordings.own_file(me, L, sc, ln, a.clip)
+                also += recordings.own_file(me, L, sc, ln, a.clip)
             elif a.clip == "" and ln.get("clip"):
                 recordings.take_off(me, L, sc, ln)
-                also = ", its recording taken off"
+                also += ", its recording taken off"
             if a.pos is not None:
                 if not 1 <= a.pos <= len(lines):
                     raise refusal(f"The position is 1 to {len(lines)}.")

@@ -482,6 +482,7 @@ def build_parser() -> Parser:
     s.add_argument("--in", dest="in_s", type=finite, help="cut: where the line starts in the recording, in seconds")
     s.add_argument("--out", dest="out_s", type=finite, help="cut: where it ends")
     s.add_argument("--clip", help="set: the line's own recording, a library sound rNNN or a sound file; \"\" takes it off")
+    s.add_argument("--gain", dest="gain_db", type=finite, help="set: how loud it is in the cut, in dB: 0 as its recording, or the version that says it, is")
     keep = s.add_mutually_exclusive_group()
     keep.add_argument("--keep-audio", action="store_true", help="remove: the sounds made from the line stay placed")
     keep.add_argument("--with-audio", action="store_true", help="remove: they leave the timeline too")

@@ -206,6 +206,7 @@ fp line <p> <sid> add --who <Name|narrator> --text T [--voice-id ID] [--at SEC] 
 fp line <p> <sid> set <lNN> [same flags] | remove <lNN> [--keep-audio | --with-audio] | list [--json]
 fp line <p> <sid> cut [lNN] --from <rNNN|FILE> --in SEC --out SEC [flags of add]   # the line's own recording, sent with its takes, on no cut
 fp line <p> <sid> set <lNN> --clip <rNNN|FILE|"">              # a file that holds the line alone; "" takes it off
+fp line <p> <sid> set <lNN> --gain DB                           # how loud it is in the cut; 0 as it was recorded
 fp audio <p> <sid> set <aNN> [--label T] [--at SEC] [--in SEC] [--trim-end SEC] [--fade-in SEC] [--fade-out SEC] [--gain DB] [--mute on|off]
 fp audio <p> <sid> remove <aNN>                              # the entry goes, the file stays; an id is never reused
 fp cost <p> add --usd X --what "..." [--route R] [--job J]

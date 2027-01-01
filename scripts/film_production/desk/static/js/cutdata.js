@@ -7,6 +7,7 @@ import { T, build } from "./views/cut.js";
 
 const DEFAULT_FPS = 24;
 export const SPEEDS = [0.5, 1];
+const SWELL_S = 0.08; // a line in a take comes up to its volume, and goes back, over this long, as in the saved film (cut_reel.py)
 export const MOMENT_S = 0.05; // a moment this close to the end of what plays is cut off, as on the server (cut.in_part)
 export const DRIFT_S = 0.15; // playing: an element is corrected only past this
 export const PARK_S = 0.02; // paused: an element is put back when it is further than this from its place
@@ -107,6 +108,11 @@ export function levelAt(x, a, b, t) {
   return (i > 0 ? clamp((t - a) / i, 0, 1) : 1) * (o > 0 ? clamp((b - t) / o, 0, 1) : 1);
 }
 
+/** How much louder or quieter a take's own sound is at t, for the line it says there (core/cut.py heard): 1 is as its file is. */
+export function swellAt(x, t) {
+  return (x.swells || []).reduce((by, s) => by * (1 + (10 ** (s.db / 20) - 1) * clamp(Math.min(t - s.start, s.end - t) / SWELL_S, 0, 1)), 1);
+}
+
 function versionOf(v) {
   if (!v || typeof v !== "object") return null;
   return { v: v.v, verdict: str(v.verdict), file: v.file && typeof v.file === "object" ? v.file : null };
@@ -121,7 +127,7 @@ export function normalize(raw) {
   const byStart = (a, b) => a.start - b.start || a.end - b.end;
   const pieces = (list) => objs(list).map((p) => { const sp = spanOf(p); return sp && { job: str(p.job), ...sp, in: num(p.in_s), apart: false, take: takeOf(p.take) }; }).filter(Boolean);
   // the takes' own sound where it starts or ends apart from its picture, or is not heard as its file has it: those pieces are silent themselves
-  const heard = objs(d.heard).map((x) => { const sp = spanOf(x); return sp && { ...sp, in: num(x.in_s), take: `${x.job}/${x.n}`, ...mixOf(x), file: x.file && typeof x.file === "object" ? x.file : null }; }).filter(Boolean);
+  const heard = objs(d.heard).map((x) => { const sp = spanOf(x); return sp && { ...sp, in: num(x.in_s), take: `${x.job}/${x.n}`, ...mixOf(x), swells: (Array.isArray(x.swells) ? x.swells : []).map(([start, end, db, line]) => ({ start: num(start), end: num(end), db: num(db), line: str(line) })), file: x.file && typeof x.file === "object" ? x.file : null }; }).filter(Boolean);
   const apart = new Set(objs(d.heard).flatMap((x) => (Array.isArray(x.of) ? x.of : [])));
   const cut = objs(d.cut).flatMap((p, i) => pieces([p]).map((x) => ({ ...x, apart: apart.has(i) })));
   return {
@@ -169,7 +175,7 @@ export function normalize(raw) {
       fromCurrent: a.made_from && typeof a.made_from === "object" ? a.made_from.current !== false : true,
     })).filter((a) => a.id),
     lines: objs(d.lines).map((x) => ({
-      id: str(x.id), who: str(x.who), text: str(x.text), at: num(x.at_s), len: Math.max(0, num(x.len_s)), in: Math.max(0, num(x.in_s)), placed: x.placed === true,
+      id: str(x.id), who: str(x.who), text: str(x.text), at: num(x.at_s), len: Math.max(0, num(x.len_s)), in: Math.max(0, num(x.in_s)), placed: x.placed === true, gainDb: num(x.gain_db),
       file: playable(x.sound, "audio") ? x.sound : null, laid: str(x.laid), saidBy: objs(x.said_by).map((y) => ({ take: str(y.take), at: num(y.at_s) })),
     })).filter((x) => x.id),
     notes: objs(d.notes).map((n) => ({ t: num(n.t, NaN), text: str(n.text), by: str(n.by), date: n.date })).filter((n) => Number.isFinite(n.t)),

@@ -50,8 +50,8 @@ GET  /api/projects/<p>/backups      {folder, bytes, saving, archives: [this worl
 POST /api/projects/<p>/archive      {} -> {ok, lines}: fp archive; refused while a turn or a run of the world is going
 GET  /api/projects/<p>/edit-list?film=  {name, text, takes, sounds, length_s, gaps, left_out}: the film's cut as an edit
                                     list (edit_list.py), from what the Cut page shows; nothing is written
-GET  /api/projects/<p>/film-file?film=  {state, making, said, file, name, made, length_s, changed, left_out}: the film as one video
-                                    (film_file.py); &preview=1: its quick preview. POST {film, preview?} makes it from the cut as it is now;
+GET  /api/projects/<p>/film-file?film=  {state, making, said, file, name, made, length_s, changed, left_out, captions}: the film as one video
+                                    (film_file.py); &preview=1: its quick preview. POST {film, preview?, captions?} makes it from the cut as it is now;
                                     POST film-file/stop {film, preview?} ends that. Both are the director's own press
 GET  /api/projects/<p>/cut-times?film=  {film, length_s, takes, shots: [{id, scene, plan, takes, covered_s, watched, seen,
                                     starts_s, runs_s}], scenes: [{id, name, at_s, length_s}], left_out, report: {id, date,
@@ -924,7 +924,7 @@ def make_handler(app: App):
                 app.proj_dir(name)
                 self._same_origin("a film is made from the desk's own page only")
                 b = self._body()
-                return self._json(200, app.film_file(name, need_id(b, "film"), "stop" if sub.endswith("stop") else "make", b.get("preview") is True))
+                return self._json(200, app.film_file(name, need_id(b, "film"), "stop" if sub.endswith("stop") else "make", b.get("preview") is True, b.get("captions") is True))
             if sub in ("blockout3d/open", "blockout3d/beside", "blockout3d/reference", "blockout3d/export", "blockout3d/undo", "blockout3d/clip", "blockout3d/layout"):
                 app.proj_dir(name)
                 self._same_origin("the 3D canvas is run from the desk's own page only")

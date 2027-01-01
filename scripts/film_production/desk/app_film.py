@@ -408,11 +408,13 @@ class Film:
                                             "file": self.file_obj(name, base, x["take"].get("path"))}}
                     for x in cut.lay(data, sc, plan, story["history"], carrier)]
 
+        said = spoken.on_cut(L, sc, plan, story["history"])
+
         def heard(length) -> list[dict]:
             """cut.heard of the cut: the takes' own sound that starts or ends apart from its picture."""
-            return [{**{k: x[k] for k in ("start_s", "end_s", "in_s", "of", *cut.mix.OWN)}, "job": x["job"]["id"], "n": x["take"]["n"],
+            return [{**{k: x[k] for k in ("start_s", "end_s", "in_s", "of", *cut.mix.OWN, "swells")}, "job": x["job"]["id"], "n": x["take"]["n"],
                      "file": self.file_obj(name, base, x["take"].get("path"))}
-                    for x in cut.heard(cut.lay(data, sc, plan, story["history"]), length)]
+                    for x in cut.heard(cut.lay(data, sc, plan, story["history"]), length, spoken.swells(said))]
 
         def trim(s) -> dict | None:
             """The part of its take's file a piece plays, and what the director set by eye; None: no take of it is there."""
@@ -459,10 +461,10 @@ class Film:
         else:
             length = positive_number(fmt["target_length_s"]) or 0
         lines = []
-        for x in spoken.on_cut(L, sc, plan, story["history"]):
+        for x in said:
             f = self.file_obj(name, base, x["path"])
             lines.append({**{k: x["line"].get(k) for k in ("id", "who", "text")}, **{k: x[k] for k in ("at_s", "len_s", "placed", "in_s", "heard_in", "laid", "said_by")},
-                          "sound": f if f and f["exists"] else None})
+                          "gain_db": cut.mix.num_db(x["line"]), "sound": f if f and f["exists"] else None})
         return {"scene": {"id": sc["id"], "name": sc.get("name"), "film": sc.get("film")}, "parked": bool(sc.get("parked")), "planned_s": story["planned_s"],
                 "film": film["id"] if film else None, "lines": lines,
                 "scenes": [{"id": s["id"], "name": s.get("name"), "film": s.get("film")} for s in scenes],

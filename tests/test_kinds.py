@@ -189,7 +189,7 @@ def filmed(p, monkeypatch):
     """A film whose encoder writes the words it is given, and no ffmpeg."""
     monkeypatch.setattr(film_file, "tools", lambda: (["ffmpeg"], ["ffprobe"]))
     monkeypatch.setattr(film_file.review_run, "probe", lambda cmd, f: {"duration": 5.0, "sound": True, "size": (854, 480)})
-    monkeypatch.setattr(cut_reel, "commands", lambda ff, c, cap, n, out, full=None: ([["x", str(out)]], {}))
+    monkeypatch.setattr(cut_reel, "commands", lambda ff, c, cap, n, out, full=None, captions=False: ([["x", str(out)]], {}))
     monkeypatch.setattr(film_file, "HELD_S", 0.1)
     files = film_file.FilmFiles()
     monkeypatch.setattr(files, "_encode", lambda cmd, folder: (touch(__import__("pathlib").Path(cmd[1]), b"film") and 0, ""))

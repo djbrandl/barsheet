@@ -1,6 +1,6 @@
 """What somebody says: a line is a row of its scene and stands nowhere else. A script and a prompt hold its mark (idents.SAID) where it is said.
 
-  scenes[].lines[]                    {id: l02, who, text, voice_id, at_s, note, clip?}: what is said in the scene
+  scenes[].lines[]                    {id: l02, who, text, voice_id, at_s, note, clip?, gain_db?}: what is said in the scene
   scenes[].lines_seq                  the last id given; no id is given twice in a scene
   scenes[].lines_gone[]               rows that left the scene, whole: removed by hand, or not in the script any more. Nothing speaks them, and
                                       whatever still names one (a prompt, a sound) finds its words here

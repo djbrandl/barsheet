@@ -251,6 +251,11 @@ def trim(p: dict) -> dict:
     return {k: tr[k] for k in TRIM if k in tr} if _sound(tr) else {}
 
 
+def made_for(x: dict) -> str | None:
+    """The line a laid sound was made for."""
+    return of.get("line") if isinstance(of := x.get("made_from"), dict) else None
+
+
 def heard_as(p: dict) -> dict:
     """What the director set of the piece's own sound (mix.OWN); {}: it is heard as its take has it."""
     return mix.differs(p.get("mix") if isinstance(p.get("mix"), dict) else None, mix.OWN)

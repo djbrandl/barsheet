@@ -94,7 +94,8 @@ def build(title: str, fps: float, scenes: list[dict]) -> dict:
                 left.append(f"{name}: three other sounds play at that moment, and an edit list holds no more.")
                 continue
             extra = [f"AUD   {track}"] if CHANNEL[track] == "NONE" else []
-            how = [*([f"{x['gain_db']:g} dB"] if x["gain_db"] else []), *(f"{word} over {_s(heard[k])} s" for k, word in zip(mix.FADES, ("fades in", "fades out")) if heard[k])]
+            how = [*([f"{x['gain_db']:g} dB"] if x["gain_db"] else []), *(f"{word} over {_s(heard[k])} s" for k, word in zip(mix.FADES, ("fades in", "fades out")) if heard[k]),
+                   *(f"{db:+g} dB from {_s(a)} to {_s(b)} s of the scene, for a line" for a, b, db, _ in x.get("swells") or ())]
             gain = f", {', '.join(how)} on the desk (set it in the editor)" if how else ""
             event("S", CHANNEL[track], x, src, off + a, b - a, name + gain, extra)
             busy[track], laid = off + b, laid + 1

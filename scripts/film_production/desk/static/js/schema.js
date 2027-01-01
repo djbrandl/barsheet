@@ -2111,6 +2111,10 @@ export const FIELDS = {
    "label": "Recording",
    "help": "Its own sound, sent with the takes that film it"
   },
+  "gain": {
+   "label": "Volume",
+   "help": "In the cut, in dB; 0 is as it was recorded"
+  },
   "pos": {
    "label": "Order"
   }

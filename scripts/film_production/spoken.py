@@ -9,9 +9,10 @@ import shutil
 from pathlib import Path
 
 from film_production import fp, review_run
-from film_production.core import cut, cuts, idents, pace, shelf
+from film_production.core import cut, cuts, idents, mix, pace, shelf
 
 GAP_S = 0.3  # between two lines whose times were never set, and before the first of a shot
+EARLY_S, LATE_S = 0.3, 0.9  # a take says a line about when it was asked to: what is set of the line's volume holds from so long before it until so long after
 
 
 def flat(text) -> str:
@@ -118,6 +119,20 @@ def _playing(L, sc: dict, shots: list[dict], older: list[dict]) -> list[tuple[st
     return [(cuts.ref(x["job"], x["take"]), x["in_s"], x["in_s"] + x["end_s"] - x["start_s"]) for x in [*(x for i, x in enumerate(pieces) if i not in apart), *split]]
 
 
+def swells(said: list[dict]) -> list[dict]:
+    """Where a version on the cut is louder or quieter for a line that it is heard to say: [{take, from_s, to_s, gain_db, line}], on its file's clock. All of its sound is,
+    for the time of the line: its file holds one sound. Where the next line begins, the one before it ends. said: as on_cut gives it."""
+    out = []
+    for x in said:
+        if x["heard_in"] != "take" or not (db := mix.num_db(x["line"])):
+            continue
+        for y in x["said_by"]:
+            after_ = [z["at_s"] for o in said if o is not x for z in o["said_by"] if z["take"] == y["take"] and z["at_s"] > y["at_s"]]
+            out.append({"take": y["take"], "from_s": max(0.0, y["at_s"] - EARLY_S), "gain_db": db, "line": x["line"]["id"],
+                        "to_s": min([y["at_s"] + x["len_s"] + LATE_S, *(t - EARLY_S for t in after_)])})
+    return [s for s in out if s["to_s"] > s["from_s"]]
+
+
 def on_cut(L, sc: dict, shots: list[dict], older: list[dict] = ()) -> list[dict]:
     """placed, on the cut's clock: a line keeps its moment in the picture, as a laid sound does, and is said inside what plays of its shot when that
     moment is trimmed off; a shot that plays twice says its lines the first time, and one that is left out takes them along. heard_in: "take" when a
@@ -135,7 +150,7 @@ def on_cut(L, sc: dict, shots: list[dict], older: list[dict] = ()) -> list[dict]
             end = max(end, cut.range_of(s)[1])
     laid = {}
     for x in fp.scene_sounds(L, sc):
-        if (lid := (x.get("made_from") or {}).get("line")) and _there(L, x.get("path")) and laid.get(lid) != "heard":
+        if (lid := cuts.made_for(x)) and _there(L, x.get("path")) and laid.get(lid) != "heard":
             laid[lid] = "muted" if x.get("mute") else "heard"
     says, every, heard, out = sent(L, sc), [*shots, *older], _playing(L, sc, shots, list(older)), []
     for x in placed(L, sc, spans(shots) or plan):

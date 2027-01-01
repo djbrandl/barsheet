@@ -491,6 +491,7 @@ FIELDS = {  # {kind: {field: (label, the one line under it or None)}}
         "at": ("Starts at", "Seconds into the scene"),
         "note": ("Delivery", "How it is said"),
         "clip": ("Recording", "Its own sound, sent with the takes that film it"),
+        "gain": ("Volume", "In the cut, in dB; 0 is as it was recorded"),
         "pos": ("Order", None),
     },
     "cut": {

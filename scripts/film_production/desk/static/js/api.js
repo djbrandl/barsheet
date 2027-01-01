@@ -95,7 +95,7 @@ export const api = {
   archive: (p) => request("POST", pUrl(p, "/archive"), {}),
   /** The film's cut as an edit list: {name, text, takes, sounds, length_s, gaps, left_out}. */
   filmFile: (p, film, preview = false) => request("GET", pUrl(p, `/film-file${filmQuery(film)}${preview ? "&preview=1" : ""}`)),
-  makeFilmFile: (p, film, preview = false) => request("POST", pUrl(p, "/film-file"), { film, preview }),
+  makeFilmFile: (p, film, preview = false, captions = false) => request("POST", pUrl(p, "/film-file"), { film, preview, ...(captions ? { captions } : {}) }),
   stopFilmFile: (p, film, preview = false) => request("POST", pUrl(p, "/film-file/stop"), { film, preview }),
   editList: (p, film) => request("GET", pUrl(p, "/edit-list" + filmQuery(film))),
   /** Each shot's planned time against the time Gemini's newest watch of the whole cut saw it. */

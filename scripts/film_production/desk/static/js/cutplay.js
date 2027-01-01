@@ -7,7 +7,7 @@ import { act, sign, relabel } from "./icons.js";
 import { titleOf } from "./names.js";
 import { waveFor } from "./wave.js";
 import { voicesHere, readLine, stopReading } from "./speech.js";
-import { SPEEDS, MOMENT_S, DRIFT_S, PARK_S, FIX_GAP_MS, END_PAD_S, LABEL_W, WAVE_MAX_BYTES, SOURCES, NOT_PLAYED, NOTHING, SHORT_S, finite, clamp, round, playable, unpicked, versionWord, levelAt } from "./cutdata.js";
+import { SPEEDS, MOMENT_S, DRIFT_S, PARK_S, FIX_GAP_MS, END_PAD_S, LABEL_W, WAVE_MAX_BYTES, SOURCES, NOT_PLAYED, NOTHING, SHORT_S, finite, clamp, round, playable, unpicked, versionWord, levelAt, swellAt } from "./cutdata.js";
 import { T } from "./views/cut.js";
 import { inTake, renderTrim, renderFacts } from "./cutfacts.js";
 import { renderRows } from "./cutlanes.js";
@@ -269,7 +269,7 @@ export function sync(mine, force) {
   for (const own of E.own.values()) {
     const end = own.el.duration > 0 ? Math.min(own.end, own.start + own.el.duration - own.in) : own.end;
     const on = mine.source === "cut" && t >= own.start && t < end;
-    setLevel(own, E.ownSound ? levelAt(own, own.start, end, t) : 0);
+    setLevel(own, E.ownSound ? levelAt(own, own.start, end, t) * swellAt(own, t) : 0);
     setRateOn(own.el, E.rate);
     drive(own.el, own.in + (on ? t - own.start : 0), playing && on, force);
   }
@@ -314,7 +314,9 @@ export function reconcileLines(mine) {
     const was = E.lines.get(id);
     const same = was && was.rec.url === (x.file ? x.file.url : null);
     if (was && !same) destroyRec(was.rec);
-    E.lines.set(id, { x, rec: same ? was.rec : makeRec(mine, { id, file: x.file && { ...x.file, bytes: null }, at: x.at, in: x.in, ...AS_IT_IS }) });
+    const rec = same ? was.rec : makeRec(mine, { id, file: x.file && { ...x.file, bytes: null }, at: x.at, in: x.in, ...AS_IT_IS, gainDb: x.gainDb });
+    if (rec.gainDb !== x.gainDb) { rec.gainDb = x.gainDb; applyGain(rec); }
+    E.lines.set(id, { x, rec });
   }
 }
 
@@ -450,6 +452,7 @@ export function setSource(mine, mode) {
   E.mediaSig = JSON.stringify(E.segs);
   sync(mine, true);
   renderRows(mine);
+  renderFacts(mine); // what says a line, and so which volume it has, goes with the source
   paint(mine);
   reflect(mine);
 }
@@ -599,11 +602,12 @@ function applyGain(rec, softly = false) {
   }
 }
 
-/** While its slider is dragged: a sound of the cut (audio: its id) or a take's own (take: "job/n") at so many dB, before that is saved. A take that is heard
+/** While its slider is dragged: a sound of the cut (audio: its id), a line (line: its id) or a take's own (take: "job/n") at so many dB, before that is saved. A take that is heard
     with its picture is an element of the page, which goes no louder than its file until it is saved. */
-export function hearAt(mine, { audio = null, take = null }, db) {
+export function hearAt(mine, { audio = null, take = null, line = null }, db) {
   const E = mine.eng;
-  const rec = audio && E.audio.get(audio);
+  const rec = (audio && E.audio.get(audio)) || (line && (E.lines.get(line) || {}).rec);
+  if (line) for (const own of E.own.values()) for (const s of own.swells || []) if (s.line === line) s.db = db;
   if (rec) { rec.gainDb = db; applyGain(rec, true); }
   if (!take) return;
   for (const own of E.own.values()) if (own.take === take) { own.gainDb = db; applyGain(own, true); }

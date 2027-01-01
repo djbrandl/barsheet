@@ -16,7 +16,7 @@ from test_fp_mcp import world  # noqa: F401  (a fixture)
 from test_pictures_page import page  # noqa: F401  (a fixture)
 from test_review_run import env, touch  # noqa: F401  (a fixture)
 
-from film_production import cut_reel, fp, spoken
+from film_production import cut_reel, fp, review_run, spoken
 from film_production.desk import film_file
 
 FILM = "/api/projects/beta/film-file"
@@ -163,7 +163,7 @@ def test_a_line_laid_as_a_muted_sound_is_silent_and_is_named(env):  # noqa: F811
     assert (x["heard_in"], x["laid"]) == ("sound", "muted") and labels(env.p) == []
     out = cut_reel.layout(L, film, probe, also(L))["left_out"]
     assert 's01: the line "Bo: Only the wind." is laid as a sound that is muted, and is not heard' in out and "s01: sound a01 is muted" not in out
-    assert "s01: sound a01 is muted" in cut_reel.layout(L, film, probe)["left_out"]  # the saved film's words are as before
+    assert cut_reel.layout(L, film, probe)["left_out"] == [x for x in out if "s02" not in x or "picture" not in x]  # the saved film says the same
 
 
 def test_the_cut_page_and_the_rehearsal_are_told_the_same_lines(pdesk):  # noqa: F811
@@ -171,7 +171,7 @@ def test_the_cut_page_and_the_rehearsal_are_told_the_same_lines(pdesk):  # noqa:
     ok(d, {"op": "line.add", "scene": "s01", "who": "narrator", "text": "Shut the door.", "at": 3})
     (x,) = d.get("/api/projects/beta/timeline?film=f01")[1]["lines"]
     (y,) = [y for y in d.get("/api/projects/beta/rehearsal?scene=s01")[1]["lines"] if y["id"] == x["id"]]
-    assert set(x) == {"id", "who", "text", "at_s", "len_s", "placed", "in_s", "heard_in", "laid", "said_by", "sound"}
+    assert set(x) == {"id", "who", "text", "at_s", "len_s", "placed", "in_s", "heard_in", "laid", "said_by", "gain_db", "sound"}
     assert (x["who"], x["placed"], x["sound"], x["heard_in"], x["len_s"], x["at_s"]) == (y["who"], True, None, None, y["len_s"], y["at_s"])
 
 
@@ -180,7 +180,7 @@ BOARDS = {"s01_01": ["boards/none.png", "boards/s01_01.png"], "s01_02": ["cast/a
 
 
 def also(L):
-    return lambda sc, shots, older: (BOARDS, spoken.on_cut(L, sc, shots, older))
+    return lambda sc, shots, older: BOARDS
 
 
 def probe(f):
@@ -208,7 +208,7 @@ def test_with_no_version_each_shot_shows_its_picture_and_the_rest_is_black(env):
     assert "s01: 1 line has no recording and is not heard" in c["left_out"]
     assert cut_reel.mark(c) == cut_reel.mark(cut_reel.layout(L, film, also=also(L)))
     plain = cut_reel.layout(L, film, probe)
-    assert "stills" not in plain and "lines" not in plain and [g[:2] for g in plain["gaps"]] == [[0, 8], [8, 13]]
+    assert "stills" not in plain and plain["lines"] == c["lines"] and [g[:2] for g in plain["gaps"]] == [[0, 8], [8, 13]]
 
 
 def test_a_shot_with_a_version_shows_no_picture_even_where_the_version_ends_early(there):
@@ -217,10 +217,10 @@ def test_a_shot_with_a_version_shows_no_picture_even_where_the_version_ends_earl
     assert c["stills"] == [] and [6, 8] in [g[:2] for g in c["gaps"]]
 
 
-def test_its_commands_are_small_and_the_saved_films_are_as_before(env):  # noqa: F811
+def test_its_commands_are_small_and_the_saved_films_are_not(env):  # noqa: F811
     L, film = film_of(env.p, said)
     ((cmd,), _) = cut_reel.commands(["ffmpeg"], cut_reel.layout(L, film, probe), None, 0, env.p / "x.mp4", full=(1280, 720))
-    assert "-loop" not in cmd and "line.wav" not in " ".join(cmd) and "-preset medium -crf 16" in " ".join(cmd)
+    assert "-loop" not in cmd and " ".join(cmd).count("line.wav") == 1 and "-preset medium -crf 16" in " ".join(cmd)
     change(env.p, none_in_it)
     L = fp.Ledger(str(env.p)).load()
     c = cut_reel.layout(L, L.data["films"][0], probe, also(L))
@@ -402,3 +402,143 @@ def test_the_quick_preview_is_made_stopped_and_played_from_the_bar(pdesk, page):
     assert not off(got["after"])["Play Quick Preview"][0]
     assert got["asked_"] == [["make", {"film": "f01", "preview": True}], ["stop", {"film": "f01", "preview": True}], ["make", {"film": "f01", "preview": True}]]
     assert got["src"].startswith("/media/beta/cut/f01_preview.mp4?made=") and "The cut changed since this was made." in got["says"] and "Made " in got["says"]
+
+
+# --------------------------------------------------------------------------- a line's volume, and captions
+def reel(p):
+    L = fp.Ledger(str(p)).load()
+    return L, L.data["films"][0], cut_reel.layout(L, L.data["films"][0], probe)
+
+
+def test_a_recorded_line_is_in_the_saved_film_as_loud_as_it_is_set(there, capsys):
+    marks = [cut_reel.mark(reel(there)[2])]
+    fp_(there, "line", "s01", "set", "l02", "--gain", "-6")
+    L, film, c = reel(there)
+    assert [(x["label"], x["at_s"], x["gain_db"]) for x in c["lines"]] == [("Bo: Only the wind.", 6.5, -6)]
+    ((cmd,), _) = cut_reel.commands(["ffmpeg"], c, None, 0, there / "x.mp4", full=(1280, 720))
+    assert "volume=-6dB" in " ".join(cmd) and "asetnsamples" not in " ".join(cmd)
+    marks.append(cut_reel.mark(c))
+    fp_(there, "line", "s01", "set", "l02", "--gain", "0")
+    assert "gain_db" not in L.data["scenes"][0]["lines"][0] and cut_reel.mark(reel(there)[2]) == marks[0] != marks[1]
+    assert fp.main(["line", str(there), "s01", "set", "l02", "--gain", "20"]) and "from -60 to 12 dB" in capsys.readouterr().err
+
+
+def test_a_line_that_the_take_says_turns_the_takes_sound_for_its_time(env):  # noqa: F811
+    film_of(env.p, sent)
+    before = reel(env.p)[2]
+    assert before["own"] == [] and before["lines"] == []
+    fp_(env.p, "line", "s01", "set", "l02", "--gain", "6")
+    L, film, c = reel(env.p)
+    (own,) = c["own"]
+    assert (own["at_s"], own["src_s"], own["gain_db"], c["lines"]) == (0, 0, 0, []) and own["swells"] == [[6.2, 8, 6]]
+    assert [x["sound"] for x in c["laid"] if x["scene"] == "s01"] == [False] * len([x for x in c["laid"] if x["scene"] == "s01"])  # heard once, not twice
+    ((cmd,), _) = cut_reel.commands(["ffmpeg"], c, None, 0, env.p / "x.mp4", full=(1280, 720))
+    assert "volume='1+0.9953*clip(min((t-6.200)/0.08,(8.000-t)/0.08),0,1)':eval=frame" in " ".join(cmd)
+    assert cut_reel.mark(c) != cut_reel.mark(before) and cut_reel.mark(c) == cut_reel.mark(cut_reel.layout(L, film))
+    fp_(env.p, "line", "s01", "set", "l02", "--at", "5")
+    assert cut_reel.mark(reel(env.p)[2]) != cut_reel.mark(c)  # the louder stretch moved with its line
+    fp_(env.p, "scene", "cut", "s01", "trim", "--shot", "s01_02", "--from", "7", "--to", "8")
+    c = reel(env.p)[2]  # the take does not play that moment any more: its recording is as loud as it is set, and the take as it was
+    assert [x["gain_db"] for x in c["lines"]] == [6] and not any(x["swells"] for x in c["own"])
+
+
+def test_where_a_line_begins_the_volume_of_the_one_before_it_ends():
+    row = lambda i, at, db: {"line": {"id": i, "gain_db": db}, "len_s": 1, "heard_in": "take", "said_by": [{"take": "j/1", "at_s": at}]}  # noqa: E731
+    got = spoken.swells([row("l01", 0.1, 3), row("l02", 1.5, 0), row("l03", 5, -4)])
+    assert [(x["line"], x["from_s"], round(x["to_s"], 3), x["gain_db"]) for x in got] == [("l01", 0, 1.2, 3), ("l03", 4.7, 6.9, -4)]
+
+
+def test_captions_are_written_when_they_are_asked_for(there, env):  # noqa: F811
+    change(there, lambda d: d["scenes"][0]["lines"][0].update(who="narrator", text="Who {is}\nthere?"))
+    L, film, c = reel(there)
+    assert [(x["text"].split()[0], x["aside"], x["at_s"]) for x in c["captions"]] == [("Who", True, 1), ("Only", False, 6.5)]
+    args = (["ffmpeg"], c, None, 0, there / "x.mp4")
+    ((cmd,), none) = cut_reel.commands(*args, full=(1280, 720))
+    ((with_,), texts) = cut_reel.commands(*args, full=(1280, 720), captions=True)
+    assert none == {} and "ass=" not in " ".join(cmd) and "[bare]ass=captions.ass[v]" in " ".join(with_)
+    said_ = texts["captions.ass"]
+    assert "PlayResX: 1280" in said_ and "Dialogue: 0,0:00:01.00," in said_ and ",Aside,Who (is) there?\n" in said_ and ",Said,Only the wind.\n" in said_
+    files = film_file.FilmFiles()
+    files.make(L, film, None, True)
+    v = ended(files, L, film, None)
+    assert (v["state"], v["captions"], v["changed"]) == ("ready", True, False) and files.view(L, film, also(L))["captions"] is True
+    change(there, lambda d: d["scenes"][0]["lines"][1].update(text="Only the rain."))
+    L = fp.Ledger(str(there)).load()
+    assert files.view(L, L.data["films"][0])["changed"] is True  # its words are in the picture
+    files.make(L, L.data["films"][0])
+    assert ended(files, L, L.data["films"][0], None)["captions"] is False
+
+
+def test_a_cut_in_parts_has_its_captions_on_the_whole(there, monkeypatch):
+    _, _, c = reel(there)
+    monkeypatch.setattr(cut_reel, "LINE_MAX", 900)
+    runs, texts = cut_reel.commands(["ffmpeg"], c, None, 0, there / "x.mp4", full=(1280, 720), captions=True)
+    assert len(runs) > 1 and sum("ass=captions.ass" in " ".join(r) for r in runs) == 1 and "[0:v:0]ass=captions.ass[v]" in " ".join(runs[-1])
+    assert set(texts) == {"parts.txt", "captions.ass"}
+
+
+def test_a_muted_line_has_no_caption(env):  # noqa: F811
+    film_of(env.p, sent)
+    words = lambda: [x["text"] for x in reel(env.p)[2]["captions"]]  # noqa: E731
+    assert words() == ["Who is there?", "Only the wind."]
+    fp_(env.p, "scene", "cut", "s01", "sound", "--shot", "s01_02", "--mute", "on")
+    assert words() == ["Who is there?"]
+    lay = lambda **more: change(env.p, lambda d: d["films"][0]["cuts"][0].update(sounds=[{"id": "s01/a01", "kind": "voice", "path": "audio/line.wav", "label": "", "made_from": {"line": "l02"}, **more}]))  # noqa: E731
+    lay(at_s=5)
+    assert [(x["text"], x["at_s"]) for x in reel(env.p)[2]["captions"]][1:] == [("Only the wind.", 5)]  # its voice is laid in the take's place
+    lay(at_s=30)
+    assert words() == ["Who is there?"]
+    change(env.p, lambda d: d["films"][0]["cuts"][0].update(sounds=[]))
+    change(env.p, lambda d: d["scenes"][0]["lines"][0].update(at_s=6.5, clip="r009"))
+    fp_(env.p, "scene", "cut", "s01", "sound", "--shot", "s01_02", "--mute", "off")
+    assert [round(x["end_s"] - x["at_s"], 2) for x in reel(env.p)[2]["captions"]] == [1.2, 1.5]  # two at once: both are read
+
+
+def test_a_line_keeps_its_volume_from_the_page(pdesk):  # noqa: F811
+    ok(pdesk, {"op": "line.add", "scene": "s01", "who": "narrator", "text": "Shut the door.", "at": 3})
+    now = lambda: pdesk.get("/api/projects/beta/timeline?film=f01")[1]["lines"][0]  # noqa: E731
+    assert now()["gain_db"] == 0
+    ok(pdesk, {"op": "line.set", "scene": "s01", "id": now()["id"], "gain": 4.5})
+    assert now()["gain_db"] == 4.5
+
+
+@NODE
+def test_each_line_has_its_volume_and_the_save_asks_for_captions(pdesk, page):  # noqa: F811
+    data = cut_answers(pdesk)
+    t = data["timeline"]
+    sound = {**t["audio"][0]["file"], "url": "/f/l.wav"}
+    row = {"who": "Ana", "at_s": 0.0, "len_s": 1.5, "placed": True, "in_s": 0, "heard_in": None, "laid": None, "said_by": [], "sound": sound, "gain_db": -3}
+    t["lines"] = [{**row, "id": "l01", "text": "Mine"}, {**row, "id": "l02", "text": "Bare", "sound": None}, {**row, "id": "l03", "text": "Laid", "heard_in": "sound", "laid": "heard"}]
+    got = page(CUT + """
+      const asked_ = [];
+      serve([['/film-file', (b) => { if (b) asked_.push(b); return { state: 'none', captions: true, left_out: [] }; }], ['/set', (b) => { asked_.push(b); return { ok: true, n: 1, line: '' }; }],
+        ['/timeline', () => DATA.timeline], ['/refs', () => ({ inbox: [] })], ['/', () => ({})]]);
+      await settled(view.mount(el, ctx()));
+      await (await import('./js/cutbar.js')).findPreview((await import('./js/views/cut.js')).T);
+      const slide = (id) => el.querySelectorAll('input').find((x) => x.dataset.key === `vol:line:${id}`);
+      const rows = ['l01', 'l02', 'l03'].map((id) => [slide(id).value, Boolean(slide(id).disabled), slide(id).title]);
+      hit('Save Film'); await settle();
+      const box = document.getElementById('overlays');
+      const tick = box.querySelectorAll('input').find((x) => x.dataset.key === 'captions');
+      const was = tick.attrs.checked; // the stand-in page has no property of that name
+      tick.checked = true;
+      const none = asked_.length;
+      hit('Save Film', box); await settle();
+      const { swellAt } = await import('./js/cutdata.js');
+      const by = [0.9, 1.04, 2, 3.1].map((x) => Math.round(swellAt({ swells: [{ start: 1, end: 3, db: 6 }] }, x) * 100) / 100);
+      out({ rows, was, none, asked_, by });
+    """, data)
+    assert got["rows"][0][:2] == ["-3", False] and [r[1] for r in got["rows"][1:]] == [True, True]
+    assert "no recording yet" in got["rows"][1][2] and "its own volume" in got["rows"][2][2]
+    assert str(got["was"]).lower() == "true" and got["none"] == 0 and got["asked_"] == [{"film": "f01", "preview": False, "captions": True}]
+    assert got["by"] == [1, 1.5, 2, 1]
+
+
+def test_a_review_of_the_whole_cut_names_the_recorded_lines_in_it(there, monkeypatch):
+    monkeypatch.setattr(review_run, "probe", lambda ffprobe, f: probe(f))
+    L = fp.Ledger(str(there)).load()
+    item = review_run.resolve(L, f"film:{L.data['films'][0]['id']}")
+    (send,), blockers, _ = review_run.plan_cut(L, item, 10**9, "ffprobe", "ffmpeg")
+    assert blockers == [] and [x["says"] for x in send["parts"] if x["src"].name == "line.wav"] == ['the recording of "Bo: Only the wind." in s01, 00:06.5-00:07.7']
+    brief = "\n".join(review_run.brief_cut(L, item, [send]))
+    assert "The recorded lines laid over them:\n- 00:06.5-00:07.7: \"Bo: Only the wind.\"" in brief

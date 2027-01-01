@@ -108,7 +108,7 @@ export function renderBar(mine) {
     others: [...(x ? formPresses(x, "update_cut") : [press({ label: act("update_cut"), key: "update", ...off(no) }, true), { label: act("cancel"), key: "cancel", ...off(no) }]),
       { label: act("add_cut"), ...off(no, "A copy of this one. This one stays as it is."), onClick: () => addCut(mine, c) },
       { label: act("add_sound"), ...off(D ? "" : no, "A song, a voice line or a sound from a file of yours"), onClick: () => { if (mine.selected) select(mine, mine.selected); mine.els.pickSound.click(); } },
-      { label: act("save_film"), ...off(making || no || (picked ? "" : "No version is in the cut of this scene yet.") || waits, "Every scene with its sound as one video, made on this PC"), onClick: () => saveFilm(mine) },
+      { label: act("save_film"), ...off(making || no || (picked ? "" : "No version is in the cut of this scene yet.") || waits, "Every scene with its sound as one video, made on this PC, with captions if you want them"), onClick: () => askFilm(mine) },
       preview,
       { label: act("watch", "Play Quick Preview"), ...off(mine.preview ? "" : "No quick preview is made yet.", "The one made last"), onClick: () => playPreview(mine) },
       { label: act(done ? "reopen" : "finish"), key: "finish", ...off(done ? "" : no || waits), onClick: finish },
@@ -130,11 +130,11 @@ function sayMade(mine, ...x) {
 
 /** Starts the film or its quick preview (or follows one that is being made: r, how it stands) to its end: how it then stands, or null when it
     was stopped or failed, which is said. */
-async function madeFile(mine, preview, r = null) {
+async function madeFile(mine, preview, r = null, captions = false) {
   mine.making = preview ? "preview" : "film";
   renderBar(mine);
   try {
-    r = r || await api.makeFilmFile(mine.project, mine.film, preview);
+    r = r || await api.makeFilmFile(mine.project, mine.film, preview, captions);
     const before = r.state === "making" ? r.made : undefined; // the one made last, which a Stop leaves
     while (r.state === "making") {
       await new Promise((go) => { setTimeout(go, 1000); });
@@ -168,6 +168,7 @@ export async function findPreview(mine) {
   const r = await api.filmFile(mine.project, mine.film, true).catch(() => null);
   if (T !== mine || !r || mine.making) return;
   mine.preview = Boolean(r.file);
+  mine.captions = r.captions === true;
   if (!r.making) return void renderBar(mine);
   const small = r.making === "preview";
   const made = await madeFile(mine, small, small ? r : await api.filmFile(mine.project, mine.film).catch(() => null) || r);
@@ -205,19 +206,28 @@ async function playPreview(mine) {
     h("p", { class: "muted" }, `Made ${fmt.datetime(r.made)}, ${fmt.tc(r.length_s)}.`), r.changed ? h("p", { class: "warn" }, "The cut changed since this was made.") : null, leftOut(r)) });
 }
 
+/** Save Film asks whether the lines are written in the picture, as the film saved last had it. */
+function askFilm(mine) {
+  const captions = h("input", { type: "checkbox", checked: mine.captions === true, dataset: { key: "captions" } });
+  modal({ title: act("save_film").words, body: [h("label", { class: "row" }, captions, " Captions"),
+    h("p", { class: "small muted" }, "Each spoken line is written low in the picture while it is said.")],
+  actions: [{ label: act("cancel"), kind: "ghost" }, { label: act("save_film"), kind: "primary", onClick: (close) => { close(); saveFilm(mine, captions.checked); } }] });
+}
+
 /** The whole film as one video: made on this PC, then the browser saves it, and it can be watched here. */
-async function saveFilm(mine) {
+async function saveFilm(mine, captions) {
   const said = (...x) => sayMade(mine, ...x);
   if (mine.selected) select(mine, mine.selected);
   said(h("p", {}, spinner(), " Making the film. You can go on working; it is saved when it is done."));
-  const r = await madeFile(mine, false);
+  const r = await madeFile(mine, false, null, captions);
   if (r) {
+    mine.captions = captions;
     const a = h("a", { href: r.file.url, download: r.name });
     document.body.appendChild(a);
     a.click();
     a.remove();
     if (T !== mine) return void note(`${r.name} is saved.`);
-    said(h("p", {}, h("b", {}, `${r.name} is saved. `), `${fmt.tc(r.length_s)}, with its sound. It is in your downloads, and in the world's folder. `, h("a", { class: "btn small", href: r.file.url, target: "_blank" }, face(act("watch", "Watch It")))),
+    said(h("p", {}, h("b", {}, `${r.name} is saved. `), `${fmt.tc(r.length_s)}, with its sound${captions ? " and captions" : ""}. It is in your downloads, and in the world's folder. `, h("a", { class: "btn small", href: r.file.url, target: "_blank" }, face(act("watch", "Watch It")))),
       leftOut(r));
   }
 }
@@ -247,5 +257,5 @@ async function saveEditList(mine) {
   out.scrollIntoView({ block: "nearest" });
 }
 
-export const filmWords = () => `${act("save_film").words} makes one video of every scene in order, with its versions and its sound. Render Quick Preview makes a small one to judge the timing by, with pictures where no version is yet. To go on in an editing program, use ${act("save_edit_list").words} under More instead.`;
+export const filmWords = () => `${act("save_film").words} makes one video of every scene in order, with its versions, its sound and its lines, and with captions if you want them. Render Quick Preview makes a small one to judge the timing by, with pictures where no version is yet. To go on in an editing program, use ${act("save_edit_list").words} under More instead.`;
 const texts = (x) => (Array.isArray(x) ? x.map(String) : []);

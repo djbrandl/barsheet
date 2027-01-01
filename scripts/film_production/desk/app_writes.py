@@ -190,11 +190,13 @@ class Writes:
                        "shots": [cut.short_id(sc, s) for s in x["shots"]], "file": full(x["take"]["file"])}
                       for i, x in enumerate(t["cut"]) if self.plays(x)]
             own = [{"id": f"{x['job']}/{x['n']}", "label": f"the own sound of version {x['n']} of {x['job']}", "at_s": x["start_s"], "in_s": x["in_s"], "end_s": x["end_s"],
-                    **{k: x[k] for k in cut.mix.OWN}, "own": True, "file": full(x["file"])} for x in t["heard"]]
+                    **{k: x[k] for k in cut.mix.OWN}, "swells": x["swells"], "own": True, "file": full(x["file"])} for x in t["heard"]]
             scenes.append({"id": sc["id"], "length_s": t["length_s"] if t["shots"] or t["jobs"] else 0,
                            "takes": takes_,
                            "sounds": [*own, *({**{k: x[k] for k in ("id", "label", "at_s", "in_s", *cut.mix.KEYS)},
-                                               "file": full(x["file"])} for x in t["audio"])]})
+                                               "file": full(x["file"])} for x in t["audio"]),
+                                      *({**cut.mix.of(x), **{k: x[k] for k in ("id", "at_s", "in_s")}, "end_s": x["at_s"] + x["len_s"], "label": f"{x['who'] or 'Somebody'}: {x['text']}", "file": full(x["sound"])}
+                                        for x in t["lines"] if x["sound"] and not x["heard_in"])]})
         if not any(s["takes"] for s in scenes):
             if off:
                 raise HttpError(400, "None of this film's final versions is on its cut, so there is no cut to export.", off)
@@ -225,21 +227,21 @@ class Writes:
         own, rest = [board.get("file")], [p["still"], p["plate"], *(p["previs"] or [])]
         return [f for f in (rest + own if board.get("rough") else own + rest) if f]
 
-    def film_file(self, name: str, fid, act: str = "", preview: bool = False) -> dict:
-        """The film as one video file, or its quick preview: how it stands; act: "make" begins to make it, "stop" ends that. A file has its
+    def film_file(self, name: str, fid, act: str = "", preview: bool = False, captions: bool = False) -> dict:
+        """The film as one video file, or its quick preview: how it stands; act: "make" begins to make it (captions: with the lines written in it), "stop" ends that. A file has its
         address in `file`."""
         L, base = self.load(name)
         film = self.film_of(L, name, fid)
         if film is None:
             raise bad("film is required")
 
-        def shown(sc: dict, shots: list[dict], older: list[dict]) -> tuple[dict, list[dict]]:
+        def shown(sc: dict, shots: list[dict], older: list[dict]) -> dict:
             story = self.story_scene(L, name, base, sc)
-            return {s["id"]: [f["path"] for f in self.pictures_of(s["pictures"])] for s in (*story["history"], *story["shots"])}, spoken.on_cut(L, sc, shots, older)
+            return {s["id"]: [f["path"] for f in self.pictures_of(s["pictures"])] for s in (*story["history"], *story["shots"])}
         also = shown if preview else None
         if act == "make":
             try:
-                self.film_files.make(L, film, also)
+                self.film_files.make(L, film, also, captions)
             except film_file.NoFilm as exc:
                 raise bad(str(exc))
         elif act == "stop":

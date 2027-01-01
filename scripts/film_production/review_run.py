@@ -607,7 +607,7 @@ def plan_cut(L, item: Item, cap: int, ffprobe, ffmpeg) -> tuple[list[dict], list
     if cut_reel.too_long(cut["length_s"], cap):
         return [], [f"the cut runs {clock(cut['length_s'])}, and one review takes at most {clock(cut_reel.longest_s(cap))}"], []
     parts = [{"src": x["file"], "bytes": x["file"].stat().st_size, "sha1": fp.facts(x["file"])[0],
-              "says": f"{part_name(x)}, {clock(x['at_s'])}-{clock(x['end_s'])}"} for x in (*cut["laid"], *cut["sounds"])]
+              "says": f"{part_name(x)}, {clock(x['at_s'])}-{clock(x['end_s'])}"} for x in (*cut["laid"], *cut["sounds"], *cut["lines"])]
     left = [f"{clock(a)}-{clock(b)} ({sid}) is black: {why}" for a, b, sid, why in cut["gaps"]] + cut["left_out"]
 
     def join(out: Path) -> tuple[list[list[str]], dict[str, str]]:
@@ -619,7 +619,7 @@ def plan_cut(L, item: Item, cap: int, ffprobe, ffmpeg) -> tuple[list[dict], list
 
 
 def part_name(x: dict) -> str:
-    return f"version {x['n']} of {x['job']}" if "job" in x else f"sound {x['id']} of {x['scene']}"
+    return f"version {x['n']} of {x['job']}" if "job" in x else f"sound {x['id']} of {x['scene']}" if "id" in x else f"the recording of {q(x['label'])} in {x['scene']}"
 
 
 def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]]:
@@ -1155,6 +1155,8 @@ def brief_cut(L, item: Item, sends) -> list[str]:
         lines += ["", "The sounds laid under the versions:"]
         lines += [f"- {clock(x['at_s'])}-{clock(x['end_s'])}: {str(x['label'])[:80]}" + (f", the line {q(x['words'][:most])}" if x["words"] and most else "")
                   for x in cut["sounds"]]
+    if cut["lines"]:
+        lines += ["", "The recorded lines laid over them:", *(f"- {clock(x['at_s'])}-{clock(x['end_s'])}: {q(x['label'][:max(most, 20)])}" for x in cut["lines"])]
     return lines + ["", "Write a timed report of facts in these sections:",
                     "1. The cut, shot by shot: what is on screen in each, with timestamps.",
                     "2. Timing: the timestamp of every cut you see, set against the planned times above.",

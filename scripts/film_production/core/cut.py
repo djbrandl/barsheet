@@ -690,15 +690,20 @@ def _as_one(a: dict, b: dict) -> bool:
     return a == b and not any(k in a for k in mix.FADES)
 
 
-def heard(pieces: list[dict], length: float) -> list[dict]:
+def heard(pieces: list[dict], length: float, swells: list[dict] = ()) -> list[dict]:
     """The takes' own sound where it is not simply heard with its picture as its file has it: [{job, take, start_s, end_s, in_s, of: the pieces it
-    is the sound of, and how it is heard (mix.KEYS)}], on the scene's clock and inside it. One file that would lie over itself in step is heard
+    is the sound of, how it is heard (mix.KEYS), swells: [[start, end, dB, line]]}], on the scene's clock and inside it. swells: where a version is louder or
+    quieter for a line it says (spoken.swells), on its file's clock. One file that would lie over itself in step is heard
     once; where its two stretches are not heard alike, the later one has the time they share."""
+    def within(x: dict, start: float, in_s: float, end: float) -> list[list]:
+        ref, by = cuts.ref(x["job"], x["take"]) if x["take"] else None, start - in_s
+        its = [(max(start, s["from_s"] + by), min(end, s["to_s"] + by), s) for s in swells if s["take"] == ref]
+        return [[base.num(round(a, 6)), base.num(round(b, 6)), s["gain_db"], s["line"]] for a, b, s in its if b > a]
     out = []
     for i, x in enumerate(pieces):
         lead, tail = min(x["lead_s"], x["in_s"], x["start_s"]), x["tail_s"]
         a, b = x["start_s"] - lead, min(length, x["end_s"] + tail)
-        row = {"job": x["job"], "take": x["take"], "start_s": a, "end_s": b, "in_s": x["in_s"] - lead, "of": [i], "own": not lead and not tail and not x["mix"], "mix": x["mix"]}
+        row = {"job": x["job"], "take": x["take"], "start_s": a, "end_s": b, "in_s": x["in_s"] - lead, "of": [i], "own": not lead and not tail and not x["mix"] and not within(x, a, x["in_s"] - lead, b), "mix": x["mix"]}
         near = [y for y in out if y["take"] is x["take"] and y["take"] and abs((y["in_s"] - y["start_s"]) - (row["in_s"] - a)) < 1e-3
                 and a <= y["end_s"] + 1e-6 and b >= y["start_s"] - 1e-6 and not (y["own"] and row["own"])]
         same = next((y for y in near if _as_one(y["mix"], row["mix"])), None)
@@ -713,7 +718,8 @@ def heard(pieces: list[dict], length: float) -> list[dict]:
             out.append(row)
         else:  # nothing of it is heard
             out.append({**row, "end_s": a, "own": False})
-    return [{**{k: base.num(round(v, 6)) if k.endswith("_s") else v for k, v in x.items() if k not in ("own", "mix")}, **mix.of(x["mix"])}
+    return [{**{k: base.num(round(v, 6)) if k.endswith("_s") else v for k, v in x.items() if k not in ("own", "mix")}, **mix.of(x["mix"]),
+             "swells": within(x, x["start_s"], x["in_s"], x["end_s"])}
             for x in out if not x["own"]]
 
 

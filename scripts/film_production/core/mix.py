@@ -35,6 +35,10 @@ def put(x: dict, **values) -> None:
             x.pop(k, None)
 
 
+def num_db(x: dict | None) -> float:
+    return of(x)["gain_db"]
+
+
 def fades(x: dict, start: float, end: float) -> list[float] | None:
     """[start, seconds it comes in over, end, seconds it goes out over] of what is heard from start to end; None: it does neither."""
     m, long = of(x), max(0.0, end - start)

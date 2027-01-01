@@ -16,7 +16,7 @@ import { heldKeys } from "./kept.js";
 import { songBox } from "./song.js";
 import { AT_MIN, AT_MAX, enc, round, lensWords, hashTo } from "./cutdata.js";
 import { T, afterWrite } from "./views/cut.js";
-import { gapsOf, sync, seek, paint, hearAt, heardAgain } from "./cutplay.js";
+import { gapsOf, sync, seek, paint, hearAt, heardAgain, lineHeard } from "./cutplay.js";
 import { volume, inDb } from "./volume.js";
 import { inUse, cutKey, renderCuts, renderBar } from "./cutbar.js";
 import { renderRows } from "./cutlanes.js";
@@ -104,7 +104,7 @@ export function renderFacts(mine) {
   const now = chosen(mine);
   const scene = titleOf(`scene:${D.scene.id}`);
   const name = !now ? null : now.kind === "audio" ? now.x.label || "Sound" : now.kind === "shot" ? shotName(D, now.x) : now.x.take ? titleOf(`take:${now.id}/${now.x.take.n}`) : titleOf(`job:${now.id}`);
-  redraw(mine.els.facts, [mine.selected, now ? [now.x, now.kind === "job" && D.shots.map((s) => [s.plays, s.sound.gainDb, s.sound.mute]), D.shots.length, D.shots.findIndex((s) => s.id === now.id), now.kind === "shot" && shotName(D, now.x)] : [D.scene, D.jobs, D.shots.length, D.byHand, D.notes, gapsOf(D, mine.source, mine.lens), D.audio.map((a) => [a.id, a.label, a.kind, a.at, a.mute, a.gainDb]), D.shots.map((s) => [s.plays, s.sound.gainDb, s.sound.mute])]], () => {
+  redraw(mine.els.facts, [mine.selected, now ? [now.x, now.kind === "job" && D.shots.map((s) => [s.plays, s.sound.gainDb, s.sound.mute]), D.shots.length, D.shots.findIndex((s) => s.id === now.id), now.kind === "shot" && shotName(D, now.x)] : [D.scene, D.jobs, D.shots.length, D.byHand, D.notes, gapsOf(D, mine.source, mine.lens), D.audio.map((a) => [a.id, a.label, a.kind, a.at, a.mute, a.gainDb]), D.shots.map((s) => [s.plays, s.sound.gainDb, s.sound.mute]), D.lines.map((x) => [x.id, x.who, x.text, x.gainDb, Boolean(x.file), lineHeard(mine, x)])]], () => {
     const back = now ? button(act("back_to_scene"), { small: true, kind: "ghost", onClick: () => select(mine, mine.selected) }) : null;
     return [h("div", { class: "tl-facts-head" }, h("div", {}, plainHead(name || scene, !now ? `scene:${D.scene.id}` : now.kind === "audio" ? `audio:${D.scene.id}/${now.id}` : now.kind === "shot" ? `shot:${now.x.shot}` : now.x.take ? `take:${now.id}/${now.x.take.n}` : `job:${now.id}`)), back),
       !now ? sceneFacts(mine) : now.kind === "audio" ? soundFacts(mine, now.x) : now.kind === "shot" ? shotFacts(mine, now.x) : takeFacts(mine, now.x)];
@@ -305,6 +305,28 @@ export async function saveVolume(mine, sid, { audio = null, take = null }, db) {
   return ok;
 }
 
+/** The volume of a spoken line: of its recording, or of the version that says it, for the time of the line. It holds in every cut. */
+async function saveLine(mine, scene, x, db) {
+  const res = await attempt(() => api.set(mine.project, { op: "line.set", scene, id: x.id, gain: db }));
+  if (!res) return false;
+  afterSave(mine.ctx, res, `\u201c${x.text}\u201d is at ${inDb(db)}.`, { after: () => afterWrite(mine, mine.project) });
+  await afterWrite(mine, mine.project);
+  return true;
+}
+
+/** Each line that is said in the scene, with its volume. */
+function lineVolumes(mine) {
+  const sid = mine.D.scene.id;
+  const why = (x, heard) => (heard === "muted" ? "The version that says it is muted here. Unmute it first." : heard === "sound" ? "It is laid as a sound, which has its own volume."
+    : !heard && !x.file ? "It has no recording yet: a voice of this PC reads it." : "");
+  return mine.D.lines.map((x) => {
+    const heard = lineHeard(mine, x);
+    const who = x.who || "Somebody";
+    return h("div", { class: "vol-row" }, h("span", { class: "truncate", title: `${who}: ${x.text}` }, `${who}: ${x.text}`, heard === "take" ? h("span", { class: "muted small", title: "The video holds one sound: what else is heard of it during the line goes up and down with it" }, " in the video") : null),
+      volume({ key: `line:${x.id}`, of: `\u201c${x.text}\u201d`, value: x.gainDb, off: why(x, heard), hear: (db) => hearAt(mine, { line: x.id }, db), save: (db) => saveLine(mine, sid, x, db) }));
+  });
+}
+
 /** The same of the film's song: it holds for every scene. */
 export async function pressSong(mine, values, said) {
   const res = await attempt(() => api.set(mine.project, { op: "film.set", fid: mine.film, ...values }));
@@ -330,16 +352,17 @@ function takeVolume(mine, take, words) {
     button(act(own.mute ? "unmute" : "mute"), { small: true, kind: "ghost", disabled: !own.count, onClick: () => arrange(mine, { step: "sound", take, mute: !own.mute }, own.mute ? "Its own sound is heard again." : "Its own sound is muted in the cut.", true) }));
 }
 
-/** Everything that is heard in the scene, each with its volume: the film's song, what is laid under it, and the takes' own sound. */
+/** Everything that is heard in the scene, each with its volume: the film's song, what is laid under it, the takes' own sound, and each line. */
 function mixer(mine) {
   const D = mine.D;
   const takes = [...new Set(D.shots.map((s) => s.plays).filter(Boolean))];
-  if (!D.audio.length && !takes.length) return null;
+  if (!D.audio.length && !takes.length && !D.lines.length) return null;
   return [h("h2", {}, "Volume"),
     D.audio.map((a) => h("div", { class: "vol-row" }, h("span", { class: "truncate" }, a.ofFilm ? "The film's song" : a.label || "A sound", a.ofFilm ? h("span", { class: "muted small" }, " in every scene") : null),
       volume({ key: `mix:${a.id}`, of: a.label || "the sound", value: a.gainDb, mute: a.mute, off: a.mute ? "It is muted. Unmute it first." : "", hear: (db) => hearAt(mine, { audio: a.id }, db), save: (db) => saveVolume(mine, D.scene.id, { audio: a }, db) }),
       button(act(a.mute ? "unmute" : "mute"), { small: true, kind: "ghost", onClick: () => muteSound(mine, a) }))),
-    takes.map((take) => takeVolume(mine, take, ref(`take:${take}`, takeHref(mine, take))))];
+    takes.map((take) => takeVolume(mine, take, ref(`take:${take}`, takeHref(mine, take)))),
+    D.lines.length ? [h("h3", {}, "Lines"), lineVolumes(mine)] : null];
 }
 
 async function dropSound(mine, a) {
