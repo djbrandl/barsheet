@@ -11,7 +11,7 @@ Files first, then the film, then its shots in playing order, then what holds for
 ```
 Image 1 is <who>: keep <face, hair, clothes>. Image 2 is <the place>: keep its layout and light; ignore <what is not wanted>.
 
-Image 3, Image 4 and Image 5 are rough storyboard sketches of this scene, each named at its shot below. Take from each only <the framing, where each figure stands, which way he faces and his pose>. Take nothing of how they look: <not the line art, the flat background or the clothes drawn in them>. <Who> looks as in Image 1 and the place as in Image 2.
+Image 3, Image 4 and Image 5 are rough storyboard sketches of this scene, each named at its shot below. Take from each only <the framing, where each figure stands, which way he faces and his pose>. Take nothing of how they look: <not the line art, the perspective grid, the flat background or the clothes drawn in them>. <Who> looks as in Image 1 and the place as in Image 2.
 
 Condition: <who comes in hurt, bloody or torn, in the chart's words; that it holds in every shot; where a picture shows them clean, that this line wins>.
 
@@ -37,7 +37,7 @@ A single short shot needs only the files, one paragraph and the Sound line. The 
    - The guide clip (our blockout: plain moving blocks and a moving camera): "The green block in Video 1 is the Baker. Follow its path, the camera and the timing. Take nothing of how Video 1 looks."
    - A clip the take follows, as it is or as its depth, skeleton or motion track ("Follow a Clip" on the take): what the video is, whose motion it is, what to follow, what not to copy. The brief gives these words; put them in as they stand (`scripts/film_production/core/tracks.py`). The motion is the video's: do not tell the moves again. The picture of who moves ends on "Ignore the pose in it."
    - A framing picture (a frame of the clip a shot came from, or a storyboard panel; the brief lists it as `framing` with its shot): it gives the framing, where each figure stands, which way each faces and the pose, and nothing else.
-     - All of them are named once, each by its number, in one paragraph after the other files: what is taken from them, what is not, and which picture each person and the place look like. Their look is never taken: a sketch's line art, its flat background and the clothes drawn in it would come through.
+     - All of them are named once, each by its number, in one paragraph after the other files: what is taken from them, what is not, and which picture each person and the place look like. Their look is never taken: a sketch's line art, the thin lines of its perspective grid, its flat background and the clothes drawn in it would come through. A grid is named for what it is, and the Rules line says what is there instead: "The sky is plain cloud and the ground plain bare earth: no grid and no thin guide lines across them." A line that is wanted there (a beam of light, a smoke trail, speed lines) is named in the same sentence as the exception.
      - Each is named again at its own shot, after the camera: "framed and posed as in Image 4". Two of one shot: "framed as in Image 9 at the start and as in Image 10 at the end", or at the moment of the pose, "At 3.4s ..., posed as in Image 6".
      - The shot's words and its picture say the same pose. Where they differ, the words are changed, and the shot's action with them: the picture is what the director drew.
      - The Look line names the pictures the look comes from by number ("as in Image 1, Image 2 and Image 3"), never "as in the images". The Rules line says once what no shot may look like: "No shot looks like a sketch."
@@ -73,7 +73,7 @@ One block changes, the one that caused it.
 | Two people swap or blend | Where each stands, and what each does |
 | Someone changes between shots | The Rules line: same person, clothes, light; the same name throughout |
 | A reference is copied wrong | Its one job, and what to ignore; take out the second description |
-| A sketch's lines or flat colours show in the video | The paragraph of the framing pictures: what is not taken; the Look line names its pictures by number |
+| A sketch's lines, its grid or flat colours show in the video | The paragraph of the framing pictures: what is not taken; the Look line names its pictures by number |
 | A pose is not the picture's | The shot's words say another pose: bring them in step with the picture |
 | The end drags | The last range ends at the take's length |
 | Hands or small things melt | A sharper picture, less movement, not in close-up |
