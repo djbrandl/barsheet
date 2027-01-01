@@ -16,7 +16,7 @@ import { outOfDateSec } from "../outofdate.js";
 import { loadFilm, lastFilm, plannedOf } from "../filmdata.js";
 import { openSceneAdd } from "../forms.js";
 import { openClipFilm } from "../clipfilm.js";
-import { stepHref, needHref } from "../nav.js";
+import { stepHref, needHref, spendHref } from "../nav.js";
 import { lastSeen } from "../place.js";
 import { heldKeys } from "../kept.js";
 import { setBar, press, undoButton, afterSave } from "../bar.js";
@@ -459,6 +459,34 @@ function madeOf(L) {
 
 const filmForm = (L) => pageForm(L.ctx, `film:${L.fid}`, "Saved.");
 
+let toBudget = null; // {project, fid}: the film whose budget was pressed on another page, or while a shot's form stood here
+
+/** The film's budget, ready to be typed over: a press on what was spent leads here. The address of the film's page opens it, when it is not open. */
+export function showBudget(project, fid) {
+  toBudget = { project, fid };
+  const L = live;
+  if (!L || L.project !== project || L.fid !== fid || !L.film) return;
+  L.line = null;
+  L.sheet.choose(null);
+  draw(L);
+}
+
+function atBudget(L) {
+  if (!toBudget) return;
+  const el = toBudget.project === L.project && toBudget.fid === L.fid && [...L.left.querySelectorAll("[data-key]")].find((x) => x.dataset.key === `f:film:${L.fid}:budget`);
+  toBudget = null;
+  if (!el) return;
+  el.scrollIntoView({ block: "center" });
+  el.focus({ preventScroll: true });
+  if (el.select) el.select();
+}
+
+/** The budget, and under it the way to what it went on. */
+function budgetField(L, spec) {
+  return h("div", {}, control(L.ctx, { ...spec, item: `film:${L.fid}`, label: fieldOf("film", "budget").label, form: filmForm(L).F }),
+    h("div", { class: "row bs-tap small" }, h("a", { href: spendHref(L.project) }, "See what was spent")));
+}
+
 const tempoInput = (L) => [...L.left.querySelectorAll("[data-key]")].find((x) => x.dataset.key === `f:film:${L.fid}:bpm`);
 /** The tempo, and under it the press that takes it from taps: what they come to stands in the field as if it was typed. */
 function tempoField(L, spec) {
@@ -484,7 +512,7 @@ function filmProps(L) {
     { key: "bpm", node: tempoField(L, row("bpm", "num", form.bpm, { parse: amount(true) })) },
     row("meter", "text", form.meter),
     row("background", "area", f.background),
-    row("budget", "num", f.budget_usd, { parse: amount(true) }),
+    { key: "budget", node: budgetField(L, row("budget", "num", f.budget_usd, { parse: amount(true) })) },
     row("order", "num", f.order, { placeholder: "Its place among the films of this world", parse: (v) => { if (!/^-?\d+$/.test(v)) throw new Error("A whole number: the lowest comes first."); return Number(v); } }),
     row("review_arrivals", "select", f.review_arrivals ? "on" : "off", { options: [["off", "Off"], ["on", "On"]], body: (v) => ({ op: "film.set", fid: L.fid, review_arrivals: v === "on" }) }),
     { key: "checks_now", label: "Checks now", node: h("div", { class: "props-say" }, arrivalsLine(L.ctx, L.fid, f.review_arrivals, L.film.model), h("p", { class: "small muted" }, ARRIVALS_HINT)) },
@@ -516,6 +544,7 @@ function draw(L) {
   drawBelow(L, next);
   if (at) shotBar(L.board, at.scene, at.shot, formFor(L.board, `shot:${at.shot.id}`, "Shot updated."), { open: L.sheet.choose, more: L.sheet.items() });
   else filmBar(L, next);
+  atBudget(L);
 }
 
 /** The form of what is chosen. Each is found where it was scrolled to. */

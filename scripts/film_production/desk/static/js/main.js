@@ -23,7 +23,7 @@ import { notice, noticesOn, setNotices } from "./notices.js";
 import { setNames, setScene, say } from "./names.js";
 import { setBar, leaveNote } from "./bar.js";
 import board, { newProject } from "./views/board.js";
-import film from "./views/film.js";
+import film, { showBudget } from "./views/film.js";
 import world, { openFilmAdd, spentWords, overBudget, showSpend } from "./views/world.js";
 import platform from "./views/platform.js";
 import health from "./views/health.js";
@@ -824,8 +824,8 @@ function renderTop() {
     h("div", { class: "top-right" },
       panel ? panel.away : null,
       d && state.run ? h("a", { class: "top-running", href: runningHref(d.name, state.film, d.films, state.still) }, "a render is going") : null,
-      d ? h("a", { class: "top-spend", href: spendHref(d.name), title: `${budget ? `${spent} ${spentOn}. ` : ""}${overBudget(ff) ? "Over this film's budget. " : ""}${unpriced ? `${unpriced} ${unpriced === 1 ? "version" : "versions"} not priced. ` : ""}Open the world's spend`,
-        attrs: budget ? { "aria-label": `${spent} ${spentOn}${overBudget(ff) ? ", over its budget" : ""}` } : {}, on: { click: showSpend } }, // no address changes when it is open already
+      d ? h("a", { class: "top-spend", href: ff ? stepHref(d.name, ff.id) : spendHref(d.name), title: `${budget ? `${spent} ${spentOn}. ` : ""}${overBudget(ff) ? "Over this film's budget. " : ""}${unpriced ? `${unpriced} ${unpriced === 1 ? "version" : "versions"} not priced. ` : ""}${ff ? budget ? "Change the film's budget" : "Set a budget for the film" : "Open the world's spend"}`,
+        attrs: budget ? { "aria-label": `${spent} ${spentOn}${overBudget(ff) ? ", over its budget" : ""}. Change it` } : {}, on: { click: () => (ff ? showBudget(d.name, ff.id) : showSpend()) } }, // no address changes when it is open already
         h("b", { class: overBudget(ff) ? "red" : "" }, spent), budget ? null : ` ${spentOn}`) : null,
       queueLink(),
       waitingLink(),

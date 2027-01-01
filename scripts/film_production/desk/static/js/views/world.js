@@ -21,7 +21,7 @@ import { consistencyBody } from "./consistency.js";
 import { outOfDateSec } from "../outofdate.js";
 import { sourcesBody } from "../sources.js";
 import { madeFilm, filmMade } from "../forks.js";
-import { pageForm, setFormBar, amount, needed, foldSec, flagsSection, learningRow, learnComposer, itemFilm } from "./film.js";
+import { pageForm, setFormBar, amount, needed, foldSec, flagsSection, learningRow, learnComposer, itemFilm, showBudget } from "./film.js";
 import { inWords } from "../names.js";
 import { modelName } from "../models.js";
 
@@ -130,7 +130,7 @@ function spendSec(L) {
         outsideRows(f.outside),
         f.removed && f.removed.takes ? h("span", { class: "small" }, `${fmt.money(f.removed.usd)} of it in ${count(f.removed.takes, "version")} you removed`) : null,
         jobsOf(arr(f.jobs), f.id)),
-      h("div", { class: "fl-row-acts" }, h("a", { class: "btn small", href: stepHref(L.project, f.id), title: "A field of the film, on its page" }, face(act("budget")))));
+      h("div", { class: "fl-row-acts" }, h("a", { class: "btn small", href: stepHref(L.project, f.id), title: "A field of the film, on its page", on: { click: () => showBudget(L.project, f.id) } }, face(act("budget")))));
   };
   const [real, standIn] = [runWords(S.runs && S.runs.real), runWords(S.runs && S.runs.stand_in)];
   return foldSec(L, "Money spent", fmt.money(S.total), null,

@@ -125,6 +125,27 @@ def test_the_home_of_a_film_is_its_strip_and_a_shot_chosen_there_has_its_form_at
 
 
 @NODE
+def test_a_press_on_the_budget_opens_its_field_from_another_page_and_from_a_shots_form(pdesk, page):  # noqa: F811
+    got = page(SHEET + """
+      const { showBudget } = await import('./js/views/film.js');
+      const at = [];
+      const watch = () => { const x = field('f:film:f01:budget'); return Boolean(x && document.activeElement === x); };
+      showBudget('beta', 'f01');
+      await settled(view.mount(el, ctx()));
+      at.push(watch());
+      shots()[0].click();
+      at.push(Boolean(field('f:film:f01:budget')));
+      showBudget('beta', 'f01');
+      at.push(watch());
+      view.update(ctx());
+      await settle();
+      const link = [...el.querySelectorAll('a')].find((x) => text(x) === 'See what was spent');
+      out({ at, link: link.getAttribute('href') });
+    """, answers(pdesk))
+    assert got == {"at": [True, False, True], "link": "#/p/beta/spend"}
+
+
+@NODE
 @pytest.mark.parametrize("bpm, more, ends", [(100, {}, 0.6), (100, {"altKey": True}, 0.01), (None, {}, 0.1)])
 def test_the_end_of_a_shot_goes_from_beat_to_beat_and_freely_with_alt(pdesk, page, bpm, more, ends):  # noqa: F811
     if bpm:
