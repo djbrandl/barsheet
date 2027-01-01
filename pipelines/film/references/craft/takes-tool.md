@@ -16,7 +16,7 @@
 ## Rules built in
 
 - **Draft unless stated:** `--res` defaults to 480p everywhere.
-- **A cap in dollars:** a plan has no price without `cap_usd`. `check` uses `--cap-usd`, else the take's cap recorded with `log cap`, and refuses with neither. Setting or raising a cap, and `--cap-takes`, are the director's word.
+- **A cap in dollars:** a plan has no price without `cap_usd`. `check` uses `--cap-usd`, else the take's cap recorded with `log cap`, and refuses with neither. With `--uncapped` it notes that there is none and goes on: the desk's own press uses it, after telling the director. Setting or raising a cap, `--uncapped` and `--cap-takes` are the director's word.
 - **One variable:** after a take's first version, `--changed` is required: the one thing changed, or `none` for a rerun of the same prompt.
 - **Who writes what:** Claude enters `--changed`, `--fact` (what the version shows, with timestamps) and `--flag` (the exact wording a filter refused). `--win`, `--fail`, `--verdict`, `--passed` and a cap hold the director's words and nothing else; the desk app writes them from the director's own buttons (`pipelines/film/references/desk.md`).
 - **An asset test** is `--label test --asset NAME`; `--passed` needs `--verdict`.

@@ -910,7 +910,7 @@ def test_check_refuses_over_the_cap_and_uses_the_recorded_cap(desk):
     status, d, _ = desk.post(url, {"job": "j_a", "seconds": 5, "cap_usd": 50, "res": "480p", "guide": 5})
     assert status == 200 and d["ok"] is True and "This check is not the go" in d["lines"][-1]
     status, d, _ = desk.post(url, {"job": "j_a", "seconds": 5})
-    assert d["ok"] is False and "no dollar cap is set" in d["lines"][-1]
+    assert d["ok"] is True and any(x.startswith("note: no dollar cap is set") for x in d["lines"])  # said, never in the way
     assert desk.post("/api/projects/alpha/takes/cap", {"job": "j_a", "usd": 20})[0] == 200
     status, d, _ = desk.post(url, {"job": "j_a", "seconds": 5})
     assert d["ok"] is True and d["lines"][0].startswith("cap $20.00 (recorded ")
@@ -2100,7 +2100,8 @@ def test_run_status_shape_and_rev_run(run_desk):
     assert run_desk.get("/api/projects/alpha/rev")[1]["run"] is False
 
 
-def test_prepare_is_refused_at_the_cap_stage_without_a_cap_and_gives_a_quote_with_one(run_desk):
+def test_prepare_is_refused_past_the_cap_and_gives_a_quote_within_it(run_desk):
+    set_cap(run_desk, 1)
     status, body, _ = run_desk.post("/api/projects/alpha/run/prepare", shown(run_desk), headers=SAME)
     assert status == 200 and body["ok"] is False and body["stage"] == "cap" and body["lines"]
     assert run_desk.calls("") == []                                                # the runner was never asked

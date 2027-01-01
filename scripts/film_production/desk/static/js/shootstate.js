@@ -26,6 +26,23 @@ export function unsavedIn(project, id) {
   return x && (x.left || x.F.busy() || x.F.dirty()) ? saveFirst() : "";
 }
 
+/** A field of a take's form, gone to from wherever it is named: now when the take is on screen, else once its page is (showWanted). */
+let wanted = null;
+export function goToField(project, job, key) {
+  wanted = { project, id: job.id, key };
+  if (!showWanted(true)) location.hash = stepHref(project, job.film, "shoot", job.id);
+}
+export function showWanted(keep = false) {
+  const w = wanted;
+  const here = w && S && S.project === w.project && S.jobKey === w.id;
+  const el = here && [...document.querySelectorAll("[data-key]")].find((x) => x.dataset.key === `f:job:${w.id}:${w.key}`);
+  if (el || !keep) wanted = null; // the page that was opened has it, or nothing does
+  if (!el) return false;
+  el.scrollIntoView({ block: "center" });
+  el.focus({ preventScroll: true });
+  return true;
+}
+
 /** The page and its bar drawn again from what is held; the bar alone. */
 export const redrawPage = () => { if (S) S.render(); };
 export const paintBar = () => { if (S) S.paintBar(); };

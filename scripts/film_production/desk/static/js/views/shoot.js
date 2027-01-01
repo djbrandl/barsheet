@@ -258,10 +258,11 @@ function paintBar() {
   if (!gen) return;
   paintStop(gen);
   const b = barFor({ gen, fin: finalPress(job, take), aside: asidePress(job, take), queue: queueBar(job, gen), dirty: formDirty(), busy: formBusy(), ...formStands(), asks: asksWords(job, take), own: takeActs(job), ver: versionActs(job, take) });
-  const sig = JSON.stringify([job.id, take && take.n, typeof b.state === "string" ? b.state : [gen.sig || "", gen.off], b.buttons.map((x) => [x.disabled, x.title]), b.more.map((x) => [wordsOf(x[0]), x[2]]), job.prompt && job.prompt.v, job.pictures, job.shots, job.duration_s, job.target, job.takes.length, job.archived]);
+  const also = formDirty() || formBusy() ? null : gen.also; // what the bar says of the form comes alone
+  const sig = JSON.stringify([job.id, take && take.n, Boolean(also), typeof b.state === "string" ? b.state : [gen.sig || "", gen.off], b.buttons.map((x) => [x.disabled, x.title]), b.more.map((x) => [wordsOf(x[0]), x[2]]), job.prompt && job.prompt.v, job.pictures, job.shots, job.duration_s, job.target, job.takes.length, job.archived]);
   if (sig === S.barSig) return;
   S.barSig = sig;
   const about = `job:${job.id}`;
   const ask = () => S.ctx.askAi(about, titleOf(about), { fields: S.pane && S.pane.F ? S.pane.F.fields() : [], title: "this take" });
-  setBar({ of: `${job.id}/${take ? take.n : ""}`, state: b.state, others: b.buttons.map((x) => (x.main ? press(x, true) : x)), ask, what: "this take", more: b.more.map(([words, go, off]) => [plain(words), go, off]) });
+  setBar({ of: `${job.id}/${take ? take.n : ""}`, state: also ? h("span", {}, b.state, b.state ? " " : null, also) : b.state, others: b.buttons.map((x) => (x.main ? press(x, true) : x)), ask, what: "this take", more: b.more.map(([words, go, off]) => [plain(words), go, off]) });
 }

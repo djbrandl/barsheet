@@ -190,7 +190,7 @@ export function paintGoing() {
   const showResults = phase !== "none" && phase !== "loading" && phase !== "error" && phase !== "running";
   const [unfinished, open] = showResults ? requestsOf(st, job.id) : [[], []];
   const unsaved = unsavedIn(mine.project, job.id);
-  const again = phase === "idle" && canStart(job, tk.facts && tk.facts.data) ? { usd: tk.facts.data.usd, budget: tk.facts.data.budget } : null;
+  const again = phase === "idle" && canStart(tk.facts && tk.facts.data) ? { usd: tk.facts.data.usd, budget: tk.facts.data.budget } : null;
   const resultsSig = showResults
     ? JSON.stringify([run && [run.id, run.state, run.take, run.usd, run.exit, run.log_refused, run.resume_id, (run.lines || []).length], mine.dismissed.has(run && run.id), unfinished, open, again, unsaved, mine.clearing, st && st.fetch_time, tk.note, mine.resuming, rs.elsewhere])
     : "off";
@@ -249,7 +249,7 @@ function fillRunning(run) {
 export const requestsOf = (st, jobId) => ["unfinished", "unanswered"].map((k) => ((st && st[k]) || []).filter((u) => u.job === jobId));
 
 /** Whether a press can go on to a paid video of this job as it is now (f: its check-facts). */
-const canStart = (job, f) => !!f && !(f.gate && !f.gate.ok) && !!job.cap;
+const canStart = (f) => !!f && !(f.gate && !f.gate.ok);
 
 /** The unsettled paid requests. again: {usd, budget} when the press that closes one can go on to a new one at that price or less. */
 function openView(jobId, unfinished, open, again, rs) {

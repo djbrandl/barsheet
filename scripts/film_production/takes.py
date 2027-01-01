@@ -20,7 +20,8 @@ appended later: "judge" (the director's WIN, FAIL, verdict or pass for a take, w
 never logged; with "change", the ledger's change its words came with: undone, they go with it) and "cap" (the dollar cap
 the director set for a job). merged() folds the judge records into the take
 entries; show, find and check read that merged view. check uses --cap-usd when given, else the recorded cap, else
-refuses and asks the director to set one.
+refuses and asks the director to set one; with --uncapped (the desk, which says so to the director before the press) it
+notes that there is none and goes on.
 Exit codes: 0 ok, 1 refused or user error, 3 the director's act refused in a conversation on the desk. Stdlib only; no GPU, no network, no money.
 It never runs a generation, never picks a take, never raises a cap. WIN, FAIL, a verdict and --passed are recorded only
 as the director gave them; the assistant's own entries are --changed, --fact and --flag.
@@ -491,12 +492,15 @@ def cmd_check(a) -> int:
         cap, source = a.cap_usd, "given with --cap-usd"
     elif rec:
         cap, source = float(rec["usd"]), f"recorded {str(rec.get('date'))[:10]}"
+    elif a.uncapped:
+        cap, source = None, ""
+        notes.append(f"no dollar cap is set for {a.job}: nothing limits what it may cost.")
     else:
         print(f"cap: none for {a.job}")
         print(f"REFUSED: no dollar cap is set for {a.job}. The director sets one "
               f"(takes.py log <project> cap --job {a.job} --usd X).")
         return 1
-    print(f"cap {money(cap)} ({source})")
+    print(f"cap: none for {a.job}" if cap is None else f"cap {money(cap)} ({source})")
     quoted = a.price_usd is not None  # the runner's own figure beats the rates held here
     unrated = None  # the take is not priced: --cap-and-spend-only (the desk's first stage, before the dry run)
     if quoted:
@@ -524,7 +528,7 @@ def cmd_check(a) -> int:
     nxt_text = "not priced here" if unrated else money(nxt)
     print(f"{a.job}: {count} version(s) on record ({where}), {money(done)} spent{beside}; the next version is {nxt_text} "
           f"({a.seconds:g} s {a.res}" + (f", {a.guide:g} s guide" if a.guide else "")
-          + (", the runner's figure" if quoted else "") + f"); cap {money(cap)}")
+          + (", the runner's figure" if quoted else "") + f"); cap {'none' if cap is None else money(cap)}")
     if unpriced:
         notes.append(f"version(s) {', '.join(map(str, unpriced))} have no charge on record: the true spend is higher "
                      f"than {money(done)}.")
@@ -533,10 +537,10 @@ def cmd_check(a) -> int:
     if unrated:
         notes.append("cap and spend only: the next version is not priced here; check again with the runner's figure "
                      "(--price-usd) before the go.")
-        if done >= cap - 1e-9:
+        if cap is not None and done >= cap - 1e-9:
             refusals.append(f"{money(done)} spent has reached the {money(cap)} cap. Raising a cap is the director's "
                             "call.")
-    elif done + nxt > cap + 1e-9:
+    elif cap is not None and done + nxt > cap + 1e-9:
         refusals.append(f"{money(done)} spent + {money(nxt)} is over the {money(cap)} cap. "
                         "Raising a cap is the director's call.")
     if count >= a.cap_takes:
@@ -657,6 +661,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("project")
     p.add_argument("--job", required=True)
     p.add_argument("--cap-usd", type=positive, help="the director's dollar cap (default: the recorded cap)")
+    p.add_argument("--uncapped", action="store_true", help="a take with no cap is noted, not refused (the director's word: the desk's press)")
     p.add_argument("--price-usd", type=positive, help="the runner's dry-run price of the next version (default: the rates here)")
     p.add_argument("--cap-and-spend-only", action="store_true",
                    help="check the cap, the spend and the version count only; the version is not priced (the desk's "
@@ -673,12 +678,14 @@ def parser() -> argparse.ArgumentParser:
 def panel_refusal(a) -> str | None:
     """In a conversation on the desk (FILM_DESK_PANEL present, any value) the director's acts are refused: a
     verdict (WIN, FAIL, --verdict, --passed, log judge) and anything that sets or raises a spend cap (log cap, check
-    --cap-usd, check --cap-takes above the default). Reads, pricing and logging a pending take stay allowed."""
+    --cap-usd, check --uncapped, check --cap-takes above the default). Reads, pricing and logging a pending take stay allowed."""
     if "FILM_DESK_PANEL" not in os.environ or a.cmd not in ("log", "check"):
         return None
     if a.cmd == "check":
         if a.cap_usd is not None:
             return f"setting the dollar cap for take {a.job} (--cap-usd)"
+        if a.uncapped:
+            return f"going on without a dollar cap for take {a.job} (--uncapped)"
         if a.cap_takes > CAP_TAKES:
             return f"raising the version cap for take {a.job} to {a.cap_takes}"
         return None

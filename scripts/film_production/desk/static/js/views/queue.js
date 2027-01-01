@@ -204,7 +204,7 @@ async function goFor(project, id, found) {
     return null;
   }
   return new Promise((done) => {
-    askPaid(job, f, done, { queued: true, found, onClose: () => setTimeout(() => done(null)) });  // closed first, then confirmed
+    askPaid(job, f, done, { queued: true, found, project, onClose: () => setTimeout(() => done(null)) });  // closed first, then confirmed
   });
 }
 

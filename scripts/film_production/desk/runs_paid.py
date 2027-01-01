@@ -99,7 +99,7 @@ class Paid:
         return r.returncode, text
 
     def _check(self, j: dict, usd: float | None = None) -> tuple[int, list[str]]:
-        args = ["check", str(j["pdir"]), "--job", j["jb"]["id"], "--seconds", gnum(j["seconds"]), "--res", j["res"],
+        args = ["check", str(j["pdir"]), "--uncapped", "--job", j["jb"]["id"], "--seconds", gnum(j["seconds"]), "--res", j["res"],
                 "--guide", gnum(j["guide"])]
         if usd is not None:
             args.append(f"--price-usd={usd:.2f}")
@@ -151,7 +151,7 @@ class Paid:
         if missing := self._no_key(j):
             return {"ok": False, "stage": "dry", "lines": missing}
 
-        code, check_lines = self._check(j)  # early: no cap, the take cap, spend already at the cap
+        code, check_lines = self._check(j)  # early: the take cap, spend already at the cap
         if code != 0:
             return {"ok": False, "stage": "cap", "lines": check_lines}
 

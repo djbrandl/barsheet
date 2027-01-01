@@ -449,6 +449,50 @@ def test_the_confirm_says_the_model_and_what_is_really_sent(desk, beta, page):  
     assert line not in got["own"]["all"] and line not in got["form"]
 
 
+def test_a_take_without_a_budget_is_made_all_the_same_and_the_warning_leads_to_its_field(desk, beta, page):  # noqa: F811
+    got = page(SHOOT + """
+      job('j_b').cap = null;
+      const seen = [];
+      Object.getPrototypeOf(document.createElement('input')).scrollIntoView = function () { seen.push(this.dataset.key); };
+      const held = () => (document.activeElement ? document.activeElement.dataset.key : null);
+      await open('j_b');
+      const first = { off: press('generate').disabled, queue: press('queue').disabled, bar: text(bar) };
+      link(bar, 'Set Budget').click(); await settle();
+      first.at = held();
+      press('generate').click(); await settle();
+      const said = text(over());
+      link(over(), 'Set Budget').click(); await settle();
+      const back = { open: text(over()), at: held(), sent: other.length };
+      press('generate').click(); await settle();
+      link(over(), 'Generate Video').click(); await settle();
+      const went = other.map((x) => x[0]);
+      await go('j_h');
+      const { goToField } = await import('./js/shootstate.js');
+      goToField('beta', { id: 'j_b', film: 'f01' }, 'budget'); // from another page: its address first, the field once it is shown
+      const href = location.hash;
+      await go('j_b');
+      const landed = held();
+      job('j_b').cap = { usd: 20 };
+      await go('j_b', 1);
+      const with_one = text(bar);
+      routes.unshift(['/run/prepare', () => ({ ok: false, stage: 'cap', lines: ["REFUSED: $19.00 spent + $3.00 is over the $20.00 cap. Raising a cap is the director's call."] })]);
+      press('generate').click(); await settle();
+      link(over(), 'Generate Video').click(); await settle();
+      const refused = { off: press('generate').disabled, bar: text(bar) };
+      out({ first, said, back, went, href, landed, seen, with_one, refused });
+    """, takes(desk))
+    field = "f:job:j_b:budget"
+    assert got["first"]["off"] is False and got["first"]["queue"] is False
+    assert "No budget is set for this take. Set Budget" in got["first"]["bar"] and got["first"]["at"] == field
+    assert "No budget is set for this take. You can generate it without one. Set Budget" in got["said"]
+    assert got["back"] == {"open": "", "at": field, "sent": 0}
+    assert "prepare" in got["went"] and "start" in got["went"]
+    assert got["href"] == "#/p/beta/f/f01/shoot/j_b" and got["landed"] == field and got["seen"] == [field] * 3
+    assert "No budget is set" not in got["with_one"] and "Set Budget" not in got["with_one"]
+    assert got["refused"]["off"] is True  # a budget that is set still holds, and the bar says so whatever the version waits for
+    assert "It does not fit in the budget of this take. Check Again Set Budget" in got["refused"]["bar"]
+
+
 def test_what_a_version_cannot_do_now_stays_in_its_place_with_the_reason(desk, beta, page):  # noqa: F811
     got = page(SHOOT + """
       const { versionActs } = await import('./js/views/take.js');

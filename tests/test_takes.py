@@ -203,6 +203,18 @@ def test_cap_records_the_last_value_and_show_prints_it(tmp_path, capsys):
     assert "j1: 1 version(s) (1 action), $1.32, cap $12.50" in capsys.readouterr().out
 
 
+def test_uncapped_notes_that_there_is_no_cap_and_still_holds_one_that_is_set(tmp_path, capsys):
+    add(tmp_path)
+    capsys.readouterr()
+    assert check(tmp_path, "--uncapped") == 0
+    out = capsys.readouterr().out
+    assert out.startswith("cap: none for j1") and "note: no dollar cap is set for j1" in out and "REFUSED" not in out
+    run("log", tmp_path, "cap", "--job", "j1", "--usd", 2)
+    capsys.readouterr()
+    assert check(tmp_path, "--uncapped") == 1
+    assert "over the $2.00 cap" in capsys.readouterr().out
+
+
 def test_check_uses_the_recorded_cap_unless_cap_usd_is_given(tmp_path, capsys):
     add(tmp_path)
     capsys.readouterr()
@@ -315,6 +327,7 @@ def test_a_non_finite_cap_already_in_the_log_is_not_a_cap(tmp_path):
      "recording a verdict with a version of take j1"),
     (["log", "{p}", "add", "--job", "j1", "--label", "test", "--seconds", "5", "--passed"], "recording a verdict"),
     (["check", "{p}", "--job", "j1", "--seconds", "5", "--cap-usd", "99"], "setting the dollar cap for take j1"),
+    (["check", "{p}", "--job", "j1", "--seconds", "5", "--uncapped"], "going on without a dollar cap for take j1"),
     (["check", "{p}", "--job", "j1", "--seconds", "5", "--cap-takes", "12"], "raising the version cap for take j1 to 12"),
 ])
 def test_the_panel_mark_refuses_verdicts_and_caps(tmp_path, capsys, monkeypatch, argv, what):

@@ -11,7 +11,7 @@ import { packagePanel } from "./panels.js";
 import { versionMenu } from "./verdicts.js";
 import { runPanel } from "./runs.js";
 import { jobHref } from "./place.js";
-import { S, afterWrite, paintBar, hrefOf, modelJob, entryOf, FORMS, formKey } from "./shootstate.js";
+import { S, afterWrite, paintBar, hrefOf, modelJob, entryOf, FORMS, formKey, showWanted } from "./shootstate.js";
 import { askDraft } from "./routines.js";
 import { setBar, afterSave, note } from "./bar.js";
 import { redraw, props, formOf, madeBy, whoKey, links, plainHead, columns, changedUnder } from "./thing.js";
@@ -115,6 +115,7 @@ export function showRun(job) {
   if (P.cap) patch(P.cap, JSON.stringify([job.cap, job.spend]), () => capView(job));
   patch(P.count, JSON.stringify([job.takes.length, S.data.caps]), () => countLine(job, S.data.caps));
   paintGoing();
+  showWanted();
 }
 
 /** A fold of the page; which are open holds from take to take. */

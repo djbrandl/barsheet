@@ -706,7 +706,7 @@ class Film:
             route = body.get("route", "fal")
             if route not in takes.RATES:
                 raise bad("route must be one of " + ", ".join(takes.RATES))
-        args = ["check", str(base), f"--job={job}", f"--seconds={seconds:g}", f"--res={res}", f"--route={route}"]
+        args = ["check", str(base), "--uncapped", f"--job={job}", f"--seconds={seconds:g}", f"--res={res}", f"--route={route}"]
         if body.get("guide") is not None:
             args.append(f"--guide={as_number(body['guide'], 'guide', 0, 3600):g}")
         if body.get("cap_usd") is not None:

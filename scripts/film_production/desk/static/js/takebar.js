@@ -10,7 +10,7 @@ import { openFlagAdd } from "./forms.js";
 import { quoteFacts, missingView, budgetOver, routeWords } from "./runs.js";
 import { stepHref, QUEUE_HREF } from "./nav.js";
 import { jobHref } from "./place.js";
-import { S, paintBar, hrefOf, unsavedIn } from "./shootstate.js";
+import { S, paintBar, hrefOf, unsavedIn, goToField } from "./shootstate.js";
 import { continuityLines } from "./continuity.js";
 import { afterSave, note, catchUp } from "./bar.js";
 import { fieldOf } from "./kinds.js";
@@ -37,6 +37,11 @@ function noticeState(lines, else_, over = [], mend = null) {
   return h("button", { type: "button", class: "linkish", on: { click: () => modal({ title: "Before you generate", body: [h("p", { class: "muted small" }, "None of these stops it."), h("ul", { class: "before" }, lines.map((l) => h("li", {}, l)))], actions: [{ label: act("cancel", "Close"), kind: "ghost" }, ...(mend ? [{ label: mend.label, kind: "primary", onClick: (close) => { close(); mend.onClick({ currentTarget: {} }); } }] : [])] }) } },
     lines.length === 1 ? "One thing to look at first" : `${lines.length} things to look at first`);
 }
+
+/** The press that goes to the field of a take's own budget, from its bar, the confirm and the queue. */
+const budgetPress = (project, job, before = () => {}) => h("button", { type: "button", class: "linkish", on: { click: () => { before(); goToField(project, job, "budget"); } } }, act("budget").words);
+/** What the bar says after everything else of a paid take that has no budget: it stops nothing. */
+const noBudget = (job) => (job.cap ? null : ["No budget is set for this take. ", budgetPress(S.project, job)]);
 
 /** Why the take is behind its shots or pictures: {words, seconds (what its shots last, when that is not its length)}, or null. */
 function behindOf(job) {
@@ -66,7 +71,7 @@ const sentence = (x) => cap(String(x)).replace(/([^.!?])$/, "$1.");
 
 /**
  * Generate Video as it stands: {off (why it cannot be pressed now; "" when it can), go (what it does), title, state (the one thing that matters now),
- * look (that is something to look at first), going, stop, sig (what of the state changes the bar)}. null until the take is on the page.
+ * look (that is something to look at first), also (what is said after it, whatever it is), going, stop, sig (what of the state changes the bar)}. null until the take is on the page.
  */
 export function genBar(job) {
   const P = S.pane;
@@ -98,7 +103,7 @@ export function queueBar(job, gen) {
   const elsewhere = paid && !gen.going && f && goingOf(job.id).elsewhere;
   const off = gen.going ? gen.off : no ? no.off : row && row.state === "waits" ? "It is in the queue already."
     : !paid ? (!S.pane.local || S.pane.local.now().phase === "refused" ? gen.off : "")
-      : !elsewhere || (f.gate && !f.gate.ok) || !job.cap ? gen.off
+      : !elsewhere || (f.gate && !f.gate.ok) ? gen.off
         : f.usd === null && !S.tk.quote ? "No price is on file. It can be asked for when nothing else is being made." : "";
   return { off, go: goQueue, title: `${held}${paid ? "Asks you to confirm the price first. Nothing is charged until its turn comes." : "It is made on this PC when its turn comes, free."}` };
 }
@@ -117,7 +122,7 @@ function localGen(job, L) {
   if (L.phase === "ended" && !L.earlier && L.run && L.run.state === "stopped") return { off: "", go, state: /may still/.test(L.run.said || "") ? h("span", { class: "red" }, "You stopped it, but ComfyUI may still be working on it: look at its queue.") : "You stopped it. No video was made.", sig: "stopped" };
   if (L.phase === "ended" && !L.earlier) return { off: "", go, title: "Made on this PC, free", state: L.run && L.run.state === "done" ? "On this PC, free." : h("span", { class: "red" }, "Nothing was made. The reason is on the right."), sig: `ended ${L.run && L.run.state}` };
   if (L.other) return { off: "Something else is being made on this PC now.", state: "Something else is being made on this PC now." };
-  if (L.phase === "refused") { const why = sentence(say(String(arr(L.error && L.error.lines)[0] || errorText(L.error)), job.scene)); return { off: why, state: looks("It cannot be made as it is: the reason is on the right.", () => S.pane.local.prepare()), sig: `refused ${why}` }; }
+  if (L.phase === "refused") { const why = sentence(say(String(arr(L.error && L.error.lines)[0] || errorText(L.error)), job.scene)); return { off: why, look: true, state: looks("It cannot be made as it is: the reason is on the right.", () => S.pane.local.prepare()), sig: `refused ${why}` }; }
   if (L.phase !== "ready") return { off: "Reading what it would send.", state: "Reading what it would send." };
   const q = L.quote;
   const moved = arr(q.changed);
@@ -151,7 +156,7 @@ function paidGen(job) {
   const f = tk.facts && tk.facts.data;
   const again = () => { tk.refused = null; tk.facts = null; paintGoing(); };
   const over = (b) => (b && b.over ? [budgetOver(b)] : []);
-  const refused = (words, more = words, press = again) => ({ off: words, state: looks(words, press), sig: more });
+  const refused = (words, more = words, press = again, also = null) => ({ off: words, look: true, state: also ? h("span", {}, looks(words, press), " ", also) : looks(words, press), sig: more });
   const no = (words) => ({ off: words, state: words });
   if (phase === "loading") return no("Reading what it would send.");
   if (phase === "error") return refused(sentence(S.runError), S.runError, () => loadRun());
@@ -161,25 +166,25 @@ function paidGen(job) {
   if (phase === "preparing") return { going: true, state: tk.upTo === null ? "Asking for the price. Nothing is charged." : `Asking for the exact price. It starts when that is ${money(tk.upTo)} or less.` };
   if (phase === "refused") {
     const r = tk.refused;
-    return refused(r.stage === "gate" ? sentence(say(String((r.lines && r.lines[0]) || "It cannot be made as it is."), job.scene)) : STAGE_WORDS[r.stage] || "It was refused.", JSON.stringify(r));
+    return refused(r.stage === "gate" ? sentence(say(String((r.lines && r.lines[0]) || "It cannot be made as it is."), job.scene)) : STAGE_WORDS[r.stage] || "It was refused.", JSON.stringify(r), again,
+      arr(r.lines).some((x) => /^REFUSED: .* cap\. Raising a cap/.test(x)) ? budgetPress(S.project, job) : null);
   }
   const go = () => goPaid();
   if (phase === "ready") {
     const q = tk.quote;
     tk.countEl = tk.countEl || h("span", { class: "mono" }, "");
     const lines = noticesOf(job, [...arr(q.notices), ...arr(q.lock_notices)]);
-    return { off: "", go, look: true, sig: q.id, state: h("span", {}, noticeState(lines, "", over(q.budget), mendOf(job)), ` The exact price is ${money(q.usd)}. It holds for `, tk.countEl, ".") };
+    return { off: "", go, look: true, sig: `${q.id} ${Boolean(job.cap)}`, state: h("span", {}, noticeState(lines, "", over(q.budget), mendOf(job)), ` The exact price is ${money(q.usd)}. It holds for `, tk.countEl, "."), also: noBudget(job) };
   }
   // idle: what stands before a start, read without a charge
   if (tk.facts && tk.facts.error) return refused(sentence(say(errorText(tk.facts.error), job.scene)));
   if (!f) return no("Reading what it would send.");
   if (f.gate && !f.gate.ok) return refused(say(f.gate.line, job.scene));
-  if (!job.cap) return no("Set its budget first.");
   if (requestsOf(st, job.id)[1].length) return no("An earlier request has no answer yet. Say on the right what became of it.");
   if (rs.elsewhere) return no(busyElsewhere(rs));
   const lines = noticesOf(job, [...arr(f.notices), ...arr(f.lock_notices)]);
   const n = f.upload_count || 0;
-  return { off: "", go, sig: JSON.stringify([lines, over(f.budget), f.mark, behindOf(job)]),
+  return { off: "", go, also: noBudget(job), sig: JSON.stringify([lines, over(f.budget), f.mark, behindOf(job), Boolean(job.cap)]),
     title: f.usd === null ? `Asks ${routeWords(f.route)} for the price first${n ? `, which uploads ${n} ${n === 1 ? "file" : "files"} there` : ""}. Nothing is charged before you confirm.` : "Asks you to confirm the price first",
     ...readyState(job, lines, f.usd === null ? "No price is on file. The press asks for it first, and charges nothing." : `On ${routeWords(f.route)}, about ${money(f.usd)}.`, over(f.budget), mendOf(job, guideBroken(f))) };
 }
@@ -245,8 +250,8 @@ const makerOf = (job, x) => { const id = (x && x.target) || job.target; return M
 /** The confirm that stands before every paid video: what it is, about what it costs, and what is left of the budgets. x: the check's
     facts, or the held quote. go(shown): the press goes on. facts: the check's facts, when x is a quote. queued: it is confirmed for its turn in
     the queue, where nobody looks again, so what is missing or changed stands here too, with what it was held for (found); shown is what this said, {confirm_usd,
-    mark, notices, over}: the desk holds the take to that. */
-export function askPaid(job, x, go, { facts = x, queued = false, found = [], onClose = null } = {}) {
+    mark, notices, over}: the desk holds the take to that. A take without a budget is said, with the way to its field, and goes on all the same. project: its world. */
+export function askPaid(job, x, go, { facts = x, queued = false, found = [], onClose = null, project = S && S.project } = {}) {
   const { quality } = job.settings || {};
   const said = !x.by_hand && quality && arr(quality.choices).map((c) => (Array.isArray(c) ? c : [c, c])).find(([v]) => v === quality.now);
   const left = (usd) => (usd < 0 ? `none: ${money(-usd)} over` : money(usd));
@@ -258,7 +263,7 @@ export function askPaid(job, x, go, { facts = x, queued = false, found = [], onC
   const there = `${n} ${n === 1 ? "file" : "files"}`;
   const sent = x !== facts && n ? `Its ${there} went to ${routeWords(x.route)} for this price. ` : "";
   const press = act(queued ? "queue_take" : "generate");
-  modal({ onClose, title: queued ? "Queue this take?" : "Generate this video?", body: [
+  const dialog = modal({ onClose, title: queued ? "Queue this take?" : "Generate this video?", body: [
     quoteFacts([
       [fieldOf("job", "target").label, `${makerOf(job, x) || "Not set"}, over ${routeWords(x.route)}`],
       [fieldOf("job", "duration").label, seconds(x.seconds || job.duration_s)],
@@ -268,6 +273,7 @@ export function askPaid(job, x, go, { facts = x, queued = false, found = [], onC
     x.by_hand ? h("p", {}, BY_HAND) : null,
     h("p", { class: "tk-cost" }, `Estimated cost: ${money(x.usd)}`),
     b && b.over ? h("p", { class: "red" }, ahead ? `With ${money(ahead)} queued before it. ` : "", budgetOver(b)) : null,
+    job.cap ? null : h("p", { class: "warn" }, `No budget is set for this take. You can ${queued ? "queue" : "generate"} it without one. `, budgetPress(project, job, () => dialog.close())),
     queued ? missingView(notices) : null,
     h("p", { class: "muted small" }, queued ? `This is your go. ${sent}When its turn comes and the queue is on, what it sends goes to ${routeWords(x.route)}, and it is made and charged if the exact price is that or less and the take is still as it is now. Nothing ${sent ? "more is sent, and nothing" : "is sent or"} charged${sent ? "," : ""} before that.`
       : `It starts when the exact price is that or less. ${sent}${sent ? "Nothing is" : "Nothing is sent or"} charged before you confirm.`)],

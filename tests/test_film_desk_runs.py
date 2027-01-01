@@ -149,12 +149,11 @@ def refused(code: int, fn, *args) -> runs.RunError:
 
 
 # --------------------------------------------------------------------------- prepare
-def test_no_cap_is_refused_at_the_cap_stage(desk):
+def test_a_take_without_a_cap_is_priced_and_says_so(desk):
     build(desk.projects, "beta", cap=None)
     r = desk.mgr.prepare("beta", "j_a")
-    assert r == {"ok": False, "stage": "cap", "lines": r["lines"]}
-    assert any("REFUSED" in ln and "no dollar cap" in ln for ln in r["lines"])
-    assert desk.calls("") == []  # the runner was never asked
+    assert r["ok"] and r["quote"]["usd"] == 1.32
+    assert any(ln.startswith("note: no dollar cap is set") for ln in r["quote"]["check_lines"])
 
 
 def test_over_the_cap_is_refused(desk):
