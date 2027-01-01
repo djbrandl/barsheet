@@ -149,7 +149,6 @@ def wait(r: store.PaidRequest, m, provider, rq, s, key) -> tuple[store.PaidReque
 
 def land(L, rid: str, route: str, take: int, choose: bool, put, lost: str) -> tuple[Path, tuple[int, int]]:
     """A finished picture in its place on this PC, (the file, its size); put(part) writes it. lost: what to say when it is not whole."""
-    import requests
     from PIL import Image
     folder = L.dir / (pictures.FOLDER if choose else "refs")
     folder.mkdir(parents=True, exist_ok=True)
@@ -160,7 +159,7 @@ def land(L, rid: str, route: str, take: int, choose: bool, put, lost: str) -> tu
             with Image.open(part) as im:
                 im.load()
                 size, kind = im.size, im.format
-        except (requests.RequestException, OSError, ValueError) as e:  # its text can hold a signed address
+        except (OSError, ValueError) as e:  # requests' own are OSErrors; its text can hold a signed address
             raise Stop(EXIT_FAILED, f"The picture was made and did not arrive whole ({type(e).__name__}); {lost}")
         base, k = folder / f"{rid}_{route}_{take}{'.jpg' if kind == 'JPEG' else '.webp' if kind == 'WEBP' else '.png'}", 1
         out = base
