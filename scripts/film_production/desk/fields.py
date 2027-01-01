@@ -35,7 +35,7 @@ SCENE_ARG, JOB_SCENE, JOB_ID = Arg("sid", "id", required=True), Arg("scene", "id
 SCENE_FIELDS = (Arg("order", "int", "--order", lo=-100000, hi=100000),
                 Arg("track", "choice", "--track", choices=fp.TRACKS), Arg("motion", "choice", "--motion", choices=fp.MOTIONS),
                 _text("motion_note", "--motion-note"), _text("value", "--value"), _text("driver", "--driver"), _text("tone", "--tone"),
-                _text("blocking", "--blocking"), Arg("location", "name", "--location", clear=True))
+                _text("blocking", "--blocking"), *(_text(k, f"--{k}") for k in ("light", "sound", "details")), Arg("location", "name", "--location", clear=True))
 NOTE_SHOT = Arg("shot", "id", required=True)
 TRACK_FIELDS = (Arg("clip", "id", required=True), Arg("kind", "choice", required=True, choices=track_runs.KINDS), Arg("start", "num", required=True),
                 Arg("seconds", "num", required=True, hi=60, above=True), _text("caption", None, 20))

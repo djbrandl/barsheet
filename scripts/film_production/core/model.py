@@ -369,7 +369,8 @@ class Prop(Character):
     PROPS = kinds.props("prop", ("about", True))
 
 
-ACTING = ("want", "turn", "reaction", "pause")  # how a shot is played, beside its action
+ACTING = ("want", "turn", "reaction", "pause", "windup", "impact", "details")  # how a shot is played, beside its action
+DIRECTED = ("windup", "impact", "details")  # of those, what every model's prompt of the shot has to say, whatever its words
 
 
 class Shot(Thing):
@@ -436,7 +437,8 @@ class Shot(Thing):
 
 class Scene(Thing):
     CALLED = ("location",)  # each of its shots says where it is
-    PROPS = kinds.props("scene", ("name", False), ("purpose", True), ("value", False), ("driver", False), ("tone", True), ("blocking", False), ("location", False))
+    PROPS = kinds.props("scene", ("name", False), ("purpose", True), ("value", False), ("driver", False), ("tone", True), ("blocking", False), ("location", False),
+                        ("light", False), ("sound", False), ("details", False))
 
     def __init__(self, world: World, row: dict, path: tuple):
         super().__init__(world, row, path)
@@ -700,6 +702,11 @@ class Job(Thing):
                "then keeps their lips from forming words;"] if any(f.key.startswith("over ") for s in self.shots for f in s.told()) else []),
             *(["- what each shot says of its acting (want, what changes, reaction), as what the face, eyes, hands and body do and when, never as a feeling;"]
               if any(s.words(k) for s in self.shots for k in ACTING[:3]) else []),
+            *(["- each wind-up and each impact, in its own shot, with its times, its shape and its colours;"]
+              if any(s.words(k) for s in self.shots for k in DIRECTED[:2]) else []),
+            *(["- what must be seen, of the scene and of each shot: what holds, which hand, what is there and what is gone;"]
+              if self.scene.words("details") or any(s.words("details") for s in self.shots) else []),
+            *(["- the scene's light and its sounds;"] if self.scene.words("light") or self.scene.words("sound") else []),
             *(["- every pause, at its place and with its length in seconds: what stops, and the one small thing that still moves;"]
               if any(s.words("pause") for s in self.shots) else []), "- the art style's words, whole, when there is one, and every locked text.",
             f"Register it: fp art {self.L.cli} {self.id} prompt add -. It is then held against this brief, and what it leaves out is said.", ""])

@@ -5,7 +5,7 @@ Fill one take's fields so the platform can render it on MiniMax H3, on this PC's
 ## Inputs
 
 - **Working:** the take's fields (`fp job <p> <sid> set|ref`), its `jobs/<jid>/prompt.txt`, the scene's motion (`fp scene <p> set <sid> --motion`).
-- **Reference:** `fp package <p> <jid>`; the scene's script section and plan; `fp ref <p> list`; only the topics below.
+- **Reference:** the take's brief (`fp brief <p> <jid>`); `fp package <p> <jid>`; the scene's script section and plan; `fp ref <p> list`; only the topics below.
 
 | Deciding | Load |
 |---|---|
@@ -25,7 +25,7 @@ A draft runs 10 steps with a speed LoRA, a final 20 without. A clip has 17k + 5 
 1. `fp status <p>`, then `fp package <p> <jid>`: read the problems first.
 2. Continuity, per scene: `none` (each take stands alone), `context` (a take starts from the frames before it), `chain` (one action longer than H3 makes in one go). Say which and why in one line; the director decides.
 3. Fill the fields: target `h3`, mode, size, duration, references with roles (two or three character pictures a take at most). A line with a recording gets its time on the scene's clock first (`fp line <p> <sid> set <lid> --at S`), and its shot the seconds the recording lasts: `fp package` says which recording is not held and which shot is too short.
-4. Write the prompt as a new version and register it: it is then the one in use. `fp package <p> <jid>` names each prompt law it breaks, with its line: fix those lines.
+4. Write the prompt from the brief alone, never from another model's prompt, as a new version and register it: it is then the one in use. `fp package <p> <jid>` names each prompt law it breaks, with its line: fix those lines.
 5. `fp package <p> <jid> --write`; report the package and any problem left.
 
 A line with its own recording is held at its moment (the brief says "held at 1.5 s"): H3 speaks it there, in that voice. The prompt names no

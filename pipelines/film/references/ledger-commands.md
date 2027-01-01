@@ -56,7 +56,7 @@ fp lock <p> set <KNNN> [--kind K] [--owner N] [--title T] [--text T | --file F] 
 fp lock <p> state <KNNN> draft|tested|locked [--evidence E] [--note T] | remove <KNNN> | list [--kind K] [--owner N] [--json]
     # set and remove are refused while the lock is locked
 fp scene <p> add <sid> --name N [--purpose "..."] [--order k] [--film F]   # default: the only film; also: list
-fp scene <p> set <sid> [--name N] [--purpose T] [--order k] [--film F] [--track quick|full|direct] [--motion none|context|chain] [--motion-note T]
+fp scene <p> set <sid> [--name N] [--purpose T] [--order k] [--film F] [--track quick|full|direct] [--motion none|context|chain] [--motion-note T] [--light T] [--sound T] [--details T]
     # --film moves the scene with its shots, takes and versions
 fp continuity <p> set <sid> [--time dawn|morning|noon|afternoon|dusk|evening|night] [--time-why W] [--new-day on|off]
     # [--scene-props P [--scene-props-why W]]: props nobody carries, held against the last earlier scene in the same place
@@ -83,7 +83,7 @@ fp shots <p> <sid> import <plan.md | cutlist_vNNN.json | legacy shotlist.md> [--
     # plan.md shot table (must pass beats_check): shots <sid>_<id>, range_s summed from dur; cutlist json: range_s
     #   and lens from the build; else the legacy table. --boards-dir registers D/<id>_*.png as each shot's board.
 fp shots <p> <sid> frames [--take JID]                       # a frame of its clip, at its middle, for every shot that came from one and has none yet of the stretch it has now; --take: of that take's shots, each frame attached to it
-fp shot <p> <sid> add|set <shot_id> [--name "..."] [--range a b] [--beats ...] [--beat ...] [--size ...] [--lens MM] [--height ...] [--angle ...] [--move ...] [--intent ...] [--location ...] [--cast a,b] [--props a,b] [--action ...] [--want ...] [--turn ...] [--reaction ...] [--pause ...] [--why ...] [--staging ...] [--asked] [--cut-out ...] [--keyframe [on|off]]
+fp shot <p> <sid> add|set <shot_id> [--name "..."] [--range a b] [--beats ...] [--beat ...] [--size ...] [--lens MM] [--height ...] [--angle ...] [--move ...] [--intent ...] [--location ...] [--cast a,b] [--props a,b] [--action ...] [--want ...] [--turn ...] [--reaction ...] [--pause ...] [--windup ...] [--impact ...] [--details ...] [--why ...] [--staging ...] [--asked] [--cut-out ...] [--keyframe [on|off]]
     # add needs --range, or --after <shot> --length S (the shots behind it move along); set --length S or --step earlier|later moves them too.
     #   --name: what the page calls it, a few words; on set "" clears a field. --asked (also scene, job, cast, location): the director asked for it in words,
     #   so a model may change what they set by hand

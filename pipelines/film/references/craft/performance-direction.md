@@ -22,6 +22,21 @@ A shot keeps these beside its action (`fp shot <p> <sid> set <shot> --want --tur
 - **A pause is chosen, and has a length.** It belongs right before or right after what changes, never at the end of a shot because the action ran out. One a scene is strong, three are slow. Its seconds come out of the shot's length: when they do not fit, the shot gets longer or the pause goes.
 - In the prompt a pause is written with its seconds, what stops, and the one small thing that still moves: "For 1.5 seconds neither moves; her breath lifts the collar." Stillness with no length, and stillness the shot did not ask for, is still dead time.
 
+## Wind-ups, impacts, what must be seen
+
+Direction that is worked out while a prompt is written is saved on its shot or scene first, and the prompt is then written from there. Kept only in one model's prompt, it is lost when the next model's is written.
+
+| Field | Holds | Example |
+|---|---|---|
+| Wind-up (`fp shot ... --windup`) | How far the body pulls back before it strikes or launches, how long it holds there, and how it lets go, with the times | "At 2.6 s he sinks on his bent legs, twists away, arm stretched out behind him, and holds; at 3.45 s he whips it over his head in one smear" |
+| Impact (`--impact`) | What takes over the frame as a blow lands: when, which colours, until when | "At 3.73 s one drawing in ink black and white with a streak of red, until 3.9 s" |
+| Must be seen (`--details`) | What holds in this shot whatever else happens: which hand, what is gripped and what is not, what is there and what is gone. Parts between semicolons | "the fist holds empty cloth; a clear gap to the boots" |
+
+- The scene holds what is true of all its shots: `fp scene <p> set <sid> --light --sound --details` (who stands on which side, who alone speaks). Clothes and injuries go on its continuity, the look of the whole film in its art style.
+- **A model's prompt is written from the brief, never from another model's prompt.** A change goes into the scene or the shot first, then into each prompt.
+
+`fp package` says which wind-up, impact or detail a prompt leaves out, and which one stands only in the prompt.
+
 ## Notes that land
 
 1. **The body, not the emotion.** "Skeptical" gives a cartoon. "Brow knitted, eyes narrowed, lips slightly parted as if about to speak" gives a person.

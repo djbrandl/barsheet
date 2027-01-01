@@ -40,7 +40,7 @@ The v3 core below, plus the v4 fields, plus the v5 fields after them.
      "shots": [
         {"id": "s01_sh010", "range_s": [0, 4], "beats": ["b01", "b02"], "size": "wide", "lens": 35, "height": "eye 1.5m",
          "move": "HOLD", "intent": "neutral", "cut_out": "as he plants a boot: hard cut", "beat": null, "angle": null,
-         "location": null, "cast": [], "made_by": {"cast": "hand|ai"}, "why": null, "staging": null, "action": null, "want": null, "turn": null, "reaction": null, "pause": null, "keyframe_candidate": false,
+         "location": null, "cast": [], "made_by": {"cast": "hand|ai"}, "why": null, "staging": null, "action": null, "want": null, "turn": null, "reaction": null, "pause": null, "windup": null, "impact": null, "details": null, "keyframe_candidate": false,
          "from_clip": {"clip": "r022", "from": 3.25, "to": 4.09},  # only on a shot made from a video: its stretch there
          "artifacts": {"board": {"current": null, "versions": []}, "paint": {"current": null, "versions": []}},
          "status": "new"}],
@@ -196,7 +196,8 @@ A scene in no film holds one cut of its own, `cut`. Before 2026-12-27 a scene he
 
 A shot's `want`, `turn`, `reaction` and
 `pause` are how it is played. A take may hold `rehearses`: the id of the take it rehearses; such a take never carries a shot
-(`core/rehearsals.py`). All added 2026-12-25 with no schema bump.
+(`core/rehearsals.py`). All added 2026-12-25 with no schema bump. A shot's `windup`, `impact` and `details` and a scene's `light`, `sound` and
+`details` are the direction every model's prompt is written from (`targets.directed_row`). Added 2027-01-01 with no schema bump.
 
 A slot's `current` names the version in use: the newest as it is registered, or the one the director went back to.
 A text's or picture's `verdict` is a mark: `approved` means kept (several may be), anything else no mark. `rejected` and

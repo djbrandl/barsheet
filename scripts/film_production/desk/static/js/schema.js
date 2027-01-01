@@ -1764,6 +1764,18 @@ export const FIELDS = {
    "label": "Blocking",
    "help": "Who stands and moves where"
   },
+  "light": {
+   "label": "Light",
+   "help": "Where it comes from, its colour, and how it changes"
+  },
+  "sound": {
+   "label": "Sound",
+   "help": "What is heard, in order, without the spoken lines"
+  },
+  "details": {
+   "label": "Must be seen",
+   "help": "What holds in every shot of the scene"
+  },
   "location": {
    "label": "Place",
    "help": "Where it happens, for each shot that has no place of its own"
@@ -1884,6 +1896,18 @@ export const FIELDS = {
   "pause": {
    "label": "Pause",
    "help": "A stillness on purpose: where, and how many seconds"
+  },
+  "windup": {
+   "label": "Wind-up",
+   "help": "How far it pulls back, how long it holds, how fast it lets go"
+  },
+  "impact": {
+   "label": "Impact",
+   "help": "What takes over the picture when the blow lands: when, its shape, its colours"
+  },
+  "details": {
+   "label": "Must be seen",
+   "help": "What has to be right in the picture, such as which hand holds what"
   },
   "intent": {
    "label": "Why this framing",

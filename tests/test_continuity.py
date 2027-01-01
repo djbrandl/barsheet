@@ -274,3 +274,32 @@ def test_a_prompt_that_drops_an_injury_of_an_earlier_scene_is_told_and_the_brief
     assert told("0-5s: Mara walks in.") == []
     brief = w("brief", "j1")[1]  # it says what she came in with, and why it ends
     assert "Injuries they come in with, from Pier: split lip" in brief and "change in this scene: a week later" in brief
+
+
+def test_the_direction_of_a_scene_is_in_the_brief_and_missed_in_a_prompt_of_any_model(w):
+    data = load(w.p)
+    data["scenes"][0]["shots"] = [{"id": f"s01_sh0{n}0", "range_s": [a, a + 3], "cast": ["Mara"]} for n, a in ((1, 0), (2, 3))]
+    save(w.p, data)
+    assert w("scene", "set", "s01", "--light", "grey dawn", "--sound", "gulls", "--details", "Mara is on the left; only Finn speaks")[0] == 0
+    assert w("shot", "s01", "set", "s01_sh010", "--windup", "she hauls her fist far behind her and holds", "--impact",
+             "one drawing in ink black and red", "--details", "it is her bare left fist")[0] == 0
+    for jid, target in (("j1", "happywan"), ("j2", "h3")):
+        assert w("job", "s01", "add", jid, "--shots", "s01_sh010,s01_sh020", "--target", target, "--duration", "6")[0] == 0
+        brief = w("brief", jid)[1]
+        assert all(x in brief for x in ("grey dawn", "gulls", "only Finn speaks", "far behind her", "ink black and red", "bare left fist", "each wind-up and each impact"))
+
+    def told(jid, words):
+        L = fp.Ledger(str(w.p)).load()
+        check = targets.prompt_check(L, next(j for j in L.data["scenes"][0]["jobs"] if j["id"] == jid), None, words)
+        return [h["says"] for r in check["rows"] if r["id"] == "directed" for h in r["hits"]]
+    sides = " Mara is on the left. Only Finn speaks."
+    hit = "Mara hauls her bare left fist far behind her and holds, then one drawing in ink black and red."
+    wan = "0-3s: {}\n3-6s: Hard cut to {}\n\nRules:" + sides
+    assert told("j1", wan.format(hit, "the sea.")) == []
+    left = told("j1", wan.format("Mara waits.", hit))  # said in another shot is not said in this one
+    assert [x.split(" is not in it")[0] for x in left] == ["the wind-up of shot sh010", "the impact of shot sh010", "what must be seen in shot sh010"]
+    h3 = "subject_definitions:\n<Subject 1> is Mara, a woman.\n\ndetailed_description: [Shot 1] {} [Shot 2] At 00:03.000, the camera cuts to {}\n"
+    assert told("j2", h3.format(hit, "the sea. <Subject 1> is on the left. Only Finn speaks.")) == []
+    assert any("only Finn speaks" in x for x in told("j2", h3.format(hit, "the sea.")))
+    only = told("j1", wan.format(hit, "Mara at the rail, the wind-up long, then an impact frame."))
+    assert len(only) == 2 and all("shot sh020 has" in x and "does not hold" in x for x in only)

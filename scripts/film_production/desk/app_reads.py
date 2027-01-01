@@ -52,7 +52,7 @@ class Reads:
             wears = {f"{k}:{n}": self.file_obj(name, base, guises.file(data, guises.member(data, k, n), g)) for k, n in self.in_scene(L, sc)
                      if (g := guises.worn(data, sc, k, n)) != guises.FIRST}
             scenes.append({"sid": sc["id"], "wears": wears, "film": sc.get("film"), "name": sc.get("name"), "purpose": sc.get("purpose"),
-                           "order": sc.get("order"), **{k: one.words(k) for k in ("value", "driver", "tone", "blocking")},
+                           "order": sc.get("order"), **{k: one.words(k) for k in ("value", "driver", "tone", "blocking", "light", "sound", "details")},
                            "track": fp.track(sc), "motion": fp.motion(sc), "shots": shots, "jobs": jobs,
                            "pictures": {t: fp.picture_limit(sc, t, reg) for t in fp.TARGETS},  # how many a new job can send
                            "lines": [{**ln, "voice": fp.line_voice(data, ln), "recording": self.recording_view(name, base, data, ln)} for ln in sc.get("lines") or []],

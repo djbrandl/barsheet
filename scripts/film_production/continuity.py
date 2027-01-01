@@ -106,12 +106,13 @@ def hurt(scenes: list[dict]) -> dict[str, dict[str, dict]]:
 def unsaid(value: str, text: str) -> list[str]:
     """The injuries of a value, between its commas, that a prompt does not speak of: not more than half of their words are in
     it. A word counts by its beginning: bloody is there as blood."""
-    text, out = text.casefold(), []
-    for part in (x.strip(" .") for x in re.split(r"[,;]", value)):
-        words = [w for w in re.findall(r"[^\W\d_]{3,}", part.casefold()) if w not in SMALL]
-        if words and 2 * sum(bool(re.search(rf"\b{re.escape(w[:5])}", text)) for w in words) <= len(words):
-            out.append(part)
-    return out
+    return [part for part in (x.strip(" .") for x in re.split(r"[,;]", value)) if not told(part, text)]
+
+
+def told(part: str, text: str, share: float = 0.5) -> bool:
+    """Whether a text speaks of something: more than this share of its words are in it, each by its beginning. One with no words counts as told."""
+    words, text = [w for w in re.findall(r"[^\W\d_]{3,}", part.casefold()) if w not in SMALL], text.casefold()
+    return not words or sum(bool(re.search(rf"\b{re.escape(w[:5])}", text)) for w in words) > share * len(words)
 
 
 def sentence(sc: dict, x: dict) -> str:

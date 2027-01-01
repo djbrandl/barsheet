@@ -283,7 +283,7 @@ def _set_scene(L: Ledger, a, sc: dict):
         events.append(f"motion {mo['mode']}" + (f" ({mo['note']})" if mo["note"] else ""))
     if not events:
         raise refusal(f"Nothing to change: give scene {sc['id']} at least one new value.",
-                      "fields: --name, --purpose, --value, --driver, --tone, --blocking, --location, --order, --film, --track, --motion, --motion-note")
+                      "fields: --name, --purpose, --value, --driver, --tone, --blocking, --light, --sound, --details, --location, --order, --film, --track, --motion, --motion-note")
     L.save(f"scene {sc['id']} set: " + ", ".join(events))
     print(f"scene {sc['id']} set: " + ", ".join(events))
     return 0

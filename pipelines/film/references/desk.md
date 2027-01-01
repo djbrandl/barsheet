@@ -252,7 +252,7 @@ Both pages stand under the same picture of the scene chosen: three rows on one c
 
 The whole film plays the same way on its own page ("Film: the bar sheet").
 
-**How it is played** stands on every shot: what they want, what changes and when, who takes it in, and a pause that is meant, with its seconds. The prompt's brief holds all four, and a pause that is asked for is not counted as dead time. One home: `core/pace.py`, `rehearse.js`.
+**How it is played** stands on every shot: what they want, what changes and when, who takes it in, and a pause that is meant, with its seconds. The prompt's brief holds all four, and a pause that is asked for is not counted as dead time. Beside them stand a wind-up, an impact and what must be seen; the scene's own form has its light, its sound and what must be seen in all of it. A prompt that leaves one out, whichever model it is for, is told so. One home: `core/pace.py`, `rehearse.js`.
 
 ## Storyboard: continuity
 

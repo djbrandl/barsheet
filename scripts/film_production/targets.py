@@ -970,7 +970,7 @@ def prompt_check(L, job: dict, pkg: dict | None, words: str | None = None) -> di
         frames = (pkg["continuity"].get("spec") or {}).get("frames_per_scene")
         seconds = frames / H3_FPS if number(frames) else None
     known = target if target in TARGETS else None
-    rows = [{**r, "gate": False} for r in (*prompt_lint.laws(text, known, number(seconds), music), *injuries_row(L, job, text))] + rows
+    rows = [{**r, "gate": False} for r in (*prompt_lint.laws(text, known, number(seconds), music), *injuries_row(L, job, text), *directed_row(L, job, text, known, number(seconds)))] + rows
     return {"v": v, "rows": rows, "broken": sum(r["state"] == "broken" for r in rows), "grammar": grammar}
 
 
@@ -990,6 +990,37 @@ def injuries_row(L, job: dict, text: str) -> list[dict]:
             for who, x in here.items() for part in fp.continuity.unsaid(x["value"], text)]
     return [{"id": "injuries", "law": "Injuries hold from shot to shot and from scene to scene", "state": "broken" if hits else "ok", "why": None,
              "hits": hits, "read": "whether every shot that shows the hurt part says so", "listed": False}]
+
+
+ONLY_SAID = {"windup": re.compile(r"\bwind(?:s|ing)?[ -]up\b", re.I), "impact": re.compile(r"\bimpact frame|\bflash of (?:black|white)\b", re.I)}
+
+
+def directed_row(L, job: dict, text: str, target: str | None, seconds: float | None) -> list[dict]:
+    """The law that what the scene and its shots hold of wind-ups, impacts and what must be seen is in the prompt, whichever
+    model it is for, as a row of prompt_check; and that a prompt has no wind-up or impact its shot does not hold, which the next
+    prompt would be without. A shot's own is looked for in that shot of the prompt. None of it: no row."""
+    one = fp.model.World(fp, L).job(job["id"])
+    if one is None:
+        return []
+    parts = prompt_lint._Prompt(text, target, seconds).shots
+    who = {m.group(1): m.group(2) for m in re.finditer(r"(<Subject \d+>) is ([^,:.]+)", text)}  # an H3 prompt says a person by a label
+    named = lambda t: re.sub(r"<Subject \d+>", lambda m: who.get(m.group(0), m.group(0)), t)
+    its = {s.id: named(text[x[1]:x[2]]) for s, x in zip(one.shots, parts)} if len(parts) == len(one.shots) else {}
+    asked = []  # (what it is, its words, where it is looked for, the share of its words that must be there)
+    for s in one.shots:
+        where = its.get(s.id, named(text))
+        asked += [(f"the {fp.kinds.label('shot', k).lower()} of shot {s.short}", s.words(k), where, 1 / 3)  # a long direction is said shorter
+                  for k in ("windup", "impact") if s.words(k)]
+        asked += [(f"what must be seen in shot {s.short}", part, where, 0.5) for part in s.words("details").split(";") if part.strip()]
+    asked += [("what must be seen in the scene", part, named(text), 0.5) for part in one.scene.words("details").split(";") if part.strip()]
+    only = [(s, k) for s in one.shots for k, said in ONLY_SAID.items() if s.id in its and not s.words(k) and said.search(its[s.id])]
+    if not asked and not only:
+        return []
+    hits = [{"line": 1, "words": None, "says": f"{what} is not in it: {part.strip()}"} for what, part, where, share in asked if not fp.continuity.told(part, where, share)]
+    hits += [{"line": 1, "words": None, "says": f"shot {s.short} has {'a wind-up' if k == 'windup' else 'an impact'} here that the shot itself does not hold: "
+              f"another model's prompt would be without it (fp shot {L.cli} {one.scene.id} set {s.id} --{k} \"...\")"} for s, k in only]
+    return [{"id": "directed", "law": "What the scene holds is in the prompt of every model", "state": "broken" if hits else "ok", "why": None,
+             "hits": hits, "read": "whether it says them as they are meant", "listed": False}]
 
 
 def prompt_notices(check: dict | None) -> list[str]:

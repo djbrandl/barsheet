@@ -31,9 +31,9 @@ NAME_MAX = 80
 # the keys of the ledger under which stands a name, or a list of them
 NAMED = {"cast": "c", "locations": "p", "location": "p", "props": "o", "who": "c", "owner": "cpo"}
 # the keys under which stand words of a world, in which a name is told by a mark
-WORDS = frozenset("""about action angle background beat blocking change cut_out driver injuries injuries_why intent label lessons move name note
-    pause prompt props props_why purpose reaction said scene_props scene_props_why staging state_note story_note surface text time_why title tone turn value want wardrobe
-    wardrobe_why why words""".split())
+WORDS = frozenset("""about action angle background beat blocking change cut_out details driver impact injuries injuries_why intent label lessons light move name note
+    pause prompt props props_why purpose reaction said scene_props scene_props_why sound staging state_note story_note surface text time_why title tone turn value want wardrobe
+    wardrobe_why why windup words""".split())
 WORDS_IN = frozenset(("prompt_fields",))  # every value in it is words, whatever its key
 APART = frozenset(("made_with", "held_from", "recipe", "made_by", "brief", "names", "looked_up"))  # what was sent, as it was sent; and what holds no words
 FILE_END = r"(?![\w./\\-]*\.(?:png|jpe?g|webp|gif|mp4|mov|webm|mkv|wav|mp3|flac|ogg|m4a|md|txt|json|safetensors|blend)\b)"

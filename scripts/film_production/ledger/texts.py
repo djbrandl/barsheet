@@ -325,7 +325,7 @@ def _text_versions(a, kind_type: str, obj: dict, kind: str) -> dict:
 # keys of the ledger that hold words, names or ids: a lone word under one of them (a flag on the item `story`, a film
 # titled Story) is not the folder of that name. Under any other key it is taken for a folder, so a file is kept rather
 # than deleted. A string with a slash, or one that is the file itself, is a path under every key.
-WORD_KEYS = {*model.ACTING, "blocking", "driver", "duration_s", "lens", "range_s", "staging", "tone", "value", "about", "action", "added", "angle", "background", "beat", "beats", "by", "cast", "cause", "colour", "cut_out",
+WORD_KEYS = {*model.ACTING, "light", "sound", "blocking", "driver", "duration_s", "lens", "range_s", "staging", "tone", "value", "about", "action", "added", "angle", "background", "beat", "beats", "by", "cast", "cause", "colour", "cut_out",
              "film", "grade", "height", "id", "injuries", "injuries_why", "intent", "item", "kind", "label", "location",
              "locations", "mode", "model", "move", "name", "note", "owner", "project", "prompt", "props", "props_why",
              "purpose", "role", "route", "said", "scene_props",

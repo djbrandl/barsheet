@@ -248,6 +248,9 @@ const actingRows = (shot, row) => ({
     row("turn", "area", { placeholder: "When the clasp shuts, her smile goes and her eyes drop to it" }),
     row("reaction", "area", { placeholder: "He hears it before he looks: his hands stop" }),
     row("pause", "text", { placeholder: "1.5 s after the clasp shuts" }),
+    row("windup", "area", { placeholder: "From 4.8 s the fist goes far back and holds until 5.4 s; then down in one smeared drawing" }),
+    row("impact", "area", { placeholder: "At 5.7 s one drawing takes over the picture: black and white rays with a streak of red" }),
+    row("details", "area", { placeholder: "He holds the cloth of the robe; his legs are free" }),
   ],
 });
 const playedHead = (L, sc, shot) => h("div", { class: "row wrap st-played" }, h("h2", {}, "How it is played"), button(act("write_ai", `Have ${ai()} Work It Out`), { small: true, title: `${ai()} fills in what is empty here, from the script and the shots around it. What you wrote stays.`, onClick: () => askActing(L, sc, [shot]) }));
@@ -284,7 +287,7 @@ export function shotProps(L, sc, shot, F) {
 /** Claude works the acting of these shots out, in the chat: what is empty is filled in, the director's own words stay. */
 function askActing(L, sc, shots) {
   const [key, one] = shots.length === 1 ? [`shot:${shots[0].id}`, true] : [`scene:${sc.id}`, false];
-  L.ctx.discuss(key, titleOf(key), { mode: "do", send: true, text: `Work out how ${one ? "this shot is" : "the shots of this scene are"} played, by the acting guide (performance-direction.md), from the script, the beats, the lines and ${one ? "the shots around it" : "each other"}. For ${one ? "it" : `each of ${shots.map((s) => s.id).join(", ")}`} set with fp shot set: --want, what they are after in this moment; --turn, the instant something changes and what shows it; --reaction, who takes it in and what their face does; --pause, a stillness on purpose with where it falls and its seconds, only where the moment needs one and the shot has the time for it. Each in one or two plain sentences that a camera could see. Leave what I wrote. Where the acting does not fit the shot's seconds, say so and by how much; change no length and no prompt. Start nothing.` });
+  L.ctx.discuss(key, titleOf(key), { mode: "do", send: true, text: `Work out how ${one ? "this shot is" : "the shots of this scene are"} played, by the acting guide (performance-direction.md), from the script, the beats, the lines and ${one ? "the shots around it" : "each other"}. For ${one ? "it" : `each of ${shots.map((s) => s.id).join(", ")}`} set with fp shot set: --want, what they are after in this moment; --turn, the instant something changes and what shows it; --reaction, who takes it in and what their face does; --pause, a stillness on purpose with where it falls and its seconds, only where the moment needs one and the shot has the time for it; --windup and --impact, only for a blow or a launch, with their seconds; --details, what must be right in the picture. Each in one or two plain sentences that a camera could see. Leave what I wrote. Where the acting does not fit the shot's seconds, say so and by how much; change no length and no prompt. Start nothing.` });
 }
 
 function paintShot(L, sc, shot) {
