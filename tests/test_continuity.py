@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from test_film_desk import ok, pdesk, put, refused as op_refused  # noqa: E402,F401
 from test_fp_mcp import call, refused, world  # noqa: E402,F401
-from test_targets import fp, load, save  # noqa: E402
+from test_targets import fp, load, save, targets  # noqa: E402
 
 ct = fp.continuity
 
@@ -238,3 +238,39 @@ def test_the_desk_adds_who_no_shot_names_and_says_it_beside_the_prompt(pdesk):
     assert jobs[0] == [{"who": None, "text": "dawn, a new day", "clash": False},
                        {"who": None, "text": "carried by nobody: a rope", "clash": False},
                        {"who": "Mara", "text": "wardrobe: grey dress; props: lamp", "clash": False}]
+
+
+def test_injuries_stay_on_until_a_scene_says_others_or_none(w):
+    say(w, "s01", "--cast", "Mara", "--injuries", "split lip, blood on the chin")
+    say(w, "s03", "--cast", "Mara", "--injuries", "None.", "--injuries-why", "she is healed")
+    got = ct.hurt(load(w.p)["scenes"])
+    assert {sid: {who: (x["value"], x["scene"]) for who, x in one.items()} for sid, one in got.items()} == {
+        "s01": {"Mara": ("split lip, blood on the chin", "s01")}, "s02": {"Mara": ("split lip, blood on the chin", "s01")}, "s03": {}}
+
+
+@pytest.mark.parametrize("text, left", [
+    ("Her lip is split and her chin bloody.", []),
+    ("Her lips are pressed shut.", ["split lip", "blood on the chin"]),
+    ("Blood runs over her chin.", ["split lip"])])
+def test_an_injury_is_spoken_of_when_most_of_its_words_are_there(text, left):
+    assert ct.unsaid("split lip, blood on the chin", text) == left
+
+
+def test_a_prompt_that_drops_an_injury_of_an_earlier_scene_is_told_and_the_brief_has_it(w):
+    say(w, "s01", "--cast", "Mara", "--injuries", "split lip")
+    data = load(w.p)
+    data["scenes"][1]["shots"] = [{"id": "sh010", "range_s": [0, 5], "cast": ["Mara"]}]
+    save(w.p, data)
+    assert w("job", "s02", "add", "j1", "--shots", "sh010", "--target", "happywan", "--duration", "5")[0] == 0
+    assert "Injuries still on them, from Pier: split lip" in w("brief", "j1")[1]
+
+    def told(words):
+        L = fp.Ledger(str(w.p)).load()
+        check = targets.prompt_check(L, L.data["scenes"][1]["jobs"][0], None, words)
+        return [n for n in targets.prompt_notices(check) if "Injuries hold" in n]
+    assert len(told("0-5s: Mara walks in.")) == 1 and "split lip (since Pier)" in told("0-5s: Mara walks in.")[0]
+    assert told("0-5s: Mara walks in, her lip split.") == []
+    say(w, "s02", "--cast", "Mara", "--injuries", "none", "--injuries-why", "a week later")
+    assert told("0-5s: Mara walks in.") == []
+    brief = w("brief", "j1")[1]  # it says what she came in with, and why it ends
+    assert "Injuries they come in with, from Pier: split lip" in brief and "change in this scene: a week later" in brief

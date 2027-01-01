@@ -35,6 +35,18 @@ A shot keeps these beside its action (`fp shot <p> <sid> set <shot> --want --tur
 9. **Cut repeated tics.** If a character looks into the distance twice in one scene, take it out of the prompt.
 10. **State the register of realism** for a creature: restrained, natural, understated; a real animal's behaviour as in wildlife footage; the face stays a wild animal's from first frame to last.
 
+## Injuries hold
+
+A wound, blood, a torn sleeve or a lost limb stays as it is until the story changes it. Nobody is clean again because a shot or a scene begins.
+
+1. **Chart it before the prompts.** Each scene says what each one has on them: `fp continuity <p> set <sid> --cast <Name> --injuries "split lip, blood on the chin" --injuries-why "the third punch"`. Parts between commas, each a thing a camera sees, with its side. A scene that says nothing keeps what came before; "none" is written where it is healed or washed off. Somebody else's blood counts.
+2. **Carry it in.** A HappyWan or MAGI-2 prompt has a line `Condition:` after its files; a Seedance prompt says it with the subject, an H3 prompt in its first shot. It names what each one brings into the take, in the chart's words, and the same words in every take. Where a picture shows them clean, or a sketch leaves the blood out, the line says so and that the injury wins.
+3. **Say when it changes.** The shot where it happens says the moment and what is there from then on. Before that moment the Condition line says they are unhurt.
+4. **Say it again in every shot that shows the part,** in a few words ("his lip split, blood on his chin"). A model forgets across a cut. A shot that does not show it stays silent.
+5. **A picture of that state.** A state that is seen in more than one take gets its own look with its own picture: the clean whole figure with the injury added, nothing else changed (`fp guise <p> add cast:<Name> --name "Beaten"`, its picture, then `fp guise <p> wear <sid> cast:<Name>/gNN`). Give it to a scene only once its picture is there: a look without one sends none.
+
+`fp package` says which charted injury a prompt does not speak of.
+
 ## Always alive
 
 - Say outright that no part of the subject is ever still (in a pause: name the one part that is not), and list the small motions: breath, nostrils, ears or whiskers, throat, jaw, hair or fur, blinks, hands.

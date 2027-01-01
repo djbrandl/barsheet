@@ -970,8 +970,26 @@ def prompt_check(L, job: dict, pkg: dict | None, words: str | None = None) -> di
         frames = (pkg["continuity"].get("spec") or {}).get("frames_per_scene")
         seconds = frames / H3_FPS if number(frames) else None
     known = target if target in TARGETS else None
-    rows = [{**r, "gate": False} for r in prompt_lint.laws(text, known, number(seconds), music)] + rows
+    rows = [{**r, "gate": False} for r in (*prompt_lint.laws(text, known, number(seconds), music), *injuries_row(L, job, text))] + rows
     return {"v": v, "rows": rows, "broken": sum(r["state"] == "broken" for r in rows), "grammar": grammar}
+
+
+def injuries_row(L, job: dict, text: str) -> list[dict]:
+    """The law that injuries hold, as a row of prompt_check: who of the take's shots is hurt in its scene (continuity.hurt), and
+    what of it the prompt does not say. Nobody hurt: no row."""
+    sc = next((s for s in L.data.get("scenes") or [] if any(j is job or j.get("id") == job.get("id") for j in s.get("jobs") or [])), None)
+    film = next((f for f in L.data.get("films") or [] if sc and f["id"] == sc.get("film")), None)
+    if film is None:
+        return []
+    shots = job.get("shots") or []
+    seen = {who for sh in sc.get("shots") or [] if sh["id"] in shots for who in sh.get("cast") or []}
+    here = {who: x for who, x in fp.continuity.hurt(fp.film_scenes(L.data, film)).get(sc["id"], {}).items() if who in seen}
+    if not here:
+        return []
+    hits = [{"line": 1, "words": None, "says": f"nothing says that {who} has: {part}" + ("" if x["scene"] == sc["id"] else f" (since {x['name']})")}
+            for who, x in here.items() for part in fp.continuity.unsaid(x["value"], text)]
+    return [{"id": "injuries", "law": "Injuries hold from shot to shot and from scene to scene", "state": "broken" if hits else "ok", "why": None,
+             "hits": hits, "read": "whether every shot that shows the hurt part says so", "listed": False}]
 
 
 def prompt_notices(check: dict | None) -> list[str]:

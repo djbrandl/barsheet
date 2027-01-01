@@ -8,7 +8,7 @@ beside it, in the scene's `guises` (core/guises.py). Each value is held against 
 earlier scene of the same film that says something of the same thing; props nobody carries, against the last earlier one
 in the same place. Another value is a contradiction unless the scene says why it changes there (*_why). A time of day
 runs forward within a day; new_day (true) says that the scene starts another one. What a scene does not say is not held
-against anything."""
+against anything; injuries alone stay on by themselves (hurt) until a later scene says others, or "none"."""
 from __future__ import annotations
 
 import re
@@ -20,6 +20,8 @@ KEYS = ("time", "scene_props")  # the scene's own
 TIMES = ("dawn", "morning", "noon", "afternoon", "dusk", "evening", "night")  # in the order of one day
 AFTER_NIGHT = ("dawn", "morning")  # what follows a night with no word is the next day
 TEXT_MAX = 200
+HEALED = ("none", "no", "no injuries", "no injury", "nothing", "healed", "unhurt")
+SMALL = {"the", "and", "his", "her", "its", "their", "with", "from", "over", "both", "one", "has", "was", "are", "all", "still"}
 
 
 def _text(x) -> str:
@@ -86,6 +88,29 @@ def follow(scenes: list[dict]) -> dict[str, dict]:
             else:
                 last[key] = entry
         out[sc["id"]] = {"before": before, "clashes": clashes}
+    return out
+
+
+def hurt(scenes: list[dict]) -> dict[str, dict[str, dict]]:
+    """A film's scenes in order -> {scene id: {name: {"value", "scene", "name"}}}: the injuries each one has in that scene, its
+    own words or those of the last earlier scene that says any (scene, name: the one that says them). "none" ends them."""
+    now, out = {}, {}
+    for sc in scenes:
+        for who, e in view(sc)["cast"].items():
+            if e["injuries"]:
+                now[who] = {"value": e["injuries"], "scene": sc["id"], "name": str(sc.get("name") or sc["id"])}
+        out[sc["id"]] = {who: x for who, x in now.items() if x["value"].casefold().strip(" .") not in HEALED}
+    return out
+
+
+def unsaid(value: str, text: str) -> list[str]:
+    """The injuries of a value, between its commas, that a prompt does not speak of: not more than half of their words are in
+    it. A word counts by its beginning: bloody is there as blood."""
+    text, out = text.casefold(), []
+    for part in (x.strip(" .") for x in re.split(r"[,;]", value)):
+        words = [w for w in re.findall(r"[^\W\d_]{3,}", part.casefold()) if w not in SMALL]
+        if words and 2 * sum(bool(re.search(rf"\b{re.escape(w[:5])}", text)) for w in words) <= len(words):
+            out.append(part)
     return out
 
 

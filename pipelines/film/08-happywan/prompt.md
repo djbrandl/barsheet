@@ -13,6 +13,8 @@ Image 1 is <who>: keep <face, hair, clothes>. Image 2 is <the place>: keep its l
 
 Image 3, Image 4 and Image 5 are rough storyboard sketches of this scene, each named at its shot below. Take from each only <the framing, where each figure stands, which way he faces and his pose>. Take nothing of how they look: <not the line art, the flat background or the clothes drawn in them>. <Who> looks as in Image 1 and the place as in Image 2.
 
+Condition: <who comes in hurt, bloody or torn, in the chart's words; that it holds in every shot; where a picture shows them clean, that this line wins>.
+
 A <length>-second <kind of film>: <one sentence, start to end>. <How many shots, joined by hard cuts | one take, no cuts>.
 
 0-4s: <shot size, where the camera is, one move>, framed and posed as in Image 3. <One main action, and how it ends.>
@@ -24,7 +26,7 @@ Sound: <each sound by name>. <The place's own sound>. No music.
 Rules: <who and what is the same in every shot>. <Counts: exactly one lantern>. <Who speaks; nobody else does>. No subtitles, no on-screen text.
 ```
 
-A single short shot needs only the files, one paragraph and the Sound line. The paragraph of framing pictures stands only when the take sends some.
+A single short shot needs only the files, one paragraph and the Sound line. The paragraph of framing pictures stands only when the take sends some, the Condition line only when somebody is hurt, bloody or torn: how it is charted and carried is in `pipelines/film/references/craft/performance-direction.md`, "Injuries hold".
 
 ## Rules
 

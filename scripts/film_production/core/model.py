@@ -499,9 +499,19 @@ class Scene(Thing):
         """What the shots point to: the scene, each of its people as they are in this scene, the places, the style."""
         names = lambda key: list(dict.fromkeys(x for s in shots for x in ([s.value(key)] if key == "location" else s.value(key) or []) if x))
         now_ = self.fp.continuity.view(self.row)["cast"]
+        scenes = self.fp.film_scenes(self.L.data, self.film) if self.film else []
+        hurt, at = self.fp.continuity.hurt(scenes), next((i for i, s in enumerate(scenes) if s["id"] == self.id), 0)
+        hurt, came = hurt.get(self.id, {}), hurt[scenes[at - 1]["id"]] if at else {}
         out = [self.part(f"scene:{self.id}", self.here())]
         for n in names("cast"):
             wears = self.look("cast", n) + [Fact(f, f"{f.capitalize()} in this scene", now_[n][f]) for f in self.fp.continuity.FIELDS if (now_.get(n) or {}).get(f)]
+            said = now_.get(n) or {}
+            if n in hurt and not said.get("injuries"):
+                wears.append(Fact("injuries", f"Injuries still on them, from {hurt[n]['name']}", hurt[n]["value"]))
+            elif said.get("injuries") and n in came and not self.fp.continuity.same(said["injuries"], came[n]["value"]):
+                wears.append(Fact("injuries_before", f"Injuries they come in with, from {came[n]['name']}", came[n]["value"]))
+            if said.get("injuries_why"):
+                wears.append(Fact("injuries_why", "Why their injuries change in this scene", said["injuries_why"]))
             if one := self.world.named(Character, n):
                 out.append(one.part(f"cast:{n}", wears))
             else:
