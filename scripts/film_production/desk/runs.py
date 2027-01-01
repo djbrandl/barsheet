@@ -6,7 +6,7 @@ the director's confirmed click re-states the price to the cent, the job and its 
 still passes. The runner writes to a log file in the project (never a pipe) and is never killed: closing the desk
 mid-run must not lose a paid result.
 
-A run is durable: `<project>/takes/runs/going.json` is created exclusively before the runner starts and removed only
+A run is durable: `<project>/takes/runs/going.json` (going_<run>.json for one that goes beside it) is created exclusively before the runner starts and removed only
 after the finish step (ledger check, registration, take-log entry). Every entry point first reconciles the markers of
 every project under the root: a live runner this manager is not reading is adopted, a dead one is finished from the
 evidence on disk. So a relaunched desk, or a second one, sees the run, never starts a second, and never loses its take.
@@ -34,7 +34,7 @@ from pathlib import Path
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from runs_base import FETCHED, KINDS, ROOT, RunError, log, read_marker, review_marker_path, slot_path, usable  # noqa: E402
+from runs_base import FETCHED, KINDS, ON_THIS_PC, ROOT, RunError, log, read_marker, review_marker_path, slot_path, usable  # noqa: E402
 from runs_facts import Facts  # noqa: E402
 from runs_local import Local  # noqa: E402
 from runs_paid import Paid  # noqa: E402
@@ -86,6 +86,8 @@ class RunManager(Facts, Paid, Local, Tools):
         self._op = threading.RLock()  # serializes reconciling, reserving and spawning in this process
         self._quotes: dict[str, dict] = {}
         self._runs: dict[str, dict] = {}  # project -> its current or last RUN seen by this manager
+        self._job_runs: dict[tuple, dict] = {}  # (project, job) -> the same of one take: several can go at once
+        self.places = lambda: 1  # how many runs may go together (_in_the_way); the desk asks its queue (run_queue.RunQueue.width)
         self._watching: set[str] = set()  # run ids this manager is reading (or reserving) now
         self._threads: list[threading.Thread] = []
         self._stop = threading.Event()
@@ -117,6 +119,16 @@ class RunManager(Facts, Paid, Local, Tools):
             log.exception("reconciling the runs failed")
         return any(project is None or pdir.name == project for pdir, _ in self._present())
 
+    def full(self) -> bool:
+        """Whether no other run may start now, whatever it is."""
+        self.busy()
+        return self._in_the_way(None, "paid") is not None
+
+    def on_this_pc(self) -> bool:
+        """Whether a render or a picture is going here, or nothing more may start."""
+        self.busy()
+        return self._in_the_way(None, "local") is not None
+
     def making_still(self, project: str) -> bool:
         """Whether what is going in this project is a picture for its library, not a take."""
         return any(pdir.name == project and usable(m) and m.get("phase") == "still" for pdir, m in self._present())
@@ -129,7 +141,9 @@ class RunManager(Facts, Paid, Local, Tools):
             t.join(timeout=2)
         self.arrivals.close()
 
-    def status(self, project: str) -> dict:
+    def status(self, project: str, job: str | None = None) -> dict:
+        """job: the take whose page asks. `run` is its own last run, else the world's; `busy` is what keeps a video of it from starting now
+        (itself, when it is going), `going` every take and picture that is being made, in every world."""
         pdir = self._pdir(project)
         try:
             self._reconcile()
@@ -143,12 +157,15 @@ class RunManager(Facts, Paid, Local, Tools):
             log.exception("unfinished requests of %s could not be read", pdir.name)
             unfinished = open_ = []
         open_ = [{**u, "request_id": self._seen_id(pdir, u)} for u in open_]
-        present = self._present()
-        busy = None
-        if present:
-            other, m = present[0]
-            busy = {"project": other.name, "job": self._going(m) or "?"}
-        slot = dict(busy, kind=m["phase"] if m.get("phase") in ("local", "still") else "paid") if busy else None
+        def told(found):
+            return found and {"project": found[0].name, "job": self._going(found[1]) or "?"}
+
+        def kind(m):
+            return m["phase"] if m.get("phase") in ON_THIS_PC else "paid"
+
+        busy, here = told(self._in_the_way(pdir, "paid", job)), self._in_the_way(pdir, "local", job)
+        slot = here and {**told(here), "kind": kind(here[1])}
+        going_now = [{**told(x), "kind": kind(x[1])} for x in self._present()]
         rm = read_marker(review_marker_path(pdir))
         review_busy = None
         if rm is not None:
@@ -158,7 +175,7 @@ class RunManager(Facts, Paid, Local, Tools):
         if vm is not None:
             voice_busy = {"scene": vm.get("scene") if usable(vm) else "?"}
         with self._guard:
-            run = self._snapshot(self._runs.get(pdir.name))
+            run = self._snapshot(self._job_runs.get((pdir.name, job)) or self._runs.get(pdir.name))
             local = self._snapshot(self._local_runs.get(pdir.name))
             review = self._snapshot(self._review_runs.get(pdir.name))
             voice = self._snapshot(self._tool_runs["voice"].get(pdir.name))
@@ -171,7 +188,7 @@ class RunManager(Facts, Paid, Local, Tools):
         if still and going["_m"].get("away"):
             still["away"] = True
         fetch = {"fetch_time": self.time_said("fetch", FETCHED)} if unfinished else {}
-        return {"runner": self.runner, "run": run, "busy": busy, "unfinished": unfinished, "unanswered": open_, **fetch,
+        return {"runner": self.runner, "run": run, "busy": busy, "going": going_now, "unfinished": unfinished, "unanswered": open_, **fetch,
                 "local": {"run": local, "busy": slot},
                 "review": {"run": review, "busy": review_busy, "arrivals": self.arrivals.said(pdir.name)},
                 "voice": {"run": voice, "busy": voice_busy}, "still": {"run": still, "busy": slot}}

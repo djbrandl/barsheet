@@ -32,6 +32,7 @@ FETCHED = "one result"  # a fetch waits for the provider, whatever the take: eve
 MAX_LINES, MAX_LINE = 400, 500
 DRY_TIMEOUT_S, TOOL_TIMEOUT_S = 300, 120
 MARKER, FINISH_LOCK = "going.json", "going.lock"
+ON_THIS_PC = ("local", "still")  # the runs that are never two at once, whatever the director lets go together: one GPU
 RESERVE_STALE_S = 60  # a marker with no pid and no log file this old: a start that died before its runner began
 PANEL = "FILM_DESK_PANEL"
 TOOL_FAILED = "the tool failed; see the desk's log"
@@ -372,8 +373,17 @@ class Cleaner:
 
 
 def marker_path(pdir: Path) -> Path:
-    """The render slot's marker: a paid take or a local render (one at a time across every project)."""
+    """The first marker of the runs that make a take or a picture in this project. One that goes beside it has its own (marker_beside)."""
     return pdir / "takes" / "runs" / MARKER
+
+
+def marker_beside(pdir: Path, run_id: str) -> Path:
+    return pdir / "takes" / "runs" / f"going_{run_id}.json"
+
+
+def marker_paths(pdir: Path) -> list[Path]:
+    """The markers of this project's takes and pictures that are going, as they lie there now."""
+    return [marker_path(pdir), *sorted((pdir / "takes" / "runs").glob("going_*.json"))]
 
 
 def review_marker_path(pdir: Path) -> Path:
@@ -452,22 +462,22 @@ def read_marker(path: Path) -> dict | None:
     except FileNotFoundError:
         return None
     except OSError:
-        return {"_unreadable": True, "_age": 0.0}
+        return {"_unreadable": True, "_age": 0.0, "_path": path}
     age = time.time() - st.st_mtime
     try:
         raw = fp._retry(lambda: path.read_bytes(), 0.5)
     except FileNotFoundError:
         return None
     except OSError:
-        return {"_unreadable": True, "_age": age}
+        return {"_unreadable": True, "_age": age, "_path": path}
     try:
         m = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
-        return {"_bad": "it is not JSON", "_raw": None, "_age": age}
+        return {"_bad": "it is not JSON", "_raw": None, "_age": age, "_path": path}
     why = marker_problem(m)
     if why:
-        return {"_bad": why, "_raw": m if isinstance(m, dict) else None, "_age": age}
-    m["_age"] = age
+        return {"_bad": why, "_raw": m if isinstance(m, dict) else None, "_age": age, "_path": path}
+    m["_age"], m["_path"] = age, path
     return m
 
 

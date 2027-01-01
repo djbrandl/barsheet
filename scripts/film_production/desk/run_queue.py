@@ -1,5 +1,5 @@
 """The run queue: the takes the director has lined up, of every world, in their order; and, while the director has it on, what
-starts them one after the other (Runner).
+starts them, as many at once as the director lets go together (width, one unless they say more; Runner).
 
 Putting a take in it is the director's go for that take as it stands then. Its row keeps what was shown (runs.to_queue): the mark of what
 is sent or rendered and, of a paid take, the amount, the notices and how far it goes past its film's budget. It is started only for that:
@@ -11,7 +11,8 @@ only under its lock (RunQueue._change). A row: {id, world, job, at, usd, mark, s
 ended None: it waits. run "start-...": the Runner is pressing for it; run an id: that run is going. ended {said, at, held}: it
 starts no more until the director queues it again; held: nothing of it was started. The line: {on, desk (the one that has it
 on: a queue is on only for as long as that desk is open), why (it paused by itself), fails (the reasons of the last starts that gave nothing, in a
-row), canvas (what the director lets a render replace)}. What a take costs now and whether it can run are read from the ledger and the take's
+row), canvas (what the director lets a render replace), width (how many runs of this desk go together, pressed or queued; of those
+on this PC never two: runs_facts._in_the_way)}. What a take costs now and whether it can run are read from the ledger and the take's
 files each time.
 
 What ComfyUI is or holds concerns the renders only, and they wait for it (Runner.look); a paid take behind them goes.
@@ -44,6 +45,7 @@ log = logging.getLogger("film-desk.queue")
 
 FILE = "queue.json"
 MAX = 100
+WIDEST = 10  # how many runs may go together at most
 TICK_S = 5  # how often a queue that is on looks by itself: at a ComfyUI that was busy, a conversation that ended, another desk's run
 TRIES = 3  # how often a render is checked again when something of its world was saved between its check and its start
 BUSY = "the run queue is being changed elsewhere: try again"
@@ -51,7 +53,7 @@ GONE = "that is no longer in the run queue"
 KEEPS = "that take is going now: it keeps its place"
 ID_RE = re.compile(r"[0-9a-f]{16}")
 CLAIM = "start-"  # a row's run while its start is being pressed
-QUEUED = ("paid", "local")  # the runs that share the one render slot
+QUEUED = ("paid", "local")  # the runs that make a take
 NOT_SEEN = "The run ended and no desk saw how. The take's versions say what came of it."
 NOT_KNOWN = "The desk closed while this take was being started. Look at its versions, then queue it again if none came."
 NO_TAKE = "The run ended without its video. Its page on Shoot has its lines."
@@ -95,17 +97,19 @@ def valid(x) -> bool:
 
 
 FIELDS = ("id", "world", "job", "at", "usd", "mark", "shown", "over", "had", "run", "ended")
-OFF = {"on": False, "desk": None, "why": None, "fails": [], "canvas": None}
+OFF = {"on": False, "desk": None, "why": None, "fails": [], "canvas": None, "width": 1}
 
 
 def valid_line(x) -> dict:
     """The queue's own state; one that does not read is off."""
+    n = x.get("width") if isinstance(x, dict) else None
+    width = n if runs_base._int(n, 1) and n <= WIDEST else 1
     d = x.get("desk") if isinstance(x, dict) else None
     if (not isinstance(d, dict) or not isinstance(d.get("pid"), int) or not text_of(d.get("key"), 40)
             or not (x.get("why") is None or text_of(x["why"], 1000)) or not isinstance(x.get("canvas"), (dict, type(None)))):
-        return {**OFF, "fails": []}
+        return {**OFF, "fails": [], "width": width}
     fails = [f for f in x["fails"] if isinstance(f, str)] if isinstance(x.get("fails"), list) else []
-    return {**{k: x.get(k) for k in OFF}, "on": x.get("on") is True, "fails": fails}
+    return {**{k: x.get(k) for k in OFF}, "on": x.get("on") is True, "fails": fails, "width": width}
 
 
 def ended(said: str, **more) -> dict:
@@ -191,10 +195,24 @@ class RunQueue:
         return rows if self._mine(line) else None
 
     def state(self) -> dict:
-        """{on, why: why it is paused when the director did not pause it}."""
+        """{on, why: why it is paused when the director did not pause it, width}."""
         line = self._load()[3]
         on = line["on"] and self._open(line)
-        return {"on": on, "why": None if on else RESTARTED if line["on"] else line["why"]}
+        return {"on": on, "why": None if on else RESTARTED if line["on"] else line["why"], "width": line["width"]}
+
+    def width(self) -> int:
+        """How many runs may go together. While the file cannot be read now: one."""
+        try:
+            return self._load()[3]["width"]
+        except film_runs.RunError:
+            return 1
+
+    def set_width(self, n: int) -> None:
+        """Those that are going go on, also when it is fewer."""
+        def fn(rows, line):
+            line["width"] = n
+            return rows, None
+        self._change(fn)
 
     def turn_on(self) -> None:
         def fn(rows, line):
@@ -211,7 +229,7 @@ class RunQueue:
         self._change(fn)
 
     def pause(self, why: str | None = None) -> None:
-        """The one that is going ends as it does. why: it pauses by itself, which is said."""
+        """Those that are going end as they do. why: it pauses by itself, which is said."""
         def fn(rows, line):
             if self._mine(line) if why else line["on"]:
                 line.update(on=False, why=why)
@@ -342,8 +360,8 @@ class RunQueue:
 
     @staticmethod
     def _of(x: dict, run: dict) -> bool:
-        """Whether the row is this run's: by its id, or it waits or was being started and the start was not told of. One render slot: a run of
-        its job that ends is the one it stood for."""
+        """Whether the row is this run's: by its id, or it waits or was being started and the start was not told of. No take has two
+        runs at once: a run of its job that ends is the one it stood for."""
         return x["run"] == run["id"] or (not x["ended"] and (not x["run"] or x["run"].startswith(CLAIM))
                                          and (x["world"], x["job"]) == (run["project"], run["job"]))
 
@@ -389,7 +407,7 @@ class RunQueue:
 
 # --------------------------------------------------------------------------- what starts them
 class Runner:
-    """Presses for the first row that can go, while this desk has the queue on. One thread, begun by Start Queue; it looks when it is told
+    """Presses for the first rows that can go, while this desk has the queue on and has room for one more. One thread, begun by Start Queue; it looks when it is told
     (a run ended, a take was queued) and every TICK_S, reading only the queue's file unless something waits in it. step() is one look."""
 
     def __init__(self, app):
@@ -435,12 +453,12 @@ class Runner:
             self._wake.clear()
 
     def step(self) -> bool:
-        """Start the first row that can go now. True: a row or the queue changed instead, so there is something to look at again."""
+        """Start the rows that can go now, in their order, while there is room. True: a row or the queue changed instead, so there is something to look at again."""
         with self._one:
             if self.queue.mine() is None:
                 self.local = None
                 return False
-            if self.app.paid.busy():
+            if self.app.paid.full():
                 return False
             self.settle()
             waits = [x for x in self.queue.mine() or [] if not x["run"] and not x["ended"]]
@@ -449,13 +467,15 @@ class Runner:
                 if self._stop.is_set():
                     return False
                 if row["usd"] is None:
+                    if self.app.paid.on_this_pc():
+                        continue
                     if not looked:
                         looked, _ = True, self.look()
                     if self.local:
                         continue
                 if self._try(row):
                     return True
-                if self.app.paid.busy():
+                if self.app.paid.full():
                     return False
             return False
 
@@ -482,8 +502,8 @@ class Runner:
 
     # ---- what ComfyUI is and holds: the renders wait for it, together
     def look(self) -> bool:
-        """Whether a render can go now; self.local says why not. Nothing is asked while a run of the desk goes: it is what ComfyUI works on."""
-        if self.app.paid.busy():
+        """Whether a render can go now; self.local says why not. Nothing is asked while a render of the desk goes: it is what ComfyUI works on."""
+        if self.app.paid.on_this_pc():
             return self.local is None
         c, told = comfy_canvas.read(comfy_canvas.address(self.app.paid)), self.queue.told()
         ask = None
@@ -536,7 +556,7 @@ class Runner:
                     return self._hold(row, CHANGED)
                 if not f["gate"]["ok"]:
                     return self._hold(row, f["gate"]["line"])
-                if said := self._against(row, f["usd"], f["budget"], [*f["notices"], *f["lock_notices"]]):  # before anything is uploaded
+                if said := self._against(row, f["usd"], self._with_going(row, f["budget"], L), [*f["notices"], *f["lock_notices"]]):  # before anything is uploaded
                     return self._hold(row, *said)
                 p = self._check(row)
                 if not p["ok"]:
@@ -545,7 +565,7 @@ class Runner:
                         return True
                     return self._hold(row, CHANGED if p["stage"] == "changed" else NOT_SENT.get(p["stage"]) or next(iter(p["lines"]), NOT_STARTED))
                 q = p["quote"]
-                if said := self._against(row, q["usd"], q["budget"], [*q["notices"], *q["lock_notices"]]):
+                if said := self._against(row, q["usd"], self._with_going(row, q["budget"]), [*q["notices"], *q["lock_notices"]]):
                     return self._hold(row, *said)
                 press = lambda: app.run_start(world, {"quote": q["id"], "confirm_usd": q["usd"]}, queued=True)  # noqa: E731
             if self._stop.is_set() or not app.run_may_start(world):
@@ -603,7 +623,7 @@ class Runner:
             return False
         if word:
             self.queue.give_back(word)
-        if self.app.paid.busy() or not self.app.run_may_start(row["world"]):
+        if (self.app.paid.on_this_pc() if local else self.app.paid.full()) or not self.app.run_may_start(row["world"]):
             return False
         if local and not self.look():
             return False
@@ -622,6 +642,13 @@ class Runner:
         self._forget(row)
         self.queue.hold(row, sentence(said), found)
         return True
+
+    def _with_going(self, row: dict, budget: dict | None, L: fp.Ledger | None = None) -> dict | None:
+        """The film's budget with the paid takes of it that are going and whose money is not on record yet."""
+        if not budget or budget["usd"] is None:
+            return budget
+        goes = unrecorded(self.app, L or self.app.load(row["world"])[0], row["world"], budget["film"])
+        return {**budget, "over": max(0, round(budget["after"] + goes - budget["usd"], 2))} if goes else budget
 
     @staticmethod
     def _against(row: dict, price: float | None, budget: dict | None, notices: list) -> tuple | None:
@@ -660,24 +687,27 @@ def in_flight(L: fp.Ledger, run: dict) -> tuple[str | None, bool]:
     return (sc or {}).get("film"), sent
 
 
+def unrecorded(app, L: fp.Ledger, world: str, film: str | None) -> float:
+    """The dollars of a film's paid takes that are going and not in what is spent yet."""
+    return sum(g["usd"] for g in app.paid.going() if g["kind"] == "paid" and g["usd"] and g["world"] == world and in_flight(L, g) == (film, False))
+
+
 def ahead(app, world: str, job: str) -> float:
-    """The dollars that will be spent on a take's film before it: what is confirmed for the takes of the film that wait, and one that is going
-    whose money is not on record yet."""
+    """The dollars that will be spent on a take's film before it: what is confirmed for the takes of the film that wait, and those that are
+    going whose money is not on record yet."""
     L = app.load(world)[0]
     film = {j["id"]: sc.get("film") for sc in L.data["scenes"] for j in sc["jobs"]}
     waits = sum(x["usd"] or 0 for x in app.queue.read()[0] if x["world"] == world and x["job"] != job and not x["run"] and not x["ended"]
                 and x["job"] in film and film[x["job"]] == film.get(job))
-    goes = sum(g["usd"] for g in app.paid.going() if g["kind"] == "paid" and g["usd"] and g["world"] == world
-               and in_flight(L, g) == (film.get(job), False))
-    return round(waits + goes, 2)
+    return round(waits + unrecorded(app, L, world, film.get(job)), 2)
 
 
 def view(app) -> dict:
     """{going: [{kind, world, title, what, started, time}], rows: [row], unread, broken, total: {usd, priced, unpriced}}.
     A row: {id, world, title, name (what the page calls the run), film, film_title, scene, job, state: waits | going | held | failed, said,
     kind, route, grade, usd (its price now), found (the notices it was held for), confirmed (the most it may cost, by the director's word), usd_source, time, budget, cannot, blocked}. cannot: why this
-    job cannot run at all; blocked: why nothing of it can be checked at this moment. budget, of a row that waits, counts a paid take that is
-    going and the paid takes that wait before it, each once at what was confirmed. Also {queue: {on, why, local: why the renders wait (Runner.look)}, count: {state: rows}, films: [{world, title, film,
+    job cannot run at all; blocked: why nothing of it can be checked at this moment. budget, of a row that waits, counts the paid takes that are
+    going and those that wait before it, each once at what was confirmed. Also {queue: {on, why, width, widest, local: why the renders wait (Runner.look)}, count: {state: rows}, films: [{world, title, film,
     film_title, waiting, confirmed, budget}] of the paid takes that wait}; total is of those too."""
     app.paid.busy()  # a run that ended while no desk was open is finished first
     app.runner.settle()
@@ -687,7 +717,9 @@ def view(app) -> dict:
         entries, unread, broken, line = app.queue._load()
         if all(x["ended"] or x["run"] is None or x["run"] in live or app.queue._starting(x, line) for x in entries):
             break
-    slot = next((g for g in going if g["kind"] in ("paid", "local", "still", "fetch", None)), None)
+    slots = [g for g in going if g["kind"] in ("paid", "local", "still", "fetch", None)]
+    here = next((g for g in slots if g["kind"] in (*runs_base.ON_THIS_PC, None)), None)
+    full = len(slots) >= line["width"] or any(g["kind"] is None for g in slots)
     turns = {g["world"] for g in going if g["kind"] == "turn"}
     saving = {g["world"] for g in going if g["kind"] == "archive"}
     films: dict[tuple, dict] = {}
@@ -755,16 +787,19 @@ def view(app) -> dict:
         except Exception:  # one odd value of a ledger stays with its row
             log.exception("the job %s of %s could not be read for the run queue", x["job"], x["world"])
             row["cannot"] = "the desk could not read this take, or its film's money"
-        row["blocked"] = ("A conversation is running in this world: a check waits until that ends." if row["world"] in turns else
-                          f"{called(slot)} is going: one paid video or render at a time."
-                          if slot else fp.ARCHIVING if row["world"] in saving else None)
+        row["blocked"] = (None if state == "going" else  # nothing of it is waited for
+                          "A conversation is running in this world: a check waits until that ends." if row["world"] in turns else
+                          f"{called(slots[0])} is going: one at a time, as you set it." if full and len(slots) == 1 else
+                          f"{len(slots)} are going: no more at once, as you set it." if full else
+                          f"{called(here)} is going: one at a time on this PC, whatever you set." if here and row["kind"] == "local"
+                          else fp.ARCHIVING if row["world"] in saving else None)
         rows.append(row)
     for g in going:
         name = called(g)
         g.update(name=None if name == "Another run" else name, title=titles.get(g["world"]))
     waits = [r for r in rows if r["state"] == "waits" and r["kind"] == "paid" and not r["cannot"]]
     priced = [r["usd"] if r["confirmed"] is None else r["confirmed"] for r in waits if r["usd"] is not None or r["confirmed"] is not None]
-    return {"going": going, "rows": rows, "unread": unread, "broken": broken, "queue": {**app.queue.state(), "local": app.runner.local if line["on"] and any(r["state"] == "waits" and r["kind"] == "local" for r in rows) else None},
+    return {"going": going, "rows": rows, "unread": unread, "broken": broken, "queue": {**app.queue.state(), "widest": WIDEST, "local": app.runner.local if line["on"] and any(r["state"] == "waits" and r["kind"] == "local" for r in rows) else None},
             "films": list(films.values()),
             "count": {k: sum(r["state"] == k for r in rows) for k in ("waits", "going", "held", "failed")},
             "total": {"usd": round(sum(priced), 2), "priced": len(priced), "unpriced": len(waits) - len(priced)}}

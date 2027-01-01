@@ -299,9 +299,10 @@ def test_a_take_that_is_final_queued_or_being_made_is_not_archived(p, capsys):
     touch(q, json.dumps({"entries": [row]}))
     assert "in the queue" in refusal_of(p, capsys, "job", "s01", "archive", "j1")
     touch(q, json.dumps({"entries": [{**row, "ended": {"said": "no", "at": "x"}}, {**row, "world": "other"}]}))
-    mark = touch(p / "takes/runs" / fp.backups.RUN_MARKS[0], json.dumps({"job": "j1"}))
-    assert "is being generated" in refusal_of(p, capsys, "job", "s01", "archive", "j1")
-    mark.unlink()
+    for name in ("going.json", "going_0a1b.json"):  # alone, or beside another take
+        mark = touch(p / "takes/runs" / name, json.dumps({"job": "j1"}))
+        assert "is being generated" in refusal_of(p, capsys, "job", "s01", "archive", "j1")
+        mark.unlink()
     run(p, "job", "s01", "archive", "j1")
     assert "Unarchive it first" in refusal_of(p, capsys, "take", "j1", "1", "approve")
 

@@ -23,6 +23,7 @@ import uuid
 import zipfile
 import zlib
 from datetime import datetime, timedelta
+from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import Path
 
@@ -37,11 +38,16 @@ PART = ".part-"  # a copy being written; it gets its name when it is whole
 OPENING = ".opening-"  # the same for an archive being unpacked beside the worlds
 TEXT = {".json", ".jsonl", ".md", ".txt", ".log", ".csv", ".html", ".svg"}  # packed smaller; media does not shrink
 CLUTTER = {"thumbs.db", "desktop.ini", ".ds_store"}
-RUN_MARKS = ("going.json", "review.json", "voice.json")  # takes/runs/: a run in progress (desk/runs.py)
+RUN_MARKS = ("going*.json", "review.json", "voice.json")  # takes/runs/: a run in progress (desk/runs.py); several takes can go at once
 KEY_WHY = "it reads as a key"
 OUTSIDE_WHY = "the world uses it from outside its own folder"
 JUNCTION = 0xA0000003  # Windows' tag of a folder that stands for another one
 ROOM = 64 * 1024 * 1024  # left free on the disk
+
+
+def run_marks(world: Path) -> list[Path]:
+    """The marks of the runs of a world that are in progress."""
+    return [f for m in RUN_MARKS for f in sorted((Path(world) / "takes" / "runs").glob(m))]
 
 
 class Problem(Exception):
@@ -253,7 +259,7 @@ def save_archive(world: Path, title: str, is_key, outside=()) -> tuple[Path, dic
     is named in the manifest, with `outside`, the files the world uses that are not in its folder. The caller holds the
     world's archive lock (fp.archive_lock), which keeps a run from starting."""
     world = Path(os.path.abspath(world))
-    if any((world / "takes" / "runs" / m).exists() for m in RUN_MARKS):
+    if run_marks(world):
         raise Problem("A run of this world is going. Save the archive when it has ended.")
     folder = home(world) / "archives"
     folder.mkdir(parents=True, exist_ok=True)
@@ -273,7 +279,7 @@ def save_archive(world: Path, title: str, is_key, outside=()) -> tuple[Path, dic
             where = where.relative_to(world).as_posix() if where.is_relative_to(world) and where != world else "the world"
             raise Problem(f"The folder or file {where} could not be read. No archive was saved.")
         left[:0] = out
-        yield from ((rel, p) for rel, p in files if rel not in (LEDGER, *(f"takes/runs/{m}" for m in RUN_MARKS)))
+        yield from ((rel, p) for rel, p in files if rel != LEDGER and not any(fnmatchcase(rel, f"takes/runs/{m}") for m in RUN_MARKS))
 
     try:
         with zipfile.ZipFile(tmp, "w", strict_timestamps=False) as z:

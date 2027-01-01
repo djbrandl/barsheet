@@ -16,7 +16,7 @@ import comfy_canvas  # reads ComfyUI, sends it nothing
 import run_times
 from film_production.core import cut, requests_store as store, stills
 from runs_base import (
-    CANVAS_MARK, Cleaner, DRY_TIMEOUT_S, NAME_RE, NOTICES_MARK, NOT_OPEN, ROOT, RunError, TOOL_FAILED, _int, digest, in_panel, job_folder, log, marker_path,
+    CANVAS_MARK, Cleaner, DRY_TIMEOUT_S, NAME_RE, NOTICES_MARK, NOT_OPEN, ROOT, RunError, TOOL_FAILED, _int, digest, in_panel, job_folder, log,
     remove_marker, sentence, sha1, usable, usage_error, writes_fields)
 
 LOCAL_QUOTE_S = 600  # contract 9.5: a local render's quote lives 10 minutes
@@ -170,7 +170,7 @@ class Local:
             with self._guard:
                 self._local_quotes.pop(self._quote_key(pdir, queued), None)  # a new prepare ends the old quote
             self._reconcile()
-            self._refuse_if_busy()
+            self._refuse_if_busy(pdir, "local", job)
         jdir = self._local_dir(pdir, job)
         stuck = self._write_package(pdir, job)
         if stuck:
@@ -204,7 +204,7 @@ class Local:
              "expires": time.monotonic() + LOCAL_QUOTE_S}
         with self._op:
             self._reconcile()
-            self._refuse_if_busy()  # a render began while this one was checking
+            self._refuse_if_busy(pdir, "local", job)  # a render began while this one was checking
             with self._guard:
                 self._local_quotes[self._quote_key(pdir, queued)] = q
         return {"quote": q["id"], "expires_s": LOCAL_QUOTE_S, **out}
@@ -232,7 +232,7 @@ class Local:
             if not g["gate"]["ok"]:
                 raise RunError(409, g["gate"]["line"])
             self._reconcile()
-            self._refuse_if_busy()
+            self._refuse_if_busy(pdir, "local", q["job"])
             self._use_quote(self._local_quotes, slot, q, gone)
             with self._lock_for(key):
                 m = {**self._tool_marker(pdir, "local", job=q["job"], size=q["size"]), **self._from_queue(queued)}
@@ -267,7 +267,7 @@ class Local:
                 raise RunError(409, stuck[0], stuck)
             return {"n": n} if n != before else None  # the seed was a new one already
         except BaseException:
-            remove_marker(marker_path(pdir))
+            remove_marker(m["_path"])
             with self._guard:
                 self._watching.discard(m["run_id"])
             raise
@@ -288,7 +288,7 @@ class Local:
             with self._guard:
                 self._still_quotes.pop(pdir.name, None)
             self._reconcile()
-            self._refuse_if_busy()
+            self._refuse_if_busy(pdir, "still")
         rev = sha1(pdir / fp.LEDGER)
         if entry in LISTS:
             return self._all_prepare(pdir, mark, film, rev, entry)
@@ -428,7 +428,7 @@ class Local:
                     self._still_quotes.pop(key, None)
                 raise RunError(409, lost)
             self._reconcile()
-            self._refuse_if_busy()
+            self._refuse_if_busy(pdir, "still")
             self._use_quote(self._still_quotes, key, q, gone)
             with self._lock_for(key):
                 m = self._tool_marker(pdir, "still", key=f"library:{q['entry']}", size=q["size"], n=q["n"],
