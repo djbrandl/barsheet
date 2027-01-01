@@ -9,6 +9,7 @@ import wave
 import pytest
 
 from test_film_desk import desk, ok, pdesk  # noqa: F401
+from film_production.core import model  # noqa: E402
 from test_one_press import fp, last, load, p, plain, run, touch  # noqa: F401
 
 pytestmark = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="no ffmpeg on this PC")
@@ -89,9 +90,26 @@ def test_a_new_line_is_made_with_its_recording_in_one_save_and_undone_in_one(wor
     was = load(p)
     run(p, "line", "s09", "cut", "--from", str(p / "audio/talk.wav"), "--in", "1", "--out", "3", "--who", "narrator", "--text", "And so it began.", "--at", "2")
     ln = line(p, "l03")
-    assert ln["text"] == "And so it began." and entry(p, ln["clip"])["cast"] == [] and voices(p, "a1") == [ln["clip"]]
+    assert ln["text"] == "And so it began." and entry(p, ln["clip"])["cast"] == []
     run(p, "revert", last(p))
     assert plain(load(p)) == plain(was)
+
+
+def test_a_line_of_the_narrator_is_a_voice_over_that_no_run_sends_and_nobody_in_the_picture_speaks(world):
+    p = world
+    run(p, "line", "s09", "cut", "--from", str(p / "audio/talk.wav"), "--in", "1", "--out", "3.5", "--who", "narrator", "--text", "And so it began.", "--at", "2")
+    run(p, "job", "s09", "add", "a3", "--shots", job(p, "a1")["shots"][0], "--target", "happywan", "--duration", "4")
+    assert [voices(p, j) for j in ("a1", "a3", "h1")] == [[], [], []]
+    take = model.World(fp, fp.Ledger(str(p)).load()).job("a1")
+    told = take.to_prompt()
+    assert 'Voice-over, laid on the cut and spoken by nobody in the picture: "And so it began."' in told and "narrator says" not in told
+    assert "for a voice-over: that nobody in the picture speaks it" in told and "that the lips follow them" not in told
+    assert 'Tailor says, word for word: "Hold still, please."' in told
+    left = take.unsaid("0-4s: the Tailor works.")
+    assert any("Hold still" in x for x in left) and not any("began" in x for x in left)
+    run(p, "job", "s09", "ref", "a1", "add", line(p, "l03")["clip"], "--role", "voice")  # by the director's own hand it goes, as a voice-over
+    told = model.World(fp, fp.Ledger(str(p)).load()).job("a1").to_prompt()
+    assert "spoken by nobody in it, and no lips move to it" in told and "that the lips follow them" not in told
 
 
 def test_a_line_shorter_than_a_model_takes_has_silence_behind_it(world):

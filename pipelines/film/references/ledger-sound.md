@@ -18,6 +18,9 @@ A scene may hold `lines`, in speaking order, and `lines_seq` (the highest id iss
   speaker's voice; `at_s` is where it is spoken on the scene's clock (optional).
 - The **effective voice** is the line's `voice_id`, else the speaker's cast `voice_id`. The narrator has no cast voice:
   a narrator line needs its own.
+- A `narrator` line is a voice-over: nobody in the picture speaks it. Its recording plays on the cut at its place, no take sends it on its own (a model
+  that is sent a voice moves somebody's lips to it), and a take's brief says so. What a character says in the picture is a line of that character,
+  also when it is heard with their face out of sight.
 - `fp line <p> <sid> add --who N --text T [--voice-id ID] [--at SEC] [--note T] [--pos k]`, `set <lNN> [same]
   [--pos k]` (`""` clears voice, at, note), `remove <lNN> [--keep-audio]` (refused while a placed sound was made from
   the line), `list [--json]` (`--json` prints the `lines` array as stored).

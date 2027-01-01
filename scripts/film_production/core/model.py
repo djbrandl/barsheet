@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass, field, replace
 
 from . import film_format, guises, idents, kinds, pace, rows, tracks
+from .spoken import NARRATOR
 from .paid import PAID
 from .paid_model import FRAMING
 
@@ -406,7 +407,10 @@ class Shot(Thing):
         for ln in self.scene.row.get("lines") or []:
             at = ln.get("at_s")
             if isinstance(span, list) and at is not None and span[0] <= at < span[1]:
-                out.append(Fact(f"line {ln['id']}", f"{ln.get('who')} says, word for word", f"\"{ln['text']}\""))
+                if ln.get("who") == NARRATOR:
+                    out.append(Fact(f"over {ln['id']}", "Voice-over, laid on the cut and spoken by nobody in the picture", f"\"{ln['text']}\""))
+                else:
+                    out.append(Fact(f"line {ln['id']}", f"{ln.get('who')} says, word for word", f"\"{ln['text']}\""))
         return out
 
     def speaker(self, words: str) -> str | None:
@@ -624,6 +628,8 @@ class Job(Thing):
         long = f", {e['seconds'] if held else self.fp.recordings.sent_s(e):g} s" if e.get("seconds") else ""
         if ln is None:
             return " | ".join(x for x in (", ".join(self.fp.links(e, "cast")), f"{r.get('role')}{long}", str(e.get("about") or "")) if x)
+        if ln["who"] == NARRATOR:
+            return f"voice-over | the recording of \"{ln['text']}\"{long}: heard over the picture, spoken by nobody in it, and no lips move to it"
         if not held and self.row.get("target") == "h3":  # pipelines/film/07-h3-local/CONTEXT.md: a loose reference, expect little of it
             return (f"{ln['who']} | the recording of the line \"{ln['text']}\"{long}: a loose reference for this voice. H3 hardly follows its "
                     f"words or its timing; with the line's time set (fp line ... --at S) it is held at its moment")
@@ -663,6 +669,7 @@ class Job(Thing):
 
     def to_prompt(self) -> str:
         """What Claude or Gemini is given to write this job's prompt from: the brief, and what the prompt must hold."""
+        sent = {r.get("ref") for r in self.row.get("refs") or []} - {None}
         contract = self.fp.load_targets().TARGETS.get(self.row.get("target"), {}).get("stage")
         return self.to_brief().text() + "\n".join([
             "", "## What to write", "One prompt for this take, by its model's own contract"
@@ -674,7 +681,9 @@ class Job(Thing):
             "- every spoken word, exactly;",
             *(["- what the director noted for this prompt, each at its moment;"] if any(self.fp.timed_notes(s.row, "prompt") for s in self.shots) else []),
             *(["- every recording of a line by its label: who says it and when, that the words are heard as they are recorded, once, and that the lips follow them;"]
-              if any(x.get("clip") in {r.get("ref") for r in self.row.get("refs") or []} - {None} for x in self.scene.row.get("lines") or []) else []),
+              if any(x.get("clip") in sent and x.get("who") != NARRATOR for x in self.scene.row.get("lines") or []) else []),
+            *(["- for a voice-over: that nobody in the picture speaks it. Its words stay out of the prompt unless its recording is sent, and whoever is seen "
+               "then keeps their lips from forming words;"] if any(f.key.startswith("over ") for s in self.shots for f in s.told()) else []),
             *(["- what each shot says of its acting (want, what changes, reaction), as what the face, eyes, hands and body do and when, never as a feeling;"]
               if any(s.words(k) for s in self.shots for k in ACTING[:3]) else []),
             *(["- every pause, at its place and with its length in seconds: what stops, and the one small thing that still moves;"]

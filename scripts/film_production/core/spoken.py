@@ -11,7 +11,8 @@ LINE = re.compile(r"[-*]\s+\**([^:*]{1,60}?)\**\s*(?:\(([^)]*)\))?\s*:\**\s*(.+)
 MARK = re.compile(r"\s*`?\[(?:added|assumed)[^\]]*\]`?", re.I)  # what a draft says it made up
 
 
-TOLD = ("narrator", "voice-over", "voiceover", "vo", "v.o.")
+NARRATOR = "narrator"  # a line of its own is a voice-over: heard over the film, and spoken by nobody in the picture
+TOLD = (NARRATOR, "voice-over", "voiceover", "vo", "v.o.")
 
 
 def cues(text: str, cast=(), narrator: str = "narrator") -> list[dict]:

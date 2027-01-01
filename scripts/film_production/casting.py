@@ -9,6 +9,7 @@ from film_production import frames
 from film_production.core import cut, guises, h3, model, names, pace, rehearsals, rows as rows_, shelf, versions
 from film_production.core.paid import PAID
 from film_production.core.paid_model import FRAMING, PICTURES
+from film_production.core.spoken import NARRATOR
 
 HEARS = {**PAID, "h3": h3.MODEL}  # the models that can be sent a sound
 SAID = {"she": "she", "her": "she", "hers": "she", "herself": "she", "he": "he", "him": "he", "his": "he", "himself": "he",
@@ -322,8 +323,9 @@ def pinned(fp, L, sc: dict, job: dict) -> dict[str, list[float]]:
 
 def recorded(fp, L, sc: dict, shots: list[str]) -> list[dict]:
     """The scene's lines with a recording that are said in these shots: in whose seconds a line starts, else whose words hold it.
-    One that nothing places is said in the scene, so a run of the whole scene has it."""
-    lines = [ln for ln in sc.get("lines") or [] if fp.recordings.there(fp, L, ln)]
+    One that nothing places is said in the scene, so a run of the whole scene has it. A voice-over is said in none: the cut plays it,
+    and a model that is sent a voice moves somebody's lips to it."""
+    lines = [ln for ln in sc.get("lines") or [] if ln.get("who") != NARRATOR and fp.recordings.there(fp, L, ln)]
     if not lines:
         return []
     at = said_where(fp, L, sc)
@@ -348,7 +350,7 @@ def clock(fp, L, sc: dict, job: dict) -> list[str]:
     """What the scene's clock says of a job before it runs, as sentences: a shot that is shorter than the lines said in it and its
     pause, and, for H3, a recording that is sent and not held at its moment. Facts beside the button; nothing is refused."""
     shots = [sh for sh in sc["shots"] if sh["id"] in (job.get("shots") or []) and isinstance(sh.get("range_s"), list) and len(sh["range_s"]) == 2]
-    lines = [ln for ln in sc.get("lines") or [] if (ln.get("text") or "").strip()]
+    lines = [ln for ln in sc.get("lines") or [] if ln.get("who") != NARRATOR and (ln.get("text") or "").strip()]  # a voice-over may run on over the cuts
     if not shots or not lines:
         return []
     at, out, say = said_where(fp, L, sc), [], lambda x: f"{round(x, 1):g} s"

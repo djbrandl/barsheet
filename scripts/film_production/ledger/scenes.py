@@ -11,6 +11,7 @@ from pathlib import Path
 
 from film_production.core import cut, files as files_, guises, idents, model, names as names_
 from film_production.core import plan as plan_, rows as rows_, said as said_
+from film_production.core.spoken import NARRATOR
 from film_production.desk import assumed  # pure: how a text's beats are told apart
 from film_production.ledger.find import check_id, get_version, kept_versions, motion
 from film_production.ledger.shotlist import parse_plan_shots, sibling
@@ -537,9 +538,6 @@ def check_hand(L: Ledger, a, row: dict | None, what: str, keys) -> None:
         raise refusal(f"The {', '.join(k.replace('_', ' ') for k in mine)} of {what} {'were' if len(mine) > 1 else 'was'} set by the "
                       "director. Say what you would change and why; change it only when they ask for it in this conversation.",
                       "with their word: the same command and --asked")
-
-
-NARRATOR = "narrator"
 
 
 def find_line(sc: dict, lid: str, gone: bool = False) -> dict:

@@ -47,7 +47,8 @@ A single short shot needs only the files, one paragraph and the Sound line. The 
 6. **Say where everyone is.** "The baker on the left, the courier on the right", tied to a thing in the room. Two people without places run into each other.
 7. **What a face and a body do, not what they feel:** a dropped gaze, pressed lips, a held breath, each with its moment. "Slightly", "slowly", "a brief pause" hold a performance back.
 8. **A blow has weight:** where it lands, what the body does, what it moves (dust, water, cloth). Footwork before arms.
-9. **Spoken words in quotes, with who says them and how.** The language, when it is not plain. Short enough for their shot: about two words a second, three at most. Whoever speaks has their mouth in sight: turn the head first.
+9. **A voice-over is not in the prompt.** The cut plays it. The Rules line says "Nobody speaks", or names the only one who does, and nobody's lips form its words.
+   **Spoken words in quotes, with who says them and how.** The language, when it is not plain. Short enough for their shot: about two words a second, three at most. Whoever speaks has their mouth in sight: turn the head first.
 10. **Sound on its own line, each sound once.** The model adds its own when nothing is said, so write "No music." unless a score was asked for. A score: its kind, tempo, instruments and where it changes.
 11. **A thing that travels has a route:** in her pocket until 4s, then in her hand, on the table from 9s.
 12. **Rules once, at the end.** The same person, clothes, props and light in every shot; exact counts; who may speak; what must not appear. Here, "no" and "never" are allowed. The same name for a person or a thing every time, everywhere.
