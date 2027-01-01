@@ -41,9 +41,9 @@ All three fields are always there. Music that somebody in the scene plays belong
 
 In this order, each always there:
 
-1. `subject_definitions:` one line for each label. `<Subject 1>` is the person or thing, and which picture shows it: "<Subject 1> is the woman in <Picture 1>: short grey hair, a green oilskin coat." A place: `<Subject 3>` from `<Picture 3>`. A recording: `<Audio 1>` is the voice of `<Subject 1>`.
+1. `subject_definitions:` one line for each label. `<Subject 1>` is the person or thing, and which picture shows it: "<Subject 1> is the woman in <Picture 1>: short grey hair, a green oilskin coat." A place: `<Subject 3>` from `<Picture 3>`. A recording: `<Audio 1>` is the voice of `<Subject 1>`. A blockout: "<Video 1> is a clay blockout of these same seconds that supplies camera movement, the cuts, positions, blocking and motion timing", and which block is whom ("the red block is <Subject 1>").
 2. `summary:` starts with the kind of work in square brackets, here `[reference generation]`, with `+ audio reference` when a recording lends a voice. Then one or two sentences on what happens from start to end.
-3. `retention_analysis:` one line for each picture and recording, with how much of it stays: `fully_preserved`, `partially_preserved`, `attribute_transfer`, `weak_reference`; for a recording `reference` or `weak_reference`. Name what stays (face, hair, coat) and what does not (its white background, its pose).
+3. `retention_analysis:` one line for each picture and recording, with how much of it stays: `fully_preserved`, `partially_preserved`, `attribute_transfer`, `weak_reference`; for a recording `reference` or `weak_reference`. Name what stays (face, hair, coat) and what does not (its white background, its pose). A blockout: "<Video 1> (camera, cuts, blocking and timing): fully_preserved", with the cuts' times, and that its blocks are placeholders the drawn figures replace.
 4. `detailed_description:` a sentence on the look, then `[Shot 1] ...` as above, 350 to 500 words for a full take of 15 s and fewer for a shorter one, in proportion (`fp package` says how many): what is over gets dropped or blurred. A label stands where its subject first appears, and again in every shot it is in.
 5. `overall_soundscape:`
 6. `non_diegetic_music:`

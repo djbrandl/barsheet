@@ -202,7 +202,7 @@ def test_a_long_film_goes_in_as_many_presses_as_a_command_line_carries(d, monkey
     (big / "production.json").write_text(json.dumps(led), encoding="utf-8")
     code, out, _ = d.get(f"/api/projects/{big.name}/out-of-date")
     press = out["films"][0]["press"]
-    assert press["of"] == 136 and 84 <= press["n"] < 136  # what fits beside the turn's standing words; the line is measured below
+    assert press["of"] == 136 and 60 < press["n"] < 136  # how many fit goes with the length of this folder's path; the line is measured below
     lines, was = [], desk_base.settings_in_file  # the line as it is started, its rules in a file
     monkeypatch.setattr(app_turns, "settings_in_file", lambda *a: (x := was(*a), lines.append(x[0]))[0])
     code, events = d.sse({"project": big.name, "message": press["message"], "focus": {"film": "f01", "label": "y" * 120}})

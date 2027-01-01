@@ -1,8 +1,8 @@
 """Render an H3 take on this PC's ComfyUI: one clip, or one long take made of parts that run into each other.
 
     python scripts/film_production/h3_render.py video --prompt-file p.txt --out take.mp4 [--first a.png] [--last b.png]
-        [--ref who.png ...] [--anchor still.png@FRAME ...] [--audio track.wav] [--ref-audio voice.wav ...] [--pin-audio line.wav@FRAME+SECONDS ...]
-        [--carry-on earlier.mp4] [--duration 5] [--width 1344 --height 768] [--final] [--steps N] [--seed N] [--lora NAME[:STRENGTH] ...]
+        [--ref who.png ...] [--ref-video blockout.mp4 ...] [--ref-audio voice.wav ...] [--anchor still.png@FRAME ...] [--audio track.wav]
+        [--pin-audio line.wav@FRAME+SECONDS ...] [--carry-on earlier.mp4] [--duration 5] [--width 1344 --height 768] [--final] [--steps N] [--seed N] [--lora NAME[:STRENGTH] ...]
     python scripts/film_production/h3_render.py chain spec.json --out take.mp4 [--parts take.parts] [--again K --kept earlier.parts]
     python scripts/film_production/h3_render.py check [--ref] [--final]     # what this ComfyUI lacks for one, and nothing else
 
@@ -12,7 +12,8 @@ file is found by its name in whatever folder it is in. The files, from huggingfa
 What a clip is made from follows from what it is given: nothing is words alone; --first, --first with --last; --ref is reference
 pictures (<Picture N> in the prompt is the Nth), which go with neither. --anchor holds a still at a frame and --audio a soundtrack from
 the start, both without --ref. --ref-audio is a loose reference (<Audio N>), only beside --ref. --pin-audio holds a recording at a frame:
-it is heard there, in that voice, and the mouth is made to it.
+it is heard there, in that voice, and the mouth is made to it. --ref-video is a blockout or another video whose cuts, camera and moves the
+prompt speaks of (<Video N>), only beside --ref and without --carry-on; laid_guide says how it is sent.
 
 --carry-on: the clip goes on from an earlier video, from words alone or beside --ref. It opens on that video's last CARRY frames, picture and
 sound, held; they are cut off again, so the file begins with the frame after them. Its words' times and the recordings held in it are moved
@@ -184,12 +185,19 @@ class Take:
     def sound(self, path, title: str) -> list:
         return self.g.out(self.g.add("LoadAudio", title, audio=self.c.upload(path)))
 
-    def words(self, prompt: str, w: int, h: int, frames: int, refs=(), sounds=(), first=None, last=None) -> None:
+    def guide(self, path, title: str, w: int, h: int, frames: int) -> list:
+        with tempfile.TemporaryDirectory(prefix="barsheet_h3_") as tmp:
+            sent = self.c.upload(laid_guide(path, w, h, frames, Path(tmp) / "guide.mp4"))
+        video = self.g.out(self.g.add("LoadVideo", f"Load {title}", file=sent))
+        return self.g.out(self.g.add("GetVideoComponents", title, video=video))
+
+    def words(self, prompt: str, w: int, h: int, frames: int, refs=(), sounds=(), first=None, last=None, guides=()) -> None:
         self.frames = frames
         size = {"prompt": prompt, "width": w, "height": h, "length": frames}
         if self.ref:
             given = {f"ref_images.ref_image_{i}": self.picture(p, f"Picture {i + 1}") for i, p in enumerate(refs)}
             given |= {f"ref_audios.ref_audio_{i}": self.sound(p, f"Audio {i + 1}") for i, p in enumerate(sounds)}
+            given |= {f"ref_videos.ref_video_{i}": self.guide(p, f"Video {i + 1}", w, h, frames) for i, p in enumerate(guides)}
             at = self.g.add("MiniMaxH3ReferenceToVideo", "Prompt and References", clip=self.clip, vae=self.vae, audio_vae=self.audio_vae, **size,
                             ref_image_size="match", **given)
         else:
@@ -308,10 +316,32 @@ def open_on(t: Take, path, frames: int, start: int, sound: bool, name: str, size
     t.pin("Open on Them", 0, image=image, audio=heard, long=frames)
 
 
+def laid_guide(path, w: int, h: int, frames: int, to: Path) -> Path:
+    """A reference video as it is sent: 24 frames a second, filling w x h (what is over is cropped), silent, and no longer than the clip. H3 reads 17k+5
+    frames and drops those after them, so its last frame is held for the few that are short of it: nothing of it goes missing."""
+    try:
+        f = colour_hold.facts(Path(path))
+        seconds = f["frames"] / f["fps"] if f["frames"] and f["fps"] else None
+        ffmpeg = colour_hold.tool("ffmpeg")
+    except colour_hold.NotHeld as e:
+        raise Refused(f"the reference video {Path(path).name} cannot be read: {e}") from None
+    if seconds is None:
+        raise Refused(f"the reference video {Path(path).name} does not say how many frames it has")
+    n = min(frames, length_of(round(seconds * FPS)))
+    r = subprocess.run([ffmpeg, "-v", "error", "-y", "-i", str(path), "-an", "-vf",
+                        f"fps={FPS},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,tpad=stop_mode=clone:stop_duration=1",
+                        "-frames:v", str(n), "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", str(to)],
+                       capture_output=True, creationflags=colour_hold.NO_WINDOW)
+    if r.returncode:
+        print(r.stderr.decode("utf-8", "replace")[-2000:])
+        raise Refused(f"ffmpeg did not read the reference video {Path(path).name}")
+    return to
+
+
 def video_graph(c: Comfy, a, whole: bool = True) -> tuple[dict, str, dict]:
     """(the graph, the node that saves, {what the log says of it, still: the picture its colours are held to, held: whether they are, opens: what
     it goes on from, carried_clip}). whole False: the graph itself cuts off what the clip opens on."""
-    refs, sounds = a.ref or [], a.ref_audio or []
+    refs, sounds, guides = a.ref or [], a.ref_audio or [], a.ref_video or []
     anchors = [at_frame(x, "--anchor") for x in a.anchor or []]
     if refs and (a.first or a.last or anchors or a.audio):
         raise Refused("reference pictures go with no first or last picture, no still held at a time and no soundtrack")
@@ -319,6 +349,10 @@ def video_graph(c: Comfy, a, whole: bool = True) -> tuple[dict, str, dict]:
         raise Refused("a last picture needs a first one")
     if sounds and not refs:
         raise Refused("H3 takes a reference sound only beside reference pictures")
+    if guides and not refs:
+        raise Refused("H3 takes a reference video only beside reference pictures")
+    if guides and a.carry_on:
+        raise Refused("a clip that goes on from an earlier video takes no reference video: its times would be those of another beginning")
     if a.carry_on and (a.first or a.last or anchors):
         raise Refused("a clip that goes on from an earlier video opens on its frames: it takes no first or last picture and no still held at a time")
     if not 0 < a.duration <= MAX_S:
@@ -339,7 +373,7 @@ def video_graph(c: Comfy, a, whole: bool = True) -> tuple[dict, str, dict]:
     if left := idents.left_open(words):  # a name or a spoken line that nothing filled in: H3 would be sent the mark
         raise Refused(f"the prompt still holds {left} where a name or a line's words belong: nothing is sent")
     t = Take(c, bool(refs), a.final, a.lora or [])
-    t.words(carried_words(words) if opens else words, w, h, frames, refs, sounds, a.first, a.last)
+    t.words(carried_words(words) if opens else words, w, h, frames, refs, sounds, a.first, a.last, guides)
     if opens:
         open_on(t, a.carry_on, CARRY, opens["start"], opens["sound"], "Earlier Take", None if (opens["width"], opens["height"]) == (w, h) else (w, h))
     for i, (path, frame) in enumerate(anchors, 1):
@@ -355,6 +389,7 @@ def video_graph(c: Comfy, a, whole: bool = True) -> tuple[dict, str, dict]:
                                                                      audio=t.sound(path, f"Line {i}"), start_index=0.0, duration=float(long))))
     nodes, save = t.finish(seed, steps, "clip", 0 if whole else later)
     made = "reference pictures" if refs else "a first and a last picture" if a.last else "a first picture" if a.first else "words alone"
+    made += f" and {len(guides)} reference video{'s' if len(guides) > 1 else ''}" if guides else ""
     return nodes, save, {"says": f"from {made}, {w}x{h}, {frames} frames, {'final' if a.final else 'draft'}, {steps} steps, seed {seed}",
                          "still": a.first, "held": not any(f for _, f in anchors), "opens": opens, "frames": frames}
 
@@ -647,6 +682,7 @@ def arguments() -> argparse.ArgumentParser:
     v.add_argument("--carry-on", metavar="VIDEO", help="the earlier video it goes on from")
     v.add_argument("--audio", help="a soundtrack held from the start")
     for flag, words in (("--ref", "a reference picture"), ("--anchor", "PNG@FRAME, a still held there"), ("--ref-audio", "a reference sound"),
+                        ("--ref-video", "a reference video"),
                         ("--pin-audio", "FILE@FRAME+SECONDS, a recording held there"), ("--lora", "NAME[:STRENGTH]")):
         v.add_argument(flag, action="append", help=words + "; may be given again")
     v.add_argument("--duration", type=float, default=5)

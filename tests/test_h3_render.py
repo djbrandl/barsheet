@@ -48,11 +48,30 @@ def named(graph: dict, wire: list) -> str:
     return graph[wire[0]]["_meta"]["title"]
 
 
+def guide_clip(at, frames: int, size="1280x720", fps=24) -> str:
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=size={size}:rate={fps}", "-frames:v", str(frames), "-pix_fmt", "yuv420p", str(at)], check=True)
+    return str(at)
+
+
+@pytest.mark.parametrize("have, sent", [(241, 243), (243, 243), (60, 73), (300, 243)])
+def test_a_reference_video_is_sent_whole_in_the_shape_of_the_clip(tmp_path, have, sent):
+    got = h3_render.colour_hold.facts(h3_render.laid_guide(guide_clip(tmp_path / "g.mp4", have), 832, 480, 243, tmp_path / "laid.mp4"))
+    assert (got["width"], got["height"], got["fps"], got["frames"], got["audio"]) == (832, 480, 24, sent, False)
+
+
+def test_a_reference_video_goes_to_h3_as_its_first_video(ui):
+    assert video(ui, "--ref", ui.tmp / "one.png", "--ref-video", guide_clip(ui.tmp / "g.mp4", 124)) == 0
+    graph, = ui.graphs
+    t = by_title(graph)
+    assert named(graph, t["Prompt and References"]["ref_videos.ref_video_0"]) == "Video 1" and named(graph, t["Video 1"]["video"]) == "Load Video 1"
+
+
 def test_every_node_and_wire_of_a_graph_is_one_that_comfyui_offers(ui):
     here = ui.tmp
     assert video(ui, "--first", here / "one.png", "--last", here / "two.png", "--anchor", f"{here / 'one.png'}@40", "--audio", here / "voice.wav",
                  "--lora", "ink.safetensors:0.8") == 0
-    assert video(ui, "--ref", here / "one.png", "--ref", here / "two.png", "--ref-audio", here / "voice.wav", "--pin-audio", f"{here / 'voice.wav'}@36+1.5") == 0
+    assert video(ui, "--ref", here / "one.png", "--ref", here / "two.png", "--ref-audio", here / "voice.wav", "--pin-audio", f"{here / 'voice.wav'}@36+1.5",
+                 "--ref-video", guide_clip(here / "g.mp4", 40)) == 0
     for graph in ui.graphs:
         for n in graph.values():
             need, may = (ui.offers[n["class_type"]]["input"][k] for k in ("required", "optional"))
@@ -89,6 +108,8 @@ def test_a_recording_is_held_for_its_own_seconds_and_a_name_never_leaves(ui):
     (("--last", "one.png"), "a last picture needs a first one"),
     (("--ref", "one.png", "--first", "two.png"), "reference pictures go with no first"),
     (("--ref-audio", "voice.wav"), "only beside reference pictures"),
+    (("--ref-video", "one.png"), "a reference video only beside reference pictures"),
+    (("--ref", "one.png", "--ref-video", "two.png"), "the reference video two.png"),
     (("--duration", "16"), "at most 15 s"),
     (("--anchor", "one.png@900"), "held at frame 900, and the clip has 124"),
     (("--lora", "gone.safetensors"), "does not list the LoRA gone.safetensors"),

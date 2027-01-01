@@ -92,14 +92,14 @@ TARGETS = {
            "roles": list(m.roles), "can": capability(m.can(), f"scripts/film_production/core/{t}.py")} for t, m in PAID.items()},
     "h3": {"label": "MiniMax H3 (local ComfyUI)", "kind": "local", "stage": "pipelines/film/07-h3-local/CONTEXT.md",
            "needs_guide": False, "runner": "scripts/film_production/h3_run.py",
-           "roles": [*PICTURE_ROLES, "first", "last", "anchor", "voice", "music", "sound"],
+           "roles": [*PICTURE_ROLES, "first", "last", "anchor", "guide", "voice", "music", "sound"],
            "max_single_s": H3_MAX_SINGLE_S,
            "can": capability({
                "Length": f"up to {H3_MAX_SINGLE_S} s",
                "A longer take": (f"a chain of {LT_MIN} to {LT_MAX} segments, each from its own panel", H3_RENDER),
                "Pictures": f"in mode ref2v, 1 to {h3_.MODEL.most['image']} as references",
                "First and last picture": "a first, a first and a last, or pictures held at set times; not in mode ref2v",
-               "Guide video": "no",
+               "Guide video": f"in mode ref2v up to {h3_.MODEL.most['video']}, each no longer than the take; else none",
                "Sound sent with it": (f"in mode ref2v up to {h3_.MODEL.most['audio']} files, voice, music or sound, "
                                        f"{h3_.MODEL.limits.sounds_s} s together, and each recorded line held at its moment; "
                                        "else none, or one soundtrack"),
@@ -585,6 +585,11 @@ def mode_from(refs: list[dict]) -> str:
     return "ref2v" if roles & set(PICTURE_ROLES) else "t2v"
 
 
+def h3_takes_guide(mode: str | None, continuity: str | None) -> bool:
+    """Whether a take made this way is sent its guide video: one that goes on from another has its times from that one."""
+    return mode == "ref2v" and continuity not in ("context", "chain")
+
+
 def h3_sounds_refused(L, heard: list[dict]) -> list[str]:
     """What H3 does not take of the sounds a run sends beside its reference pictures."""
     m, lib, out = h3_.MODEL, {e.get("id"): e for e in L.data.get("library") or []}, []
@@ -658,9 +663,7 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
         problems.append(f"the continuity {cont!r} is not known: it is none, context or chain ({setp} --continuity none)")
 
     for e in refs:
-        if e["role"] == "guide":
-            problems.append(f"H3 takes no guide video: {e['id']} would not be sent")
-        elif e["role"] == "panel":
+        if e["role"] == "panel":
             problems.append(f"{e['id']} is a panel, which only a chained take uses, one for each segment "
                             f"(fp job {L.cli} {sid} segment {jid} add --panel {e['id']}): change what it is used as, or "
                             f"remove it")
@@ -707,6 +710,20 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
     voices, sound = [e for e in refs if e["role"] == "voice"], [e for e in refs if e["role"] in ("music", "sound")]
     heard = [e for e in refs if e["role"] in AUDIO_ROLES]
     works = f"H3 is set to work {H3_MODES[mode]}"
+    takes_guide = h3_takes_guide(mode, cont)
+    guide, more = clip_video(L, job, problems) if takes_guide else None, by_role.get("guide", [])  # a clip that is not sent is in h3_leaves
+    guides = ([guide] if guide else []) + (more if takes_guide else [])
+    for i, e in enumerate(guides, 1):
+        e["label"] = h3_.MODEL.file_name("video", i)[1:-1]  # h3_render.py: <Video N> = Nth --ref-video
+    pkg["guide"] = guide or (public(guides[0]) if guides else None)
+    if more and mode != "ref2v":
+        problems.append(f"{works}, and it takes a guide video only beside reference pictures: {' and '.join(e['id'] for e in more)} would not be sent. "
+                        f"Set H3 to work from reference pictures, or remove it")
+    elif more and not takes_guide:
+        problems.append(f"a take that continues from another takes no guide video: remove {' and '.join(e['id'] for e in more)}, or continue from "
+                        f"nothing ({setp} --context-from none)")
+    elif len(guides) > h3_.MODEL.most["video"]:
+        problems.append(f"H3 takes at most {h3_.MODEL.most['video']} guide videos: this take sends {len(guides)}")
     if cont == "context" and (firsts or lasts or anchors):
         opening = " and ".join(e["id"] for e in [*firsts, *lasts, *anchors])
         problems.append(f"a take that continues from another opens on that one's frames, so it takes no first or last picture and none held at a "
@@ -746,6 +763,8 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
         for i, e in enumerate(pictures, 1):
             e["label"] = f"Picture {i}"  # h3_render.py: <Picture N> = Nth --ref
             args += ["--ref", str(e["file"])]
+        for e in guides:
+            args += ["--ref-video", str(fp.abs_path(L, e["path"]))]
         for i, e in enumerate([e for e in heard if e["id"] not in held], 1):
             e["label"] = f"Audio {i}"  # h3_render.py: <Audio N> = Nth --ref-audio
             args += ["--ref-audio", str(e["file"])]
@@ -847,7 +866,9 @@ def paid_leaves(L, job: dict, hand: dict | None, m) -> list[str]:
 
 def h3_leaves(L, job: dict, hand: dict | None) -> list[str]:
     guide = guide_of(job)
-    out = [f"the guide video {guide}"] if guide else []
+    h3 = job.get("h3") or {}
+    sent = h3_takes_guide(h3.get("mode") or mode_from(job.get("refs") or []), h3.get("continuity") or ((fp.job_scene(L.data, job) or {}).get("motion") or {}).get("mode"))
+    out = [f"the guide video {guide}"] if guide and not sent else []
     if hand is None:
         return out
     library = {e.get("id"): shelf.flat(e) for e in L.data.get("library") or []}

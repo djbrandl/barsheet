@@ -582,6 +582,7 @@ class Job(Thing):
 
     def pictures(self) -> Part:
         lib = {e["id"]: e for e in self.fp.library_of(self.L.data)}
+        guides = int(bool((self.row.get("clip") or {}).get("path") or (self.row.get("inputs") or {}).get("video")))  # the blockout goes first
         n, heard, out, held = 0, 0, [], self.fp.casting.pinned(self.fp, self.L, self.scene.row, self.row)
         numbered, frames = self.fp.casting.numbered(self.row.get("target")), self.fp.casting.frames
         still = frames.standing(self.L, [lib[r["ref"]] for r in self.row.get("refs") or [] if r.get("role") == FRAMING and r.get("ref") in lib])
@@ -607,6 +608,9 @@ class Job(Thing):
             if r.get("role") in numbered:
                 n += 1
             name = self.picture(n) if r.get("role") in numbered else str(r.get("role"))
+            if r.get("role") == "guide" and self.row.get("target") == "h3":
+                guides += 1
+                name = self.fp.casting.HEARS["h3"].file_name("video", guides)
             out.append(Fact(str(r.get("ref")), name, " | ".join(x for x in (*what, str(e.get("about") or "")) if x)))
         return Part("pictures", "The pictures it sends, in this order", tuple(out), () if out else ("which pictures it sends",),
                     f"fp job {self.L.cli} {self.scene.id} ref {self.id} fill")

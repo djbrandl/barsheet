@@ -33,6 +33,10 @@ file for it. It says at that time who speaks, gives the line word for word as it
 close after them, and gives the shot no other speech in those seconds. A recording the brief calls `<Audio N>` is a loose reference: define
 it as that speaker's voice, and expect little of it.
 
+A take from reference pictures can also be sent its guide clip, the scene's blockout (`fp job <p> <sid> add|set <jid> --clip GUIDE.mp4 --blockout vN`), and up to three
+guide videos in all: `<Video 1>` is the clip. It is cropped to the take's shape and sent at 24 frames a second without its sound. Another mode, a chain, or a take
+that continues from another does not send it. Give the take the blockout's own length, and each shot the time of its cut there.
+
 A take that `rehearses` another (`fp job <p> <sid> rehearse <jid>`) is a look at how that take's words come out as action, acting and timing before it is paid for. Keep its settings; keep what happens, when, and how it is played in the paid prompt's own words as closely as H3's form allows. Do not mend that prompt here in silence: a mend goes into the shot or into both.
 
 ## Outputs

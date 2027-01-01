@@ -203,6 +203,15 @@ def test_h3_ref2v_pictures_in_order(proj):
     assert [r["label"] for r in pkg["refs"]] == ["Picture 1", "Picture 2"]
 
 
+def test_h3_is_sent_a_guide_video_beside_its_reference_pictures(proj):
+    add_job(proj, "j1", h3="ref2v", refs=[("r005", "guide"), ("r002", "character")])
+    pkg, problems = comp(proj, "j1")
+    a = pkg["h3"]["args"]
+    sent = [Path(a[i + 1]).name for i, x in enumerate(a) if x == "--ref-video"]
+    assert problems == [] and pkg["guide"]["label"] == "Video 1" and sent[0] == Path(pkg["guide"]["path"]).name  # the take's own clip goes first
+    assert [e["label"] for e in pkg["refs"]] == ["Video 2", "Picture 1"] and len(sent) == 2
+
+
 def test_h3_t2v_defaults_size_when_unset(proj):
     add_job(proj, "j1", h3={"mode": "t2v"})
     pkg, problems = comp(proj, "j1")
@@ -234,7 +243,7 @@ def test_an_h3_job_without_settings_runs_in_the_mode_its_pictures_need(proj, ref
     (dict(refs=[("r001", "first"), ("r002", "anchor")]), "r002 is held at a set time, and no time is set"),
     (dict(refs=[("r001", "first"), ("r002", "anchor", 9)]), "r002 is held at 9 s, past the end of the take (frame 216 of 0..123"),
     (dict(refs=[("r001", "first"), ("r004", "music"), ("r008", "sound")]), "H3 takes one soundtrack: r004 and r008 are all sound"),
-    (dict(refs=[("r001", "first"), ("r005", "guide")]), "H3 takes no guide video: r005 would not be sent"),
+    (dict(refs=[("r001", "first"), ("r005", "guide")]), "H3 is set to work from a first picture, and it takes a guide video only beside reference pictures"),
     (dict(refs=[("r001", "first"), ("r009", "voice")]), "it takes a voice only beside reference pictures: r009 would not be sent"),
     (dict(refs=[("r001", "first"), ("r002", "panel")]), "r002 is a panel, which only a chained take uses"),
     (dict(refs=[("r004", "first")]), "role first needs an image"),
@@ -700,7 +709,7 @@ def test_the_limits_and_what_is_left_behind_are_sentences_without_commands_or_fi
                 assert x and not any(w in x for w in ("fp ", ".py", ".md", str(p.name), " @ ", "ref2v", "runner", "None")), x
     got = held(p, "sd")["h3"]
     assert not any("voice" in x for x in got["cannot"]) and any("22 s is too long for one H3 take" in x for x in got["cannot"])
-    assert got["leaves"] == ["the guide video jobs/sd/clip.mp4"]
+    assert got["leaves"] == []  # H3 takes a guide clip beside reference pictures
     assert "3 segments" in held(p, "ch")["seedance"]["leaves"][0]
     assert not any("library" in x for m in held(p, "bare").values() for x in m["cannot"] if "r099" in x)  # every model's
 

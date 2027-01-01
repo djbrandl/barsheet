@@ -33,7 +33,7 @@ _NODES = {  # name: (required, optional, what it gives)
     "MiniMaxH3ImageToVideo": ({"clip": ["CLIP", {}], "vae": ["VAE", {}], **_SIZE},
                               {"first_frame": ["IMAGE", {}], "last_frame": ["IMAGE", {}]}, ["CONDITIONING", "LATENT"]),
     "MiniMaxH3ReferenceToVideo": ({"clip": ["CLIP", {}], **_SIZE, "ref_image_size": ["COMBO", {"default": "match", "options": ["match", "max"]}]},
-                                  {"vae": ["VAE", {}], "audio_vae": ["VAE", {}], "ref_images": _grows("ref_image", "IMAGE"),
+                                  {"vae": ["VAE", {}], "audio_vae": ["VAE", {}], "ref_images": _grows("ref_image", "IMAGE"), "ref_videos": _grows("ref_video", "IMAGE"),
                                    "ref_audios": _grows("ref_audio", "AUDIO")}, ["CONDITIONING", "LATENT"]),
     "MiniMaxH3AddGuide": ({"positive": ["CONDITIONING", {}], "latent": ["LATENT", {}], "frame_idx": ["INT", {"default": 0}]},
                           {"vae": ["VAE", {}], "audio_vae": ["VAE", {}], "image": ["IMAGE", {}], "audio": ["AUDIO", {}]}, ["CONDITIONING"]),

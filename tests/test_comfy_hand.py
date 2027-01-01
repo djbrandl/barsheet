@@ -89,7 +89,7 @@ def test_the_workflow_is_the_graph_the_desk_would_run_and_nothing_is_queued(env)
 
 
 def test_the_sounds_a_run_sends_are_wired_into_its_graph(env):
-    add_job(env.p, "j2", h3="ref2v", refs=[("r002", "character"), ("r009", "voice"), ("r008", "sound")])
+    add_job(env.p, "j2", h3="ref2v", clip=False, refs=[("r002", "character"), ("r009", "voice"), ("r008", "sound")])
     assert wp(env.p, "j2")[1] == []
     r = env.go("export", job="j2")
     assert r.code == 0, r.said
