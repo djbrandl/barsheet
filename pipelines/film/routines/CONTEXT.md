@@ -19,6 +19,7 @@ Named procedures the director calls by name in the project conversation ("run st
 | The reference pictures of one cast member or place, each with its prompt | `pipelines/film/routines/asset-pictures.md` |
 | An art style in words, from a show, an idea or a picture | `pipelines/film/routines/style-words.md` |
 | One wanted picture's Krea 2 prompt, in nine fields | `pipelines/film/routines/krea-prompt.md` |
+| A change, carried to every scene and prompt it touches | `pipelines/film/routines/change-through-the-film.md` |
 | A scene's spoken lines and the song brief | `pipelines/film/routines/sound-for-a-scene.md` |
 | Session notes to a list of films and scenes to make | `pipelines/film/routines/films-from-notes.md` |
 | Session notes to a change to the campaign file | `pipelines/film/routines/campaign-from-notes.md` |

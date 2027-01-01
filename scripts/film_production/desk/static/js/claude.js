@@ -47,7 +47,9 @@ const HINT_PLATFORM = "Ask the platform specialist about the inbox, the capabili
 const STICK_PX = 40;
 const OPINION = "opinion"; // a second opinion on one reply, drawn under it
 const CHECK = "check"; // the world consistency read, pressed on the world page
+const AUTO_CHECK = "film-desk.film-check"; // "0": a film is not checked by itself after a change asked for here
 const CHECK_TEXT = "Check every script, the cast list, the places and the locks for contradictions.";
+const FILM_CHECK_TEXT = "Check the scenes and prompts of this film against each other.";
 const BUSY_OTHER = "A turn is still running in another conversation of this project.";
 const REREAD_MS = 1500;
 const STOP_MS = 5000; // a stopped turn's stream that has not ended by then is closed from here
@@ -342,6 +344,7 @@ export function mountPanel(el, shell) {
   const ends = new Map(); // world -> what the last turn there did, for its pages: {words, t, bad, read, href, go}; gone when they move on
   const reviews = new Map(); // world -> [{change} or {note}, and who does it when that was chosen]: saves whose review waits for the running turn
   const carrying = new Map(); // world -> {text, who}: the message that carries out what a review suggested, waiting likewise
+  const rechecks = new Map(); // "<world>|<film>" -> [world, film]: a film that got new prompts, to be checked when nothing else goes first
   const applyBtn = button(act("accept", "Apply This Change"), { kind: "small primary", onClick: () => applyProposal() });
   const declineBtn = button(act("dismiss", "Do Not Apply"), { kind: "small", onClick: () => declineProposal() });
   const proposalBar = h("div", { class: "rev-cl-proposal", hidden: true, attrs: { role: "group", "aria-label": "Proposed change" } },
@@ -595,12 +598,12 @@ export function mountPanel(el, shell) {
     if (t) {
       const b = building.get(project);
       const plain = askedFor(t.asked, t.askedMode);
-      const what = t.askedMode === CHECK ? "looking for contradictions in the world" : plain ? plain[1] : t.askedMode === OPINION ? "giving a second opinion" : "at work on what you asked";
+      const what = t.askedMode === CHECK ? t.asked === FILM_CHECK_TEXT ? "checking the film" : "looking for contradictions in the world" : plain ? plain[1] : t.askedMode === OPINION ? "giving a second opinion" : "at work on what you asked";
       return showWork({ is: "going", key: t.key, what: `${t.status.who} is ${what}.`, doing: t.stopping ? "" : t.status.says, then: b && b.left ? `Then ${b.left}.` : "", time: clock(Date.now() - t.status.since), stopping: t.stopping, onStop: () => stop(t) });
     }
     const q = [...transcripts.values()].find((x) => x.project === project && x.question);
     if (q) {
-      const drop = () => { closeQuestion(q); endBuild(project); paintStatus(); };
+      const drop = () => { closeQuestion(q); endBuild(project); paintStatus(); checkNext(project); };
       return showWork({ is: "asks", who: whoOf(q.picked !== null ? q.picked : q.by || modelFor(q, "do")), key: q.key, text: q.question.text, answers: q.question.answers, onClose: drop,
         onAnswer: (words) => {
           const how = asked(q, "do", chosenNow() !== null ? chosenNow() : q.picked);
@@ -1236,6 +1239,7 @@ export function mountPanel(el, shell) {
         : { project: t.project, thread: t.key, mode, message };
     if (how.model) body.model = how.model;
     if (how.focus) body.focus = how.focus;
+    if (how.film) body.film = how.film;
     if (how.online) body.online = true;
 
     t.running = true;
@@ -1391,6 +1395,7 @@ export function mountPanel(el, shell) {
       else if (actions.length && store("get", CARRY_KEY) === "1") carrying.set(t.project, { text: carryText(actions, true), who: t.picked });
       if (!halted && mode === "ramify" && ends.has(t.project)) Object.assign(ends.get(t.project), actions.length
         ? { words: `${who} suggests ${plural(actions.length, "thing", "things")} to do about your change.`, read: "See Them" } : { words: "Your change touches nothing else." });
+      if (!halted && !building.has(t.project) && store("get", AUTO_CHECK) !== "0") for (const f of (doneEv && doneEv.recheck) || []) rechecks.set(`${t.project}|${f}`, [t.project, f]);
       if (!destroyed) paintStatus();
       if (drawn) drawn.then(() => onward(t.project, halted));
     }
@@ -1454,7 +1459,20 @@ export function mountPanel(el, shell) {
     const t = getT(p, GENERAL);
     const how = asked(t, "do", carry ? carry.who : null);
     if (carry && canAnswer(how.model)) return void runTurn(t, carry.text, "do", {}, { ...how, auto: true });
-    if (!startReviews(p) && !halted) buildOn(p);
+    if (startReviews(p) || halted) return;
+    if (building.has(p)) return void buildOn(p);
+    checkNext(p);
+  }
+
+  /** Check a film of world `p` that got new prompts, when nothing there asks or runs. */
+  async function checkNext(p) {
+    if (store("get", AUTO_CHECK) === "0") for (const [k, [of]] of [...rechecks]) if (of === p) rechecks.delete(k); // turned off since
+    const todo = [...rechecks].find(([, [of]]) => of === p);
+    const busy = () => destroyed || projectRunning(p) || next.of(p) || building.has(p) || [...transcripts.values()].some((x) => x.project === p && x.question);
+    if (!todo || busy()) return;
+    const d = await api.consistency(p, todo[1][1]).catch(() => null);
+    if (d && assistantOf(d.reader).paid) return void rechecks.delete(todo[0]); // what costs money is only ever pressed
+    if (d && d.ready && !busy() && rechecks.has(todo[0]) && startCheck(p, todo[1][1], d.reader) === "started") rechecks.delete(todo[0]);
   }
 
   /** Start one review of the saves that wait for it in world `p`; false when none waits. */
@@ -1550,17 +1568,23 @@ export function mountPanel(el, shell) {
       h("label", { class: "small", title: "What you set by hand stays, and no run is started" }, by, " Carry suggestions out by themselves after a review"));
   }
 
-  /** The world consistency read, in the world's general conversation, which is not opened. `done(refused)` once it has
-   *  ended: why the desk refused it, or null. -> "started", or why it did not start. */
-  function checkWorld(done) {
+  /** The world consistency read, or with a film its check, of the open world. `done(refused)` once it has ended: why the desk refused it, or
+   *  null. -> "started", or why it did not start. */
+  function checkWorld(done, film = null, reader = "") {
     if (destroyed || !project || isPlat(project)) return "There is no world open.";
-    const model = chosenNow() !== null ? chosenNow() : checks();
+    if (film) rechecks.delete(`${project}|${film}`);
+    return startCheck(project, film, reader, done);
+  }
+
+  /** The same in world `project`'s general conversation, which is not opened. */
+  function startCheck(project, film, reader, done = () => {}) {
+    const model = chosenNow() !== null ? chosenNow() : reader || checks();
     if (whyNot(model)) return whyNot(model);
     const r = runningT(project);
     if (r) return `${r.status.who} is answering in ${threadName(r)}. Wait until it ends, or press Stop there.`;
     const t = getT(project, GENERAL);
     if (t.busy || goingNext(project)) return "The conversation is busy. Try again in a moment.";
-    runTurn(t, CHECK_TEXT, CHECK, {}, { model, picked: null, choice: pickOf(project), once: null, focus: null, auto: true }).finally(() => done(t.notice));
+    runTurn(t, film ? FILM_CHECK_TEXT : CHECK_TEXT, CHECK, {}, { model, picked: null, choice: pickOf(project), once: null, focus: null, film, auto: true }).finally(() => done(t.notice));
     return "started";
   }
 

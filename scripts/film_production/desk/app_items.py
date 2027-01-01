@@ -498,7 +498,8 @@ class Items:
                      f"To note a learning: fp learn {name} add --text T --by claude. To file a flag: fp flag {name} add "
                      "--item KEY --text T --cause C --by claude. Marking a version final, keeping a text version or going back to one, changing a take's grade and "
                      "every render, upload, review, voice run and spend are the director's on the desk's buttons; the "
-                     "tools refuse them.")
+                     "tools refuse them. A change the director asks for in a film that has prompts goes by pipelines/film/routines/change-through-the-film.md: "
+                     "read it first, save the change on its thing, then rewrite every prompt it touches.")
         if mode not in STAGED:
             rules += (" To propose a learning, end the reply with a line that is exactly PROPOSED LEARNING and one "
                       "sentence on the next line.")

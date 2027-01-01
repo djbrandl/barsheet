@@ -32,7 +32,7 @@ FP_THINGS = {"project": "the world's settings", "bible": "the world's notes", "c
 FP_READING = {**{k: f"Reading {v}" for k, v in FP_THINGS.items()},
               "status": "Reading where the work stands", "next": "Reading where the work stands",
               "ready": "Checking what each shot still needs", "affected": "Checking what is out of date",
-              "brief": "Reading all that is known of it", "background": "Reading the background", "history": "Reading who changed what",
+              "brief": "Reading all that is known of it", "film-check": "Checking the film", "background": "Reading the background", "history": "Reading who changed what",
               "symptoms": "Reading what can be wrong with a video", "sends": "Checking what a take would send",
               "verify": "Checking the files the ledger names", "package": "Checking a take's package"}
 FP_WRITING = {**{k: f"Updating {v}" for k, v in FP_THINGS.items()},

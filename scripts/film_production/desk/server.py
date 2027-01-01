@@ -816,7 +816,7 @@ def make_handler(app: App):
                      "spend": lambda: app.spend_view(name), "sessions": lambda: app.sessions_view(name),
                      "out-of-date": lambda: app.out_of_date(name, film),
                      "genesis": lambda: app.genesis_view(name, film, (q.get("to") or [None])[0]),
-                     "consistency": lambda: app.consistency_view(name),
+                     "consistency": lambda: app.consistency_view(name, film),
                      "backups": lambda: app.world_backups(name, "measure" in q), "edit-list": lambda: app.edit_list(name, film),
                      "cut-times": lambda: app.cut_times(name, film), "film-file": lambda: app.film_file(name, film, preview=bool((q.get("preview") or [""])[0])),
                      "reviews": lambda: app.reviews(name, (q.get("key") or [""])[0]),
@@ -982,7 +982,7 @@ def make_handler(app: App):
             if mode in (*STAGED, OPINION):
                 message = mode  # the server writes the director line (below); the client's is ignored
             elif mode == CHECK:
-                message = consistency.MESSAGE
+                message = app.check_message(name, body.get("film"))
             else:
                 message = APPLY_TEXT if mode in ("apply", "decline") else body.get("message")  # the client's is ignored
             if not isinstance(message, str) or not 1 <= len(message) <= 20000:
@@ -991,8 +991,10 @@ def make_handler(app: App):
             choice = assistants.named(model) if model else None
             if model and choice is None:
                 raise bad(f"model must be an assistant: {fp.TURN_MODELS}")
-            choice = choice or (service_turn.checker(app) if mode == CHECK else service_turn.chosen(app))
+            choice = choice or (app.check_reader(name, body.get("film")) if mode == CHECK else service_turn.chosen(app))
             focus = body.get("focus") if isinstance(body.get("focus"), dict) else {}
+            if mode == CHECK:
+                focus = {"film": body["film"]} if body.get("film") else {}
             item = app.thread_item(name, key)
             if mode == "decline":  # no Claude run: the director's line only
                 return self._json(200, app.decline(name, item))

@@ -133,6 +133,10 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     save_or_drop(L, copy, *events, writes=[(entry["path"], raw)] if raw is not None else [])
     print(f"{oid(obj)} {kind} {entry['v']} registered, now in use: {entry['path']}" + (f"; track {tr}" if tr else "")
           + (f"; {ref_line(entry)}" if inputs else ""))
+    if kind == "prompt" and PANEL_MARK not in os.environ:  # the desk has the film read by itself
+        film = next((sc.get("film") for sc in L.data["scenes"] if any(j is obj for j in sc["jobs"])), None)
+        if film and sum(bool((j.get("prompt") or {}).get("current")) for sc in L.data["scenes"] if sc.get("film") == film for j in sc["jobs"]) > 1:
+            print(f"NEXT: a change goes through the whole film (pipelines/film/routines/change-through-the-film.md): when its last prompt is written, one who wrote none of them reads fp film-check {L.cli} --film {film}")
 
 
 def _beats_come(L: Ledger, sc: dict, entry: dict, raw: bytes, was: list[dict], spec: str | None) -> None:

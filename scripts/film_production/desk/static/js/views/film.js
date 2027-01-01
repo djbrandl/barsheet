@@ -25,6 +25,7 @@ import { titleOf, nameOf, numberOf, inWords, known, say, told } from "../names.j
 import { fieldOf, ref, stateWords, flag, lineHeard } from "../kinds.js";
 import { KINDS } from "../schema.js";
 import { openFilmAdd } from "./world.js";
+import { consistencyBody } from "./consistency.js";
 import { variantOf, openVariantAdd } from "../forks.js";
 import { removeItem } from "../things.js";
 import { ai, isWriter, whyNot } from "../models.js";
@@ -548,6 +549,7 @@ function drawBelow(L, next) {
     return [story(L, next),
       arr(d.notices).length ? h("ul", { class: "muted fl-notices" }, arr(d.notices).map((n) => h("li", {}, say(n)))) : null,
       h("h2", {}, "What it is made of"), madeOf(L), claudeSec(L), L.stale,
+      foldSec(L, "Check the Film", L.check.fact, null, L.check.el),
       flags.length ? flagsSection(L, flags, "") : null,
       arr(f.notes).length ? [h("h2", {}, "Notes"), f.notes.map((n) => h("p", {}, n.text))] : null];
   });
@@ -597,6 +599,8 @@ export default {
     const L = { el, left: h("div", { class: "col-p" }), below: h("div", { class: "bs-below" }), side: h("div", { class: "bs-needs" }), cards: h("div", { class: "bs-cards" }),
       project: ctx.project, fid: ctx.film, ctx, film: lastFilm(ctx.project, ctx.film), last: lastSeen(ctx.project, ctx.film), changes: null, song: null, songSig: null, chosen: null, leftOf: null, scrolled: new Map(), busy: false, seq: 0 };
     live = L;
+    L.folds = new Set();
+    L.check = consistencyBody(() => L.ctx, L.fid);
     L.board = { project: L.project, film: L.fid, ctx, model: null, scenes: [], box: L.left, shown: null, on: () => live === L };
     L.songBox = songBox({ ctx: () => L.ctx, film: () => L.fid, song: () => L.song, on: () => live === L, after: () => L.ctx.refreshAll(), get where() { return L.begins ? "here" : ""; } }); // a file is dropped on the first card alone
     L.sheet = rehearsal({ ctx: () => L.ctx, film: L.fid, whole: true, sheet: true, side: L.side, cards: L.cards, onSong: () => L.songBox.attach(),
@@ -614,6 +618,7 @@ export default {
     const L = live;
     if (!L) return;
     L.ctx = ctx;
+    L.check.reload();
     if (ctx.data && L.film && L.changes && ctx.data.rev === L.film.d.rev && ctx.data.live === L.film.d.live && !ctx.runChanged) return void draw(L); // an AI may have begun or ended
     load(L, !!ctx.runChanged);
   },
@@ -621,6 +626,7 @@ export default {
   unmount() {
     if (live) {
       live.sheet.stop();
+      live.check.stop();
       live.el.classList.remove("framed");
     }
     live = null;

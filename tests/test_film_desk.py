@@ -1010,7 +1010,7 @@ def test_a_ledger_command_is_said_to_read_only_when_it_writes_nothing(tmp_path, 
     lists = [[c, "list"] for c in ("cast", "location", "film", "cut", "lock", "look", "style", "scene", "ref", "learn", "flag", "report", "session", "continuity", "guise", "prop")]
     lists += [["audio", "s01", "list"], ["line", "s01", "list"]]
     reads = [["status"], ["next"], ["ready"], ["affected"], ["background"], ["history"], ["symptoms"], ["sends", "j_a"],
-             ["verify"], ["brief", "s01"], ["made", "scene:s01"], ["package", "j_a"], ["ref", "check", krea], *lists]
+             ["verify"], ["brief", "s01"], ["film-check", "--film", "f01"], ["made", "scene:s01"], ["package", "j_a"], ["ref", "check", krea], *lists]
     writes = [["project", "set", "--title", "New"], ["bible", "set", "style", "dry"], ["cast", "add", "list", "--colour", "red"],
               ["location", "add", "Yard", "--plate", "refs/hall.png"], ["prop", "add", "Lantern", "--about", "brass"], ["guise", "add", "cast:Zed", "--name", "Wet"], ["film", "add", "--title", "Two"], ["cut", "new", "--film", "f01", "--name", "Short"],
               ["lock", "add", "--kind", "lens", "--title", "lens", "--text", "35mm"], ["look", "add", "--title", "dusk"], ["style", "add", "--title", "ink"],

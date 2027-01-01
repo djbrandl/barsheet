@@ -489,7 +489,7 @@ FIELD_OPS = {
                    (Arg("item", "key", "--item", required=True, limit=MAX_KEY),
                     _text("text", "--text", required=True), _text("cause", "--cause")),
                    lambda v, b, a: v["item"].strip()),
-    "check.flag": Op((), (_text("at", None, 40, required=True), Arg("n", "int", required=True, lo=1, hi=consistency.MAX_ROWS)),
+    "check.flag": Op((), (_text("at", None, 40, required=True), _text("film", None, 40), Arg("n", "int", required=True, lo=1, hi=consistency.MAX_ROWS)),
                      lambda v, b, a: "project", run="check_flag"),  # a row of the consistency read, as Gemini's flag
     "flag.set": Op(("flag", P, "set", "{id}"),
                    (JOB_ID, Arg("state", "choice", "--state", required=True, choices=fp.FLAG_STATES),

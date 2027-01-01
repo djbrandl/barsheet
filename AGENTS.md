@@ -17,6 +17,8 @@ An AI video production platform for one director. An agent fills in a world's da
 
 Six steps per film: idea, script, storyboard, assets, shoot, cut (`pipelines/film/overview.md`). The order is the recommended path, never a wall. The newest version of each text and picture is the one in use, and nothing waits for an approval: a take's `grade`, draft or final, only says what its videos are meant for, and what is missing or changed is listed beside the press that generates one. Cost against caps, what went out of date, and learnings run across every step.
 
+A change I ask for in a film that has prompts goes by the routine `pipelines/film/routines/change-through-the-film.md`, named or not: saved on its thing, carried to every scene and prompt it touches, then the film read as a whole by one who wrote none of it.
+
 ## Who owns what
 
 One owner per layer. Where two overlap, the owner decides; never average two rules.

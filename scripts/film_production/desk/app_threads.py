@@ -18,6 +18,7 @@ import film_snapshot  # the film as one text, for a conversation begun with Ask 
 import reply_form  # what every assistant is told of its reply, and its WHY lines
 import gemini_turn  # a Gemini turn's text, command and stream; started only by start_claude
 import consistency  # the world consistency read: its text, its answer
+import film_read  # the same of one film: its scenes and prompts
 import service_turn  # who can answer here, and a turn by a model that is a service
 import lookup  # what a turn looks up online: who does it, and what was found
 import model_lists  # the models of each of them, as they list them themselves
@@ -427,9 +428,11 @@ class Threads:
         if why:
             raise HttpError(409, why)
         if mode == CHECK:
-            turn.check = consistency.sources(*self.load(name))
+            L, base = self.load(name)
+            film = self.film_of(L, name, focus.get("film"))
+            turn.check = (*consistency.sources(L, base, film), film)
             if not any(s["script"] for s in turn.check[0]):
-                raise HttpError(409, consistency.NO_SCRIPT)
+                raise HttpError(409, consistency.NO_PROMPT if film else consistency.NO_SCRIPT)
         how = None
         if online and mode in ONLINE_MODES and not reply:
             if turn.told:
@@ -468,7 +471,7 @@ class Threads:
                 if turn.told or turn.check:
                     # before the director's line: a world that does not read refuses the turn, and the page puts the words
                     # back in the box, so they must not stand in the conversation too
-                    said.packet = consistency.packet(turn.check[0]) if turn.check else self.packet(name, item, focus, gemini_turn.talk(talk_turns(st)), reply)
+                    said.packet = consistency.packet(turn.check[0], turn.who) if turn.check else self.packet(name, item, focus, gemini_turn.talk(talk_turns(st)), reply, turn.who)
                     for title, text in parts:
                         said.packet.add(title, text, "the page Ask AI was pressed on" if title == film_snapshot.PAGE_HEAD else "the film as it stands", limit=len(text) + 1)
                     if turn.scene:  # it has no tool to read the scene with
@@ -497,7 +500,7 @@ class Threads:
             return st.session
 
         def launch(session):
-            given = (consistency.ASK, message, consistency.INTRO) if turn.check else (ask, send or message)
+            given = (film_read.ASK if turn.check and turn.check[2] else consistency.ASK, message, consistency.INTRO) if turn.check else (ask, send or message)
             if said.packet:
                 turn.sent = [f"sent {x}" for x in said.packet.sent] + [f"not sent: {x}" for x in said.packet.left_out]
             if turn.who != CLAUDE:
@@ -610,17 +613,18 @@ class Threads:
 
     # ---- the world consistency read
 
-    def past_checks(self, name: str) -> tuple[list[dict], str | None]:
+    def past_checks(self, name: str, film: str | None = None) -> tuple[list[dict], str | None]:
         """(every finished consistency read as its line keeps it, oldest first; how the newest one ended), read from the
-        world's general conversation; a New conversation does not hide them."""
+        world's general conversation; a New conversation does not hide them. Those of the world, or the checks of one film."""
         path, reads, ended = self.thread_path(name, "project"), [], None
         with self.thread_lock(name):
             try:
                 with open(path, "rb") as fh:
                     for x in iter_thread(fh):
                         if x.get("type") == "turn" and x.get("role") in REPLIERS and x.get("mode") == CHECK:
-                            kept, ended = consistency.kept(x), x.get("ended")
-                            reads += [kept] if kept else []
+                            if (x.get("film") or None) == film:
+                                kept, ended = consistency.kept(x), x.get("ended")
+                                reads += [kept] if kept else []
             except FileNotFoundError:
                 pass
             except OSError:
@@ -628,15 +632,17 @@ class Threads:
                 raise HttpError(500, GENERIC)
         return reads, ended
 
-    def consistency_view(self, name: str) -> dict:
-        """The Contradictions section of the world page: what a read would be given, the last one, how the newest ended."""
+    def consistency_view(self, name: str, fid: str | None = None) -> dict:
+        """The Contradictions section of the world page: what a read would be given, the last one, how the newest ended. With a film its
+        check, and `gaps`: what the desk tells of it by itself."""
         L, base = self.load(name)
-        given, missing = consistency.sources(L, base)
-        consistency.packet(given)  # shares out the room as the press will
+        film = self.film_of(L, name, fid)
+        given, missing = consistency.sources(L, base, film)
+        by = consistency.reader(self, given)
+        consistency.packet(given, by.id)  # shares out the room as the press will
         with self.guard:
             run = self.runs.get(name)
-        reads, ended = self.past_checks(name)
-        by = service_turn.checker(self)
+        reads, ended = self.past_checks(name, fid)
 
         def link(key: str) -> str:
             kind, _, ident = key.partition(":")
@@ -646,22 +652,35 @@ class Threads:
             return self.key_link(name, L, key)
 
         return {"running": bool(run and run.mode == CHECK), "ready": any(s["script"] for s in given), "missing": missing,
-                "by": by.id, "sends": [*(gemini_tool.own_ways()[1] if assistants.on_agy(by.id) else []), *(s["label"] for s in given if consistency.whole(s))], "cut": consistency.cut(given), "ended": ended,
+                "by": by.id, "reader": str(by), "sends": [*(gemini_tool.own_ways()[1] if assistants.on_agy(by.id) else []), *(s["label"] for s in given if consistency.whole(s))], "cut": consistency.cut(given), "ended": ended,
                 "time": run_times.last_said(self.paid.times(), "turn", self.wired(by.id), CHECK if by.id == CLAUDE else f"{CHECK}-{by.id}",
                                                       "check"),
-                "last": consistency.shown(reads, given, L.data, link)}
+                "last": consistency.shown(reads, given, L.data, link),
+                **({"gaps": [{**g, "link": link(g["item"])} for g in film_read.gaps(L, film)]} if film else {})}
+
+    def check_reader(self, name: str, fid) -> assistants.Choice:
+        """Who reads the world, or a film of it, when nobody is named."""
+        L, base = self.load(name)
+        return consistency.reader(self, consistency.sources(L, base, self.film_of(L, name, fid))[0])
+
+    def check_message(self, name: str, fid) -> str:
+        """The director's line of a read: the server's words, so the page's are never taken for them."""
+        if not fid:
+            return consistency.MESSAGE
+        film = self.film_of(self.load(name)[0], name, fid)
+        return consistency.FILM_MESSAGE.format(title=film.get("title") or film["id"])
 
     def check_flag(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
         """File one contradiction of the last read as a flag by whoever read it: its words are the kept ones, never the page's, and it
         goes where the ledger as it is now can hold it."""
-        reads, n = self.past_checks(name)[0], int(v["n"])
+        reads, n = self.past_checks(name, v.get("film"))[0], int(v["n"])
         if not reads or reads[-1]["at"] != v["at"] or n > len(reads[-1]["rows"]):
             raise HttpError(409, CHECK_GONE)
         row = reads[-1]["rows"][n - 1]
         if consistency.flagged(row, v["at"], n, L.data.get("flags") or [], reads):
             raise HttpError(409, "That contradiction is flagged already")
         return self.run_checked(name, "fp.py", ["flag", str(base), "add", f"--by={reads[-1]['by']}", f"--item={consistency.flag_on(row, L.data)}",
-                                                f"--cause={consistency.cause(v['at'], n)}",
+                                                f"--cause={consistency.cause(v['at'], n, v.get('film'))}",
                                                 f"--text={consistency.flag_text(row, fp.ABOUT_MAX)}"])
 
     def put_away(self, turn: Turn) -> None:
@@ -701,7 +720,7 @@ class Threads:
             self.append_thread(name, turn.item, {
                 **kind, "role": turn.who, "model": turn.model, "mode": turn.mode, "text": store_text(turn.text), "at": stamp(),
                 "session": turn.session if isinstance(turn.session, str) and UUID_RE.fullmatch(turn.session) else None,
-                "tools": turn.tools, "denied": turn.denied, "ended": ended, **turn.extras, **turn.kept,
+                "tools": turn.tools, "denied": turn.denied, "ended": ended, **({"film": turn.check[2]["id"]} if turn.check and turn.check[2] else {}), **turn.extras, **turn.kept,
                 **({"scene3d": {"scene": turn.scene.scene, "reply": turn.scene.reply}} if turn.scene else {})})
         except Exception:
             log.exception("could not record the end of a turn in %s", name)

@@ -147,7 +147,8 @@ def test_what_does_not_fit_is_named():
     assert [s["label"] for s in kept["read"] if s["sent"]] == ["Script 1", "Script 2"]
 
 
-def test_what_will_not_fit_is_named_before_the_press_and_is_no_change_after_it(desk):
+def test_what_will_not_fit_is_named_before_the_press_and_is_no_change_after_it(desk, monkeypatch):
+    monkeypatch.setattr(G, "AGY_MAX", G.TOTAL_MAX)  # no other reader has more room
     add_script(desk, "It rains on. " * 20_000)  # 260,000 characters
     for film in ("f02", "f03"):
         assert fp.main(["film", str(desk.projects / "alpha"), "add", "--title", f"Film {film}"]) in (0, None)
@@ -161,7 +162,8 @@ def test_what_will_not_fit_is_named_before_the_press_and_is_no_change_after_it(d
     assert last["missing"] == before["cut"] and not last["changed"] and "Script of Film f03 (f03)" not in last["read"]
 
 
-def test_a_script_longer_than_a_read_takes_is_never_said_to_go_whole(desk):
+def test_a_script_longer_than_a_read_takes_is_never_said_to_go_whole(desk, monkeypatch):
+    monkeypatch.setattr(G, "AGY_MAX", G.TOTAL_MAX)  # no other reader has more room
     add_script(desk, "\n" * 9_000 + "She waits. " * 31_000)  # 350,000 characters; what is read of it is cut, then fits
     before = view(desk)
     (half,) = before["cut"]

@@ -7,7 +7,7 @@ import sys
 
 from film_production.core import assistants, cut, film_format, kinds, model, paid
 from film_production.ledger.archive import Parser, cmd_archive, cmd_board, cmd_handoff, cmd_next, cmd_open_archive, cmd_package, cmd_status, cmd_symptoms, cmd_verify
-from film_production.ledger.films import cmd_background, cmd_film, cmd_ready
+from film_production.ledger.films import cmd_background, cmd_film, cmd_film_check, cmd_ready
 from film_production.ledger.find import KEEP_MARKS, get_version, job_grade, norm_v, resolve_scope, scope_owner
 from film_production.ledger.flags import cmd_affected, cmd_flag, cmd_report, cmd_still_right
 from film_production.ledger.history import cmd_history, cmd_revert, item_path
@@ -225,6 +225,10 @@ def build_parser() -> Parser:
     s.add_argument("--recipe", help="add: a recipe by its name in ComfyUI's recipe folder")
     s.add_argument("--of", help="add: the look a library picture was made with, rNNN, or a copy of a look, LKNNN")
     s.add_argument("--json", action="store_true")
+
+    s = sub("film-check", cmd_film_check)
+    s.add_argument("--film", required=True)
+    s.add_argument("--gaps", action="store_true", help="only what the desk tells by itself: what a prompt leaves out of its scene, clashes of two scenes")
 
     s = sub("ready", cmd_ready)
     s.add_argument("--film")
@@ -580,7 +584,7 @@ def build_parser() -> Parser:
     return ap
 
 
-READS = ("brief", "status", "verify", "next", "affected", "sends", "ready", "symptoms", "background", "history",
+READS = ("brief", "film-check", "status", "verify", "next", "affected", "sends", "ready", "symptoms", "background", "history",
          "archive")  # commands that only read the ledger (archive writes outside the project folder)
 LIST_OPS = ("cast", "location", "prop", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "cut", "lock", "look", "style",
             "session", "continuity", "guise")  # `list`

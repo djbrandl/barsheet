@@ -44,7 +44,8 @@ NAME = "gemini"
 MODES = ("ask", "review")  # what an assistant with no tools takes
 NOT_FOUND = "Google's command-line tool (agy) was not found on this PC"
 FILE_MAX = 60_000    # characters of one file
-TOTAL_MAX = 300_000  # characters of the world's text in one turn
+TOTAL_MAX = 300_000  # bytes of the world's text in one turn
+AGY_MAX = 170_000    # the same to Google's program, which drops what is past some 191,000 bytes of a message and says so to the model alone; the rest is for the rules
 TALK_TURNS, TALK_EACH, TALK_MAX = 12, 4_000, 24_000  # the conversation so far
 TEXT_EXT = (".md", ".txt")
 FOLDER = "desk_gemini_"
@@ -215,27 +216,37 @@ def named_only(text: str) -> str:
     return "".join(out) + text[at:]
 
 
+def room_of(who) -> int:
+    """The bytes of the world's text that one turn of this assistant takes."""
+    return AGY_MAX if assistants.on_agy(who) else TOTAL_MAX
+
+
+def fitting(text: str, room: int) -> str:
+    """Its start, in at most `room` bytes; whole when it fits."""
+    return text.encode("utf-8", "replace")[:max(0, room)].decode("utf-8", "ignore")
+
+
 class Packet:
     """The text of one turn, and what the page says was sent."""
 
-    def __init__(self):
+    def __init__(self, room: int = TOTAL_MAX):
         self.mark = f"[[{uuid.uuid4().hex[:12]}]]"  # new each time, so no text of the world can close its block
         self.blocks: list[str] = []
         self.parts: dict[str, list[tuple[bool, str]]] = {}  # what the page calls it -> of each block of it: it goes, how
-        self.room = TOTAL_MAX
+        self.room = room
 
     def add(self, title: str, text: str, said: str | None = None, limit: int = FILE_MAX, more: bool = False) -> None:
         """more: the text is only the start of what `said` names, by the word of whoever read it."""
         key, text, title = fp.holds_key(text), named_only(text.strip()), " ".join(title.split())
         if not text and not more:
             return
-        keep = min(limit, self.room)
-        if keep <= 0 or key or not text:
+        keep = fitting(text[:limit], self.room)
+        if not keep or key:
             self.parts.setdefault(said or title, []).append((False, " (it holds a key)" if key else ""))
             return
-        cut = more or len(text) > keep
-        text = text[:keep]
-        self.room -= len(text)
+        cut = more or len(text) > len(keep)
+        text = keep
+        self.room -= len(text.encode("utf-8", "replace"))
         self.blocks.append(f"{self.mark} {title}{' (cut: it is longer)' if cut else ''}\n{text}\n{self.mark} end")
         if said:
             self.parts.setdefault(said, []).append((True, " (the start)" if cut else ""))

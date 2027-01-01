@@ -318,9 +318,9 @@ class Turns:
         env[platform_learnings.ENV_FILE] = str(self.platform_inbox)  # a turn's learnings go to this desk's inbox
         return env
 
-    def packet(self, name: str, item: Item, focus: dict, talk: list, reply: dict | None) -> gemini_turn.Packet:
+    def packet(self, name: str, item: Item, focus: dict, talk: list, reply: dict | None, who: str | None = None) -> gemini_turn.Packet:
         """Everything of this project that a model with no tools is given, each part by name. `reply`: the one a second opinion is about."""
-        p = gemini_turn.Packet()
+        p = gemini_turn.Packet(gemini_turn.room_of(who))
         if reply:
             p.add("The director's question, asked before", reply["question"], "your question")
             p.add("The reply to judge", reply["text"], f"{assistants.name_of(reply['who'])}'s reply")
@@ -655,7 +655,13 @@ class Turns:
                 n = None
         return events, {"changed": bool(mine), **self.changes_given(name, L, saves, {"role": w.who, **turn.kept}, None, lru_cache(None)(lambda: fp.run_used(L))),
                         "flags": [c["path"][1] for s in reversed(mine) for c in s["changes"] if c["path"][0] == "flags" and len(c["path"]) == 2 and "after" in c and c["path"][1] in there],
-                        "affected": n}
+                        "affected": n, **({"recheck": again} if (again := self.prompts_new(L, mine)) else {})}
+
+    @staticmethod
+    def prompts_new(L: fp.Ledger, saves: list[dict]) -> list[str]:
+        """The films the saves gave a new prompt: what the page has read through once more (the film check)."""
+        at = {c["path"][1] for s in saves for c in s["changes"] if c["path"][0] == "scenes" and c["path"][4:6] == ["prompt", "versions"] and "after" in c}
+        return list(dict.fromkeys(sc["film"] for sc in L.data["scenes"] if sc["id"] in at and sc.get("film")))
 
     def with_changes(self, name: str, kept: list[dict], turns: list[dict]) -> None:
         """Each reply of a conversation that is read with what it changed, made anew from the ledger. kept: the lines, turns: their views. A line

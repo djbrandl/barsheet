@@ -226,7 +226,7 @@ function ctx() {
     askAi,
     review: (what) => panel.review(what),
     reviewPrompt: (what) => panel.reviewPrompt(what),
-    checkWorld: (done) => panel.checkWorld(done),
+    checkWorld: (done, film, reader) => panel.checkWorld(done, film, reader),
     buildRest: (film, title, to) => panel.buildRest(film, title, to),
     builds: () => panel.builds(),
     writesPrompt: (job) => panel.writes(job),

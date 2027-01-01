@@ -2,6 +2,8 @@
 backgrounds in one pass and names each contradiction with the two places it stands in. Whichever assistant does it is given text
 only and no tool of use (gemini_turn.Packet); this module says what it is given, reads its answer back, and checks each quoted place against the text that was
 sent. The answer is kept on the turn's own line of the world's conversation. Nothing here writes a file or starts a program.
+
+The same read of one film is the film check: its scenes, shots and prompts side by side (film_read.py), each row with its pass.
 """
 from __future__ import annotations
 
@@ -10,12 +12,16 @@ import json
 import re
 import unicodedata
 
+import film_read
 import fp
 import gemini_turn
+import service_turn
 from film_production.core import assistants
 
 MODE = "check"
 MESSAGE = "Check every script, the cast list, the places and the locks for contradictions."
+FILM_MESSAGE = "Check the scenes and prompts of {title} against each other."
+NO_PROMPT = "No take of this film has a prompt that can be read yet, so there is nothing to check"
 NO_SCRIPT = "No film of this world has a script that can be read yet, so there is nothing to check"
 UNREAD = "The answer could not be read as a list, so nothing was kept. Check again."
 MAX_ROWS, WHAT_MAX, QUOTE_MAX = 60, 400, 300
@@ -40,7 +46,23 @@ def sha(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()
 
 
-def sources(L, base) -> tuple[list[dict], list[str]]:
+def sources(L, base, film: dict | None = None) -> tuple[list[dict], list[str]]:
+    """What a read is given: the world's (world_sources), or with a film that film's scenes and prompts."""
+    if film is None:
+        return world_sources(L, base)
+    out, (rows, missing) = [], film_read.sources(L, film)
+    files = {f"job:{j['id']}": fp.current(j.get("prompt")) for sc in L.data["scenes"] for j in sc.get("jobs") or [] if (j.get("prompt") or {}).get("current")}
+    for s in rows:
+        if s["script"] and gemini_turn.readable(L, base, files[s["item"]].get("path"))[1] is None:
+            missing.append(f"{s['label']}: its file may not be sent")
+        elif fp.holds_key(s["text"]):
+            missing.append(f"{s['label']}: it holds a key, so it is not sent")
+        elif text := gemini_turn.named_only(s["text"].strip()):
+            out.append({**s, "text": text, "more": False, "first": None})
+    return out, missing
+
+
+def world_sources(L, base) -> tuple[list[dict], list[str]]:
     """([{item, label, text, script, first}], what is not there to read, in words). Small texts first, so a long script is
     what is cut when the room runs out. `first`: the line of its file or field the text begins on; None for a text the desk
     itself puts together, whose lines nobody can look up."""
@@ -86,14 +108,22 @@ def sources(L, base) -> tuple[list[dict], list[str]]:
     return out, missing
 
 
-def packet(given: list[dict]) -> gemini_turn.Packet:
-    """The sources as numbered blocks. Each source keeps the text that goes (`sent`, "" for one that does not fit)."""
-    p = gemini_turn.Packet()
+def packet(given: list[dict], who: str | None = None) -> gemini_turn.Packet:
+    """The sources as numbered blocks, as many as `who` takes. Each source keeps the text that goes (`sent`, "" for one that does not fit)."""
+    p = gemini_turn.Packet(gemini_turn.room_of(who))
     for i, s in enumerate(given, 1):
         s["id"] = f"S{i}"
-        s["sent"] = s["text"][:p.room]
+        s["sent"] = gemini_turn.fitting(s["text"], p.room)
         p.add(f"{s['id']}: {s['label']}", s["text"], s["label"], gemini_turn.TOTAL_MAX, s.get("more", False))
     return p
+
+
+def reader(app, given: list[dict]) -> assistants.Choice:
+    """Who reads it when nobody is named: service_turn.checker, or Claude where that one would not get all of it and Claude is set up here."""
+    first, own = service_turn.checker(app), service_turn.chosen(app)
+    own = own if own.id == assistants.CLAUDE else assistants.Choice(assistants.ASSISTANTS[assistants.CLAUDE])
+    packet(given, first.id)
+    return own if service_turn.why_not(app, own) is None and gemini_turn.room_of(own.id) > gemini_turn.room_of(first.id) and any(len(s["sent"]) < len(s["text"]) for s in given) else first
 
 
 def whole(s: dict) -> bool:
@@ -174,7 +204,7 @@ def read_answer(answer: str, given: list[dict]) -> dict | None:
         elif len(rows) >= MAX_ROWS:
             over += 1
         else:
-            rows.append({"what": what, "a": a, "b": b})
+            rows.append({"what": what, "a": a, "b": b, **({"pass": x["pass"]} if isinstance(x.get("pass"), str) and x["pass"] in film_read.PASSES else {})})
     return {"rows": rows, "left_out": left, "over": over}
 
 
@@ -195,19 +225,20 @@ def in_words(found: dict) -> str:
     rows = found["rows"]
     read = sum(1 for s in found["read"] if s["script"] and s["sent"])
     named = count(len(rows), "contradiction") if rows else "No contradiction"
-    out = [f"{named} named in {count(read, 'script')} and the cast list."]
-    out += [f"{i}. {r['what']}\n- {said(r['a'])}\n- {said(r['b'])}" for i, r in enumerate(rows, 1)]
+    out = [f"{named} named in {count(read, 'prompt')} and the scenes they are of." if found.get("film") else
+           f"{named} named in {count(read, 'script')} and the cast list."]
+    out += [f"{i}. {film_read.PASSES[r['pass']][0] + ': ' if r.get('pass') else ''}{r['what']}\n- {said(r['a'])}\n- {said(r['b'])}" for i, r in enumerate(rows, 1)]
     out += [f"{count(found['left_out'], 'row')} of the answer left out: no two places named."] if found["left_out"] else []
     out += [f"{count(found['over'], 'more row')} not shown: a read keeps {MAX_ROWS}."] if found["over"] else []
     out += [f"Not read: {'; '.join(found['missing'])}."] if found["missing"] else []
     return "\n\n".join(out)
 
 
-def found(answer: str, given: list[dict], missing: list[str]) -> dict | None:
+def found(answer: str, given: list[dict], missing: list[str], film: bool = False) -> dict | None:
     """What is kept of an answer: its checked rows and every text as it was, also one that did not fit, because what changed since is
     told from all of them. None when the answer is not the list."""
     rows = read_answer(answer, given)
-    return rows and rows | {"missing": [*missing, *cut(given)],
+    return rows and rows | ({"film": True} if film else {}) | {"missing": [*missing, *cut(given)],
                             "read": [{"item": s["item"], "label": s["label"], "script": s["script"], "sent": bool(s["sent"]), "sha1": sha(s["text"])}
                                      for s in given]}
 
@@ -216,8 +247,8 @@ class Listed:
     """An assistant's translator for a turn whose answer is the list: the checked rows in words take the answer's place. The done event
     carries `check`, what is kept on the turn's line."""
 
-    def __init__(self, inner, given: list[dict], missing: list[str]):
-        self.inner, self.given, self.missing, self.parts = inner, given, missing, []
+    def __init__(self, inner, given: list[dict], missing: list[str], film: dict | None = None):
+        self.inner, self.given, self.missing, self.film, self.parts = inner, given, missing, film, []
 
     @property
     def finished(self) -> bool:
@@ -236,25 +267,26 @@ class Listed:
         events = [e for e in events if e["type"] != "text"]
         if not events or events[-1]["type"] != "done" or not events[-1].get("ok"):
             return events
-        rows = found("".join(self.parts), self.given, self.missing)
+        rows = found("".join(self.parts), self.given, self.missing, bool(self.film))
         if rows is None:
             return [*events[:-1], {**events[-1], "ok": False, "problem": UNREAD}]
         return [*events[:-1], {"type": "text", "delta": in_words(rows)}, {**events[-1], "check": rows}]
 
 
 # --------------------------------------------------------------------------- the last read, for the world page
-def cause(at: str, n: int) -> str:
+def cause(at: str, n: int, film: str | None = None) -> str:
     """What a flag made from a row says of where it is from."""
-    return f"World consistency read of {at[:19].replace('T', ' ')} UTC, contradiction {n}"
+    return f"{'Film check' if film else 'World consistency read'} of {at[:19].replace('T', ' ')} UTC, contradiction {n}"
 
 
-CAUSE = re.compile(r"World consistency read of (\S+ \S+) UTC, contradiction (\d+)")
+CAUSE = re.compile(r"(?:World consistency read|Film check) of (\S+ \S+) UTC, contradiction (\d+)")
 
 
 def flag_on(row: dict, data: dict) -> str:
-    """The item a row's flag goes on: the first cast member or place it names that is still there (a lock's is its owner), else
+    """The item a row's flag goes on: the first cast member, place, scene or take it names that is still there (a lock's is its owner), else
     the world. The ledger takes no flag on a film's script or on a lock; the flag's words name both places."""
-    names = {f"{kind}:{x}" for kind, many in (("cast", "cast"), ("location", "locations"), ("prop", "props")) for x in data["bible"].get(many) or {}}
+    names = {f"scene:{sc['id']}" for sc in data["scenes"]} | {f"job:{j['id']}" for sc in data["scenes"] for j in sc.get("jobs") or []}
+    names |= {f"{kind}:{x}" for kind, many in (("cast", "cast"), ("location", "locations"), ("prop", "props")) for x in data["bible"].get(many) or {}}
     for p in (row["a"], row["b"]):
         item = p["item"]
         if item.startswith("lock:"):
@@ -289,7 +321,7 @@ def flagged(row: dict, at: str, n: int, flags: list, reads: list[dict]) -> dict 
     flagged again."""
     for f in reversed(flags):
         m = CAUSE.fullmatch(str(f.get("cause"))) if assistants.is_one(f.get("by")) else None
-        if m and f["cause"] == cause(at, n):
+        if m and m[1] == at[:19].replace("T", " ") and int(m[2]) == n:
             return f
         old = next((x["rows"] for x in reads if x["at"][:19].replace("T", " ") == m[1]), []) if m and f.get("state") != "addressed" else []
         if 0 < int(m[2] if m else 0) <= len(old) and same(old[int(m[2]) - 1], row):
@@ -313,6 +345,8 @@ def kept(line: dict) -> dict | None:
         for k in "ab":
             r[k]["line"] = r[k].get("line") if isinstance(r[k].get("line"), int) else None
             r[k]["found"] = r[k].get("found") if isinstance(r[k].get("found"), int) else None
+        if r.get("pass") not in film_read.PASSES:
+            r.pop("pass", None)
     for s in lists["read"]:
         s["sent"] = s.get("sent") is not False
     return {**lists, "missing": [m for m in lists["missing"] if isinstance(m, str)], "at": line["at"],
@@ -333,6 +367,6 @@ def shown(reads: list[dict], given: list[dict], data: dict, link) -> dict | None
         flag = flagged(r, last["at"], n, flags, reads)
         places = {k: {**r[k], "link": link(r[k]["item"]), "changed": now.get(r[k]["item"]) != then.get(r[k]["item"])}
                   for k in "ab"}
-        rows.append({"n": n, "what": r["what"], "flag": flag and {"id": flag.get("id"), "state": flag.get("state")}, **places})
+        rows.append({"n": n, "what": r["what"], "pass": film_read.PASSES[r["pass"]][0] if r.get("pass") else None, "flag": flag and {"id": flag.get("id"), "state": flag.get("state")}, **places})
     return {"at": last["at"], "by": assistants.name_of(last["by"]), "rows": rows, "left_out": last["left_out"], "over": last["over"], "missing": last["missing"],
             "read": [s["label"] for s in last["read"] if s["sent"]], "changed": now != then}

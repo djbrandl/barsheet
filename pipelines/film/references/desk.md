@@ -121,6 +121,16 @@ After a save the line over the bar names what that change made out of date, once
 - **A take that is behind** says so in the bar's state line. More has "Build Prompt" and, when its shots last another time, "Make it N s, as its shots are"; the length is also set in its form. A version made before a change stays as it is and is not listed, and an archived take is behind nothing.
 - **Yours to settle:** lengths that disagree, a missing file, a registered file edited by hand.
 
+## A change through the film, and Check the Film
+
+A change asked for in the conversation, of a film that has prompts, goes by the routine `change-through-the-film`: it is saved on the person, scene, shot or style it is true of, every scene and prompt it touches is rewritten from there, and what needs the director's word is asked. No video is made.
+
+- **"Check the Film"**, folded on the film's page: one reader gets every scene, shot and prompt of the film, in order, words only, and names where two places do not agree, in five passes: Characters, Condition, Staging, Action, Look. It wrote none of it. Who reads, what is sent, the flags and how a quote is looked up are those of Contradictions (below). A film, or a world, of more words than Google's program takes in one message (some 170,000 characters) is read by Claude where Claude is set up on this PC, so that nothing is left out.
+- **By itself** it runs once after an answer in the conversation that wrote a new prompt of the film, when nothing else waits: no message held, no review, no question open, no film being built. The box in the section turns that off, in this browser. Where the one who would read it charges per message it never runs by itself.
+- **What the desk tells without a reader** stands there at all times: an injury or a direction of the scene that a prompt leaves out, an impact it holds alone, two scenes whose continuity clashes.
+- **"Have Claude Fix These"** sends what is named back as one message, by the same routine.
+- It is a list: nothing waits for it and no press is held back. Outside the desk, `fp film-check <p> --film <fid>` prints the same for a reader there, `--gaps` only what the desk tells by itself.
+
 ## Finding things, and the keys
 
 **J**, on any page, opens a box over it (also "Find and go to" in the world menu). It finds films, scenes, shots, takes, cast, places, videos and versions of every world, the open film's first; every word typed has to match a thing's name, kind, scene, film or world. The codes find a thing too. Up and Down choose, Enter goes to its page. An older version opens there: in its dropdown for the idea, script, song brief and look references, over the page for the rest. A world that cannot be read is named.
