@@ -97,7 +97,7 @@ TARGETS = {
            "can": capability({
                "Length": f"up to {H3_MAX_SINGLE_S} s",
                "A longer take": (f"a chain of {LT_MIN} to {LT_MAX} segments, each from its own panel", H3_RENDER),
-               "Pictures": "in mode ref2v, 1 or more as references; the runner states no most",
+               "Pictures": f"in mode ref2v, 1 to {h3_.MODEL.most['image']} as references",
                "First and last picture": "a first, a first and a last, or pictures held at set times; not in mode ref2v",
                "Guide video": "no",
                "Sound sent with it": (f"in mode ref2v up to {h3_.MODEL.most['audio']} files, voice, music or sound, "
@@ -725,6 +725,8 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
             problems.append(f"{works}: it needs at least one, of a character, a location, a look or a prop")
         if firsts or lasts or anchors:
             problems.append(f"{works}: it then takes no first or last picture and none held at a set time ({H3_RENDER})")
+        if len(pictures) > h3_.MODEL.most["image"]:
+            problems.append(f"H3 takes at most {h3_.MODEL.most['image']} reference pictures: this take sends {len(pictures)}")
         held = fp.casting.pinned(fp, L, sc, job)
         problems += h3_sounds_refused(L, [e for e in heard if e["id"] not in held])
     elif pictures:

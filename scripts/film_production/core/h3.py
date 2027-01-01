@@ -9,7 +9,7 @@ NAME = "H3"
 
 class H3:
     id, name = "h3", NAME
-    most = {"audio": 3}  # ComfyUI's MiniMaxH3ReferenceToVideo; pictures: the runner states no most
+    most = {"image": 9, "audio": 3}  # what ComfyUI's MiniMaxH3ReferenceToVideo takes of each
     limits = Limits(clip_s=(2, 15), clips_s=15, sound_s=(2, 15), sounds_s=15)
 
     @staticmethod

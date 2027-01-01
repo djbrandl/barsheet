@@ -259,6 +259,13 @@ def test_h3_is_sent_sounds_beside_its_reference_pictures_in_their_order(proj):
     assert [Path(b).name for a, b in zip(args, args[1:]) if a == "--ref-audio"] == ["voice.mp3", "song.wav"] and "--audio" not in args
 
 
+def test_h3_refuses_more_reference_pictures_than_its_node_takes(proj):
+    add_job(proj, "j1", h3="ref2v", refs=[("r002", "character")] * 9)
+    assert comp(proj, "j1")[1] == []
+    add_job(proj, "j2", h3="ref2v", refs=[("r002", "character")] * 10)
+    assert has(comp(proj, "j2")[1], "H3 takes at most 9 reference pictures: this take sends 10")
+
+
 def test_h3_refuses_more_sound_than_it_takes(proj):
     add_job(proj, "j1", h3="ref2v", refs=[("r002", "character"), *((r, "voice") for r in ("r004", "r008", "r009", "r009"))])
     led = load(proj)
