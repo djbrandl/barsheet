@@ -71,7 +71,7 @@ def wanted_for(data, kind: str, name: str, gid: str = guises.FIRST) -> dict | No
 
 def _there_since(x: dict) -> str:
     """When the file of an entry came: that of the take in use, else the entry's own."""
-    return next((t.get("date") for t in x.get("takes") or [] if t.get("n") == x.get("take") and t.get("date")), x.get("date")) or ""
+    return (shelf.take(x, x.get("take")) or {}).get("date") or x.get("date") or ""
 
 
 def of(fp, L, kind: str, name: str, gid: str = guises.FIRST) -> tuple[list[dict], dict | None]:

@@ -673,7 +673,7 @@ class Threads:
 
         if film:
             parts["changed"] = film_read.groups(given, set(consistency.unread(reads, given)), pairs) if reads else []
-            parts["asked"] = film_read.groups(given, set(touched.split(",")), pairs) if touched else []
+            parts["around"] = film_read.groups(given, set(touched.split(",")), pairs) if touched else []
         return {"running": bool(run and run.mode == CHECK), "ready": any(s["script"] for s in given), "missing": missing,
                 "by": by.id, "reader": str(by), "sends": [*(gemini_tool.own_ways()[1] if assistants.on_agy(by.id) else []), *(s["label"] for s in given if s["item"] not in short_of)], "cut": cut, "ended": ended,
                 "time": run_times.last_said(self.paid.times(), "turn", self.wired(by.id), CHECK if by.id == CLAUDE else f"{CHECK}-{by.id}",

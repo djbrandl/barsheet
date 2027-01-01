@@ -1486,8 +1486,8 @@ export function mountPanel(el, shell) {
     if (!x.parts) {
       const d = await api.consistency(p, x.film, x.scenes).catch(() => null);
       if (!d || rechecks.get(key) !== x || busy()) return;
-      if (assistantOf(d.reader).paid || !d.ready || !d.parts.asked.length) return void rechecks.delete(key); // what costs money is only ever pressed
-      Object.assign(x, { parts: d.parts.asked, of: d.parts.asked.length, model: d.reader });
+      if (assistantOf(d.reader).paid || !d.ready || !d.parts.around.length) return void rechecks.delete(key); // what costs money is only ever pressed
+      Object.assign(x, { parts: d.parts.around, of: d.parts.around.length, model: d.reader });
     }
     readPart(key, x);
   }

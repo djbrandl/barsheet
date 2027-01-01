@@ -207,7 +207,7 @@ GET  /api/projects/<p>/consistency  {running, ready, missing, sends (whole), cut
                                     rows: [{n, what, flag, a, b: {item, label, quote, line, found, link, changed}}], left_out,
                                     over, missing, read, changed}|null}:
                                     the last world consistency read (desk/consistency.py). With ?film=<fid>[&scenes=s01,s02] the check of
-                                    that film, which is read in parts: also gaps, and parts: {all, changed, asked: [[scene ids of
+                                    that film, which is read in parts: also gaps, and parts: {all, changed, around: [[scene ids of
                                     one reading]]}; its last holds the rows of all readings that still stand, each with its `at`,
                                     and open: [scenes not read since they were changed]
 POST /api/projects/<p>/thread/reset {key}  "New conversation": the next turn starts a fresh session (409 mid-turn)

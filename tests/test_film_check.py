@@ -272,8 +272,8 @@ def test_one_reading_gets_its_scenes_in_full_and_a_row_of_an_older_one_can_be_fl
     assert fp.main(["scene", alpha, "add", "s09", "--film", "f01", "--name", "Hall"]) in (0, None)  # it has no prompt
     assert fp.main(["shot", alpha, "s09", "add", "sh1", "--range", "0", "5", "--action", "Ann waits."]) in (0, None)
     d = film_view(desk)
-    assert sid in d["parts"]["all"][0] and d["parts"]["changed"] == [] and d["parts"]["asked"] == []
-    assert desk.get(f"/api/projects/alpha/consistency?film=f01&scenes={sid}")[1]["parts"]["asked"][0][0] == sid
+    assert sid in d["parts"]["all"][0] and d["parts"]["changed"] == [] and d["parts"]["around"] == []
+    assert desk.get(f"/api/projects/alpha/consistency?film=f01&scenes={sid}")[1]["parts"]["around"][0][0] == sid
     n = number(desk, f"job:{jid}")
     answers(desk, row(n, "left of the red door", n, "lamp in the right hand"))
     status, events = check(desk, film="f01", scenes=[sid])
