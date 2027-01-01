@@ -43,7 +43,8 @@ A wound, blood, a torn sleeve or a lost limb stays as it is until the story chan
 2. **Carry it in.** A HappyWan or MAGI-2 prompt has a line `Condition:` after its files; a Seedance prompt says it with the subject, an H3 prompt in its first shot. It names what each one brings into the take, in the chart's words, and the same words in every take. Where a picture shows them clean, or a sketch leaves the blood out, the line says so and that the injury wins.
 3. **Say when it changes.** The shot where it happens says the moment and what is there from then on. Before that moment the Condition line says they are unhurt.
 4. **Say it again in every shot that shows the part,** in a few words ("his lip split, blood on his chin"). A model forgets across a cut. A shot that does not show it stays silent.
-5. **A picture of that state.** A state that is seen in more than one take gets its own look with its own picture: the clean whole figure with the injury added, nothing else changed (`fp guise <p> add cast:<Name> --name "Beaten"`, its picture, then `fp guise <p> wear <sid> cast:<Name>/gNN`). Give it to a scene only once its picture is there: a look without one sends none.
+5. **A lost limb has one exact place.** "Halfway down the upper arm, above the elbow", in the same words in every take: on the body (how long the stump is, what is no longer there) and on the piece that came off (what belongs to it, where it ends). A picture that shows another place is taken out of the take.
+6. **Words carry it.** A picture of the hurt state is made only when the director asks for one: then it is a look of its own (`fp guise`), given to a scene once its picture is there, because a look without one sends none.
 
 `fp package` says which charted injury a prompt does not speak of.
 
