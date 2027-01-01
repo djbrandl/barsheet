@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from film_production.core import clip_origin, clock, cut, files as files_, names, shelf
+from film_production.core.paid import PAID
 
 FOLDER = "refs/frames"
 
@@ -105,43 +106,88 @@ def _can_send(fp, L, sc: dict, entries: list[dict]) -> None:
             print(f"take {jb['id']} can send {'it' if len(entries) == 1 else 'them'}: fp job {L.cli} {sc['id']} ref {jb['id']} fill")
 
 
-def cmd_one(fp, L, sc: dict, shot: dict, at: float | None) -> int:
-    """fp shot P SCENE frame SHOT [--at S]: the frame at a second of the scene's clock, or of the shot's middle."""
-    x = _Pull(fp, L, sc, shot, clip_origin.of_scene(Path(L.dir), sc)[1].get(shot["id"]), at, {})
-    if x.there:
-        print(f"library {x.entry['id']} is the frame of {shot['id']} at {x.t} s already: {shelf.path(x.entry)}")
-        return 0
-    png = _drawn(fp, [x])[0]
-    if isinstance(png, str):
-        raise fp.refusal(png)
-    entry = x.keep(fp, L, sc, png)
-    L.save(said := f"library {entry['id']} pulled: the frame of {shot['id']} at {x.t} s of {x.frame['clip']}")
-    print(f"{said}: {shelf.path(entry)}")
-    _can_send(fp, L, sc, [entry])
+def _taker(fp, sc: dict, jid: str, came: dict) -> dict:
+    """The take a pull is to attach to: its model takes such a picture, and a shot of it came from a clip."""
+    job = next((jb for jb in sc["jobs"] if jb["id"] == jid), None)
+    if job is None:
+        raise fp.UserError(f"scene {sc['id']} has no take {jid}")
+    if not (job.get("target") in PAID and PAID[job["target"]].takes_framing):
+        raise fp.refusal(f"The model of take {jid} takes no picture for a shot's framing and poses. Choose {' or '.join(m.name for m in PAID.values() if m.takes_framing)} for it first.")
+    if not set(job.get("shots") or []) & set(came):
+        raise fp.refusal(f"No shot of take {jid} came from a clip, so there is no frame of it. Lay its scene out from a clip in 3D Blockout first.")
+    return job
+
+
+def _send(fp, L, sc: dict, job: dict, entries: list[dict]) -> str:
+    """Attach the frames the take does not send, also one that was left out by hand. What to add to the save's line: "" when none went on."""
+    sent = {r.get("ref") for r in job.get("refs") or []}
+    wanted = [("frame", e["id"]) for e in entries if e["id"] not in sent]
+    done = fp.casting.hand_on(fp, L, sc, job, wanted) if wanted else []
+    if len(done) < len(wanted):
+        print(f"notice: take {job['id']} sends as many pictures as its model takes, so not every frame is attached.")
+    return f"job {job['id']} sends {', '.join(done)}" if done else ""
+
+
+def cmd_one(fp, L, sc: dict, shot: dict, at: float | None, jid: str | None = None) -> int:
+    """fp shot P SCENE frame SHOT [--at S] [--take JID]: the frame at a second of the scene's clock, or of the shot's middle, and with --take attached to that take."""
+    came = clip_origin.of_scene(Path(L.dir), sc)[1]
+    job = jid and _taker(fp, sc, jid, came)
+    if job and shot["id"] not in (job.get("shots") or []):
+        raise fp.refusal(f"Shot {shot['id']} is not one of take {jid}'s.")
+    x = _Pull(fp, L, sc, shot, came.get(shot["id"]), at, {})
+    entry, pulled = x.entry, ""
+    if not x.there:
+        png = _drawn(fp, [x])[0]
+        if isinstance(png, str):
+            raise fp.refusal(png)
+        entry = x.keep(fp, L, sc, png)
+        pulled = f"library {entry['id']} pulled: the frame of {shot['id']} at {x.t} s of {x.frame['clip']}"
+    sends = _send(fp, L, sc, job, [entry]) if job else ""
+    if said := "; ".join(filter(None, (pulled, sends))):
+        L.save(said)
+    if pulled:
+        print(f"{pulled}: {shelf.path(entry)}")
+    else:
+        print(f"library {entry['id']} is the frame of {shot['id']} at {x.t} s already: {shelf.path(entry)}")
+    if sends:
+        print(fp.desk_event(sends))
+    if pulled:
+        _can_send(fp, L, sc, [entry])
     return 0
 
 
-def cmd_all(fp, L, sc: dict) -> int:
-    """fp shots P SCENE frames: the middle frame of every shot that came from a clip and has none yet, as one save."""
-    came, clips, pulls, said, made = clip_origin.of_scene(Path(L.dir), sc)[1], {}, {}, {}, []
-    for sh in sc["shots"]:
+def cmd_all(fp, L, sc: dict, jid: str | None = None) -> int:
+    """fp shots P SCENE frames [--take JID]: the middle frame of every shot that came from a clip and has none yet, as one save. With --take: of that take's shots,
+    and every frame of them that it does not send is attached to it."""
+    came, clips, pulls, said, made, failed = clip_origin.of_scene(Path(L.dir), sc)[1], {}, {}, {}, [], []
+    job = jid and _taker(fp, sc, jid, came)
+    shots = [sh for sh in sc["shots"] if not job or sh["id"] in (job.get("shots") or []) and sh["id"] in came]
+    for sh in shots:
         if has := next((e for e in of_shots(L.data, [sh["id"]]) if fp.picture_there(L, shelf.path(e))), None):
             said[sh["id"]] = f"not pulled: library {has['id']} is a frame of it already"
             continue
         try:
             pulls[sh["id"]] = _Pull(fp, L, sc, sh, came.get(sh["id"]), None, clips)
         except fp.UserError as exc:
-            said[sh["id"]] = f"not pulled: {str(exc).splitlines()[0]}"
+            failed.append(str(exc).splitlines()[0])
+            said[sh["id"]] = f"not pulled: {failed[-1]}"
     for (sid, x), png in zip(pulls.items(), _drawn(fp, list(pulls.values()))):
         if isinstance(png, str):
+            failed.append(png)
             said[sid] = f"not pulled: {png}"
             continue
         made.append(entry := x.keep(fp, L, sc, png))
         said[sid] = f"pulled, library {entry['id']}, at {x.t} s of {x.frame['clip']}"
-    if made:
-        L.save(f"frames of {sc['id']} pulled: " + ", ".join(f"{e['id']} of {e['frame']['shot']}" for e in made))
-    for sh in sc["shots"]:
+    sends = _send(fp, L, sc, job, [e for e in of_shots(L.data, [sh["id"] for sh in shots]) if fp.picture_there(L, shelf.path(e))]) if job else ""
+    if job and failed and not made and not sends:
+        raise fp.refusal(failed[0])
+    pulled = f"frames of {sc['id']} pulled: " + ", ".join(f"{e['id']} of {e['frame']['shot']}" for e in made) if made else ""
+    if saved := "; ".join(filter(None, (pulled, sends))):
+        L.save(saved)
+    for sh in shots:
         print(f"{sh['id']}: {said[sh['id']]}")
+    if sends:
+        print(fp.desk_event(sends))
     if not sc["shots"]:
         print(f"{sc['id']} has no shots")
     if made:

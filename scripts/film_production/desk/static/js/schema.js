@@ -1397,6 +1397,18 @@ export const ACTS = {
   "words": "Make Track",
   "icon": "start"
  },
+ "frames_from_clip": {
+  "words": "Frames from the Clip",
+  "icon": "upload"
+ },
+ "pull_frame": {
+  "words": "Pull Frame",
+  "icon": "picture"
+ },
+ "pull_frames": {
+  "words": "Pull One for Each Shot",
+  "icon": "picture"
+ },
  "new_take_from": {
   "words": "New Take from This One",
   "icon": "copy"

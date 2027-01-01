@@ -24,6 +24,7 @@ import { titleOf, numberOf, shortTitle, inWords, known, say, nameOf } from "./na
 import { MODELS } from "./words.js";
 import { ai } from "./models.js";
 import { follows, followsWords, openFollowClip } from "./followclip.js";
+import { openFrames } from "./frames.js";
 import { typedKey, AWAITED, arr, buildPressed, mendOf, closeRunPart, runOf } from "./views/run.js";
 import { rehearsalsOf, BY_HAND, paidSection, locksView, capView, countLine } from "./takebar.js";
 import { money, currentJob, finishRun, paintGoing } from "./takerun.js";
@@ -110,7 +111,7 @@ export function showRun(job) {
   paintPrompt(job);
   paintTips();
   redraw(P.money, [P.kind, job.cap, job.spend], () => (P.kind === "paid" ? moneyView(job, P) : null));
-  redraw(P.attached, [job.target, job.pictures, m && m.refs, m && m.held, job.follows, job.guide && job.guide.name, arr(m && m.refs).map((r) => [entryOf(r.ref), pictureName(r.ref)])], () => attachedView(job, m));
+  redraw(P.attached, [job.target, job.pictures, m && m.refs, m && m.held, job.follows, job.frames, job.guide && job.guide.name, arr(m && m.refs).map((r) => [entryOf(r.ref), pictureName(r.ref)])], () => attachedView(job, m));
   patch(P.locks, JSON.stringify([job.locks || [], job.continuity]), () => locksView(job));
   if (P.cap) patch(P.cap, JSON.stringify([job.cap, job.spend]), () => capView(job));
   patch(P.count, JSON.stringify([job.takes.length, S.data.caps]), () => countLine(job, S.data.caps));
@@ -270,7 +271,7 @@ function moneyView(job, P) {
     { key: "spent", label: "Spent", node: h("div", { class: "props-say" }, `${money(spent)}${job.spend && job.spend.unpriced ? `, ${job.spend.unpriced} not priced` : ""}`) }], P.F);
 }
 
-export const ROLE_WORDS = { look: "for the look", prop: "a prop", first: "first picture", last: "last picture", anchor: "at a moment", panel: "a panel", guide: "guide video", voice: "voice", music: "music", sound: "sound" };
+export const ROLE_WORDS = { look: "for the look", prop: "a prop", first: "first picture", last: "last picture", anchor: "at a moment", panel: "a panel", guide: "guide video", framing: "framing and poses", voice: "voice", music: "music", sound: "sound" };
 
 /** What the take sends, in its order, each with the number its prompt calls it by, the press that puts another in its place, the
     one that takes it off, and under them the one that attaches one more. Both act at once. heldAt: the seconds at which H3 is given
@@ -288,6 +289,7 @@ function attachedView(job, m) {
   const count = { video: job.guide && !job.follows ? 1 : 0 }; // its blockout goes before them
   const unsent = arr(job.pictures && job.pictures.unsent).length;
   const mend = unsent ? mendOf(job) : null;
+  const framed = job.frames && (((S.model && S.model.vocab && S.model.vocab.target_roles) || {})[job.target] || []).includes("framing");
   return h("div", {}, h("h2", { title: fieldOf("job", "refs").help }, "Attached"),
     refs.length ? h("ol", { class: "tk-refs" }, refs.map((r) => {
       const e = entryOf(r.ref);
@@ -307,6 +309,10 @@ function attachedView(job, m) {
     unsent ? h("p", { class: "small muted" }, `${unsent === 1 ? "One thing its shots have is" : `${unsent} things its shots have are`} not attached.`) : null,
     h("div", { class: "row wrap" }, button(act("attach"), { small: true, onClick: () => addPicture(job, refs) }),
       follows(S.model, job.target) ? button(act("follow_clip"), { small: true, title: "The take moves as a clip does: its depth, its skeleton, its motion or the clip itself", onClick: () => openFollowClip(S.ctx, { job: { ...job, refs }, model: S.model, onDone: () => S && afterWrite(S.project) }) }) : null,
+      framed ? button(act("frames_from_clip"), { small: true, title: "A frame of the clip each shot came from gives this take the shot's framing and poses", onClick: () => openFrames(S.ctx, { job, read: () => {
+        const now = currentJob() || job;
+        return { job: now, refs: arr((modelJob(now) || {}).refs), entry: entryOf };
+      }, onDone: () => S && afterWrite(S.project) }) }) : null,
       mend ? button(mend.label, { small: true, kind: "ghost", onClick: mend.onClick }) : null),
     people.length ? links([LINKS.job.cast, people.map((k) => ref(k.replace(/^place:/, "location:"), hrefOf("assets", k)))]) : null);
 }
@@ -340,7 +346,7 @@ function openSent(job, r, called) {
 function addPicture(job, refs) {
   const there = new Set(refs.map((r) => r.ref));
   const roles = ((S.model && S.model.vocab && S.model.vocab.target_roles) || {})[job.target] || [];
-  const roleOf = (e) => arr(e.tags).map((t) => (t === "style" ? "look" : t)).find((t) => roles.includes(t)) || (arr(e.cast).length ? "character" : arr(e.locations).length ? "location" : e.kind === "audio" ? "sound" : e.kind === "video" ? "guide" : "prop");
+  const roleOf = (e) => e.frame && roles.includes("framing") ? "framing" : arr(e.tags).map((t) => (t === "style" ? "look" : t)).find((t) => roles.includes(t)) || (arr(e.cast).length ? "character" : arr(e.locations).length ? "location" : e.kind === "audio" ? "sound" : e.kind === "video" ? "guide" : "prop");
   const all = arr(S.model && S.model.library).filter((e) => e.kind !== "model" && !there.has(e.id) && e.file && e.file.exists && roles.includes(roleOf(e)));
   const out = h("div", { class: "hint red", attrs: { role: "alert" } });
   const m = modal({ title: `${act("attach").words} a picture or a file`, wide: true, body: [

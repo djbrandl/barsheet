@@ -109,7 +109,7 @@ class Reads:
         data = L.data
         f = self.file_obj(name, base, fp.shelf.path(x))
         return {"id": x.get("id"), "path": fp.shelf.path(x), "url": f["url"] if f else None, "file": f,
-                "kind": x.get("kind"), "seconds": x.get("seconds"), "cut_from": x.get("cut_from"), "name": x.get("name") or "", "tags": x.get("tags") or [], "about": x.get("about") or "",
+                "kind": x.get("kind"), "seconds": x.get("seconds"), "cut_from": x.get("cut_from"), "frame": x.get("frame"), "name": x.get("name") or "", "tags": x.get("tags") or [], "about": x.get("about") or "",
                 "cast": x.get("cast") or [], "locations": x.get("locations") or [], "props": x.get("props") or [],
                 "scenes": x.get("scenes") or [], "used_by": used.get(x.get("id"), []), "kept_by": fp.why_not(fp.check_ref_free, L, x), "closed": fp.why_not(fp.pictures.check_choice, fp, L, x),
                 "to_make": fp.shelf.to_make(x), "take": x.get("take"), "route": x.get("route"), "surface": x.get("surface"),

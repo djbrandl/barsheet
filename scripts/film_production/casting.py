@@ -557,6 +557,13 @@ def attach(fp, L, sc: dict, job: dict) -> list[str]:
     return _join(fp, L, sc, job, unsent(fp, L, sc, job))
 
 
+def hand_on(fp, L, sc: dict, job: dict, wanted) -> list[str]:
+    """Attach these subjects' pictures by the director's own press: one that was left out before is not left out any more. Their words."""
+    done = _join(fp, L, sc, job, wanted)
+    left_out(fp, L, sc, job)
+    return done
+
+
 def left_out(fp, L, sc: dict, job: dict, rids=()) -> None:
     """After a reference was removed by hand: what the job then no longer shows is not put back by itself."""
     mine = {key(*x) for x in [*subjects(fp, L, sc, job.get("shots") or [], job), *heard(fp, L, sc, job)]}

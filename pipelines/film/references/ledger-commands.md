@@ -82,14 +82,14 @@ fp from-clip <p> <film> <list.json>   # the desk's press "Create Scenes and Shot
 fp shots <p> <sid> import <plan.md | cutlist_vNNN.json | legacy shotlist.md> [--boards-dir D]
     # plan.md shot table (must pass beats_check): shots <sid>_<id>, range_s summed from dur; cutlist json: range_s
     #   and lens from the build; else the legacy table. --boards-dir registers D/<id>_*.png as each shot's board.
-fp shots <p> <sid> frames                                    # a frame of its clip, at its middle, for every shot that came from one and has none yet
+fp shots <p> <sid> frames [--take JID]                       # a frame of its clip, at its middle, for every shot that came from one and has none yet; --take: of that take's shots, each frame attached to it
 fp shot <p> <sid> add|set <shot_id> [--name "..."] [--range a b] [--beats ...] [--beat ...] [--size ...] [--lens MM] [--height ...] [--angle ...] [--move ...] [--intent ...] [--location ...] [--cast a,b] [--props a,b] [--action ...] [--want ...] [--turn ...] [--reaction ...] [--pause ...] [--why ...] [--staging ...] [--asked] [--cut-out ...] [--keyframe [on|off]]
     # add needs --range, or --after <shot> --length S (the shots behind it move along); set --length S or --step earlier|later moves them too.
     #   --name: what the page calls it, a few words; on set "" clears a field. --asked (also scene, job, cast, location): the director asked for it in words,
     #   so a model may change what they set by hand
 fp shot <p> <sid> copy <shot_id>                            # right after it, as long as it, without its pictures
 fp shot <p> <sid> picture-want <shot_id> [--prompt T]       # its picture as a wanted one, from its own words; made on this PC it is a rough still
-fp shot <p> <sid> frame <shot_id> [--at S]                  # a frame of the clip the shot came from, into the library; S on the scene's clock, default the shot's middle
+fp shot <p> <sid> frame <shot_id> [--at S] [--take JID]    # a frame of the clip the shot came from, into the library; S on the scene's clock, default the shot's middle; --take: attached to that take
 fp shot <p> <sid> remove <shot_id>                          # out of the takes that make it too; the shots behind it close up
 fp art <p> <scope> <kind> add <path-or-dir> [--note "..."] [--parent vN] [--film F]   # then the one in use
     # a prompt from a file outside the world is copied into jobs/<jid>/ and the copy is registered (adopt too)

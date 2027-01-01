@@ -232,6 +232,7 @@ del.old { color: var(--faint); }
 .as-cell:hover { color: var(--text); }
 .as-cell img, .as-cell-none { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius); background: #000; }
 .as-cell-none { display: grid; place-content: center; border: 1px dashed var(--line); background: none; }
+.fr-shot .sent img { cursor: default; }
 .sent figcaption + .btn { margin-top: 2px; padding-left: 0; }
 
 /* the film */

@@ -51,7 +51,9 @@ def cmd_shots(a):
     if a.op == "frames":
         if a.shotlist or a.boards_dir:
             raise refusal("Pulling the frames of a scene's shots takes nothing more than the scene.", f"fp shots {L.cli} {sc['id']} frames")
-        return frames.cmd_all(the_tool(), L, sc)
+        return frames.cmd_all(the_tool(), L, sc, a.take)
+    if a.take is not None:
+        raise refusal("A take is named when the frames of its shots are pulled.", f"fp shots {L.cli} {sc['id']} frames --take JID")
     if not a.shotlist:
         raise refusal("Name the shot list to import.", f"fp shots {L.cli} {sc['id']} import FILE")
     src = need_file(L, a.shotlist)
@@ -187,8 +189,10 @@ def cmd_shot(a):
         raise refusal("A prompt is given when a shot's picture is wanted.", f"fp shot {L.cli} {sc['id']} picture-want {a.shot_id} --prompt T")
     if a.at is not None and a.op != "frame":
         raise refusal("A moment is given when a frame of the shot is pulled.", f"fp shot {L.cli} {sc['id']} frame {a.shot_id} --at S")
+    if a.take is not None and a.op != "frame":
+        raise refusal("A take is named when a frame of the shot is pulled for it.", f"fp shot {L.cli} {sc['id']} frame {a.shot_id} --take JID")
     if a.op == "frame":
-        return frames.cmd_one(the_tool(), L, sc, shot, a.at)
+        return frames.cmd_one(the_tool(), L, sc, shot, a.at, a.take)
     if a.op == "remove":
         return things.remove_shot(the_tool(), L, sc, shot)
     if a.op == "picture-remove":

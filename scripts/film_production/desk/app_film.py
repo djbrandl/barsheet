@@ -11,9 +11,9 @@ import run_times
 import film_snapshot  # the film as one text, for a conversation begun with Ask AI
 import service_turn  # who can answer here, and a turn by a model that is a service
 import assumed  # pure
-from film_production import shot_pictures, spoken
+from film_production import frames, shot_pictures, spoken
 from film_production.core import rows as beat_rows
-from film_production.core import cut, film_format, guises, money as money_, pace, paid, versions
+from film_production.core import clip_origin, cut, film_format, guises, money as money_, pace, paid, versions
 from desk_base import (
     CLAUDE, CRASH, GENERIC, HttpError, Item, PLATFORM, Turn, as_number, bad, beats_check, is_hidden_part, log, need_id, positive_number, refusal, resolve_inside)
 
@@ -617,6 +617,19 @@ class Film:
         e = r and lib[r["ref"]]
         return {"ref": e["id"], "path": fp.shelf.path(e), "track": e.get("track"), "said": fp.tracks.said(e["track"]) if e.get("track") else None, "who": r.get("who")} if r else None
 
+    @staticmethod
+    def frames_of(L: fp.Ledger, sc: dict, jb: dict, clip: str | None, came: dict) -> dict | None:
+        """The frames there are of a take's shots that came from a clip: {clip, shots: [{id, from, to: on the scene's clock, frames: library ids by their time}]}.
+        None: none of its shots did. clip, came: clip_origin.of_scene of its scene."""
+        by_id = {sh["id"]: sh for sh in sc["shots"]}
+        shots = []
+        for sid in jb.get("shots") or []:
+            if sid not in came or sid not in by_id:
+                continue
+            a, b = cut.range_of(by_id[sid]) or (None, None)
+            shots.append({"id": sid, "from": a, "to": b, "frames": [e["id"] for e in frames.of_shots(L.data, [sid]) if fp.picture_there(L, fp.shelf.path(e))]})
+        return {"clip": clip, "shots": shots} if shots else None
+
     def takes(self, name: str, fid: str | None = None) -> dict:
         L, base = self.load(name)
         film = self.film_of(L, name, fid)
@@ -629,6 +642,7 @@ class Film:
             ladder_ids = {jb["id"] for jb in cut.standing(L.data, sc)}
             continuity = self.continuity_view(L, sc)["lines"] if sc["jobs"] else []
             in_use = self.guide_in_use(L, sc)
+            came = clip_origin.of_scene(base, sc) if sc["jobs"] else (None, {})
             for jb in sc["jobs"]:
                 clip = (jb.get("clip") or {}).get("path") or (jb.get("inputs") or {}).get("video")
                 follows = None if clip else self.follows(L, jb)
@@ -644,6 +658,7 @@ class Film:
                     "same_failure": fp.same_failure_notices_job(jb), "lock_notices": fp.lock_notices(L, jb),
                     "real_notices": fp.real_notices(L.data, jb), "pictures": fp.job_gaps(L, sc, jb), "locks": fp.locks_for_job(L, jb), "run": self.paid.run_view(base.resolve(), L, jb),
                     "guide": self.file_obj(name, base, clip or follows and follows["path"]), "follows": follows, "reference": self.followed(name, base, follows), "anew": self.take_anew(jb, *in_use), "continuity": continuity, "carries_on": self.carries_on(L, jb),
+                    "frames": self.frames_of(L, sc, jb, *came),
                     "continues": self.continues(L, scenes, sc, jb),
                     "prompt": self.menu_view(name, base, fp.slot("job", jb, "prompt")),
                     "earlier": [] if fp.current(fp.slot("job", jb, "prompt")) else  # none is in use: the ones to go back to

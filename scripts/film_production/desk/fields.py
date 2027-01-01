@@ -386,6 +386,9 @@ FIELD_OPS = {
     "job.guide": Op((), (JOB_SCENE, JOB_ID), _job_key, run="guide_to_take"),  # its shots' stretch of the blockout in use, as its guide clip
     "job.track": Op((), (JOB_SCENE, JOB_ID, *TRACK_FIELDS, Arg("who", "name")), lambda v, b, a: _added("jobs", "job")(v, b, a) or _job_key(v, b, a),
                     run="track_to_take"),  # it follows a stretch of a clip, or a track of it, that was made ready (track_runs.py)
+    # a frame of the clip a shot of it came from, pulled and attached to it as its framing; and one for each of its shots that has none
+    "job.frame": Op(("shot", P, "{scene}", "frame", "{shot}", "--take", "{id}"), (JOB_SCENE, JOB_ID, Arg("shot", "id", required=True), Arg("at", "num", "--at")), _job_key),
+    "job.frames": Op(("shots", P, "{scene}", "frames", "--take", "{id}"), (JOB_SCENE, JOB_ID), _job_key),
     "job.copy": _job_op("copy", "{id}", item=_added("jobs", "job")),
     "job.anew": Op((), (JOB_SCENE, JOB_ID), _added("jobs", "job"), run="new_take_from"),  # a copy of it with that stretch as its guide clip
     "job.remove": _job_op("remove", "{id}"),
