@@ -3,9 +3,10 @@ same pictures, small and quick. A rehearsal never carries a shot, waits for no p
 used in the film after all makes it a run like any other."""
 from __future__ import annotations
 
+from .paid_model import PICTURES
+
 SIZE = (832, 480)  # about a third of the pixels of H3's usual size, so a take is quick
 SNAP = 32
-PICTURES = ("character", "location", "look", "prop")  # sent as references
 ENDS = ("first", "last")  # H3 takes these or references, never both
 
 

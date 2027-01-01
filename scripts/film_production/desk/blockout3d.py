@@ -27,12 +27,11 @@ from pathlib import Path
 from film_production import clip_layout, cut_reel, fp, review_run
 from film_production.clip_layout import FONT, FONTS
 from film_production.core import cut as cut_, files as files_, film_format, names, shelf
+from film_production.core.clip_origin import FOLDER, LAID, added as _added, replied
 
 log = logging.getLogger("film-desk")
 ROOT = Path(__file__).resolve().parents[3]
 LAUNCHER = ROOT / "scripts/blockout/server/barsheet.mjs"
-FOLDER = "blockout3d"
-LAID = "clip.json"  # beside scene.json: which clip was laid out there last
 MOST = 4  # canvases that run at once: the one looked at longest ago makes room
 START_S = 20.0
 EXPORT_S = 16 * 60.0  # a little more than the canvas gives its page (server/barsheet.mjs)
@@ -272,31 +271,7 @@ class Canvases:
             x.stop()
 
 
-# ----------------------------------------------------------------------------- what a reply of a conversation changed in a scene
-def replied(base: Path, sid: str, reply: str) -> dict | None:
-    """What a reply changed (core/reply.js recorded): {scene, reply, rows, undone}. undone: the scene is as it was before it, however that came.
-    None: it changed nothing, or the scene's folder is gone."""
-    folder = base / FOLDER / sid
-    try:
-        it = json.loads((folder / "replies" / f"{reply}.json").read_text(encoding="utf-8"))
-        if not it["rows"]:
-            return None
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError, KeyError, TypeError):
-        log.warning("what a reply changed in the 3D scene %s could not be read", sid, exc_info=True)
-        return None
-    try:
-        now = json.loads((folder / "scene.json").read_text(encoding="utf-8"))
-        def off(k):  # as it was, as it was left when the reply was taken back, or taken away by hand since
-            at = _thing(now, k)
-            return at == _thing(it["was"], k) or ("back" in it and at == _thing(it["back"], k)) or (at is None and _thing(it["now"], k) is not None)
-        undone = all(map(off, it["touched"]))
-    except (OSError, ValueError, KeyError, TypeError):  # it is being written, or it is no scene: Undo says the rest
-        undone = False
-    return {"scene": sid, "reply": reply, "rows": it["rows"], "undone": undone}
-
-
+# ----------------------------------------------------------------------------- a clip laid out in a scene
 def lay(it: Canvas, base: Path, sid: str, clip: str, read: dict, aspect: float, onto: dict[int, str], who: dict[str, str], reply: str | None = None) -> dict:
     """What a clip was read as (clip_layout.reading) put into the scene, kept as one change (replied): {reply, same: nothing had to change, beside, cameras, text}. reply: the reply of a conversation
     that does it; None: the director's own press."""
@@ -322,13 +297,6 @@ def lay(it: Canvas, base: Path, sid: str, clip: str, read: dict, aspect: float, 
     return {"reply": reply, "same": same, "beside": got["beside"], "cameras": got["cameras"], "text": said["text"]}
 
 
-def stretches(base: Path, sid: str) -> tuple[str | None, dict[str, list[float]]]:
-    """(the clip that was laid out here last, None: there is none; {a shot: its stretch of that clip, in seconds})."""
-    clip = (laid(base, sid) or {}).get("clip")
-    rows = _added(base, sid).get(clip) or []
-    return (clip if rows else None), {k: v for row in rows for k, v in row["at"].items()}
-
-
 _copying = threading.Lock()
 
 
@@ -350,42 +318,6 @@ def copy_of(base: Path, sid: str, clip: Path, sha1: str, a: float, b: float, fps
                     except OSError:  # a page still reads it: it goes the next time
                         log.info("an earlier copy of a clip is still open: %s", old.name)
     return f
-
-
-def _added(base: Path, sid: str) -> dict[str, list[dict]]:
-    """The layouts that are in the scene, by the clip, as clip_layout.laid gives them: which things came with which stretch of it."""
-    try:
-        was = json.loads((base / FOLDER / sid / LAID).read_text(encoding="utf-8"))
-        back = (replied(base, sid, was["reply"]) or {}).get("undone")
-        return {k: [{**{x: float(row[x]) for x in ("from", "to")}, **{x: [str(i) for i in row[x]] for x in ("shots", "set", "cast")},
-                      "at": {str(s): [float(a), float(b)] for s, (a, b) in row["at"].items()}} for row in v] for k, v in was["before" if back else "added"].items()}
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        log.warning("which clip was laid out in the 3D scene %s could not be read", sid, exc_info=True)
-        return {}
-
-
-def laid(base: Path, sid: str) -> dict | None:
-    """The clip that was laid out here last: {clip, date, scene3d: replied()}. None: none was, or nothing of it is known."""
-    try:
-        was = json.loads((base / FOLDER / sid / LAID).read_text(encoding="utf-8"))
-        return {"clip": was["clip"], "date": was["date"], "scene3d": replied(base, sid, was["reply"])}
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError, KeyError, TypeError):
-        log.warning("which clip was laid out in the 3D scene %s could not be read", sid, exc_info=True)
-        return None
-
-
-def _thing(doc: dict, key: str):
-    """An object of a scene, or what a shot's camera does (core/reply.js thing)."""
-    kind, _, ident = key.partition(":")
-    if kind == "object":
-        return next((o for o in doc["objects"] if o["id"] == ident), None)
-    shot = next((s for s in doc["shots"] if s["id"] == ident), None)
-    line = shot and (doc["timeline"] if ident == doc["shot"] else shot["timeline"])
-    return line and [line["keys"], line.get("interp"), line.get("speed")]
 
 
 # ----------------------------------------------------------------------------- a scene as a blockout version

@@ -185,6 +185,21 @@ lock's words (whitespace collapsed, case kept); a locked lock whose words are ab
   failure twice on <take> (<label>): change one thing before another version, or step up one rung." in `fp status`,
   `fp next`, `fp package`, `fp ready` and the version's rejection; an approved version clears it.
 
+## Frames of a shot's clip
+- A shot may have come from a clip: it says so itself (`from_clip`), or its scene was laid out from one in 3D Blockout (`blockout3d/<sid>/clip.json`,
+  which goes first). `core/clip_origin.py` answers for both, to the ledger and to the desk.
+- `fp shot <p> <sid> frame <shot> [--at S]` pulls one frame of the shot's stretch of its clip into the library: `--at` is a second of the
+  scene's clock inside the shot, set onto the stretch in proportion; without it, the shot's middle. `fp shots <p> <sid> frames` pulls the middle of
+  every shot that came from a clip and has none yet, as one save, and says for each shot what came of it. The file is the clip's own picture at its
+  own size, in `refs/frames/`; the same shot at the same second of the clip is the entry that is there.
+- The entry holds `frame`: `{"clip": "rNNN", "t": <second of the clip>, "shot": "<shot id>"}`.
+- **The role `framing`**: a picture that gives a shot's framing and poses; nothing of its look is taken. Any picture of the library may be sent so, a
+  storyboard panel too, with no time. Only a model that says `takes_framing` (`core/paid_model.py`; HappyWan) takes it: there it is a picture like the
+  others, numbered in the order sent and counted against the model's most. For any other, `fp package` says to remove it.
+- A take of such a model sends the frames of its shots, behind its other pictures, in the order of its shots, then of their seconds: a new take starts with them, whatever `--pictures` names of
+  the cast and places, `ref <jid> fill` adds those it does not send, and one removed by hand stays out (`without`: `frame:rNNN`). A frame pulled later joins no take by itself, since a prompt
+  that is written does not name it: the command names the takes that can send it. The take's brief says of each which shot it is of.
+
 ## The runner check
 Before `--go`, the runners call `fp.run_gate(job_folder)`. It asks for no approval and does not read the grade. A run
 does not start when it cannot be made: no prompt or an empty one, a file the take sends that is gone, a `job.json` that

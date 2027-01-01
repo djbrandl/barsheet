@@ -87,7 +87,7 @@ TURN_EXTRAS = {"why": lambda x: x == SIGNED_OUT, "problem": lambda x: isinstance
                "edits": lambda v: isinstance(v, dict) and isinstance(v.get("job"), str) and _rows("why", "old", "new")(v.get("rows")),
                "looked_up": _rows(), "span": lambda v: isinstance(v, list) and len(v) == 2 and all(type(x) is int for x in v) and 0 <= v[0] <= v[1],
                "reasons": _rows("item", "why"), "said_only": _words,
-               # the 3D scene the turn was asked from, and the id its changes there are kept under (blockout3d.replied)
+               # the 3D scene the turn was asked from, and the id its changes there are kept under (core/clip_origin.py replied)
                "scene3d": lambda v: isinstance(v, dict) and isinstance(v.get("scene"), str) and bool(REPLY_ID.fullmatch(str(v.get("reply"))))}
 TURN_RUNNING = "A conversation is still at work in this world. Wait until it ends, or press Stop, then do this again."
 PROPOSAL_LINE = "PROPOSED CHANGE"

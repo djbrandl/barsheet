@@ -360,8 +360,8 @@ def build_parser() -> Parser:
     s.add_argument("file", help="JSON: {clip, cast, places, scenes: [{name, purpose, place, shots: [{from, to, action, beat, size, move, cast}]}]}")
 
     s = sub("shots", cmd_shots, "sid")
-    s.add_argument("op", choices=["import"])
-    s.add_argument("shotlist")
+    s.add_argument("op", choices=["import", "frames"], help="frames: a frame of its clip for every shot that came from one and has none yet")
+    s.add_argument("shotlist", nargs="?", help="import: the plan, cut list or shot list")
     s.add_argument("--boards-dir")
 
     s = sub("brief", cmd_brief)
@@ -380,9 +380,10 @@ def build_parser() -> Parser:
     asked_flag(s)
 
     s = sub("shot", cmd_shot, "sid")
-    s.add_argument("op", choices=["add", "set", "copy", "remove", "picture-remove", "picture-want"])
+    s.add_argument("op", choices=["add", "set", "copy", "remove", "picture-remove", "picture-want", "frame"])
     s.add_argument("shot_id")
     s.add_argument("--prompt", help="picture-want: what its picture is made from (default: the shot's own words); nothing is made by it")
+    s.add_argument("--at", type=finite, metavar="S", help="frame: the second of the scene's clock whose frame of the clip is pulled (default: the shot's middle)")
     s.add_argument("--range", nargs=2, type=finite, metavar=("A", "B"), help="required on add")
     s.add_argument("--name", help="what it is called on the page, in a few words")
     s.add_argument("--after", help="add: after this shot; the ones behind it move along")

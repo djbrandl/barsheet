@@ -14,7 +14,7 @@ import fp  # read only: writes go through fp.py run as a subprocess
 import track_runs  # a stretch of a clip, or its depth, skeleton or motion, for a take to follow
 from film_production import clip_layout, clip_shots  # a clip of the library read as a 3D scene, or as scenes and shots
 import blockout3d  # the 3D canvas beside the desk: its processes, and what they export
-from film_production.core import cut, film_format, files as files_
+from film_production.core import clip_origin, cut, film_format, files as files_
 from desk_base import GENERIC, HttpError, Item, MAX_LABEL, PLATFORM, REPLY_ID, TURN_EXTRAS, Turn, bad, check_arg, log, need_id, q, safe_words, thread_state
 from fields import CAPTION, TRACK_FIELDS
 
@@ -48,7 +48,7 @@ class Blockouts:
         L, base, sc, now, left = self.blockout3d_scene(name, body)
         out = {"scene": sc["id"], "url": None, "why": None, "left": left, "shots": len(now["shots"]) if now else 0,
                "blockout": self.menu_view(name, base, fp.slot("scene", sc, "blockout")), "watch": self.guide_shown(L, name, base, sc), "takes": self.guide_takes(L, sc),
-               "laid": blockout3d.laid(base, sc["id"]), "from_clip": next((x[0] for x in clip_shots.stretch(sc).values()), None)}
+               "laid": clip_origin.laid(base, sc["id"]), "from_clip": next((x[0] for x in clip_origin.stretch(sc).values()), None)}
         if now is None:
             return {**out, "why": "No shot of this scene has a time yet. Add one here, or give the shots their lengths on Storyboard."}
         try:
@@ -79,11 +79,8 @@ class Blockouts:
     @staticmethod
     def clip_of_scene(base: Path, sc: dict) -> tuple[str | None, dict[str, list[float]]]:
         """(the clip a scene was laid out from, or its shots came from; {a shot of the scene: its stretch of that clip, in seconds})."""
-        rid, at = blockout3d.stretches(base, sc["id"])
-        if own := clip_shots.stretch(sc):  # shots that came from a video: those not laid out from it stand beside their own stretch
-            rid = rid if at else next(iter(own.values()))[0]
-            at = {**{s: x[1:] for s, x in own.items() if x[0] == rid}, **at}
-        return rid, {s["id"]: at[s["id"]] for s in sc["shots"] if s["id"] in at}
+        rid, at = clip_origin.of_scene(base, sc)
+        return rid, {s: x[1:] for s, x in at.items() if x[0] == rid}  # the page plays one clip: a shot of another has none of it
 
     def clip_shown(self, L: fp.Ledger, name: str, base: Path, sc: dict, fps: float) -> tuple[dict | None, str | None, dict]:
         """({id, file: a copy of the scene's stretch of its clip, made once, from: where that begins in the clip}, why there is none to show, clip_of_scene's stretches)."""
@@ -139,10 +136,10 @@ class Blockouts:
         """A video of the library made ready to be laid out in a scene: its shots (`cuts`: the director's own times for them), the stills a reader gets, and what Gemini read of it."""
         L, base, sc, now, _ = self.blockout3d_scene(name, body)
         rid = need_id(body, "clip")
-        own = {sid: x for sid, x in clip_shots.stretch(sc).items() if x[0] == rid}  # the shots that were made from this video: its stretch of it is known
+        own = {sid: x for sid, x in clip_origin.stretch(sc).items() if x[0] == rid}  # the shots that were made from this video: its stretch of it is known
         cuts = body.get("cuts")
         if body.get("fresh") is True and own:  # as the dialog opens: the shots that have nothing yet
-            there = blockout3d.stretches(base, sc["id"])
+            there = clip_origin.stretches(base, sc["id"])
             todo = [x for sid, x in own.items() if there[0] != rid or sid not in there[1]] or list(own.values())
             cuts = sorted({t for x in todo[:clip_layout.MOST_SHOTS] for t in x[1:]})[:clip_layout.MOST_SHOTS + 1]
         try:
@@ -210,7 +207,7 @@ class Blockouts:
             made = blockout3d.lay(canvas, base, sid, rid, got["read"], it["aspect"], {int(k): v for k, v in onto.items() if v}, who)
         except blockout3d.No as exc:
             raise bad(str(exc))
-        return {"ok": True, "laid": blockout3d.laid(base, sid), "same": made["same"], "beside": made["beside"], "cameras": [{k: c[k] for k in ("n", "shot", "sure", "said")} for c in made["cameras"]]}
+        return {"ok": True, "laid": clip_origin.laid(base, sid), "same": made["same"], "beside": made["beside"], "cameras": [{k: c[k] for k in ("n", "shot", "sure", "said")} for c in made["cameras"]]}
 
     def scene3d_clip(self, it: SimpleNamespace, body: dict) -> str:
         """The scene tool on a clip: what there is to read of it, or, with a reading, the scene as that lays it out."""
@@ -298,7 +295,7 @@ class Blockouts:
 
     def scene3d_said(self, name: str, kept: dict) -> dict | None:
         """What a reply changed in a 3D scene, as the page shows it."""
-        return blockout3d.replied(self.proj_dir(name), kept["scene"], kept["reply"])
+        return clip_origin.replied(self.proj_dir(name), kept["scene"], kept["reply"])
 
     def blockout3d_undo(self, name: str, body: dict) -> dict:
         """Everything one reply changed in a 3D scene goes back, whatever was done since."""

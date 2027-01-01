@@ -325,7 +325,7 @@ def _add_job(L: Ledger, a, sc: dict):
                "inputs": {"video": None, "images": 0, "audio": 0}, "takes": []}
         sc["jobs"].append(job)
         job["shots"] = shots
-        job["refs"], notices = first_refs(L, sc, shots, target, a.pictures)
+        job["refs"], notices = first_refs(L, sc, job, a.pictures)
         if a.pictures is not None:  # what was left unticked is not put back
             job["without"] = [casting.key(*x) for x in casting.unsent(the_tool(), L, sc, job)]
             if not job["without"]:
@@ -369,11 +369,11 @@ def picture_limit(sc: dict, target: str, reg=None) -> int | None:
     return (reg or load_targets()).PICTURES_MAX.get(target)
 
 
-def first_refs(L: Ledger, sc: dict, shots: list[str], target: str, given: str | None) -> tuple[list[dict], list[str]]:
+def first_refs(L: Ledger, sc: dict, job: dict, given: str | None) -> tuple[list[dict], list[str]]:
     """What a new job sends: (its refs, notices). The sheets, then the plates, of its shots' cast and places, then the
-    example pictures of the style in use; or, of the cast and places, those that are given ([{"cast": NAME}, {"location": NAME}] as JSON), as many as its model takes."""
-    me = the_tool()
-    there = [*casting.subjects(me, L, sc, shots), *casting.heard(me, L, sc, {"target": target, "shots": shots})]
+    example pictures of the style in use and, where its model takes them, the frames of its shots; or, of the cast and places, those that are given ([{"cast": NAME}, {"location": NAME}] as JSON), as many as its model takes."""
+    me, target = the_tool(), job["target"]
+    there = [*casting.subjects(me, L, sc, job["shots"], job), *casting.heard(me, L, sc, job)]
     if given is not None:
         try:
             want = [next(iter(x.items())) for x in json.loads(given)]
@@ -382,7 +382,7 @@ def first_refs(L: Ledger, sc: dict, shots: list[str], target: str, given: str | 
         odd = [x for x in want if x not in there]
         if odd:
             raise refusal(f"{odd[0][1]} has no picture in the shots of this take. Look again.")
-        there = [x for x in there if x in want or x[0] in ("style", "line")]
+        there = [x for x in there if x in want or x[0] in ("style", "frame", "line")]
     limit, refs = picture_limit(sc, target), []
     _, left = casting.add(me, L, sc, target, refs, there)
     return refs, [f"The model takes {limit or 'no'} reference picture{'' if limit == 1 else 's'} for this take, so these are "
@@ -590,7 +590,7 @@ def _job_track(L: Ledger, a, sc: dict, job: dict) -> int:
 def _job_ref(L: Ledger, a, sc: dict, job: dict):
     """fp job ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | set <rNNN> [--role R] [--new-role R2] [--at SEC|""]
     [--pos k] [--by rMMM: that one in its place] | remove <rNNN> [--role R] | clear | fill: the library entries the job sends, in order (fill: those of its
-    shots' cast, places and style it does not send yet). An entry is one
+    shots' cast, places and style, and their frames where its model takes them, that it does not send yet). An entry is one
     reference in one role; a reference may be sent in several roles."""
     jid = job["id"]
     refs = job.setdefault("refs", [])

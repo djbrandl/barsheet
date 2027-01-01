@@ -31,18 +31,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, guide_lint, h3_render, prompt_lint  # noqa: E402
 from film_production.core import cut, files as files_, film_format, h3 as h3_, paid, shelf  # noqa: E402
 from film_production.core.paid import PAID  # noqa: E402
-from film_production.core.paid_model import KINDS, ROLES  # noqa: E402
+from film_production.core.paid_model import FRAMING, KINDS, PICTURES as PICTURE_ROLES  # noqa: E402
 from film_production.core.sends import PROVIDERS  # noqa: E402
 
 PACKAGE = "package.json"
 PACKAGE_SCHEMA = "film_package/v1"
 WRITTEN_BY = "scripts/film_production/targets.py"  # marks a job.json this module wrote (model-driven)
 
-IMAGE_ROLES = ("character", "location", "look", "prop", "first", "last", "anchor", "panel")
 VIDEO_ROLES = ("guide",)
 AUDIO_ROLES = ("voice", "music", "sound")
 H3_ONLY_ROLES = ("first", "last", "anchor", "panel")
-PICTURE_ROLES = ("character", "location", "look", "prop")
+IMAGE_ROLES = (*PICTURE_ROLES, FRAMING, *H3_ONLY_ROLES)
 FILE_WORDS = {"image": "picture", "video": "video", "audio": "sound"}
 EXT_KIND = {".png": "image", ".jpg": "image", ".jpeg": "image", ".webp": "image", ".mp4": "video", ".mov": "video",
             ".wav": "audio", ".mp3": "audio", ".flac": "audio", ".ogg": "audio", ".m4a": "audio",
@@ -90,10 +89,10 @@ def capability(says: dict, source: str) -> list[dict]:
 
 TARGETS = {
     **{t: {"label": m.label({k: p.name for k, p in PROVIDERS.items()}), "kind": "paid", "stage": m.stage, "needs_guide": False, "runner": PAID_RUNNER,
-           "roles": list(ROLES), "can": capability(m.can(), f"scripts/film_production/core/{t}.py")} for t, m in PAID.items()},
+           "roles": list(m.roles), "can": capability(m.can(), f"scripts/film_production/core/{t}.py")} for t, m in PAID.items()},
     "h3": {"label": "MiniMax H3 (local ComfyUI)", "kind": "local", "stage": "pipelines/film/07-h3-local/CONTEXT.md",
            "needs_guide": False, "runner": "scripts/film_production/h3_run.py",
-           "roles": ["character", "location", "look", "prop", "first", "last", "anchor", "voice", "music", "sound"],
+           "roles": [*PICTURE_ROLES, "first", "last", "anchor", "voice", "music", "sound"],
            "max_single_s": H3_MAX_SINGLE_S,
            "can": capability({
                "Length": f"up to {H3_MAX_SINGLE_S} s",
@@ -368,7 +367,7 @@ def paid_files(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
             held = "a picture held at a set time" if e["role"] == "anchor" else f"a {e['role']} picture"
             problems.append(f"{m.name} does not take {held}: use {e['id']} as a character, location, look or prop "
                             f"picture, or remove it (fp job {L.cli} {sc['id']} ref {job['id']} remove {e['id']})")
-    images = [e for e in refs if e["role"] in PICTURE_ROLES]
+    images = [e for e in refs if e["role"] in m.pictures]
     guide_refs = [e for e in refs if e["role"] in VIDEO_ROLES]
     audios = [e for e in refs if e["role"] in AUDIO_ROLES]
     guide = clip_video(L, job, problems)
@@ -979,6 +978,8 @@ def compile(L, sc: dict, job: dict) -> tuple[dict, list[str]]:  # noqa: A001 (th
         return pkg, problems
     pkg["prompt"] = prompt_part(L, sc, job, problems)
     refs = ref_entries(L, job, problems)
+    problems += [f"{PAID[target].name if target in PAID else h3_.NAME} does not take a framing picture: remove it (fp job {L.cli} {sc['id']} ref {job['id']} remove {e['id']})"
+                 for e in refs if e["role"] == FRAMING and FRAMING not in TARGETS[target]["roles"]]
     ADAPTERS[target][0](L, sc, job, pkg, refs, problems)
     pkg["refs"] = [public(e) for e in refs]
     return pkg, problems

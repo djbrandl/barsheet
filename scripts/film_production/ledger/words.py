@@ -45,7 +45,7 @@ TARGETS = (*paid.PAID, "h3")  # the keys of the target registry (targets.py)
 OWN = "own"  # a run whose takes are the director's own video files: no model, no prompt, nothing to start
 JOB_TARGETS = (*TARGETS, OWN)  # what a job can be aimed at
 GRADES = ("draft", "final")
-REF_ROLES = ("character", "location", "look", "prop", "first", "last", "anchor", "panel", "guide", "voice", "music",
+REF_ROLES = ("character", "location", "look", "prop", "framing", "first", "last", "anchor", "panel", "guide", "voice", "music",
              "sound")
 H3_MODES = ("t2v", "i2v", "fl2v", "ref2v")
 FILE_KINDS = ("beats", "plan", "blockout", "story", "script", "song")  # one file per version (story, script: markdown)

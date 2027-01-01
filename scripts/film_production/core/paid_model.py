@@ -9,7 +9,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 KINDS = ("image", "video", "audio")
-ROLES = ("character", "location", "look", "prop", "guide", "voice", "music", "sound")
+PICTURES = ("character", "location", "look", "prop")  # the pictures every model takes as references, and what an H3 prompt counts as <Picture N>
+FRAMING = "framing"  # a picture that gives a shot's framing and poses; nothing of its look is taken
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,7 @@ class PaidModel(ABC):
     limits: Limits
     guide_is_length: bool = True  # a video that is sent is as long as the take, and its seconds are charged too
     follows_clip: bool = False  # it was tried with a clip and its depth, skeleton and motion track, and followed them (core/tracks.py)
+    takes_framing: bool = False  # it was tried with a picture for a shot's framing and poses, named at its shot, and followed it
     by_hand: bool = False  # a job.json written by hand is run as it is
     refuses_prompt: bool = False  # the runner refuses a take whose prompt breaks its grammar
     uploads_on_check: bool = False  # the free check uploads the files, so that a press can use them again
@@ -97,6 +99,16 @@ class PaidModel(ABC):
         """Its column of the capability table (targets.CAPABILITIES)."""
 
     # ---- the same for all, unless one says otherwise
+    @property
+    def pictures(self) -> tuple[str, ...]:
+        """The roles of the pictures it is sent: numbered in one row, and counted against its most."""
+        return (*PICTURES, FRAMING) if self.takes_framing else PICTURES
+
+    @property
+    def roles(self) -> tuple[str, ...]:
+        """What a file can be to it."""
+        return (*self.pictures, "guide", "voice", "music", "sound")
+
     def file_name(self, kind: str, n: int) -> str:
         """What a prompt calls a file here."""
         return f"{kind.capitalize()} {n}"

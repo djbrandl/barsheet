@@ -22,7 +22,7 @@ from film_production.ledger.texts import _script_use, positive
 from film_production.ledger.words import (
     ABOUT_MAX, AUDIO_AT, AUDIO_EXT, AUDIO_FADE, AUDIO_GAIN, AUDIO_IN, AUDIO_KINDS, AUDIO_LABEL_MAX, PANEL_MARK, UserError, actor, facts, now, num, posix, refusal, the_tool)
 
-recordings = sibling("recordings")
+frames, recordings = sibling("frames"), sibling("recordings")
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
 
@@ -48,6 +48,12 @@ def cmd_from_clip(a):
 def cmd_shots(a):
     L = Ledger(a.project).load()
     sc = find_scene(L.data, a.sid)
+    if a.op == "frames":
+        if a.shotlist or a.boards_dir:
+            raise refusal("Pulling the frames of a scene's shots takes nothing more than the scene.", f"fp shots {L.cli} {sc['id']} frames")
+        return frames.cmd_all(the_tool(), L, sc)
+    if not a.shotlist:
+        raise refusal("Name the shot list to import.", f"fp shots {L.cli} {sc['id']} import FILE")
     src = need_file(L, a.shotlist)
     text = src.read_text(encoding="utf-8-sig")
     parse = parse_cutlist if src.suffix.lower() == ".json" else (
@@ -179,6 +185,10 @@ def cmd_shot(a):
         raise UserError(f"scene {sc['id']} has no shot {a.shot_id}")
     if a.prompt is not None and a.op != "picture-want":
         raise refusal("A prompt is given when a shot's picture is wanted.", f"fp shot {L.cli} {sc['id']} picture-want {a.shot_id} --prompt T")
+    if a.at is not None and a.op != "frame":
+        raise refusal("A moment is given when a frame of the shot is pulled.", f"fp shot {L.cli} {sc['id']} frame {a.shot_id} --at S")
+    if a.op == "frame":
+        return frames.cmd_one(the_tool(), L, sc, shot, a.at)
     if a.op == "remove":
         return things.remove_shot(the_tool(), L, sc, shot)
     if a.op == "picture-remove":

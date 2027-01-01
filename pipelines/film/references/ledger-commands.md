@@ -82,12 +82,14 @@ fp from-clip <p> <film> <list.json>   # the desk's press "Create Scenes and Shot
 fp shots <p> <sid> import <plan.md | cutlist_vNNN.json | legacy shotlist.md> [--boards-dir D]
     # plan.md shot table (must pass beats_check): shots <sid>_<id>, range_s summed from dur; cutlist json: range_s
     #   and lens from the build; else the legacy table. --boards-dir registers D/<id>_*.png as each shot's board.
+fp shots <p> <sid> frames                                    # a frame of its clip, at its middle, for every shot that came from one and has none yet
 fp shot <p> <sid> add|set <shot_id> [--name "..."] [--range a b] [--beats ...] [--beat ...] [--size ...] [--lens MM] [--height ...] [--angle ...] [--move ...] [--intent ...] [--location ...] [--cast a,b] [--props a,b] [--action ...] [--want ...] [--turn ...] [--reaction ...] [--pause ...] [--why ...] [--staging ...] [--asked] [--cut-out ...] [--keyframe [on|off]]
     # add needs --range, or --after <shot> --length S (the shots behind it move along); set --length S or --step earlier|later moves them too.
     #   --name: what the page calls it, a few words; on set "" clears a field. --asked (also scene, job, cast, location): the director asked for it in words,
     #   so a model may change what they set by hand
 fp shot <p> <sid> copy <shot_id>                            # right after it, as long as it, without its pictures
 fp shot <p> <sid> picture-want <shot_id> [--prompt T]       # its picture as a wanted one, from its own words; made on this PC it is a rough still
+fp shot <p> <sid> frame <shot_id> [--at S]                  # a frame of the clip the shot came from, into the library; S on the scene's clock, default the shot's middle
 fp shot <p> <sid> remove <shot_id>                          # out of the takes that make it too; the shots behind it close up
 fp art <p> <scope> <kind> add <path-or-dir> [--note "..."] [--parent vN] [--film F]   # then the one in use
     # a prompt from a file outside the world is copied into jobs/<jid>/ and the copy is registered (adopt too)
@@ -124,14 +126,14 @@ fp note <p> <scope> [<kind> <vN> | take <N>] --text "..." [--t SEC] [--by direct
 fp note <p> <shot> --for blockout|prompt|story --text "..." [--t SEC] [--on vN]   # what is to change at a moment of a shot, SEC into it; --on: the blockout version it was written over
 fp note <p> <shot> change nN [--text "..."] [--for F] [--t SEC] [--done | --open]  |  <shot> remove nN  |  <scene|shot> list [--for F]   # list: the open ones
     # the open ones for the prompt are in fp brief of every take that holds the shot
-fp job <p> <sid> add <jid> --duration S [--name "..."] [--shots a,b] [--target seedance|happywan|magi|h3] [--route R] [--quality Q] [--grade draft|final] [--clip <job clip>] [--blockout vN] [--video P] [--images N] [--audio N] [--pictures JSON]   # a new take sends the sheets and plates of its shots' cast and places and the style's example pictures; --pictures '[{"cast": NAME}, {"location": NAME}]': only those
+fp job <p> <sid> add <jid> --duration S [--name "..."] [--shots a,b] [--target seedance|happywan|magi|h3] [--route R] [--quality Q] [--grade draft|final] [--clip <job clip>] [--blockout vN] [--video P] [--images N] [--audio N] [--pictures JSON]   # a new take sends the sheets and plates of its shots' cast and places and the style's example pictures, and for HappyWan the frames of its shots; --pictures '[{"cast": NAME}, {"location": NAME}]': of the cast and places only those
     # a draft unless --grade final; --route defaults from the target (h3-local, else
     #   fal-seedance, happywan or fal-magi); --clip: the slice_jobs clip, blockout version from jobs.json beside it, --blockout overrides
 fp job <p> <sid> set <jid> [--shots a,b] [--duration S] [--target T] [--route R] [--quality 480p|720p|1080p|prime-480p|prime-720p|prime-1080p (HappyWan; Seedance: 720p|480p-preview; MAGI-2: 1080p)] [--video P] [--images N] [--audio N]
     [--h3-mode t2v|i2v|fl2v|ref2v|""] [--h3-size WxH] [--h3-final on|off] [--continuity none|context|chain]
     [--context-from JID/N|none] [--frames-per-segment N] [--steps N]   # h3 settings need target h3; no --h3-mode, or "": it follows from the pictures
     # --context-from: the version it continues from; it sets --continuity context, and none sets it back (a chain stays one)
-fp job <p> <sid> ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | remove <rNNN> [--role R] | clear | fill   # --at: anchors only; fill: the pictures of its shots' cast, places and style it does not send yet
+fp job <p> <sid> ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | remove <rNNN> [--role R] | clear | fill   # --at: anchors only; fill: the pictures of its shots' cast, places and style, and for HappyWan their frames, it does not send yet
 fp job <p> <sid> ref <jid> set <rNNN> [--role R] [--new-role R2] [--at SEC|""] [--pos k]   # one entry; --role when it has several
 fp job <p> <sid> track <jid> FILE --track depth|skeleton|motion|raw --of rNNN --start S --duration N [--who NAME]   # the take follows that stretch of a clip; the desk makes FILE (Follow a Clip); the director's
 fp job <p> <sid> copy <jid> | remove <jid>                  # a copy is a draft with its settings, references and prompt, and no versions

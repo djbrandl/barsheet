@@ -5,16 +5,22 @@ from __future__ import annotations
 import functools
 import re
 
+from film_production import frames
 from film_production.core import cut, guises, h3, model, names, pace, rows as rows_, shelf
 from film_production.core.paid import PAID
+from film_production.core.paid_model import FRAMING, PICTURES
 
 HEARS = {**PAID, "h3": h3.MODEL}  # the models that can be sent a sound
 SAID = {"she": "she", "her": "she", "hers": "she", "herself": "she", "he": "he", "him": "he", "his": "he", "himself": "he",
         "they": "they", "them": "they", "their": "they", "themselves": "they"}
 KEYS = ("cast", "location")
-PICTURES = ("character", "location", "look", "prop")  # targets.PICTURE_ROLES: what an H3 prompt counts as <Picture N>
 ALONE = ("i2v", "fl2v", "t2v")  # H3 modes that take no reference pictures
 SOUNDS = ("voice", "music", "sound")  # targets.AUDIO_ROLES
+
+
+def numbered(target: str | None) -> tuple[str, ...]:
+    """The roles of the pictures a take of this model numbers in one row and counts against the model's most."""
+    return PAID[target].pictures if target in PAID else PICTURES
 
 
 # ----------------------------------------------------------------------------- who is in a shot
@@ -138,7 +144,7 @@ def in_scene(sc: dict, shots: list[dict]) -> None:
 # ----------------------------------------------------------------------------- the pictures of a job
 def subjects(fp, L, sc: dict, shots: list[str], job: dict | None = None) -> list[tuple[str, str]]:
     """What the shots show that has a picture: ("cast" | "location" | "prop", name), in that order, then ("style", rNNN) for the
-    example pictures of the style in use. With nobody, no place and no prop in any of them, those the job's prompt names."""
+    example pictures of the style in use and, for a job whose model takes them, ("frame", rNNN) for the frames of its shots. With nobody, no place and no prop in any of them, those the job's prompt names."""
     who = who_in(fp, L, sc)
     mine = [who[s] for s in shots if s in who]
     cast, places = [n for c, _ in mine for n in c], [p for _, p in mine if p]
@@ -155,7 +161,9 @@ def subjects(fp, L, sc: dict, shots: list[str], job: dict | None = None) -> list
     film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
     style = fp.styles.chosen(L.data, film)[0]
     lib = {e["id"]: e for e in fp.library_of(L.data)}
-    return there + [("style", r) for r in (style or {}).get("refs") or [] if r in lib and fp.picture_there(L, shelf.path(lib[r]))]
+    shot = frames.of_shots(L.data, shots) if job is not None and FRAMING in numbered(job.get("target")) else []
+    return [*there, *(("style", r) for r in (style or {}).get("refs") or [] if r in lib and fp.picture_there(L, shelf.path(lib[r]))),
+            *(("frame", e["id"]) for e in shot if fp.picture_there(L, shelf.path(e)))]
 
 
 def look_sent(fp, L, holder: dict, what: str, name: str) -> str:
@@ -430,7 +438,7 @@ def shows(fp, L, sc: dict, rid: str) -> set[str]:
     if e.get("kind") != "image":
         return set()
     said = [(kind, n, guises.worn(data, e, kind, n)) for kind, (book, *_) in guises.KINDS.items() for n in fp.links(e, book)]
-    return {key("style", rid), *(key(kind, n) for kind, n, gid in [*said, *guises.holders(data, rid)] if gid == look_sent(fp, L, sc, kind, n))}
+    return {key("style", rid), *([key("frame", rid)] if e.get("frame") else []), *(key(kind, n) for kind, n, gid in [*said, *guises.holders(data, rid)] if gid == look_sent(fp, L, sc, kind, n))}
 
 
 def takes_pictures(sc: dict, job: dict) -> bool:
@@ -455,6 +463,9 @@ def words(fp, L, what: str, name: str) -> str:
     if what == "line":
         sid, _, lid = name.partition("/")
         return f"the recording of \"{names.short(fp.find_line(fp.find_scene(L.data, sid), lid)['text'])}\""
+    if what == "frame":
+        f = fp.find_ref(L.data, name)["frame"]
+        return f"the frame of shot {frames.short(L.data, f['shot'])} at {f['t']} s"
     return f"the style's example {name}" if what == "style" else f"{name}'s {guises.KINDS[what][1]}"
 
 
@@ -500,7 +511,7 @@ def gaps(fp, L, sc: dict, job: dict) -> dict:
     sounds = [(words(fp, L, *x), no_room(fp, L, job["target"], job.get("refs") or [], x[1])) for x in out if x[0] == "line"]
     limit = fp.picture_limit(sc, job.get("target"), reg) if job.get("target") in reg.TARGETS else None
     bare = undrawn(fp, L, sc, job) if takes_pictures(sc, job) else []
-    full = limit is not None and sum(r.get("role") in PICTURES for r in job.get("refs") or []) >= limit
+    full = limit is not None and sum(r.get("role") in numbered(job.get("target")) for r in job.get("refs") or []) >= limit
     lines = []
     if a:
         lines.append(f"This take does not send {', '.join(a)}: " + (
@@ -526,14 +537,14 @@ def add(fp, L, sc: dict, target: str, refs: list[dict], wanted, here: set[str] =
                 refs.append({"ref": clip_of(fp, L, x)["id"], "role": "voice", "at_s": None})
                 done.append(words(fp, L, what, x))
             continue
-        if what == "style":
-            ref = {"ref": x, "role": "look", "at_s": None}
+        if what in ("style", "frame"):
+            ref = {"ref": x, "role": "look" if what == "style" else FRAMING, "at_s": None}
         else:
             entry = pictured(fp, L, sc, what, x)
             ref = entry and {"ref": entry["id"], "role": fp.OWNED[what][2], "at_s": None}
         if ref and any(r.get("ref") == ref["ref"] for r in refs):
             refs[:] = [r for r in refs if r.get("of") != key(what, x)]  # it is there, and needs no seat
-        elif limit is not None and sum(r.get("role") in PICTURES for r in refs) >= limit:
+        elif limit is not None and sum(r.get("role") in numbered(target) for r in refs) >= limit:
             left.append(x)
         elif ref:
             _sit(refs, ref, _seat_of(refs, {key(what, x)}, here))

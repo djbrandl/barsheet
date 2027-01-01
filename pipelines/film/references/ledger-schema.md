@@ -80,7 +80,8 @@ v4 adds, at project level (v5 moves `story` and `script` into the film; `song` s
 "library": [{"id": "r001", "path": "refs/fury_front.png", "kind": "image|video|audio|model|text", "tags": ["character"],
              "about": "...", "cast": ["Fury"], "locations": [], "scenes": ["s01"], "sha1": "...", "bytes": 0, "date": "...",
              "route": "krea2|nano-banana-3-plan|nano-banana-3|seedream-5.5|blender|elevenlabs|by-hand|other", "surface": "Gemini app", "prompt": "...",
-             "uses": 3, "state": "draft|tested|locked", "state_log": [...]}],
+             "uses": 3, "state": "draft|tested|locked", "state_log": [...],
+             "frame": {"clip": "r022", "t": 3.67, "shot": "s01_sh010"}}],  # only on a frame of the clip a shot came from; t: seconds of the clip
 "learnings": [{"id": "L001", "text": "...", "source": "...", "by": "claude|director", "state": "open|kept|dropped",
                "date": "...", "note": "", "platform": "P0001 or null"}],
 "flags": [{"id": "F001", "item": "take:j1/1", "text": "...", "cause": "...", "by": "claude|director|gemini|platform",
@@ -98,10 +99,10 @@ per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may
 ```json
 "target": "seedance|happywan|magi|h3|null", "quality": "a paid model's (core/<model>.py `qualities`); absent: its `quality`", "grade": "draft|final",
 "waiver": {"words": "<the director's>", "date": "...", "unmet": ["refs"]} or null,
-"refs": [{"ref": "r001", "role": "character|location|look|prop|first|last|anchor|panel|guide|voice|music|sound",
+"refs": [{"ref": "r001", "role": "character|location|look|prop|framing|first|last|anchor|panel|guide|voice|music|sound",
           "at_s": null}],
 "seats": [{"of": "cast:Ann", "at": 0}],  # only when there are any: whose picture left the row, and where in the row of refs and seats the next one goes; at null: at the end, because another who shares the picture keeps it there
-"without": ["cast:Ann"],  # only when there are any: the pictures left out by hand (cast:, location:, prop: or style:), not put back by themselves
+"without": ["cast:Ann"],  # only when there are any: the pictures left out by hand (cast:, location:, prop:, style: or frame:), not put back by themselves
 "h3": {"mode": "t2v|i2v|fl2v|ref2v", "width": 1280, "height": 720, "final": false, "continuity": "none|context|chain",
        "context_from": "j1/2 or null", "segments": [{"panel": "r004", "seed": 7}], "frames_per_segment": 209,
        "steps": 20} or null

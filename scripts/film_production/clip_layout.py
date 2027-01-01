@@ -245,6 +245,13 @@ def made_anew(folder: Path):
         shutil.rmtree(new, ignore_errors=True)
 
 
+def frame_s(clip: Path) -> float:
+    """How long a frame of its picture lasts, in seconds."""
+    said = _run([_tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate", "-of", "csv=p=0", clip])
+    n, _, d = said.strip().rstrip(",").partition("/")
+    return float(d or 1) / float(n) if n.isdigit() and float(n) else 1 / 24
+
+
 def still_of(clip: Path, t: float, to: Path, look: str) -> None:
     """The clip's frame at second t, as a picture."""
     _run([_tool("ffmpeg"), "-v", "error", "-y", "-ss", f"{max(0.0, t - 0.004):.3f}", "-i", clip.resolve(), "-frames:v", "1", "-vf", look, "-q:v", "3", to.resolve()],

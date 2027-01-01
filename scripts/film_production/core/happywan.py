@@ -16,6 +16,7 @@ class HappyWan(PaidModel):
     quality, rates_date = "480p", "2026-12-23"
     durations = range(2, 46)
     follows_clip = True
+    takes_framing = True
     most = {"image": 50, "video": 10, "audio": 10}
     aspects = ("16:9", "9:16", "1:1", "21:9", "4:3", "3:4")
     prompt_max = 25000
@@ -46,7 +47,7 @@ class HappyWan(PaidModel):
         both = self.limits.clip_s[1]
         return {"Length": f"{self.durations[0]} to {self.durations[-1]} s, in whole seconds",
                 "A longer take": "no: one take is one video",
-                "Pictures": f"none, or up to {self.most['image']}, as references",
+                "Pictures": f"none, or up to {self.most['image']}, as references; one can give a shot's framing and poses",
                 "First and last picture": "the model can, but not with references: not built here",
                 "Guide video": f"none, or up to {self.most['video']}, {both} s together",
                 "Sound sent with it": f"none, or up to {self.most['audio']} files, {both} s together; it makes its own sound too",

@@ -17,6 +17,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from film_production.core.clip_origin import stretch  # noqa: F401 (what build writes as from_clip, read back)
 from film_production.core.spoken import HEAD
 from film_production.clip_layout import FONT, FONTS, FOLDER, NEAR, SHORTEST, No, _onto_cuts, _run, _tool, _turn, _words, bounds_of, cut_up, files_, log, made_anew, shots_at, still_of
 
@@ -306,8 +307,3 @@ def build(fp, L, film: dict, plan) -> str:
     L.save(said, writes=writes)
     print(said)
     return made[0]["id"]
-
-
-def stretch(sc: dict) -> dict[str, list]:
-    """The shots of a scene that came from a video: {shot: [clip, from, to]}."""
-    return {sh["id"]: [x["clip"], x["from"], x["to"]] for sh in sc.get("shots") or [] if isinstance(x := sh.get("from_clip"), dict) and {"clip", "from", "to"} <= x.keys()}
