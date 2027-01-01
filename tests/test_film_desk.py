@@ -1258,7 +1258,7 @@ def test_a_check_against_a_prompt_that_is_not_utf8_leaks_no_traceback(desk):
     no_leak(desk, payload)
 
 
-def test_a_client_path_never_reaches_the_network_or_leaves_its_folder(desk):
+def test_a_client_path_never_reaches_the_network_or_leaves_its_folder(desk, monkeypatch):
     unc = "%5c%5c192.0.2.1%5cs%5cx"
     started = time.time()
     for url in (f"/api/projects/alpha/text?path={unc}.md", f"/api/projects/alpha/files?path={unc}",
@@ -1278,8 +1278,11 @@ def test_a_client_path_never_reaches_the_network_or_leaves_its_folder(desk):
     ledger = desk.ledger()
     ledger["bible"]["cast"]["Zed"]["sheet"] = "\\\\192.0.2.1\\s\\x.png"
     (desk.alpha / "production.json").write_text(json.dumps(ledger), encoding="utf-8")
+    asked, stat = [], os.stat
+    monkeypatch.setattr(os, "stat", lambda f, *a, **kw: asked.append(str(f)) or stat(f, *a, **kw))
     cast = {c["name"]: c for c in desk.get("/api/projects/alpha")[1]["cast"]}
     assert cast["Zed"]["sheet"]["exists"] is False and cast["Zed"]["sheet"]["url"] is None
+    assert asked and not [x for x in asked if x.startswith(("\\\\192", "//192"))]  # a page never waits for another computer
 
 
 def test_a_cross_site_get_is_refused_but_the_pages_own_requests_are_not(desk):

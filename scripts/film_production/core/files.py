@@ -48,6 +48,16 @@ def place_of(world: Path, stored: str) -> Path:
     return Path(world) / stored
 
 
+def there(world: Path, stored) -> bool:
+    """Whether a path of the ledger names a file that is there. One of the network is not asked for: it would hold up every page."""
+    if not isinstance(stored, str) or not stored or stored.startswith(("\\\\", "//")):
+        return False
+    try:
+        return place_of(world, stored).is_file()
+    except (OSError, ValueError):
+        return False
+
+
 def named(world: Path, stored: str | Path, folder: Path | None = None) -> WorldPath | OutsidePath:
     """The file that a ledger, a job.json (folder: the job's, from which its paths are read) or an archive names. The one place
     that says whether a file belongs to the world."""

@@ -70,7 +70,7 @@ def placed(L, sc: dict, shots: list[dict]) -> list[dict]:
 
 
 def _there(L, stored) -> bool:
-    return isinstance(stored, str) and bool(stored) and fp.abs_path(L, stored).is_file()
+    return fp.files_.there(L.dir, stored)
 
 
 def sent(L, sc: dict):

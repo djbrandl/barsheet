@@ -428,7 +428,7 @@ def abs_path(L: Ledger, stored: str) -> Path:
 
 def picture_there(L: Ledger, stored: str | None) -> bool:
     """Whether a sheet or plate the ledger names is a file that is there: a path whose file is gone is no picture."""
-    return isinstance(stored, str) and bool(stored) and abs_path(L, stored).is_file()
+    return files_.there(L.dir, stored)
 
 
 def locate(L: Ledger, value: str, want: str = "file") -> Path | None:
