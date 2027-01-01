@@ -344,7 +344,7 @@ def convert(fp, L) -> int:
         return 0
     fp.backups.home(L.dir).mkdir(parents=True, exist_ok=True)
     with fp.archive_lock(L.dir):  # no run begins meanwhile; one that is going was begun by a program that knows no ids
-        if any((L.dir / "takes" / "runs" / m).exists() for m in fp.backups.RUN_MARKS):
+        if fp.backups.run_marks(L.dir):
             raise fp.refusal("A run of this world is going. Its names can be held by id when it has ended.")
         _mend(fp, L)
         for f in (L.path, *(f for path, sl in slots(L.data) if path[-1] in fp.TEXT_KINDS for x in sl["versions"]

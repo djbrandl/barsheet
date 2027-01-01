@@ -127,10 +127,7 @@ def panel_ref(L: Ledger, rid: str) -> str:
 
 def run_going(L: Ledger, held: list, jids: set) -> str | None:
     """What is going for the things at these places of the ledger, by the desk's run markers: its job, its scene or the item that is reviewed; None when nothing is."""
-    for name in backups.RUN_MARKS:
-        f = L.dir / "takes" / "runs" / name
-        if not f.exists():
-            continue
+    for f in backups.run_marks(L.dir):
         m = _run_mark(f)
         if not m:
             return "a run whose marker cannot be read now"

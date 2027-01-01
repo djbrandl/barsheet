@@ -32,8 +32,8 @@ GET  /api/queue                     the run queue and what is going on this PC (
 GET  /api/queue/canvas              {reachable, running, pending, holds, id, lines}: what a local render would replace
                                     (desk/comfy_canvas.py)
 POST /api/queue/add                 {project, job, mark; confirm_usd, notices and over of a paid take} | queue/move {id, before | after: id} | queue/remove {id}
-                                    | queue/start {} | queue/pause {} | queue/replace {canvas: {id, unread}} -> the queue again. While it is on, its Runner starts
-                                    the takes in it, one after the other, by the routes below: add and start are the director's go
+                                    | queue/start {} | queue/pause {} | queue/replace {canvas: {id, unread}} | queue/width {width} -> the queue again. While it is on, its Runner starts
+                                    the takes in it, in their order and as many at once as `width` says, by the routes below: add and start are the director's go
 GET  /api/projects                  {projects: [...], others: [...], queued: rows of the run queue that wait}
 GET  /api/waiting                   {worlds: [{name, title, films: [{id, title}], items: [a project's waiting item + scene_name
                                     + gemini: a take's newest Gemini report {id, date, stale}|null], error}]}: takes to pick, runs that failed, takes paid for and
@@ -463,6 +463,7 @@ class App(World, Film, Writes, Blockouts, Changes, Reads, Runs, Turns, Items, Th
         self.queue = run_queue.RunQueue(self.root / TURN_MARKS)
         self.lists = model_lists.Lists(self, self.root / TURN_MARKS / "lists" / "models.json")  # a folder of its own: sweep_turns reads the files beside it
         self.paid.on_start, self.paid.on_end = self.queue.started, self.queue.ended
+        self.paid.places = self.queue.width
         self.runner = run_queue.Runner(self)
         self.paid.on_free = lambda run: self.runner.nudge()
         self.paid.arrivals.turn = lambda world: world in self.runs  # nothing is uploaded while a turn may be changing the files
@@ -775,7 +776,7 @@ def make_handler(app: App):
                 if "%" in self._raw_path:  # the run routes are matched only as typed (see _api_post)
                     raise HttpError(404, "no such endpoint")
                 app.proj_dir(name)
-                return self._json(200, app.paid.status(name))
+                return self._json(200, app.paid.status(name, (q.get("job") or [None])[0]))
             if sub == "compare":
                 return self._json(200, app.compare_view(name, *((q.get(k) or [None])[0] for k in ("scope", "kind", "a", "b"))))
             if sub == "text":
@@ -846,7 +847,7 @@ def make_handler(app: App):
                     raise HttpError(403, "a tool is set up from the desk's own page only")
                 return self._json(200, app.tool_set(path.removeprefix("/api/tools/"), self._body()))
             queue_posts = {"/api/queue/add": app.queue_add, "/api/queue/move": app.queue_move, "/api/queue/remove": app.queue_remove,
-                           "/api/queue/start": app.queue_start, "/api/queue/pause": app.queue_pause, "/api/queue/replace": app.queue_replace}
+                           "/api/queue/start": app.queue_start, "/api/queue/pause": app.queue_pause, "/api/queue/replace": app.queue_replace, "/api/queue/width": app.queue_width}
             if path in queue_posts:
                 if "%" in self._raw_path:
                     raise HttpError(404, "no such endpoint")

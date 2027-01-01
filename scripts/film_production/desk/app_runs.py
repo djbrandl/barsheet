@@ -297,6 +297,17 @@ class Runs:
             return False
         return not fp.archiving(self.root / name)
 
+    def queue_width(self, body: dict) -> dict:
+        """How many runs go together: the director's, like the start."""
+        if runs_base.in_panel():
+            raise HttpError(403, runs_base.IN_PANEL)
+        n = body.get("width")
+        if not runs_base._int(n, 1) or n > run_queue.WIDEST:
+            raise HttpError(400, f"from 1 to {run_queue.WIDEST} takes can go at once")
+        self.queue.set_width(n)
+        self.runner.nudge()
+        return run_queue.view(self)
+
     def queue_move(self, body: dict) -> dict:
         after = "after" in body
         self.queue.move(need_id(body, "id"), need_id(body, "after" if after else "before"), after)

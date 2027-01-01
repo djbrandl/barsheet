@@ -347,8 +347,9 @@ def test_a_file_used_from_outside_the_world_is_named(capsys, world, tmp_path):
 
 def test_no_archive_while_a_run_is_going(capsys, world, monkeypatch):
     from test_film_desk_runs import runs_base as runs
-    assert set(backups.RUN_MARKS) == {runs.MARKER, runs.REVIEW_MARKER, runs.VOICE_MARKER}
-    for mark in backups.RUN_MARKS:
+    beside = runs.marker_beside(world, "0a1b").name  # a second take that goes beside the first
+    marks = (runs.MARKER, beside, runs.REVIEW_MARKER, runs.VOICE_MARKER)
+    for mark in marks:
         f = touch(world / "takes/runs" / mark, "{}")
         code, _, err = run(capsys, "archive", world)
         assert code == 1 and "A run of this world is going" in err
@@ -358,12 +359,13 @@ def test_no_archive_while_a_run_is_going(capsys, world, monkeypatch):
 
     def write(self, name, arcname, *a, **k):  # a marker written by a program that asks for no lock
         touch(world / "takes/runs/going.json", "{}")
+        touch(world / "takes/runs" / beside, "{}")
         return real(self, name, arcname, *a, **k)
 
     monkeypatch.setattr(zipfile.ZipFile, "write", write)
     _, z = archive(capsys, world)
     with zipfile.ZipFile(z) as f:
-        assert not [n for n in f.namelist() if n.endswith("going.json")]
+        assert not [n for n in f.namelist() if "/going" in n]
 
 
 def test_one_archive_of_a_world_at_a_time_and_a_run_can_see_it(capsys, world, monkeypatch):

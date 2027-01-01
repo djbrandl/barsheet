@@ -1,5 +1,5 @@
 // barsheet: the run queue (#/runs), outside any world: what is going on this PC, then the takes lined up, paid or made here, in
-// the director's order. Start Queue has the desk make them one after the other; Check opens a take's own check.
+// the director's order. Start Queue has the desk make them, as many at once as the director sets; Check opens a take's own check.
 
 import { act, wordsOf } from "../icons.js";
 import { api } from "../api.js";
@@ -62,15 +62,25 @@ function localWait(L) {
   return h("div", { class: "row wrap", attrs: { role: "status" } }, h("span", { class: "warn" }, w.said), b);
 }
 
+/** How many go at once, in every world: for what is pressed on a take's page too. */
+function atOnce(L) {
+  const { width, widest } = L.d.queue;
+  const pick = h("select", { class: "select", title: "How many takes are made at the same time. On this PC it is always one at a time. Fewer: those that are going finish first.", on: { change: async () => { pick.disabled = true; await change(L, () => api.queueWidth(Number(pick.value))); pick.disabled = false; } } },
+    Array.from({ length: widest }, (_, i) => h("option", { value: String(i + 1) }, String(i + 1))));
+  pick.value = String(width);
+  pick.dataset.fk = "queue width";
+  return h("label", { class: "row rq-width" }, h("span", {}, "At once"), pick);
+}
+
 /** The one toggle, and where the queue stands. */
 function standing(L) {
   const { queue, count } = L.d;
   const on = Boolean(queue && queue.on);
   const n = { ...count };
-  const b = button(act(on ? "pause_queue" : "start_queue"), { kind: "primary", title: on ? "The one that is going finishes; nothing more starts" : "The takes that wait are made one after the other, paid ones for what you confirmed",
+  const b = button(act(on ? "pause_queue" : "start_queue"), { kind: "primary", title: on ? "What is going finishes; nothing more starts" : "The takes that wait are made in their order, paid ones for what you confirmed",
     onClick: async () => { b.disabled = true; await change(L, () => (on ? api.queuePause() : api.queueStart())); b.disabled = false; } });
   b.dataset.fk = "queue toggle";
-  return h("div", { class: "row wrap" }, b, h("span", { attrs: { role: "status" } },
+  return h("div", { class: "row wrap" }, b, atOnce(L), h("span", { attrs: { role: "status" } },
     `${on ? "Running" : "Paused"}: ${n.waits || 0} waiting${n.held ? `, ${n.held} held` : ""}${n.failed ? `, ${n.failed} failed` : ""}. `,
     queue && queue.why ? h("span", { class: "warn" }, `${told(queue.why)} `) : null, "Finished videos are under For you."));
 }
@@ -170,7 +180,7 @@ export default {
     L.list = h("div", {}, spinner());
     add(el, h("div", { class: "fl-work rq" },
       h("h1", {}, "Queue"),
-      h("p", { class: "muted" }, "The takes you mean to make next, from every world, in your order. Start Queue makes them one after the other, each only as it was when you queued it, a paid one for what you confirmed. A take that is held or failed waits for you to queue it again."),
+      h("p", { class: "muted" }, "The takes you mean to make next, from every world, in your order. Start Queue makes them one after the other, or several at once, each only as it was when you queued it, a paid one for what you confirmed. A take that is held or failed waits for you to queue it again."),
       L.list));
     ctx.refreshProjects().catch(() => {});
     try {

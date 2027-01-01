@@ -136,8 +136,8 @@ function runsOf(run) {
   if (!run) return [];
   const out = [];
   const one = (kind, b) => { if (b && typeof b === "object") out.push({ kind, ...b }); else if (b) out.push({ kind }); };
-  one("paid", (run.local && run.local.busy) || run.busy); // the render slot names its own kind
-  for (const k of ["local", "review", "voice"]) one(k, run[k] && run[k].busy);
+  for (const g of arr(run.going)) one(g.kind, g); // each names its own kind
+  for (const k of ["review", "voice"]) one(k, run[k] && run[k].busy);
   return out;
 }
 
@@ -349,8 +349,11 @@ function aiPresses(L, alone = false) {
 
 /** What runs now, in a sentence, or null. */
 function running(L) {
-  const r = runsOf(L.film.run)[0];
+  const all = runsOf(L.film.run);
+  const r = all[0];
   if (!r) return null;
+  const made = all.filter((x) => x.kind === "paid" || x.kind === "local");
+  if (made.length > 1) return `${made.length} takes are making a version.`;
   if (r.kind === "review") return `Gemini is reading ${r.key ? inWords(r.key) : "something"}.`;
   if (r.kind === "voice") return `The lines of ${r.scene ? titleOf(`scene:${r.scene}`) : "a scene"} are being spoken.`;
   if (r.kind === "still") return "A picture is being made.";

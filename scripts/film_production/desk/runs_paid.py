@@ -18,7 +18,7 @@ from film_production.core import cut, files as files_, paid, requests_store as s
 from film_production.core.base import Unreadable
 from runs_base import (
     Cleaner, DRY_TIMEOUT_S, FINISH_LOCK, IN_PANEL, LABELS, LOCAL_MAX_S, MAX_LINE, MAX_LINES, NAME_RE, NOT_OPEN, PANEL, REQUEST_RE, RESERVE_STALE_S, ROOT, RunError,
-    TOOL_FAILED, TOOL_TIMEOUT_S, Thread, _int, cents, finite_num, gnum, in_panel, log, marker_path, proc_alive, proc_created, read_marker, remove_marker, size_text,
+    TOOL_FAILED, TOOL_TIMEOUT_S, Thread, _int, cents, finite_num, gnum, in_panel, log, marker_beside, marker_path, marker_paths, proc_alive, proc_created, read_marker, remove_marker, size_text,
     usable, utc, write_marker)
 
 ROUTES = ("replicate", "wavespeed", *(r for m in paid.PAID.values() for r in m.ways))
@@ -135,7 +135,7 @@ class Paid:
             with self._guard:
                 self._quotes.pop(self._quote_key(pdir, queued), None)  # a new prepare ends the old quote, whatever it finds
             self._reconcile()
-            self._refuse_if_busy()
+            self._refuse_if_busy(pdir, "paid", job)
         stuck = self._write_package(pdir, job)
         if stuck:
             return {"ok": False, "stage": "gate", "lines": stuck}
@@ -201,7 +201,7 @@ class Paid:
              "expires": time.monotonic() + self.quote_ttl_s}
         with self._op:
             self._reconcile()
-            self._refuse_if_busy()  # a run began while this one was checking
+            self._refuse_if_busy(pdir, "paid", q["job"])  # a run began while this one was checking
             with self._guard:
                 self._quotes[self._quote_key(pdir, queued)] = q  # one live quote per project, and one of the queue's
         pr = (g["sends"] or {}).get("prompt")
@@ -264,7 +264,7 @@ class Paid:
 
         with self._op:
             self._reconcile()
-            self._refuse_if_busy()
+            self._refuse_if_busy(pdir, "paid", q["job"])
             with self._guard:
                 if self._quotes.get(slot) is not q:
                     raise RunError(410, "that price is not a live quote: prepare the video again")
@@ -301,7 +301,7 @@ class Paid:
                            "from the provider's own page")
         with self._op:
             self._reconcile()
-            self._refuse_if_busy()
+            self._refuse_if_busy(pdir, "resume", job)
             with self._lock_for(key):
                 j = self._job_folder(pdir, job)  # the job itself may not run any more: the request is on its own record
                 if take is not None:
@@ -324,8 +324,7 @@ class Paid:
                 self._reserve(pdir, m)  # the file is here: register it, no runner and no charge
             run = self._run_from(pdir, m)
             run["lines"].append(f"desk: take_{m['file_n']}.mp4 is on disk; registering it (no runner, no charge)")
-            with self._guard:
-                self._runs[key] = run
+            self._keep(run)
             self._complete(run, 0)
         return {"ok": True, "run": self._locked_snapshot(run)}
 
@@ -384,7 +383,7 @@ class Paid:
         return {"queued": True} if queued else {}
 
     def _reserve(self, pdir: Path, m: dict) -> None:
-        """The marker, created exclusively before anything runs. Another project's marker seen after it (a second desk
+        """The marker, created exclusively before anything runs: m["_path"] says where. What stands in its way after it (a second desk
         starting at the same moment) withdraws it: both may refuse, neither spends twice."""
         runs_dir = pdir / "takes" / "runs"
         runs_dir.mkdir(parents=True, exist_ok=True)
@@ -395,36 +394,34 @@ class Paid:
             self._watching.add(m["run_id"])
         try:
             write_marker(path, m, exclusive=True)
-        except FileExistsError:
-            with self._guard:
-                self._watching.discard(m["run_id"])
-            raise RunError(409, "a run is going for this project")
+        except FileExistsError:  # another take of this project is going
+            path = marker_beside(pdir, m["run_id"])
+            write_marker(path, m, exclusive=True)
+        m["_path"] = path
         self._not_while_archiving(pdir, m, path)
-        if any(d != pdir for d, _ in self._present()):
+        if found := self._in_the_way(pdir, m["phase"], m.get("job"), m["run_id"]):
             remove_marker(path)
             with self._guard:
                 self._watching.discard(m["run_id"])
-            raise RunError(409, "a run is going on another project")
+            raise RunError(409, "a run is going for this project" if found[0] == pdir else "a run is going on another project")
 
     def _launch(self, pdir: Path, m: dict, extra: list[str]) -> dict:
         """Exactly one runner process. Called under self._op and the project lock."""
         self._reserve(pdir, m)
-        path = marker_path(pdir)
         log_file = pdir / "takes" / "runs" / m["log"]
         cmd = [*self.runner_cmd, str(pdir / "jobs" / m["job"]), *extra]
         try:
             with open(log_file, "xb") as fh:
                 proc = self._popen(cmd, fh, self._env(m))
         except BaseException:
-            remove_marker(path)  # nothing started: no process, no spend
+            remove_marker(m["_path"])  # nothing started: no process, no spend
             with self._guard:
                 self._watching.discard(m["run_id"])
             raise
         m["pid"], m["created"] = proc.pid, proc_created(proc.pid)
         run = self._run_from(pdir, m, proc)
         run["_pid_pending"] = not self._write_pid(run)  # else the reader keeps trying for the life of the run
-        with self._guard:
-            self._runs[pdir.name] = run
+        self._keep(run)
         log.info("runner started: %s %s take %s (%s), log %s", pdir.name, m["job"], m["take"], m["phase"], m["log"])
         self._tell(self.on_start, run)
         self._watch(run)
@@ -434,7 +431,7 @@ class Paid:
         """Record the runner's pid in the marker. Until it is there, other desks keep the run busy from its log file."""
         for attempt in range(tries):
             try:
-                write_marker(run.get("_marker") or marker_path(run["_pdir"]), run["_m"], exclusive=False)
+                write_marker(run["_marker"], run["_m"], exclusive=False)
                 return True
             except OSError:
                 log.exception("the run marker could not record pid %s (try %s)", run["_m"].get("pid"), attempt + 1)
@@ -462,7 +459,13 @@ class Paid:
         return {"id": m["run_id"], "project": pdir.name, "job": m["job"], "phase": m["phase"], "state": "running",
                 "started": m.get("started") or utc(), "ended": None, "exit": None, "take": m.get("take"),
                 "usd": finite_num(m.get("usd")), "lines": [], "resume_id": None, "logged": False, "log_refused": None,
-                "_proc": proc, "_m": m, "_pdir": pdir, "_log": pdir / "takes" / "runs" / m["log"]}
+                "_proc": proc, "_m": m, "_pdir": pdir, "_log": pdir / "takes" / "runs" / m["log"], "_marker": m.get("_path") or marker_path(pdir)}
+
+    def _keep(self, run: dict) -> None:
+        """What status() tells of: the last run of each take, and of the project."""
+        with self._guard:
+            self._runs[run["project"]] = run
+            self._job_runs[run["project"], run["job"]] = run
 
     def _watch(self, run: dict) -> None:
         """A reader thread for the run. If none can start, the run is left to reconciling: the marker keeps the desk
@@ -546,7 +549,7 @@ class Paid:
 
     def _mark_number(self, run: dict) -> None:
         """For everyone who asks the marker which take is being made."""
-        path = marker_path(run["_pdir"])
+        path = run["_marker"]
         try:
             now = read_marker(path)
             if usable(now) and now["run_id"] == run["id"]:
@@ -569,18 +572,18 @@ class Paid:
         """Every project's marker: adopt a live runner this manager is not reading, finish a dead one now."""
         with self._op:
             for pdir in self._projects():
-                try:  # one project's marker never breaks another's
-                    self._reconcile_one(pdir)
-                except Exception:
-                    log.exception("the run marker of %s could not be reconciled", pdir.name)
+                for path in marker_paths(pdir):
+                    try:  # one marker never breaks another
+                        self._reconcile_one(pdir, path)
+                    except Exception:
+                        log.exception("the run marker %s of %s could not be reconciled", path.name, pdir.name)
                 for kind in ("review", "voice"):
                     try:
                         self._reconcile_slot(pdir, kind)
                     except Exception:
                         log.exception("the %s marker of %s could not be reconciled", kind, pdir.name)
 
-    def _reconcile_one(self, pdir: Path) -> None:
-        path = marker_path(pdir)
+    def _reconcile_one(self, pdir: Path, path: Path) -> None:
         m = read_marker(path)
         if m is None or m.get("_unreadable"):
             return  # none, or there but unreadable for now: a run is going for as long as it cannot be read
@@ -589,14 +592,14 @@ class Paid:
             pid, created = raw.get("pid"), raw.get("created")
             if _int(pid, 1) and (os.name != "nt" or _int(created)) and proc_alive(pid, created):
                 return  # a live process is tied to it: still going
-            self._clear(pdir, f"desk: the run marker could not be used ({m.get('_bad') or 'it is not a render marker'}); "
-                              f"it was removed")
+            self._clear(pdir, path, f"desk: the run marker could not be used ({m.get('_bad') or 'it is not a render marker'}); "
+                                    f"it was removed")
             return
         with self._guard:
             if m["run_id"] in self._watching:
                 return
         if m["phase"] in ("local", "still"):
-            self._reconcile_tool(pdir, m, marker_path(pdir), LOCAL_MAX_S)
+            self._reconcile_tool(pdir, m, path, LOCAL_MAX_S)
             return
         if m["pid"] is None:
             lf = pdir / "takes" / "runs" / m["log"]
@@ -605,16 +608,15 @@ class Paid:
                     return
                 self._finish_dead(pdir, m)
             elif m["_age"] >= RESERVE_STALE_S:  # no log file: nothing was started
-                self._clear(pdir, "desk: a start that never began was cleared")
+                self._clear(pdir, path, "desk: a start that never began was cleared")
             return  # else: another desk is starting this run now
         if proc_alive(m["pid"], m.get("created")):
             self._adopt(pdir, m)
         else:
             self._finish_dead(pdir, m)
 
-    def _clear(self, pdir: Path, line: str) -> None:
+    def _clear(self, pdir: Path, path: Path, line: str) -> None:
         """Remove a marker no run can be tied to, and say so on the project's run."""
-        path = marker_path(pdir)
         lock = fp.FileLock(path.with_name(FINISH_LOCK))
         if not lock.acquire(0):
             return
@@ -634,18 +636,18 @@ class Paid:
 
     def _adopt(self, pdir: Path, m: dict) -> None:
         run = self._run_from(pdir, m)
+        self._keep(run)
         with self._guard:
-            self._runs[pdir.name] = run
             self._watching.add(m["run_id"])
         log.info("adopted the run of %s %s (pid %s)", pdir.name, m["job"], m["pid"])
         self._watch(run)
 
     def _finish_dead(self, pdir: Path, m: dict) -> None:
-        lock = fp.FileLock(marker_path(pdir).with_name(FINISH_LOCK))
+        lock = fp.FileLock(m["_path"].with_name(FINISH_LOCK))
         if not lock.acquire(0):
             return  # another desk is finishing it right now
         try:
-            now = read_marker(marker_path(pdir))
+            now = read_marker(m["_path"])
             if not usable(now) or now["run_id"] != m["run_id"]:
                 return
             run = self._run_from(pdir, m)
@@ -654,8 +656,7 @@ class Paid:
             except OSError:
                 text = ""
             self._add(run, None, Cleaner(pdir).text(text))
-            with self._guard:
-                self._runs[pdir.name] = run
+            self._keep(run)
             log.info("finishing the run of %s %s from the files on disk", pdir.name, m["job"])
             self._finish_locked(run, None)
         finally:
@@ -664,13 +665,13 @@ class Paid:
     def _complete(self, run: dict, code: int | None) -> None:
         """After the process: the finish step, once across every desk (the finish lock and the marker decide who)."""
         pdir = run["_pdir"]
-        lock = fp.FileLock(marker_path(pdir).with_name(FINISH_LOCK), busy="the run is being finished elsewhere")
+        lock = fp.FileLock(run["_marker"].with_name(FINISH_LOCK), busy="the run is being finished elsewhere")
         try:
             if not lock.acquire(120):
                 log.error("the finish lock of %s stayed held; leaving the run to reconciling", pdir.name)
                 return
             try:
-                now = read_marker(marker_path(pdir))
+                now = read_marker(run["_marker"])
                 if now and now.get("_unreadable"):  # cannot tell who finishes it yet: leave it to reconciling
                     log.error("the run marker of %s cannot be read; finishing later", pdir.name)
                     return
@@ -768,7 +769,7 @@ class Paid:
                     log.exception("the take values of %s %s take %s could not be kept", pdir.name, jid, n)
         if not arrived and code in (0, None):
             notes.append(NO_TAKE)
-        self._settle(run, code, take if arrived else None, notes, logged, log_refused, free=marker_path(pdir))
+        self._settle(run, code, take if arrived else None, notes, logged, log_refused, free=run["_marker"])
 
     def _log_take(self, pdir: Path, jid: str, take: dict, v: dict, notes: list) -> tuple[bool, str | None]:
         """One take-log entry from the director's values `v` (a marker or a kept record) at the ledger's price."""

@@ -67,13 +67,15 @@ export const api = {
   projects: () => request("GET", "/api/projects"),
   /** Takes to pick and runs that failed or are not fetched: {worlds: [{name, title, films, items, error}]}. */
   waiting: () => request("GET", "/api/waiting"),
-  /** {queue: {on, why}, count, going: [...], rows: [...], films: [...], unread, broken, total}: the run queue of every world (desk/run_queue.py view). */
+  /** {queue: {on, why, width, widest}, count, going: [...], rows: [...], films: [...], unread, broken, total}: the run queue of every world (desk/run_queue.py view). */
   queue: () => request("GET", "/api/queue"),
   /** What a local render would replace: {reachable, running, pending, holds, id, lines}. */
   canvas: () => request("GET", "/api/queue/canvas"),
   /** shown: what the page said of it when it was pressed: {mark}, and of a paid take {confirm_usd, notices, over} (takebar.js askPaid). */
   queueAdd: (project, job, shown) => request("POST", "/api/queue/add", { project, job, ...shown }),
   queueStart: () => request("POST", "/api/queue/start", {}),
+  /** How many runs go at once. */
+  queueWidth: (width) => request("POST", "/api/queue/width", { width }),
   queuePause: () => request("POST", "/api/queue/pause", {}),
   /** canvas: {id, unread}, what the page said a render replaces. */
   queueReplace: (canvas) => request("POST", "/api/queue/replace", { canvas }),
@@ -133,7 +135,7 @@ export const api = {
   audioRemove: (p, body) => request("POST", pUrl(p, "/audio/remove"), body),
 
   // The paid take. Only runStart spends, and only from the director's confirmed button.
-  run: (p) => request("GET", pUrl(p, "/run")),
+  run: (p, job = null) => request("GET", pUrl(p, `/run${job ? `?job=${encodeURIComponent(job)}` : ""}`)),
   /** The world's money: {total, takes, costs, unpriced, films: [{id, title, budget_usd, spend, jobs}], loose, other, runs}. */
   spend: (p) => request("GET", pUrl(p, "/spend")),
   /** Session notes and what was drafted from them: {campaign_file, file_problem, sessions: [{id, title, date, notes, candidates, campaign}]}. */

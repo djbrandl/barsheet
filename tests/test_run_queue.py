@@ -28,6 +28,9 @@ import desk_base  # noqa: E402
 import takes
 
 
+ONE = {"width": 1, "widest": run_queue.WIDEST}  # nothing was set: one at a time
+
+
 @pytest.fixture
 def q(tmp_path, monkeypatch):
     """Worlds alpha and beta with the paid job j_a, h3 with the local job j1; an App wired to the stand-ins."""
@@ -224,7 +227,7 @@ def test_a_row_leaves_when_its_take_arrives_wherever_the_run_was_pressed(q):
     v = q.view()
     if v["rows"][0]["world"] == "alpha":  # it may have ended already
         assert v["rows"][0]["state"] == "going" and v["going"][0]["run"] == run["id"]
-        assert "is going: one paid video" in v["rows"][1]["blocked"]
+        assert "is going: one at a time" in v["rows"][1]["blocked"]
         assert "is going" in refused(409, lambda: q.app.queue_remove({"id": v["rows"][0]["id"]})).message
     until(lambda: not q.app.paid.busy())
     v = q.view()
@@ -426,7 +429,7 @@ def test_the_queue_starts_its_takes_one_after_the_other_in_order_and_they_leave(
     for w, j in (("beta", "j_a"), ("h3", "j1"), ("alpha", "j_a")):
         q.add(w, j)
     assert not q.view()["queue"]["on"] and not q.app.runner.step() and not starts(q)  # paused: nothing
-    assert go(q)["queue"] == {"on": True, "why": None, "local": None}
+    assert go(q)["queue"] == {"on": True, "why": None, "local": None, **ONE}
     until(lambda: rows(q) == {} and not q.app.paid.busy(), timeout=60)
     assert order_ == [("beta", "j_a"), ("h3", "j1"), ("alpha", "j_a")] and q.view()["queue"]["on"]
     for world, job in order_:
@@ -452,7 +455,7 @@ def test_pause_lets_the_one_that_goes_finish_and_starts_nothing_more(q, monkeypa
     assert "is going" in refused(409, lambda: q.app.queue_remove({"id": a["id"]})).message
     assert refused(409, lambda: q.app.queue_move({"id": b["id"], "before": a["id"]})).message == run_queue.KEEPS
     assert refused(409, lambda: q.app.queue_move({"id": a["id"], "after": b["id"]})).message == run_queue.KEEPS
-    assert q.app.queue_pause({})["queue"] == {"on": False, "why": None, "local": None}
+    assert q.app.queue_pause({})["queue"] == {"on": False, "why": None, "local": None, **ONE}
     until(lambda: not q.app.paid.busy())
     time.sleep(0.7)
     assert rows(q) == {("beta", "j_a"): ("waits", None)} and len(starts(q)) == 1
@@ -463,7 +466,7 @@ def test_a_desk_that_is_opened_again_has_its_queue_paused_and_says_so(q):
     q.app.queue.turn_on()
     again = server.App(q.projects, 0, claude_cmd=[], runner_cmd=q.app.paid.runner_cmd)
     try:
-        assert run_queue.view(again)["queue"] == {"on": False, "why": run_queue.RESTARTED, "local": None}
+        assert run_queue.view(again)["queue"] == {"on": False, "why": run_queue.RESTARTED, "local": None, **ONE}
         again.runner.begin()
         assert again.runner.step() is False
         time.sleep(0.3)
@@ -582,7 +585,7 @@ def test_comfyui_away_has_the_renders_wait_and_they_go_on_by_themselves(q):
         until(lambda: ("alpha", "j_a") not in rows(q) and not q.app.paid.busy(), timeout=40)  # a paid one behind it goes
         q.app.runner.step()
         assert rows(q) == {("h3", "j1"): ("waits", None)}
-        assert q.view()["queue"] == {"on": True, "why": None, "local": {"said": "Local takes wait: ComfyUI does not answer.", "ask": None}}
+        assert q.view()["queue"] == {"on": True, "why": None, "local": {"said": "Local takes wait: ComfyUI does not answer.", "ask": None}, **ONE}
     finally:
         q.app.paid.comfy = url
     q.app.runner.nudge()
@@ -778,12 +781,12 @@ def test_only_the_desks_own_page_queues_a_take_or_starts_the_queue(q, monkeypatc
 
 def test_the_queues_routes_take_no_other_page(desk):  # noqa: F811
     own = {"Sec-Fetch-Site": "same-origin"}
-    for path in ("add", "remove", "move", "start", "pause", "replace"):
+    for path in ("add", "remove", "move", "start", "pause", "replace", "width"):
         for headers in ({"Sec-Fetch-Site": "none"}, {}):
             got = desk.post(f"/api/queue/{path}", {"project": "alpha", "job": "j_a"}, headers=headers)
             assert got[0] in (403, 409), (path, got)
             assert path == "add" or got[0] == 403, (path, got)
-    assert desk.post("/api/queue/pause", {}, headers=own)[1]["queue"] == {"on": False, "why": None, "local": None}
+    assert desk.post("/api/queue/pause", {}, headers=own)[1]["queue"] == {"on": False, "why": None, "local": None, **ONE}
     assert desk.post("/api/queue/%73tart", {}, headers=own)[0] == 404
     got = desk.post("/api/queue/start", {}, headers=own)
     assert got[0] == 200 and got[1]["queue"]["on"]
@@ -851,6 +854,177 @@ def test_a_desk_that_dies_between_the_start_and_its_note_never_pays_twice(q, mon
         assert got == {"ok": [], "noanswer": [("failed", run_queue.NO_ANSWER)], "fail": [("failed", run_queue.TO_FETCH)]}[mode]
         assert len(starts(q)) == 1
     finally:
+        again.shutdown()
+
+
+# ---- several at once
+def wide(q, n: int, *more: str) -> list[str]:
+    """The queue lets n go together; alpha has the paid jobs j_a and `more`. -> the jobs of alpha."""
+    for jid in more:
+        tfr.add_no_guide_job(q.alpha, jid, "draft")
+    assert q.app.queue_width({"width": n})["queue"]["width"] == n
+    return ["j_a", *more]
+
+
+def now_going(q) -> list[tuple]:
+    return sorted((g["world"], g["what"]) for g in q.app.paid.going())
+
+
+def takes_of(world: Path) -> dict:
+    return {jb["id"]: [t["n"] for t in jb["takes"]] for sc in read_world(world)["scenes"] for jb in sc["jobs"]}
+
+
+def left_over(q) -> list[str]:
+    return [f.name for d in (q.alpha, q.beta, q.h3) for f in runs_base.marker_paths(d) if f.exists()]
+
+
+def test_as_many_go_at_once_as_the_director_set_in_one_world_and_across_worlds_and_each_gives_its_take(q, monkeypatch):
+    monkeypatch.setenv("FAKE_RUNNER_SECONDS", "6")
+    before = takes_of(q.alpha)
+    jobs = wide(q, 3, "j_d", "j_e")
+    for j in jobs:
+        q.add("alpha", j)
+    q.add("beta", "j_a")
+    go(q)
+    until(lambda: len(now_going(q)) == 3)
+    v = q.view()
+    assert now_going(q) == [("alpha", "j_a"), ("alpha", "j_d"), ("alpha", "j_e")]  # in their order; the fourth waits
+    assert [r["state"] for r in v["rows"]] == ["going"] * 3 + ["waits"] and v["rows"][3]["blocked"].startswith("3 are going")
+    assert [r["blocked"] for r in v["rows"][:3]] == [None] * 3
+    assert {m["run_id"] for _, m in q.app.paid._present()} == {g["run"] for g in v["going"]}
+    for j in jobs:  # the page of each take follows its own run, and only its own
+        st = q.app.paid.status("alpha", j)
+        assert (st["run"]["job"], st["run"]["state"], st["busy"]["job"], len(st["going"])) == (j, "running", j, 3)
+    until(lambda: rows(q) == {} and not q.app.paid.busy(), timeout=60)
+    after = takes_of(q.alpha)
+    assert {j: len(after[j]) - len(before.get(j, [])) for j in jobs} == dict.fromkeys(jobs, 1)
+    assert len(starts(q)) == 4 and left_over(q) == [] and q.view()["queue"]["on"]
+    logged = takes.logged(takes.merged(takes.read_log(q.alpha)))
+    assert sorted(e["job"] for e in logged if e["job"] in jobs)[-3:] == sorted(jobs)
+
+
+def test_a_render_goes_beside_a_paid_take_and_never_beside_another_render(q, monkeypatch):
+    monkeypatch.setenv("FAKE_RUNNER_SECONDS", "6")
+    monkeypatch.setenv("STUB_SLEEP", "5")
+    wide(q, 3)
+    for w, j in (("h3", "j1"), ("h3", "c1"), ("alpha", "j_a")):
+        q.add(w, j)
+    go(q)
+    until(lambda: now_going(q) == [("alpha", "j_a"), ("h3", "j1")])
+    v = {(r["world"], r["job"]): r for r in q.view()["rows"]}
+    assert v["h3", "c1"]["state"] == "waits" and "one at a time on this PC" in v["h3", "c1"]["blocked"]
+    assert refused(409, q.app.paid.local_prepare, "h3", "c1").message == "a run is going for j1"
+    assert q.app.paid.status("h3")["local"]["busy"] == {"project": "h3", "job": "j1", "kind": "local"}
+    q.app.queue_remove({"id": v["h3", "c1"]["id"]})
+    until(lambda: still(q), timeout=60)
+    assert rows(q) == {} and left_over(q) == []
+
+
+def test_there_is_room_for_the_directors_own_press_but_never_for_a_second_run_of_one_take(q, monkeypatch):
+    monkeypatch.setenv("FAKE_RUNNER_SECONDS", "5")
+    wide(q, 2, "j_d")
+    pay(q.app)
+    assert refused(409, q.app.paid.prepare, "alpha", "j_a").message == "a run is going for j_a"
+    assert "is going now" in refused(409, q.add, "alpha", "j_a").message
+    st = q.app.paid.status("alpha", "j_d")
+    assert st["busy"] is None and st["going"] == [{"project": "alpha", "job": "j_a", "kind": "paid"}]  # room for one more
+    pay(q.app, "beta")
+    assert refused(409, q.app.paid.prepare, "alpha", "j_d").message == "a run is going for j_a"
+    assert q.app.paid.status("alpha", "j_d")["busy"] == {"project": "alpha", "job": "j_a"}
+    until(lambda: not q.app.paid.busy())
+    assert len(starts(q)) == 2 and left_over(q) == []
+
+
+def test_two_desks_that_press_together_start_one_take_once_and_keep_to_the_number(q, monkeypatch):
+    """Only the markers stand between two desks: each has its own locks."""
+    monkeypatch.setenv("FAKE_RUNNER_SECONDS", "3")
+    wide(q, 2, "j_d")
+    other = server.App(q.projects, 0, claude_cmd=[], runner_cmd=q.app.paid.runner_cmd)
+    try:
+        assert other.paid.places() == 2
+        quotes = [(a, a.paid.prepare("alpha", "j_a")["quote"]["id"]) for a in (q.app, other)]
+
+        def press(a, ident):
+            try:
+                pay(a, "alpha", ident)
+            except runs.RunError:
+                pass
+        threads = [threading.Thread(target=press, args=x) for x in quotes]
+        [t.start() for t in threads]
+        [t.join(60) for t in threads]
+        assert len(now_going(q)) <= 1
+        until(lambda: not q.app.paid.busy())
+        assert len(starts(q)) <= 1 and left_over(q) == []
+    finally:
+        other.shutdown()
+
+
+def test_every_take_that_was_going_when_the_desk_closed_is_finished_by_the_next(q, monkeypatch):
+    monkeypatch.setenv("FAKE_RUNNER_SECONDS", "4")
+    before = takes_of(q.alpha)
+    jobs = wide(q, 2, "j_d")
+    for j in jobs:
+        q.add("alpha", j)
+    go(q)
+    until(lambda: len(now_going(q)) == 2)
+    q.app.shutdown()
+    again = server.App(q.projects, 0, claude_cmd=[], runner_cmd=q.app.paid.runner_cmd)
+    try:
+        assert [r["state"] for r in run_queue.view(again)["rows"]] == ["going", "going"]
+        until(lambda: not again.paid.busy())
+        assert run_queue.view(again)["rows"] == [] and len(starts(q)) == 2
+        after = takes_of(q.alpha)
+        assert {j: len(after[j]) - len(before.get(j, [])) for j in jobs} == dict.fromkeys(jobs, 1) and left_over(q) == []
+    finally:
+        again.shutdown()
+
+
+def test_the_money_of_a_take_that_goes_beside_it_counts_before_its_request_is_on_record(q, monkeypatch):
+    spent = fp.film_facts(fp.Ledger(str(q.alpha)).load(), "f01")["spend"]["total"]
+    assert fp.main(["film", str(q.alpha), "set", "f01", "--budget", str(round(spent + 1.5, 2))]) in (0, None)
+    wide(q, 2, "j_d")
+    q.add("alpha", "j_d")  # alone it fits
+    (row,) = [x for x in q.app.queue.read()[0] if x["job"] == "j_d"]
+    assert row["over"] == 0
+    monkeypatch.setenv("FAKE_RUNNER_PRE_SECONDS", "25")  # j_a uploads: nothing of it is on record yet
+    monkeypatch.setenv("FAKE_RUNNER_SECONDS", "0.3")
+    pay(q.app)
+    go(q)
+    until(lambda: rows(q).get(("alpha", "j_d"), ("", ""))[0] == "held", timeout=24)
+    assert "over the budget" in rows(q)["alpha", "j_d"][1]
+    until(lambda: not q.app.paid.busy(), timeout=40)
+    assert len(starts(q)) == 1  # j_a alone
+
+
+def test_the_number_is_kept_and_fewer_lets_those_that_go_finish(q, monkeypatch):
+    monkeypatch.setenv("FAKE_RUNNER_SECONDS", "4")
+    for bad in (0, run_queue.WIDEST + 1, "3", 2.0, True, None):
+        with pytest.raises(server.HttpError) as e:
+            q.app.queue_width({"width": bad})
+        assert e.value.code == 400
+    assert q.view()["queue"]["width"] == 1
+    jobs = wide(q, 2, "j_d")  # before the queue was ever started
+    for w, j in (*(("alpha", j) for j in jobs), ("beta", "j_a")):
+        q.add(w, j)
+    go(q)
+    until(lambda: len(now_going(q)) == 2)
+    assert q.app.queue_width({"width": 1})["queue"]["width"] == 1 and len(now_going(q)) == 2
+    most = []
+    while rows(q):
+        if ("beta", "j_a") in now_going(q):
+            most.append(len(now_going(q)))
+        time.sleep(0.1)
+    assert most and max(most) == 1  # the third waited for both
+    again = server.App(q.projects, 0, claude_cmd=[], runner_cmd=q.app.paid.runner_cmd)
+    try:
+        q.app.queue_width({"width": 4})
+        assert run_queue.view(again)["queue"]["width"] == again.paid.places() == 4
+        monkeypatch.setenv("FILM_DESK_PANEL", "1")  # a conversation cannot set it
+        with pytest.raises(server.HttpError) as e:
+            again.queue_width({"width": 2})
+        assert e.value.code == 403 and q.view()["queue"]["width"] == 4
+    finally:
+        monkeypatch.delenv("FILM_DESK_PANEL", raising=False)
         again.shutdown()
 
 
@@ -981,11 +1155,12 @@ PAGE = """
   const row = (id, state, more) => ({ id, world: 'beta', title: 'Beta', film: 'f01', film_title: 'One', scene: 's01', job: id, name: `Take ${id}`, state, said: null, kind: 'paid', route: 'fal-seedance',
     grade: 'draft', usd: 1.4, confirmed: 1.32, usd_source: 'rates', time: null, budget: null, cannot: null, blocked: null, ...more });
   const film = { world: 'beta', title: 'Beta', film: 'f01', film_title: 'One', waiting: 1, confirmed: 1.32, budget: { usd: 10, spent: 2, after: 3.32, over: 0, film: 'f01', title: 'One' } };
-  const d = { queue: { on: false, why: 'A reason.', local: { said: 'Local takes wait: a line.', ask: { id: 'p7', unread: false, lines: ['A render replaces what the canvas holds.'] } } }, count: { waits: 2, going: 1, held: 1, failed: 1 }, going: [], unread: 0, broken: false, films: [film], total: { usd: 1.32, priced: 1, unpriced: 0 },
+  const d = { queue: { on: false, why: 'A reason.', width: 2, widest: 10, local: { said: 'Local takes wait: a line.', ask: { id: 'p7', unread: false, lines: ['A render replaces what the canvas holds.'] } } }, count: { waits: 2, going: 1, held: 1, failed: 1 }, going: [], unread: 0, broken: false, films: [film], total: { usd: 1.32, priced: 1, unpriced: 0 },
     rows: [row('g', 'going'), row('a', 'waits'), row('b', 'waits', { kind: 'local', confirmed: null }), row('c', 'held', { said: 'The price is now $1.40.' }), row('e', 'failed', { said: 'No video.' })] };
   const sent = [];
   serve([['/queue/replace', (b) => { sent.push(['replace', b]); d.queue.local = null; return JSON.parse(JSON.stringify(d)); }],
     ['/queue/start', (b) => { sent.push(['start', b]); d.queue = { ...d.queue, on: true, why: null }; return JSON.parse(JSON.stringify(d)); }],
+    ['/queue/width', (b) => { sent.push(['width', b]); d.queue = { ...d.queue, ...b }; return JSON.parse(JSON.stringify(d)); }],
     ['/queue/pause', () => { sent.push(['pause']); d.queue = { ...d.queue, on: false, why: null }; return JSON.parse(JSON.stringify(d)); }], ['/queue', () => JSON.parse(JSON.stringify(d))]]);
   const el = document.createElement('div');
   document.body.appendChild(el);
@@ -1019,6 +1194,19 @@ def test_the_queue_page_has_one_toggle_and_a_fixed_word_for_each_row(page):  # n
     assert "Running: 2 waiting" in got["on"]
     assert got["sent"] == [["start", {}], ["replace", {"canvas": {"id": "p7", "unread": False}}], ["pause"]]
     assert got["off"] == [True, True, True, True, False, False, False, True, True, False, False]
+
+
+def test_the_queue_page_sets_how_many_go_at_once(page):  # noqa: F811
+    got = page(PAGE + """
+      const pick = by('queue width'), was = [pick.children.length, pick.value];
+      pick.value = '4';
+      pick.fire('change');
+      await settle();
+      out({ was, sent, now: by('queue width').value, said: text(el) });
+      queue.unmount();
+    """)
+    assert got["was"] == [10, "2"] and got["sent"] == [["width", {"width": 4}]] and got["now"] == "4"
+    assert "At once" in got["said"]
 
 
 def test_the_dialog_sends_back_exactly_what_it_showed_and_says_true_things(page):  # noqa: F811

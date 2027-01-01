@@ -92,9 +92,7 @@ export function goingOf(jobId) {
   const runHere = !!run && run.state === "running" && run.job === jobId;
   const busyHere = !!busy && busy.project === S.project && busy.job === jobId;
   const running = runHere || busyHere;
-  const any = !!busy || (!!run && run.state === "running");
-  const other = busy || (run && run.state === "running" ? { project: S.project, job: run.job } : null);
-  return { running, elsewhere: any && !running, other };
+  return { running, elsewhere: !!busy && !running, other: busy }; // busy: what keeps this one from starting; others can go beside it
 }
 
 export function phaseOf(tk, rs) {
@@ -116,7 +114,7 @@ export async function loadRun() {
   const seq = ++mine.runSeq;
   let st;
   try {
-    st = await api.run(mine.project);
+    st = await api.run(mine.project, mine.jobKey);
   } catch (e) {
     if (S !== mine || seq !== mine.runSeq) return;
     mine.runError = errorText(e);
@@ -138,7 +136,7 @@ export async function loadRun() {
   }
   paintGoing();
   schedulePoll();
-  const goes = JSON.stringify([run && [run.id, run.state], st && st.busy]);
+  const goes = JSON.stringify([run && [run.id, run.state], st && st.busy, st && st.going]);
   if (mine.queueSeen !== undefined && mine.queueSeen !== goes) loadQueue(); // a start or an end moves the queue
   mine.queueSeen = goes;
   if (justDone) finishRun();
@@ -149,7 +147,7 @@ function schedulePoll() {
   if (!mine) return;
   clearTimeout(mine.runTimer);
   const st = mine.runStatus;
-  const going = !!st && (!!st.busy || (!!st.run && st.run.state === "running") || (st.unanswered || []).some((u) => u.running));
+  const going = !!st && (!!st.busy || (st.going || []).length > 0 || (!!st.run && st.run.state === "running") || (st.unanswered || []).some((u) => u.running));
   if (going) mine.runTimer = setTimeout(loadRun, RUN_POLL_MS);
 }
 

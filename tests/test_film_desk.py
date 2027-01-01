@@ -2087,7 +2087,7 @@ def test_a_desk_without_a_runner_says_none_and_refuses_every_paid_route(desk):
     assert desk.get("/api/health")[1]["runner"] == "none"
     status, body, _ = desk.post("/api/projects/alpha/run/prepare", {"job": "j_a", "mark": {}}, headers=SAME)
     assert status == 503 and body == {"error": "no runner is set up on this desk"}
-    assert desk.get("/api/projects/alpha/run")[1] == {"runner": "none", "run": None, "busy": None, "unfinished": [], "unanswered": [],
+    assert desk.get("/api/projects/alpha/run")[1] == {"runner": "none", "run": None, "busy": None, "going": [], "unfinished": [], "unanswered": [],
                                                        "local": {"run": None, "busy": None},
                                                        "review": {"run": None, "busy": None, "arrivals": None},
                                                        "voice": {"run": None, "busy": None},
@@ -2097,7 +2097,7 @@ def test_a_desk_without_a_runner_says_none_and_refuses_every_paid_route(desk):
 
 def test_run_status_shape_and_rev_run(run_desk):
     status, body, _ = run_desk.get("/api/projects/alpha/run")
-    assert status == 200 and body == {"runner": "test", "run": None, "busy": None, "unfinished": [], "unanswered": [],
+    assert status == 200 and body == {"runner": "test", "run": None, "busy": None, "going": [], "unfinished": [], "unanswered": [],
                                     "local": {"run": None, "busy": None}, "review": {"run": None, "busy": None, "arrivals": None},
                                     "voice": {"run": None, "busy": None}, "still": {"run": None, "busy": None}}
     assert run_desk.get("/api/projects/alpha/rev")[1]["run"] is False

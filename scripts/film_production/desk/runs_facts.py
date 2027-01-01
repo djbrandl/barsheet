@@ -14,8 +14,8 @@ import targets  # read only: a target's kind, paid or local
 import run_times
 from film_production.core import cut, files as files_, paid, requests_store as store, sends as sends_
 from runs_base import (
-    CANVAS_MARK, Cleaner, DESK_FOLDER, FETCHED, IN_PANEL, MARKER, NAME_RE, NOTICES_MARK, NOT_OPEN, REQUEST_RE, RunError, cents, finite_num, gnum, in_panel,
-    job_folder, log, marker_path, read_marker, sha1, size_text, slot_path, usable)
+    CANVAS_MARK, Cleaner, DESK_FOLDER, FETCHED, IN_PANEL, NAME_RE, NOTICES_MARK, NOT_OPEN, ON_THIS_PC, REQUEST_RE, RunError, cents, finite_num, gnum, in_panel,
+    job_folder, log, marker_paths, read_marker, sha1, size_text, slot_path, usable)
 
 MEDIA_KINDS = ("image", "video", "audio")  # job.json inputs.reference_<kind>s, as the runners read them
 UNFETCHED = "this take has a request whose result was never fetched: fetch it first (no new charge)"
@@ -152,12 +152,12 @@ class Facts:
         take's)}; kind None: its marker does not read now."""
         out = []
         for d in self._projects():
-            for path in (marker_path(d), slot_path(d, "review"), slot_path(d, "voice")):
+            for path in (*marker_paths(d), slot_path(d, "review"), slot_path(d, "voice")):
                 m = read_marker(path)
                 if m is None:
                     continue
                 if not usable(m):
-                    out.append({"kind": None if path.name == MARKER else path.stem, "world": d.name, "what": None,
+                    out.append({"kind": None if path.stem.startswith("going") else path.stem, "world": d.name, "what": None,
                                 "run": None, "started": None, "time": None, "usd": None, "take": None, "file_n": None})
                     continue
                 size = {"paid": self._paid_size(m) if m["phase"] == "paid" else None, "resume": FETCHED}.get(
@@ -258,9 +258,7 @@ class Facts:
         """Every project's marker that is there now (a run going, being started or being finished)."""
         out = []
         for d in self._projects():
-            m = read_marker(marker_path(d))
-            if m is not None:
-                out.append((d, m))
+            out += [(d, m) for path in marker_paths(d) if (m := read_marker(path)) is not None]
         return out
 
     def _ledger(self, pdir: Path) -> fp.Ledger:
@@ -525,8 +523,7 @@ class Facts:
     def _requests(self, pdir: Path, L: fp.Ledger | None, include_live: bool) -> list[tuple[str, store.PaidRequest]]:
         """(job, request) of every paid request of the world's jobs. The one a run of this desk is making is left out."""
         L = L or self._ledger(pdir)
-        m = None if include_live else read_marker(marker_path(pdir))
-        live = (m.get("job"), m.get("file_n")) if usable(m) else None
+        live = set() if include_live else {(m.get("job"), m.get("file_n")) for path in marker_paths(pdir) if usable(m := read_marker(path))}
         jobs_dir, out = (pdir / "jobs").resolve(), []
         try:
             known = store.ledgered(L.data, pdir)
@@ -538,7 +535,7 @@ class Facts:
                     jdir = pdir / "jobs" / jid
                     if jdir.is_symlink() or not jdir.is_dir() or jdir.resolve().parent != jobs_dir:
                         continue
-                    out += [(jid, r) for r in store.of_job(jdir, known) if live != (jid, r.take)]
+                    out += [(jid, r) for r in store.of_job(jdir, known) if (jid, r.take) not in live]
         except OSError:
             log.exception("the paid requests of %s could not be told", pdir.name)
             raise RunError(409, "which paid requests are open here could not be read")
@@ -608,7 +605,18 @@ class Facts:
         return m["job"] if isinstance(m.get("job"), str) else m["key"].replace(":", " ") if isinstance(
             m.get("key"), str) else None
 
-    def _refuse_if_busy(self) -> None:
-        present = self._present()
-        if present:
-            raise RunError(409, f"a run is going for {self._going(present[0][1]) or 'another take'}")
+    def _in_the_way(self, pdir: Path | None, phase: str, job=None, mine: str | None = None) -> tuple[Path, dict] | None:
+        """(its project, its marker) of what keeps a run of this kind from starting, or None. As many go together as the director lets
+        (places); never two of one take, and never two on this PC. A marker that does not read keeps everything waiting.
+        mine: the run whose own marker is there already."""
+        others = [(d, m) for d, m in self._present() if mine is None or m.get("run_id") != mine]
+        for d, m in others:
+            if (not usable(m) or phase in ON_THIS_PC and m["phase"] in ON_THIS_PC
+                    or job is not None and (d, m.get("job")) == (pdir, job)):
+                return d, m
+        return others[0] if len(others) >= self.places() else None
+
+    def _refuse_if_busy(self, pdir: Path, phase: str, job=None) -> None:
+        found = self._in_the_way(pdir, phase, job)
+        if found:
+            raise RunError(409, f"a run is going for {self._going(found[1]) or 'another take'}")

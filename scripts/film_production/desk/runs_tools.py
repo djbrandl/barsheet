@@ -376,7 +376,7 @@ class Tools:
                 "scene": m.get("scene"), "state": "running", "started": m["started"], "ended": None, "exit": None,
                 "outcome": None, "said": None, "report": None, "log": f"takes/runs/{m['log']}", "found": found,
                 "_proc": proc, "_m": m, "_pdir": pdir, "_log": pdir / "takes" / "runs" / m["log"],
-                "_marker": slot_path(pdir, m["phase"]), "_store": self._tool_runs[m["phase"]]}
+                "_marker": m.get("_path") or slot_path(pdir, m["phase"]), "_store": self._tool_runs[m["phase"]]}
 
     def _launch_tool(self, pdir: Path, m: dict, script: str, args: list[str]) -> dict:
         """Exactly one tool process, its whole output in the run log. Called with the marker reserved, under _op."""

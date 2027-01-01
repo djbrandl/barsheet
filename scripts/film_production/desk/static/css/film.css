@@ -17,6 +17,7 @@
 .fl-row-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 /* Waiting on you (#/waiting): the worlds' rows, and above them the answer to the last verdict */
 .rq-row { align-items: flex-start; }
+.rq-width .select { width: auto; }
 .rq-n { flex: 0 0 22px; color: var(--faint); font-variant-numeric: tabular-nums; text-align: right; }
 .wq > .section-title { margin-bottom: 14px; outline: none; }
 .rq > .section-title { margin-bottom: 6px; }

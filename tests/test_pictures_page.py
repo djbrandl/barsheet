@@ -235,7 +235,7 @@ def test_the_run_queue_names_a_picture_that_is_being_made(page):
       const queue = (await import('./js/views/queue.js')).default;
       serve([['/queue/canvas', { reachable: true, running: 1, pending: 0, holds: false, id: null, lines: [] }],
         ['/queue', { going: [{ kind: 'still', world: 'beta', title: 'Beta', what: 'library:r002', started: null, time: null }],
-          rows: [], unread: [], broken: false, total: { usd: 0, priced: 0, unpriced: 0 } }]]);
+          queue: { on: false, why: null, width: 1, widest: 10, local: null }, rows: [], unread: [], broken: false, total: { usd: 0, priced: 0, unpriced: 0 } }]]);
       const el = document.createElement('div');
       document.body.appendChild(el);
       queue.mount(el, { refreshProjects: async () => {}, navigate() {} });
