@@ -1231,6 +1231,11 @@ def test_a_shot_may_run_half_seconds_and_move_without_a_reason():
     problems, _, facts = bc.check(plan)
     assert problems == [] and facts["total"] == 6
     assert bc.cut_list(plan) == [("sh010", 0, 2.5, 2.5), ("sh020", 2.5, 6, 3.5)]
+    frames = bc.load_plan(QUICK_PLAN.replace("| HOLD | 3 | neutral |", "| HOLD | 1.708 | neutral |")   # 41 and 13 frames at 24 a second
+                          .replace("| HOLD | 3 | her empty", "| HOLD | 0.542 | her empty")
+                          .replace("Total: 6 s", "Total: 2.25 s").replace("clip 6 s", "clip 2.25 s"))
+    assert bc.cut_list(frames) == [("sh010", 0, 1.708, 1.708), ("sh020", 1.708, 2.25, 0.542)]   # 1.708 + 0.542 is 2.2500000000000004 to a float
+    assert not [x for x in bc.check(frames)[0] if "add up" in x] and bc.check(frames)[2]["total"] == 2.25
     for cell, said in (("0", "must be a number of seconds"), ("4s", "must be a number of seconds"), ("", "must be a number of seconds")):
         bad = bc.load_plan(QUICK_PLAN.replace("| HOLD | 3 | neutral |", f"| HOLD | {cell} | neutral |"))
         assert any(said in x for x in bc.check(bad)[0]), cell

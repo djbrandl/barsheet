@@ -36,9 +36,10 @@ PUSH = 1.1                               # end scale of a fake push-in on a stil
 GREYS = {"grey_dark": P.GREY_DARK, "grey": P.GREY, "grey_light": P.GREY_LIGHT}
 PLAN_GROUND = P.GREY_DARK[:3]            # floor-plan background: camera labels outside the set stay legible
 STAGE_KEYS = {"boxes", "marks", "line", "travel", "blocking", "shots", "reference"}
-BOX_KEYS = {"name", "dims", "loc", "kind", "rot", "colour", "movable"}
+BOX_KEYS = {"name", "dims", "loc", "kind", "rot", "colour", "movable", "far"}
 SHOT_KEYS = {"subjects", "azimuth", "aim", "loc", "push", "cross", "pov", "travel", "justify",
-             "to", "ride", "live", "enters", "keys", "follow", "ease", "lens_from"}   # camera moves: end, waypoints, mount, follow, ease
+             "to", "ride", "live", "enters", "keys", "follow", "ease", "lens_from",   # camera moves: end, waypoints, mount, follow, ease
+             "detail"}                    # hands, feet, a thing: the face is out of frame by design
 # A shot's camera placement and move. A stage layer (merge_layer) replaces them as one group, never key by key: a layer
 # entry is the whole camera of its shot, so a base `to` or `azimuth` can never survive under a re-placed start.
 CAMERA_KEYS = {"azimuth", "aim", "loc", "push", "to", "ride", "keys", "follow", "ease", "lens_from"}
@@ -264,7 +265,8 @@ def load_set(set_json, plan_md, layer=None):
             raise PrevisError(f"{src}: boxes[{i}].name '{b['name']}' is already a box; every box needs its own name")
         st["boxes"].append({"name": str(b["name"]), "dims": _vec(b["dims"], 3, f"{src}: boxes[{i}].dims", allow=(3,)),
                             "loc": _vec(b["loc"], 3, f"{src}: boxes[{i}].loc"), "kind": b.get("kind", "box"),
-                            "rot": float(b.get("rot", 0)), "colour": col, "movable": bool(b.get("movable", False))})
+                            "rot": float(b.get("rot", 0)), "colour": col, "movable": bool(b.get("movable", False)),
+                            "far": bool(b.get("far", False))})
     for raw, m in data["marks"].items():
         n = _name(raw, f"{src} marks")
         if not isinstance(m, dict) or set(m) - {"loc", "facing"} or "loc" not in m:
@@ -517,6 +519,8 @@ def apply_staging(beats, shots, chars, stage, theater=False):
             s[k] = v
             if k == "push":
                 note("cheats", f"{s['id']}: push set by hand to {v}")
+            if k == "detail" and v:
+                note("cheats", f"{s['id']}: detail shot: {subj[0]}'s face is out of frame by design; its eye is not checked")
         moving_content = any("to" in b or "keys" in b for b in stage["blocking"].get(s["id"], {}).values())
         if (o.get("live") or o.get("ride") or moving_content) and not s.get("live"):
             s["live"], s["block"] = True, int(round(s["dur"] * FPS))
@@ -1031,6 +1035,37 @@ def animate_cameras(sc, table, chars):
         sc.frame_set(f)
 
 
+def first_frame_eyes(sc, table, chars, rep):
+    """What the toolkit's first-frame eye check cannot know. A detail shot (`detail`: hands, feet, a thing; the face is
+    out of frame by design) has no eye to find, so its eye problems are dropped. A block that lies or leans (tilt) has
+    its head away from the spot above its feet, where the toolkit looks for the eye: its eye is read again at the
+    head's real place, in the toolkit's words."""
+    from bpy_extras.object_utils import world_to_camera_view as w2c
+    P.activate(sc)
+    for t in table:
+        if not t.get("subjects"):
+            continue
+        n = t["subjects"][0]
+        o, mine = chars[n], f"{t['id']}: main subject {n} eye"
+        sc.frame_set(t["frame"])
+        tilted = abs(o.rotation_euler.x) > 1e-3 or abs(o.rotation_euler.y) > 1e-3
+        if not (t.get("detail") or tilted):
+            continue
+        rep["problems"] = [x for x in rep["problems"] if not x.startswith(mine)]
+        if t.get("detail") or t.get("enters"):
+            continue
+        cam = bpy.data.objects[t["camera"]]
+        eye = o.matrix_world @ Vector((0.0, 0.0, o["eye_height"]))
+        v = w2c(sc, cam, eye)
+        if not (v.z > 0 and 0 <= v.x <= 1 and 0 <= v.y <= 1):
+            rep["problems"].append(f"{mine} line out of frame")
+        else:
+            vis, blk = P.line_of_sight(sc, cam.matrix_world.translation, eye, o)
+            if not vis:
+                rep["problems"].append(f"{mine} hidden behind {blk}")
+    sc.frame_set(table[0]["frame"])
+
+
 def live_audit(sc, table, chars, rep):
     """Every sampled frame of a moving shot (every LIVE_STEP frames and the last): the main subject's eye and head top
     inside the frame (headroom), the eye unblocked on the first and last frames. A shot whose subject `enters` is judged
@@ -1039,7 +1074,7 @@ def live_audit(sc, table, chars, rep):
     P.activate(sc)
     inside = lambda v: v.z > 0 and 0 <= v.x <= 1 and 0 <= v.y <= 1  # noqa: E731
     for t in table:
-        if not t.get("live") or not t.get("subjects"):
+        if not t.get("live") or not t.get("subjects") or t.get("detail"):
             continue
         n = t["subjects"][0]
         o, cam = chars[n], bpy.data.objects[t["camera"]]
@@ -1184,6 +1219,7 @@ def deliver(sc, table, out_dir, song=None, *, beats, chars, props, stage, movers
                   stepped=movers)
     ref_problems, ref_warnings, ref_size = reference_audit(stage)
     rep["problems"] += ref_problems
+    first_frame_eyes(sc, table, chars, rep)
     live_audit(sc, table, chars, rep)
     for w in outside_set(sc, table) + ref_warnings:
         rep["warnings"].append(w)
@@ -1197,7 +1233,8 @@ def deliver(sc, table, out_dir, song=None, *, beats, chars, props, stage, movers
     try:
         plan_png = P.floor_plan(sc, table, chars, str(_versioned(out, "floor_plan", ".png")),
                                 line=tuple(stage["line"]) if stage["line"] else None,
-                                paths=movers_between_shots(sc, table, chars))
+                                paths=movers_between_shots(sc, table, chars),
+                                hide=[props[b["name"]] for b in stage["boxes"] if b.get("far")])   # the plan frames the action, not a horizon
     finally:
         world.color = ground
     ab = {}

@@ -392,6 +392,9 @@ def _budget_warning(facts: dict, warnings: list[str]) -> None:
 
 
 def _whole(x: float) -> int | float:
+    """Seconds to the thousandth: shot lengths in frames (1.708, 0.542) add up to the number that is written, never to
+    9.957999999999998."""
+    x = round(x, 3)
     return int(x) if x == int(x) else x
 
 

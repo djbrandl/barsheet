@@ -20,12 +20,14 @@
 
 - **Units and axes.** Metres, Z up, origin on the floor.
 - **Shared with blender-blockout.** Top-level keys other than those shown here, and box keys other than name, dims,
-  loc, kind, rot, colour and movable, are the blockout's (`lights`, `emissive`, `world_rgb`, `seat`, box `becomes`).
+  loc, kind, rot, colour, movable and far, are the blockout's (`lights`, `emissive`, `world_rgb`, `seat`, box `becomes`).
   Pre-vis ignores them. The `shots` overrides stay strict: setting a plan-owned key there is refused. The blockout
   ignores pre-vis's `reference` block (below).
 - **boxes.** `dims` is x, y, z, and `loc` is the bottom centre (the toolkit's `P.prop`). `kind` is box, cyl, cone or
   sphere. `rot` is degrees about Z. `colour` is `grey_dark`, `grey`, `grey_light` (default) or `[r, g, b]`.
-  `movable: true` keys the box at every block so a hook may move it. Every box needs its own `name`; a name used
+  `movable: true` keys the box at every block so a hook may move it. `far: true` marks far scenery (a horizon, a
+  distant tower, a ground hundreds of metres wide): it is in every picture but left off the floor plan, which then
+  frames the action. Every box needs its own `name`; a name used
   twice, or one an object already in a scene holds, exits 2.
 - **Leave the camera-side wall out**, as on a stage. A 4th wall blocks every camera that stands outside the room,
   and the audit names it as the blocker. A shot camera outside the footprint of all set boxes gets an audit warning,
@@ -43,8 +45,9 @@
 - **shots.** Per-shot camera placement and exceptions: `azimuth` (degrees; 0 means the camera is on -Y looking +Y, 90
   means it is on +X looking -X), `aim` (a name or [x, y, z]), `loc` ([x, y, z]), `subjects`, `push`, the camera
   move keys `to` ({loc, aim}: the camera at the shot's last frame), `keys` (waypoints `{t, loc, aim}`, eased), `follow` (a character: the aim stays on it), `ride` (a character: the camera is parented to it
-  and travels its path), `live` (a HOLD shot whose content moves) and `enters` (the main subject comes into frame:
-  judged on the last frame), plus the toolkit's audit exceptions `cross`, `pov`, `travel`, `justify`. The plan owns size, lens, height, dur and intent;
+  and travels its path), `live` (a HOLD shot whose content moves), `enters` (the main subject comes into frame:
+  judged on the last frame) and `detail` (hands, feet, a thing: the face is out of frame by design, so the eye is not
+  checked; listed under Cheated), plus the toolkit's audit exceptions `cross`, `pov`, `travel`, `justify`. The plan owns size, lens, height, dur and intent;
   setting them here is refused.
 
 ### reference (optional): the set built from a location still
